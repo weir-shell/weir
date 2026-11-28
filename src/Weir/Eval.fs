@@ -2743,6 +2743,72 @@ let echoTable (cap: int option) (width: int option) (v: Value) : (string list * 
         | _ -> None
     | _ -> None
 
+/// a record too wide for the terminal, one field to a line
+/// [D:echo-wide-record]: names aligned, a field that is still too wide
+/// opened one level in — a record as its own fields, a seq of records or
+/// tuples as its table. None when the one-line form fits, when there is
+/// no width to fit, or when a field holds an unforced seq (the echo
+/// enumerates a source once)
+let echoWide (cap: int option) (width: int option) (v: Value) : string list option =
+    let cells (t: string) = CellWidth.ofString t
+
+    let rec live (depth: int) (v: Value) : bool =
+        match v with
+        | _ when depth > 100 -> false
+        | VSeq items ->
+            match forcedItems items with
+            | Some all -> all |> List.exists (live (depth + 1))
+            | None -> true
+        | VRecord(_, fields) -> fields |> List.exists (snd >> live (depth + 1))
+        | VTuple items -> items |> List.exists (live (depth + 1))
+        | VUnion(_, Some payload) -> live (depth + 1) payload
+        | VMap entries -> entries |> Map.exists (fun _ x -> live (depth + 1) x)
+        | _ -> false
+
+    match v, width with
+    | VRecord(_, fields), Some termW when not fields.IsEmpty && not (live 0 v) ->
+        let rec fieldLines (indent: int) (depth: int) (fs: (string * Value) list) : string list =
+            let pad = String.replicate indent " "
+            let nameW = fs |> List.fold (fun w (k, _) -> max w (cells k)) 0
+
+            fs
+            |> List.collect (fun (k, fv) ->
+                let name = k + String.replicate (nameW - cells k) " "
+                let line = $"{pad}{name} = {fst (echoValue cap fv)}"
+
+                if cells line <= termW || depth >= 4 then
+                    [ line ]
+                else
+                    match fv with
+                    | VRecord(_, inner) when not inner.IsEmpty ->
+                        $"{pad}{name} =" :: fieldLines (indent + 4) (depth + 1) inner
+                    | VSeq _ ->
+                        match echoTable cap (Some(max 20 (termW - indent - 4))) fv with
+                        | Some(rows, foot) ->
+                            let inner = pad + "    "
+
+                            ($"{pad}{name} =" :: (rows |> List.map (fun r -> inner + r)))
+                            @ (foot |> Option.map (fun f -> $"{inner}({f})") |> Option.toList)
+                        // no table (a cell would be a record or a seq): an
+                        // element to a line, under the echo's cap
+                        | None ->
+                            match fv with
+                            | VSeq items ->
+                                let all = forcedItems items |> Option.defaultValue []
+                                let shown = all |> List.truncate (defaultArg cap all.Length)
+                                let inner = pad + "    "
+
+                                ($"{pad}{name} =" :: (shown |> List.map (fun e -> inner + fst (echoValue cap e))))
+                                @ (if shown.Length < all.Length then [ inner + "…" ] else [])
+                            | _ -> [ line ]
+                    | _ -> [ line ])
+
+        if cells (fst (echoValue cap v)) <= termW then
+            None
+        else
+            Some(fieldLines 0 0 fields)
+    | _ -> None
+
 // the clipped-echo tail — one spelling for the three echo consumers
 // (REPL let/expr arms, -e). No pipe-to-print suggestion [D:echo-rule]:
 // that promised continuation but delivered a different rendering; the

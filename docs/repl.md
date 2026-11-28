@@ -160,6 +160,11 @@ At a terminal, how a value is echoed depends on its type:
 - a seq of tuples: the same table, its columns headed by position
   (`0`, `1`, …)
 - a seq of strings: its lines
+- a record too wide for the terminal: one field per line, the names
+  aligned; a field that is still too wide opens below its name (a
+  nested record as its own fields, a seq of records or tuples as its
+  table, any other seq one element per line). A record that fits
+  stays on one line
 - a named function: a short help entry (below)
 - anything else: a literal
 

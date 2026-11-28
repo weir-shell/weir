@@ -3056,12 +3056,15 @@ let private ttyPresentation (cap: int option) (ty: Ty) ev =
         Eval.echoLines cap ev
     else
         Eval.echoTable cap (termWidth ()) ev
+        // a record wider than the terminal [D:echo-wide-record]
+        |> Option.orElseWith (fun () -> Eval.echoWide cap (termWidth ()) ev |> Option.map (fun ls -> ls, None))
 
 let private printPresented (ty: Ty) (lines: string list) =
-    if ty = TSeq TStr then
-        lines |> echoLines (fun _ l -> Eval.sanitizeTtyEcho l)
-    else
-        printTable lines
+    match ty with
+    | TSeq TStr -> lines |> echoLines (fun _ l -> Eval.sanitizeTtyEcho l)
+    | TSeq _ -> printTable lines
+    // a wide record's field lines: data, untinted
+    | _ -> lines |> echoLines (fun _ l -> Eval.sanitizeTtyEcho l)
 
 // the Ok-side rendering, shared by the single-line and multiline
 // submission paths [D:repl-multiline]

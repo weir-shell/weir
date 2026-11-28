@@ -3249,6 +3249,81 @@ let replTableTests =
                 (Weir.Eval.echoTable Weir.Eval.echoPipedCap None (VSeq []) |> Option.isNone)
                 "empty keeps [] : seq<T>"
         }
+        test "a record wider than the terminal echoes one field to a line [D:echo-wide-record]" {
+            let stats =
+                VRecord("", [ "av", VFloat 7.5; "ct", VInt 88610L; "mn", VFloat 0.5; "mx", VFloat 23.25 ])
+
+            let point (n: string) =
+                VRecord("", [ "compass_point", VStr n; "compass_degrees", VFloat 22.5; "ct", VInt 12L ])
+
+            let wide =
+                VRecord(
+                    "",
+                    [
+                        "AT", stats
+                        "First_UTC", VStr "2020-10-21T19:51:31Z"
+                        "Month_ordinal", VInt 11L
+                        "WD", VSeq [ VTuple [ VStr "0"; point "N" ]; VTuple [ VStr "1"; point "NNE" ] ]
+                    ]
+                )
+
+            let cap = Weir.Eval.echoPipedCap
+            Expect.isNone (Weir.Eval.echoWide cap (Some 400) wide) "what fits stays one line"
+            Expect.isNone (Weir.Eval.echoWide cap None wide) "no width, no reflow"
+            Expect.isNone (Weir.Eval.echoWide cap (Some 20) (VInt 1L)) "only a record opens"
+
+            match Weir.Eval.echoWide cap (Some 70) wide with
+            | Some lines ->
+                Expect.equal lines[0] "AT            = { av = 7.5; ct = 88610; mn = 0.5; mx = 23.25 }" "names aligned"
+                Expect.equal lines[1] "First_UTC     = \"2020-10-21T19:51:31Z\"" "a string keeps its quotes"
+                Expect.equal lines[2] "Month_ordinal = 11" "a scalar"
+                Expect.equal lines[3] "WD            =" "a field still too wide opens below its name"
+
+                Expect.equal
+                    lines[4]
+                    "    (\"0\", { compass_point = \"N\"; compass_degrees = 22.5; ct = 12 })"
+                    "a seq no table takes: an element to a line, one level in"
+
+                Expect.equal lines.Length 6 "two elements under the name"
+                Expect.all lines (fun l -> l.Length <= 70) "every line fits the width"
+            | None -> failtest "a record past the width opens"
+
+            let rows =
+                VRecord(
+                    "",
+                    [
+                        "rows",
+                        VSeq [
+                            for i in 1..3 -> VRecord("", [ "name", VStr(String.replicate 20 "n"); "n", VInt(int64 i) ])
+                        ]
+                    ]
+                )
+
+            match Weir.Eval.echoWide cap (Some 40) rows with
+            | Some lines ->
+                Expect.equal lines[0] "rows =" "the field's name"
+                Expect.stringStarts lines[1] "    name" "a seq of scalar records is its table, one level in"
+                Expect.stringContains lines[2] "─" "the table's rule"
+                Expect.equal lines.Length 6 "three rows under the header and the rule"
+            | None -> failtest "the table field opens"
+
+            let nested =
+                VRecord(
+                    "",
+                    [
+                        "outer", VRecord("", [ "a", VStr(String.replicate 30 "x"); "b", VStr(String.replicate 30 "y") ])
+                    ]
+                )
+
+            match Weir.Eval.echoWide cap (Some 50) nested with
+            | Some lines ->
+                Expect.equal lines[0] "outer =" "a nested record opens too"
+                Expect.stringStarts lines[1] "    a = " "its fields one level in"
+            | None -> failtest "the nested record opens"
+
+            let live = VRecord("", [ "xs", VSeq(Seq.initInfinite (fun i -> VInt(int64 i))) ])
+            Expect.isNone (Weir.Eval.echoWide cap (Some 5) live) "an unforced seq is not enumerated a second time"
+        }
         test "Option cells: Some inlines, None is blank; a Secret cell masks" {
             let rows =
                 VSeq [
