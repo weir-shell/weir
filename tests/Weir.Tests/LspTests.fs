@@ -1729,7 +1729,9 @@ let lspRenameMemberTests =
 
             Expect.equal (ren "c.weir" c 1 12 "if") (Error "'if' is a keyword, not a name") "a keyword as the new name"
         }
-        test "a [<Wire>]-bearing field renames with its attribute line untouched and `to json` unchanged" {
+        // it swaps the process's console: alone, never beside a test that prints
+        testSequenced
+        <| test "a [<Wire>]-bearing field renames with its attribute line untouched and `to json` unchanged" {
             let lines = [
                 "type Pkg = {"
                 "    [<Wire \"ID\">]"
