@@ -2,12 +2,25 @@
 
 ## v0.0.103
 
+### Added
+
+- **Editors: a space after a tool that has a signature opens its
+  subcommands.** In VS Code and other editors the list used to open
+  only on `-` or `.`, or when asked for; it now also opens after
+  `kubectl ` or `asciinema `. It does not open after a space anywhere
+  else.
+
 ### Fixed
 
 - **VS Code and the website: a `<<<` block inside a function no longer
   colours the rest of the file as a string.** The same held for
   `$<<<` and `yaml` blocks; each now ends where the code returns to
   the indent of the line that opened it.
+
+- **`weir add sig` picks up subcommand aliases that the tool lists
+  inline** (`record … [aliases: rec]`, as clap-based tools print
+  them). Before, `asciinema rec --…` was neither checked nor
+  completed. Run `weir add sig <tool>` again to refresh a signature.
 
 ## v0.0.102
 

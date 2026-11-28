@@ -5085,7 +5085,7 @@ let run (debug: bool) : int =
                                 // <tag>+<hash>, all JSON-safe chars, so the placeholder
                                 // splice needs no escaping.
                                 w.WriteRawValue(
-                                    """{"capabilities":{"textDocumentSync":1,"hoverProvider":true,"codeActionProvider":{"codeActionKinds":["quickfix","source.fixAll"]},"definitionProvider":true,"referencesProvider":true,"documentHighlightProvider":true,"renameProvider":{"prepareProvider":true},"signatureHelpProvider":{"triggerCharacters":["("," "],"retriggerCharacters":[" "]},"documentFormattingProvider":true,"completionProvider":{"triggerCharacters":[".","-"]},"semanticTokensProvider":{"legend":{"tokenTypes":["weirCommandHead","weirArgv","weirSplice"],"tokenModifiers":[]},"full":true},"foldingRangeProvider":true,"documentSymbolProvider":true,"documentLinkProvider":{"resolveProvider":false},"inlayHintProvider":{"resolveProvider":false}},"serverInfo":{"name":"weir","version":"__WEIR_VERSION__"}}"""
+                                    """{"capabilities":{"textDocumentSync":1,"hoverProvider":true,"codeActionProvider":{"codeActionKinds":["quickfix","source.fixAll"]},"definitionProvider":true,"referencesProvider":true,"documentHighlightProvider":true,"renameProvider":{"prepareProvider":true},"signatureHelpProvider":{"triggerCharacters":["("," "],"retriggerCharacters":[" "]},"documentFormattingProvider":true,"completionProvider":{"triggerCharacters":[".","-"," "]},"semanticTokensProvider":{"legend":{"tokenTypes":["weirCommandHead","weirArgv","weirSplice"],"tokenModifiers":[]},"full":true},"foldingRangeProvider":true,"documentSymbolProvider":true,"documentLinkProvider":{"resolveProvider":false},"inlayHintProvider":{"resolveProvider":false}},"serverInfo":{"name":"weir","version":"__WEIR_VERSION__"}}"""
                                         .Replace("__WEIR_VERSION__", Weir.Version.current)
                                 )))
                     | "initialized" -> ()
@@ -5656,6 +5656,18 @@ let run (debug: bool) : int =
 
                                         Complete.suggestScoped env text upto wordStart
 
+                                // a space opens the list only where the slot is a
+                                // closed set — a sig'd tool's argument, a match
+                                // arm, `until` — never the general pool
+                                // [D:lsp-space-trigger]
+                                let onSpace = jObj "context" ps |> Option.bind (jStr "triggerCharacter") = Some " "
+
+                                let items =
+                                    if onSpace && not (sigItems.IsSome || matchCases.IsSome || untilStopped) then
+                                        []
+                                    else
+                                        items
+
                                 // in a `$$<<<` body a `$` names a binding only
                                 // [D:env-sigil] (a yaml block's pool is its own)
                                 let items =
@@ -5673,7 +5685,11 @@ let run (debug: bool) : int =
                                 // command-mode classifier's territory) — but not
                                 // in the #session key slot, which is closed
                                 let items =
-                                    if upto.Substring(0, wordStart).Trim() = "" && List.isEmpty sessionKeys then
+                                    if
+                                        not onSpace
+                                        && upto.Substring(0, wordStart).Trim() = ""
+                                        && List.isEmpty sessionKeys
+                                    then
                                         let word = upto.Substring wordStart
 
                                         items
