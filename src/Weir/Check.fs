@@ -316,6 +316,9 @@ let private mismatch (span: Span) (expected: Ty) (actual: Ty) =
         match expected, actual with
         | TStr, TNamed("HttpRequest", _) ->
             " — a request runs through Http.expect (raising) or Http.send (status as data)"
+        // a serve bind written as a string [D:serve-bind-type]
+        | TNamed("ServerBind", _), TStr ->
+            " — a bind is Server.loopback, Server.any, or ServerBind.create \"<address>\""
         | _ -> unwrapHint expected actual
 
     // a raw generated var never reaches a message [D:user-language-messages]:
@@ -7726,7 +7729,7 @@ and private withinContracts
                     if Set.isSubset core names && Set.isSubset (Set.difference names core) optional then
                         let fieldTy name =
                             match name with
-                            | "bind" -> TStr
+                            | "bind" -> TNamed("ServerBind", [])
                             | "port" -> TNamed("Option", [ TInt ])
                             | "bodyTimeout" -> TDur
                             | "maxBody" -> TSize

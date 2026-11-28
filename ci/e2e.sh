@@ -16162,7 +16162,7 @@ within serve srv handler=handler port=$svportb
     let r = curl -s --max-time 4 -w " %{http_code}" -H "Host: svc.cluster.local:$svportb" http://127.0.0.1:$svportb/health | line
     print \$"loopback-foreign={r}"
 
-within serve srv handler=handler port=$svportb bind="any"
+within serve srv handler=handler port=$svportb bind=Server.any
     poll timeout=8s interval=100ms
         Net.portOpen $svportb
     let r = curl -s --max-time 4 -H "Host: svc.cluster.local:$svportb" http://127.0.0.1:$svportb/health | line
@@ -16177,11 +16177,17 @@ echo "$out" | grep -qF "any-foreign=ok" || fail "bind=any must pass a Service-na
 echo "$out" | grep -qF "any-podip=ok" || fail "bind=any must pass a pod-address Host to the handler: $out"
 echo "$out" | grep -qF "closed" || fail "serve bind scopes must exit: $out"
 cat > "$svdir/badbind.weir" <<WEOF
-within serve s bind="my-svc"
+type E = { [<Default "my-svc">] WEIR_E2E_BIND: ServerBind }
+let e = Env.load E
+within serve s bind=e.WEIR_E2E_BIND
     print "no"
 WEOF
 out=$($BIN "$svdir/badbind.weir" 2>&1) && fail "a bind that is neither word nor address must be refused: $out"
-echo "$out" | grep -qF 'serve: bind is "loopback", "any" or an IP address, got "my-svc"' || fail "the bind refusal names the three shapes: $out"
+echo "$out" | grep -qF 'WEIR_E2E_BIND: bind is "loopback", "any" or an IP address, got "my-svc"' || fail "a bad bind is refused where it is read, naming the variable: $out"
+out=$($BIN check "$svdir/bind.weir" 2>&1) || fail "the bind script must check: $out"
+printf 'within serve s bind="any"\n    print "no"\n' > "$svdir/strbind.weir"
+out=$($BIN check "$svdir/strbind.weir" 2>&1) && fail "a string bind must be a check error: $out"
+echo "$out" | grep -qF 'Server.any' || fail "the string-bind error names the values: $out"
 echo "e2e ok: within serve — bind: loopback refuses a foreign Host, any admits the cluster's names, a bad bind is refused in words"
 
 # (2) streaming: a 5-element Stream body with a delay between elements.

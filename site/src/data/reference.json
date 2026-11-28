@@ -1852,11 +1852,25 @@
       "name": "Server",
       "members": [
         {
+          "name": "any",
+          "signature": "Server.any : ServerBind",
+          "summary": "Listen on every interface (one dual-stack socket). Every Host reaches the handler. For one address, use \u0060ServerBind.create \u002210.0.0.5\u0022\u0060.",
+          "example": null,
+          "pointer": "\u0060within serve srv bind=Server.any port=8080 handler=route\u0060"
+        },
+        {
           "name": "defaults",
           "signature": "Server.defaults : ServerConfig",
-          "summary": "The default server settings: bind = \u0022loopback\u0022, port = None (a free port), maxConcurrent = the number of processors, at least 8, maxQueued = 16 times that, bodyTimeout = 30s, maxBody = 16MiB, and a handler that answers \u0060GET /\u0060 with a page saying no handler is set. \u0060within serve srv port=8080 handler=route\u0060 is short for \u0060within serve srv = { Server.defaults with port = Some 8080; handler = route }\u0060.",
+          "summary": "The default server settings: bind = Server.loopback, port = None (a free port), maxConcurrent = the number of processors, at least 8, maxQueued = 16 times that, bodyTimeout = 30s, maxBody = 16MiB, and a handler that answers \u0060GET /\u0060 with a page saying no handler is set. \u0060within serve srv port=8080 handler=route\u0060 is short for \u0060within serve srv = { Server.defaults with port = Some 8080; handler = route }\u0060.",
           "example": "Server.defaults.maxConcurrent \u003E= 8",
           "pointer": "The listener accepts connections from this machine only (loopback)."
+        },
+        {
+          "name": "loopback",
+          "signature": "Server.loopback : ServerBind",
+          "summary": "Listen on this machine only: 127.0.0.1 and ::1. A request whose Host is not a loopback name gets 404. The default bind.",
+          "example": null,
+          "pointer": "\u0060within serve srv bind=Server.loopback handler=route\u0060"
         },
         {
           "name": "port",
@@ -3201,15 +3215,28 @@
       ]
     },
     {
+      "name": "ServerBind",
+      "summary": "Where \u0060within serve\u0060 listens: \u0060loopback\u0060, \u0060any\u0060 or an IP address. A validated type: \u0060ServerBind.create \u0022any\u0022\u0060 raises on anything else, and a ServerBind field read by \u0060Env.load\u0060, \u0060Args.load\u0060 or \u0060from json\u0060 is checked as it is read. \u0060Server.loopback\u0060 and \u0060Server.any\u0060 are the two words as values.",
+      "example": null,
+      "pointer": null,
+      "kind": "union",
+      "cases": [
+        {
+          "name": "ServerBind",
+          "payload": "string"
+        }
+      ]
+    },
+    {
       "name": "ServerConfig",
-      "summary": "\u0060within serve\u0060\u0027s settings: bind (where to listen: \u0060loopback\u0060 for 127.0.0.1 and ::1, where only the loopback names are accepted as Host; \u0060any\u0060 for every interface; or one IP address), port (Some n for that port, None for a free one the kernel picks), maxConcurrent (handlers at once; the rest queue), maxQueued (how many may queue; past it the answer is 503), bodyTimeout (how long a request body may take to arrive), maxBody (the largest request body accepted) and handler (the function from a request to its response). \u0060Server.defaults\u0060 holds the default for each.",
+      "summary": "\u0060within serve\u0060\u0027s settings: bind (a ServerBind, where to listen: \u0060Server.loopback\u0060 for 127.0.0.1 and ::1, where only the loopback names are accepted as Host; \u0060Server.any\u0060 for every interface; or \u0060ServerBind.create\u0060 of one IP address), port (Some n for that port, None for a free one the kernel picks), maxConcurrent (handlers at once; the rest queue), maxQueued (how many may queue; past it the answer is 503), bodyTimeout (how long a request body may take to arrive), maxBody (the largest request body accepted) and handler (the function from a request to its response). \u0060Server.defaults\u0060 holds the default for each.",
       "example": null,
       "pointer": null,
       "kind": "record",
       "fields": [
         {
           "name": "bind",
-          "type": "string"
+          "type": "ServerBind"
         },
         {
           "name": "port",

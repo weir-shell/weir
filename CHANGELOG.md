@@ -10,6 +10,17 @@
   `kubectl ` or `asciinema `. It does not open after a space anywhere
   else.
 
+### Changed
+
+- **`within serve`'s `bind` is a `ServerBind`, not a string
+  (breaking).** Write `bind=Server.any` or `bind=Server.loopback`
+  where 0.0.102 took `bind="any"`, and `ServerBind.create "10.0.0.5"`
+  for an address; a string there is now a check error that says so.
+  In exchange a bind is checked where it is read: declare a field as
+  `ServerBind` in an `Env.load` or `Args.load` record and a wrong
+  value fails at load, naming the variable, where it used to fail
+  when the server started.
+
 ### Fixed
 
 - **VS Code and the website: a `<<<` block inside a function no longer
