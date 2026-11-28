@@ -1,0 +1,8 @@
+#sig clapsubfx
+clapsubfx record -c weir --window-size 85x24 out.cast // clean
+clapsubfx rec -c weir --window-size 85x24 out.cast // clean
+clapsubfx rec --windw-size 85x24 out.cast // typo: --windw-size
+clapsubfx record --lop out.cast // typo: --lop
+clapsubfx play -l --speed 2 out.cast // clean
+clapsubfx join -q a.cast b.cast // clean
+clapsubfx join --loop a.cast // typo: --loop

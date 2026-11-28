@@ -1247,14 +1247,16 @@ expect("deep" in labels66, f"the NESTED segment un-glues: {labels66[:8]}")
 # the shared completer [D:sig-arg-complete] — what the REPL's Tab offers:
 # a flag's value by arity (a file flag defers to paths, an enumerated one
 # offers its choices — after `--flag=` too —, a plain one nothing)
-def labels_at6(doc, rid):
+def labels_at6(doc, rid, trigger=None):
     send6({"jsonrpc": "2.0", "method": "textDocument/didChange",
            "params": {"textDocument": {"uri": uri6}, "contentChanges": [{"text": "#sig comptool\n" + doc + "\n"}]}})
     m = read6()
     while m.get("method") != "textDocument/publishDiagnostics":
         m = read6()
-    send6({"jsonrpc": "2.0", "id": rid, "method": "textDocument/completion",
-           "params": {"textDocument": {"uri": uri6}, "position": {"line": 1, "character": len(doc)}}})
+    params = {"textDocument": {"uri": uri6}, "position": {"line": 1, "character": len(doc)}}
+    if trigger is not None:
+        params["context"] = {"triggerKind": 2, "triggerCharacter": trigger}
+    send6({"jsonrpc": "2.0", "id": rid, "method": "textDocument/completion", "params": params})
     m = read6()
     while m.get("id") != rid:
         m = read6()
@@ -1269,6 +1271,16 @@ l70 = labels_at6("comptool run --note ", 70)
 expect(l70 == [], f"a plain value offers nothing: {l70[:8]}")
 l71 = labels_at6("comptool ", 71)
 expect(sorted(l71) == ["ps", "run"], f"the subcommand words after the tool: {l71[:8]}")
+# a space opens the list by itself only in a closed slot
+# [D:lsp-space-trigger]: after a sig'd tool, never in ordinary code
+l72 = labels_at6("comptool ", 72, " ")
+expect(sorted(l72) == ["ps", "run"], f"a space after a sig'd tool offers its subcommands: {l72[:8]}")
+l73 = labels_at6("let x = ", 73, " ")
+expect(l73 == [], f"a space in ordinary code offers nothing: {l73[:8]}")
+l74 = labels_at6("    ", 74, " ")
+expect(l74 == [], f"an indent's space offers nothing: {l74[:8]}")
+l75 = labels_at6("pri", 75)
+expect("print" in l75, f"an asked-for completion is unchanged: {l75[:8]}")
 # go-to-definition into the sig [D:scoped-sigs]: a flag lands on its
 # FIELD, a sub token on its case's RECORD declaration
 sig6 = furi(os.path.join(td6, ".weir", "sigs", "comptool.weir"))

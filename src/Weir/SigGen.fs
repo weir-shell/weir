@@ -953,6 +953,32 @@ module SigGen =
             |> Array.distinct
             |> List.ofArray
 
+    // clap lists a command's other spellings beside it on its parent's
+    // page: `record   Record a session [aliases: rec]` [D:sig-inline-aliases]
+    let private listedAliases (path: string list) (parentPage: string) : string list list =
+        let name = List.last path
+        let parent = List.truncate (path.Length - 1) path
+
+        parentPage.Split '\n'
+        |> Array.tryPick (fun l ->
+            let t = l.TrimStart()
+            let m = Text.RegularExpressions.Regex.Match(t, @"\[alias(?:es)?: ([^\]]+)\]")
+
+            if m.Success && t.StartsWith(name + " ") then
+                Some(
+                    m.Groups[1].Value.Split ','
+                    |> Array.map (fun a -> a.Trim())
+                    |> Array.filter (fun a ->
+                        a.Length > 0
+                        && a <> name
+                        && a |> Seq.forall (fun c -> System.Char.IsLetterOrDigit c || c = '-'))
+                    |> Array.map (fun a -> parent @ [ a ])
+                    |> List.ofArray
+                )
+            else
+                None)
+        |> Option.defaultValue []
+
     // depth-first per top-level command, each with its own budget, so a
     // tool with forty commands still reaches `gh pr create` and `docker
     // compose up` [D:sig-sources]. A page identical to its parent's is the
@@ -988,7 +1014,7 @@ module SigGen =
                             Path = path
                             Flags = flagsAt path page
                             Stop = kids.IsEmpty && stopsAtOperand toolName page
-                            Aliases = aliasesOf toolName path page
+                            Aliases = aliasesOf toolName path page @ listedAliases path parentPage |> List.distinct
                         }
 
                         for k in kids do
