@@ -16159,7 +16159,7 @@ let handler = fun req ->
 within serve srv handler=handler port=$svportb
     poll timeout=8s interval=100ms
         Net.portOpen $svportb
-    let r = curl -s --max-time 4 -o /dev/null -w "%{http_code}" -H "Host: svc.cluster.local:$svportb" http://127.0.0.1:$svportb/health | line
+    let r = curl -s --max-time 4 -w " %{http_code}" -H "Host: svc.cluster.local:$svportb" http://127.0.0.1:$svportb/health | line
     print \$"loopback-foreign={r}"
 
 within serve srv handler=handler port=$svportb bind="any"
@@ -16172,7 +16172,7 @@ within serve srv handler=handler port=$svportb bind="any"
 print "closed"
 WEOF
 out=$($BIN "$svdir/bind.weir" 2>&1) || fail "serve bind failed: $out"
-echo "$out" | grep -qF "loopback-foreign=404" || fail "the loopback bind must refuse a foreign Host with 404: $out"
+echo "$out" | grep -qF "loopback-foreign=unknown host 404" || fail "the loopback bind must refuse a foreign Host with 404: $out"
 echo "$out" | grep -qF "any-foreign=ok" || fail "bind=any must pass a Service-name Host to the handler: $out"
 echo "$out" | grep -qF "any-podip=ok" || fail "bind=any must pass a pod-address Host to the handler: $out"
 echo "$out" | grep -qF "closed" || fail "serve bind scopes must exit: $out"
