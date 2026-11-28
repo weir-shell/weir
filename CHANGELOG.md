@@ -23,6 +23,10 @@
 
 ### Fixed
 
+- **A one-line `if` ending a multi-line lambda no longer breaks the
+  pipe after it.** `(fun i ->` / `if i > 1 then a else b)` followed by
+  a `|>` line was refused as "this arm sits left of its match".
+
 - **VS Code and the website: a `<<<` block inside a function no longer
   colours the rest of the file as a string.** The same held for
   `$<<<` and `yaml` blocks; each now ends where the code returns to
