@@ -243,7 +243,11 @@ let private spawnWith
     // a cleanup's command at a foreground terminal starts with ^C and ^\
     // ignored, through the sh shim [D:cleanup-sigign]: the program is
     // resolved here, as the start would, so a missing one fails the same way
-    let viaShim = Session.cleanupIgnoresTerminal ()
+    // no sh (a shell-less image): the command starts directly and the
+    // cleanup still runs, its command open to the terminal's ^C
+    let viaShim =
+        Session.cleanupIgnoresTerminal ()
+        && System.IO.File.Exists Session.CleanupShim.shell
 
     let psi =
         if viaShim then

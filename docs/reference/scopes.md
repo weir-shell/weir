@@ -44,6 +44,8 @@ same.
 - At a terminal, commands run by an `always` cleanup start with Ctrl+C
   and Ctrl+\ ignored, so a Ctrl+C reaches the script but doesn't kill
   them. They keep the terminal, so a pager in a cleanup works.
+  On Linux and macOS this goes through `/bin/sh`; on a system without
+  one the command starts directly and Ctrl+C can reach it.
 
 While a `repeat` runs or a scope is held by
 [`until stopped`](#until-stopped), the first SIGINT, SIGTERM or SIGHUP
