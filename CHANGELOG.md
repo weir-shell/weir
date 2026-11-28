@@ -18,6 +18,12 @@
 
 ### Fixed
 
+- **A cleanup's command no longer needs `/bin/sh`.** At a terminal,
+  a command run by an `always` cleanup is started through `/bin/sh` so
+  that Ctrl+C doesn't kill it. In an image without a shell that start
+  failed with "command not found"; the command now starts directly
+  there.
+
 - **`to csv` then `from csv` could drop rows.** A record with one
   field wrote an empty value as a blank line, which a reader skips.
   It is now written as `""`.
