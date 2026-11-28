@@ -2107,7 +2107,8 @@ or piped (`rows |> Reply.json 200`), and renders it as `to json` would;
 `Reply.rawJson 200 lines` sends JSON that's already rendered.
 `Reply.html 200 page` is a text body sent as `text/html`,
 `Reply.redirect 302 "/login"` sets the `location` header, and
-`events |> Reply.stream 200` sends a `Stream` body.
+`events |> Reply.stream 200` sends a `Stream` body
+(`Reply.events` when each event carries an id).
 `Reply.header "cache-control" "no-store"` adds one header to a
 response and keeps the ones it has
 (`Reply.html 200 page |> Reply.header "cache-control" "no-store"`). Each is an ordinary `HttpServerResponse`

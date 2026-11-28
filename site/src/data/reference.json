@@ -1227,6 +1227,13 @@
           "pointer": null
         },
         {
+          "name": "events",
+          "signature": "Reply.events (status: int) (events: seq\u003CServerEvent\u003E) : HttpServerResponse",
+          "summary": "A response with this status whose body is sent as server-sent events that carry an id, one per element, as each is produced. A browser\u0027s EventSource that reconnects sends the last id it saw as the \u0060Last-Event-ID\u0060 request header, so the handler can resume from there. An id is one line.",
+          "example": "[ { id = \u00221\u0022; data = \u0022one\u0022 } ] |\u003E Reply.events 200",
+          "pointer": null
+        },
+        {
           "name": "header",
           "signature": "Reply.header (name: string) (value: string) (response: HttpServerResponse) : HttpServerResponse",
           "summary": "The response with one more header. The headers it already has are kept, which a \u0060with headers = \u2026\u0060 update would replace.",
@@ -2867,7 +2874,7 @@
     },
     {
       "name": "HttpBody",
-      "summary": "A request or response body: NoBody, RawJson of rendered lines (sent with application/json; \u0060Json value\u0060 builds one from any value \u0060to json\u0060 takes), Text of a string, Form of key/value pairs (percent-encoded), or, in a \u0060within serve\u0060 response, Stream of a seq, sent as server-sent events while it is produced.",
+      "summary": "A request or response body: NoBody, RawJson of rendered lines (sent with application/json; \u0060Json value\u0060 builds one from any value \u0060to json\u0060 takes), Text of a string, Form of key/value pairs (percent-encoded), or, in a \u0060within serve\u0060 response, Stream of a seq, sent as server-sent events while it is produced, or Events of a seq of ServerEvent, the same with an id on each.",
       "example": null,
       "pointer": null,
       "kind": "union",
@@ -2887,6 +2894,10 @@
         {
           "name": "Stream",
           "payload": "seq\u003Cstring\u003E"
+        },
+        {
+          "name": "Events",
+          "payload": "seq\u003CServerEvent\u003E"
         },
         {
           "name": "Form",
@@ -3261,6 +3272,23 @@
         {
           "name": "handler",
           "type": "HttpServerRequest -\u003E HttpServerResponse"
+        }
+      ]
+    },
+    {
+      "name": "ServerEvent",
+      "summary": "One server-sent event for \u0060Reply.events\u0060: its id (what a reconnecting client sends back as \u0060Last-Event-ID\u0060; one line, empty for none) and its data.",
+      "example": null,
+      "pointer": null,
+      "kind": "record",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string"
+        },
+        {
+          "name": "data",
+          "type": "string"
         }
       ]
     },

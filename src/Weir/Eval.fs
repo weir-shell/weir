@@ -9166,7 +9166,25 @@ and private serveScope
                 // the lazy body [D:http-serve]: keep it a seq, so
                 // writeResponse pulls and flushes each element as
                 // produced — a slow producer streams incrementally
-                | VUnion("Stream", Some(VSeq lines)) -> Serve.RStream(lines |> Seq.map asString)
+                | VUnion("Stream", Some(VSeq lines)) -> Serve.RStream(lines |> Seq.map (fun l -> "", asString l))
+                // events that carry their id [D:serve-event-id]: a client
+                // that reconnects sends the last one back as Last-Event-ID.
+                // An id is one line — a break would forge a field, a NUL
+                // makes a browser drop it
+                | VUnion("Events", Some(VSeq events)) ->
+                    Serve.RStream(
+                        events
+                        |> Seq.map (fun ev ->
+                            match ev with
+                            | VRecord(_, ef) ->
+                                let id = asString (recGet "id" ef)
+
+                                if id.IndexOfAny [| '\r'; '\n'; '\u0000' |] >= 0 then
+                                    failwith $"an event id is one line, got \"{quoteData id}\""
+
+                                id, asString (recGet "data" ef)
+                            | v -> unreachable $"the checker rejects an event of {formatValue v}")
+                    )
                 // the urlencoded write [D:http-dx] — encoded by the
                 // same shared escaper as the client send path
                 | VUnion("Form", Some(VSeq pairs)) ->
@@ -9285,6 +9303,18 @@ and private serveScope
                     else
                         let hv = awaitFrame flow (applyAsync flow handler (requestValue req))
                         let resp = responseOf hv
+
+                        // a stream whose client has left is cut where it
+                        // waits [D:serve-stream-cut]: the write loop only
+                        // sees a gone client when it writes, and a
+                        // producer with nothing to say never writes
+                        use _gone =
+                            match resp.Body with
+                            | Serve.RStream _ ->
+                                Serve.onClientGone ctx (fun () ->
+                                    Session.cutNode node 1 Session.CutReason.ServeCut true)
+                            | _ -> null
+
                         // a Stream producer raising mid-body
                         // goes through the designated
                         // channel [D:serve-stream]: record

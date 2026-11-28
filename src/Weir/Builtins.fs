@@ -6333,6 +6333,18 @@ let private httpBodyOf (v: Value) : (string * string) option =
     // scope v1) — the lines join like Json's, kept well-defined, never a
     // crash
     | VUnion("Stream", Some(VSeq lines)) -> Some("text/plain", lines |> Seq.map asString |> String.concat "\n")
+    // Events is a response's case too [D:serve-event-id]; sent, its data
+    // lines join as Stream's do
+    | VUnion("Events", Some(VSeq events)) ->
+        Some(
+            "text/plain",
+            events
+            |> Seq.map (fun ev ->
+                match ev with
+                | VRecord(_, ef) -> asString (recGet "data" ef)
+                | v -> unreachable $"the checker rejects an event of {formatValue v}")
+            |> String.concat "\n"
+        )
     // Form is the urlencoded write [D:http-dx]: pairs percent-encoded at
     // send, never by the caller
     | VUnion("Form", Some(VSeq pairs)) ->
@@ -7011,6 +7023,9 @@ let private replyMembers: (string * Ty * Value) list = [
     "stream",
     TFun(TInt, TFun(TSeq TStr, replyTy)),
     VBuiltin(fun status -> VBuiltin(fun events -> replyOf status (VUnion("Stream", Some events))))
+    "events",
+    TFun(TInt, TFun(TSeq(TNamed("ServerEvent", [])), replyTy)),
+    VBuiltin(fun status -> VBuiltin(fun events -> replyOf status (VUnion("Events", Some events))))
     "redirect",
     TFun(TInt, TFun(TStr, replyTy)),
     VBuiltin(fun status -> VBuiltin(fun url -> replyWith [ "location", url ] status (VUnion("NoBody", None))))
@@ -8168,6 +8183,12 @@ let builtinDocs: Lazy<Map<string, BuiltinDoc>> =
             bd
                 "A response with this status whose body is sent as server-sent events, one per element, as each is produced."
                 (Some "[ \"one\"; \"two\" ] |> Reply.stream 200")
+                None
+            |> named [ "status"; "events" ]
+            "Reply.events",
+            bd
+                "A response with this status whose body is sent as server-sent events that carry an id, one per element, as each is produced. A browser's EventSource that reconnects sends the last id it saw as the `Last-Event-ID` request header, so the handler can resume from there. An id is one line."
+                (Some "[ { id = \"1\"; data = \"one\" } ] |> Reply.events 200")
                 None
             |> named [ "status"; "events" ]
             "Reply.redirect",
@@ -9851,9 +9872,14 @@ let builtinDocs: Lazy<Map<string, BuiltinDoc>> =
                 "How a request sends credentials: NoAuth, Bearer of a Secret token, or Basic of a user name and a Secret password (Basic does the base64). Set it as a request's auth; `show` masks the secret."
                 None
                 None
+            "ServerEvent",
+            bd
+                "One server-sent event for `Reply.events`: its id (what a reconnecting client sends back as `Last-Event-ID`; one line, empty for none) and its data."
+                None
+                None
             "HttpBody",
             bd
-                "A request or response body: NoBody, RawJson of rendered lines (sent with application/json; `Json value` builds one from any value `to json` takes), Text of a string, Form of key/value pairs (percent-encoded), or, in a `within serve` response, Stream of a seq, sent as server-sent events while it is produced."
+                "A request or response body: NoBody, RawJson of rendered lines (sent with application/json; `Json value` builds one from any value `to json` takes), Text of a string, Form of key/value pairs (percent-encoded), or, in a `within serve` response, Stream of a seq, sent as server-sent events while it is produced, or Events of a seq of ServerEvent, the same with an id on each."
                 None
                 None
             "HttpRequest",

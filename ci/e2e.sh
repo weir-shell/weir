@@ -16190,6 +16190,60 @@ out=$($BIN check "$svdir/strbind.weir" 2>&1) && fail "a string bind must be a ch
 echo "$out" | grep -qF 'Server.any' || fail "the string-bind error names the values: $out"
 echo "e2e ok: within serve — bind: loopback refuses a foreign Host, any admits the cluster's names, a bad bind is refused in words"
 
+# (1c) a stream whose client leaves is cut where it waits
+# [D:serve-stream-cut] — a producer that never yields used to poll on
+# forever, holding its slot — and events carry their id
+# [D:serve-event-id]: the `id:` field, none for "", a line break in one a
+# producer failure, the Last-Event-ID a reconnecting client sends back
+svportc=8498
+cat > "$svdir/sse.weir" <<WEOF
+let ticks = "$svdir/ticks.log"
+[] |> File.write ticks
+
+let quiet () =
+    Seq.initInfinite (fun i ->
+        Duration.sleep 100ms
+        [\$"tick {i}"] |> File.append ticks
+        "")
+    |> Seq.where (fun s -> s <> "")
+
+let app = fun req ->
+    match req.path with
+    | "/quiet" -> quiet () |> Reply.stream 200
+    | "/ids" -> [{ id = "7"; data = "seven" }; { id = ""; data = "bare" }] |> Reply.events 200
+    | "/badid" -> [{ id = "a\nb"; data = "x" }] |> Reply.events 200
+    | _ ->
+        let last = req.headers |> Seq.where (fun (k, _) -> Str.toLower k == "last-event-id") |> Seq.map (fun (_, v) -> v) |> Str.join ""
+        Reply.text 200 \$"last={last}"
+
+within serve srv port=$svportc maxConcurrent=1 handler=app
+    poll timeout=8s interval=100ms
+        Net.portOpen $svportc
+    let q = sh -c "curl -sN --max-time 1 http://127.0.0.1:$svportc/quiet; true" | complete
+    print \$"quiet-lines={q.stdout |> Seq.length}"
+    Duration.sleep 300ms
+    let before = File.read ticks |> Seq.length
+    Duration.sleep 1s
+    let after = File.read ticks |> Seq.length
+    print \$"ticked={before > 0} after-gone={after - before}"
+    let ids = curl -sN --max-time 4 http://127.0.0.1:$svportc/ids | complete
+    print \$"ids={ids.stdout |> Str.join "|"}"
+    let bad = sh -c "curl -sN --max-time 4 http://127.0.0.1:$svportc/badid; echo rc=\$?" | complete
+    print \$"bad={bad.stdout |> Str.join "|"}"
+    let last = curl -s --max-time 4 -H "Last-Event-ID: 7" http://127.0.0.1:$svportc/x | line
+    print last
+    Server.streamErrors srv |> Seq.iter (fun e -> print \$"recorded={e}")
+WEOF
+out=$($BIN "$svdir/sse.weir" 2>&1) || fail "serve stream cut / event id run failed: $out"
+echo "$out" | grep -qF "quiet-lines=0" || fail "a producer with nothing to say sends nothing: $out"
+echo "$out" | grep -qF "ticked=true after-gone=0" || fail "a stream whose client left must stop where it waits: $out"
+echo "$out" | grep -qF "ids=id: 7|data: seven||data: bare|" || fail "an event carries its id, an empty id sends none: $out"
+echo "$out" | grep -qF "bad=rc=18" || fail "an id with a line break ends the stream truncated: $out"
+echo "$out" | grep -qF "last=7" || fail "the Last-Event-ID header reaches the handler: $out"
+echo "$out" | grep -qF "recorded=an event id is one line" || fail "the bad id is recorded on the stream-error channel: $out"
+[ "$(echo "$out" | grep -c '^recorded=')" = 1 ] || fail "a client leaving records no stream error: $out"
+echo "e2e ok: within serve — a stream is cut when its client leaves; Reply.events carries ids, a bad id fails the stream, Last-Event-ID arrives"
+
 # (2) streaming: a 5-element Stream body with a delay between elements.
 # The client (curl -N, unbuffered) timestamps each arrival; we assert
 # the first chunk lands well before the last — incremental, not

@@ -10,6 +10,11 @@
   `kubectl ` or `asciinema `. It does not open after a space anywhere
   else.
 
+- **Server-sent events can carry an id: `Reply.events`.** Each
+  element is a `ServerEvent` (`{ id; data }`). A browser's
+  `EventSource` sends the last id it saw as `Last-Event-ID` when it
+  reconnects, so a handler can resume a subscription from there.
+
 ### Changed
 
 - **`within serve`'s `bind` is a `ServerBind`, not a string
@@ -26,6 +31,11 @@
 - **A one-line `if` ending a multi-line lambda no longer breaks the
   pipe after it.** `(fun i ->` / `if i > 1 then a else b)` followed by
   a `|>` line was refused as "this arm sits left of its match".
+
+- **A stream stops when its client disconnects.** A `Reply.stream`
+  producer that was waiting (sleeping, polling) with nothing to send
+  used to keep running after the client had gone, holding a handler
+  slot. It is now cut where it waits.
 
 - **VS Code and the website: a `<<<` block inside a function no longer
   colours the rest of the file as a string.** The same held for
