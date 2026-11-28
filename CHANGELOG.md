@@ -10,6 +10,12 @@
   or an IP address. Past loopback the `Host` header is the handler's
   to judge; the loopback allowlist stays as it was.
 
+- **REPL: a record too wide for the terminal echoes one field per
+  line**, with the names aligned. A field that is still too wide
+  opens below its name: a nested record as its fields, a list as a
+  table where it has one, otherwise one element per line. Records that fit print on one line as
+  before; `show`, `print` and piped output are unchanged.
+
 ### Fixed
 
 - **`to csv` then `from csv` could drop rows.** A record with one
