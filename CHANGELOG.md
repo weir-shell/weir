@@ -26,6 +26,12 @@
   value fails at load, naming the variable, where it used to fail
   when the server started.
 
+- **`File.readFrom`'s lines are records (breaking).** Each is
+  `{ line; end }`: the text and the byte offset just past it, so a
+  reader can resume after any single line and not only after the whole
+  chunk. Where you used the lines as text, write
+  `c.lines |> Seq.map _.line`.
+
 ### Fixed
 
 - **A one-line `if` ending a multi-line lambda no longer breaks the

@@ -475,8 +475,8 @@
         {
           "name": "readFrom",
           "signature": "File.readFrom (offset: Size) (path: string) : FileChunk",
-          "summary": "Read the complete lines of a file from a byte offset, for polling a file that is being appended to. Returns a FileChunk: lines, and next, the offset to pass on the next call. Only the bytes from the offset to the file\u0027s size when the read starts are read, and a last line without its newline yet is left for the next call, so every line is returned once and whole. Lines decode as File.read\u0027s do (a BOM is skipped only at offset 0, and a \\r\\n line ending counts as two bytes). Raises when the offset is past the end (the file was truncated or replaced) or is not at the start of a line; pass 0 or a next this function returned.",
-          "example": "let d = Path.newTempDir ()\nlet f = $\u0022{d}/log.txt\u0022\n[\u0022a\u0022; \u0022b\u0022] |\u003E File.append f\nlet c = File.readFrom 0B f\nc.lines |\u003E Seq.iter print\n[\u0022c\u0022] |\u003E File.append f\n(File.readFrom c.next f).lines |\u003E Seq.iter print\nDir.deleteAll d",
+          "summary": "Read the complete lines of a file from a byte offset, for polling a file that is being appended to. Returns a FileChunk: lines, each a FileLine (its text as line, and end, the byte offset just past it), and next, the offset to pass on the next call (the last line\u0027s end). Only the bytes from the offset to the file\u0027s size when the read starts are read, and a last line without its newline yet is left for the next call, so every line is returned once and whole. Lines decode as File.read\u0027s do (a BOM is skipped only at offset 0, and a \\r\\n line ending counts as two bytes). Raises when the offset is past the end (the file was truncated or replaced) or is not at the start of a line; pass 0, a next, or a line\u0027s end.",
+          "example": "let d = Path.newTempDir ()\nlet f = $\u0022{d}/log.txt\u0022\n[\u0022a\u0022; \u0022b\u0022] |\u003E File.append f\nlet c = File.readFrom 0B f\nc.lines |\u003E Seq.iter (fun l -\u003E print l.line)\n[\u0022c\u0022] |\u003E File.append f\n(File.readFrom c.next f).lines |\u003E Seq.iter (fun l -\u003E print l.line)\nDir.deleteAll d",
           "pointer": null
         },
         {
@@ -2799,14 +2799,14 @@
     },
     {
       "name": "FileChunk",
-      "summary": "What File.readFrom returns: lines, the complete lines read, and next, the byte offset just past the last one (the offset you started from when there were none). Pass next to the following File.readFrom.",
+      "summary": "What File.readFrom returns: lines, the complete lines read (each a FileLine), and next, the byte offset just past the last one (the offset you started from when there were none). Pass next to the following File.readFrom.",
       "example": null,
       "pointer": null,
       "kind": "record",
       "fields": [
         {
           "name": "lines",
-          "type": "seq\u003Cstring\u003E"
+          "type": "seq\u003CFileLine\u003E"
         },
         {
           "name": "next",
@@ -2832,6 +2832,23 @@
         {
           "name": "Symlink",
           "payload": null
+        }
+      ]
+    },
+    {
+      "name": "FileLine",
+      "summary": "One line of a File.readFrom chunk: line, its text, and end, the byte offset just past it. An end is a valid offset for File.readFrom, so a reader can resume after any line.",
+      "example": null,
+      "pointer": null,
+      "kind": "record",
+      "fields": [
+        {
+          "name": "line",
+          "type": "string"
+        },
+        {
+          "name": "end",
+          "type": "Size"
         }
       ]
     },

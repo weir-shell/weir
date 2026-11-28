@@ -1490,7 +1490,9 @@ since whoever wrote that text chose the unit.
 A file that other processes append to (a log, a JSONL queue) is read
 in steps with `File.readFrom offset path`. It returns a `FileChunk`:
 `lines`, the complete lines from that byte offset, and `next`, the
-offset to pass the next time.
+offset to pass the next time. Each line is a `FileLine`: its text as
+`line`, and `end`, the offset just past it, so a reader can also
+resume after any one line.
 
 Only the bytes from the offset to the file's size are read, and a
 last line still missing its newline is left for the next call, so
@@ -1504,10 +1506,10 @@ is unchanged) or poll at a coarser interval:
 ```weir
 ["a"; "b"] |> File.append "guide-follow.log"
 let first = File.readFrom 0B "guide-follow.log"
-first.lines |> Seq.iter print
+first.lines |> Seq.iter (fun l -> print $"{l.line} (ends at {l.end})")
 ["c"] |> File.append "guide-follow.log"
 let more = File.readFrom first.next "guide-follow.log"
-more.lines |> Seq.iter print
+more.lines |> Seq.map _.line |> Seq.iter print
 File.delete "guide-follow.log"
 ```
 
