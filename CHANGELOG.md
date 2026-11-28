@@ -1,5 +1,14 @@
 # Changelog
 
+## v0.0.103
+
+### Fixed
+
+- **VS Code and the website: a `<<<` block inside a function no longer
+  colours the rest of the file as a string.** The same held for
+  `$<<<` and `yaml` blocks; each now ends where the code returns to
+  the indent of the line that opened it.
+
 ## v0.0.102
 
 ### Added

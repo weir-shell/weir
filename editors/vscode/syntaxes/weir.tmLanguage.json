@@ -13,6 +13,115 @@
   "scopeName": "source.weir",
   "patterns": [
     {
+      "comment": "a line that opens a district (`<<<`, `$<<<`, `yaml`) bounds it by ITS OWN indent [D:district-dedent]: the block runs while lines sit deeper than the opener's line, so a district opened inside a function or a match arm ends where the code dedents to it. The district rules below keep their any-indent `while`; this one pops them.",
+      "begin": "^([ \\t]*)(?=.*(?:<<<|(?<!\\bto[ \\t])(?<!\\bfrom[ \\t])\\byaml(?:[ \\t]+schema=[a-z0-9-]+)?)[ \\t]*$)",
+      "while": "^(?=\\1[ \\t]+\\S)|^[ \\t]*$",
+      "patterns": [
+        {
+          "include": "#doc-comment"
+        },
+        {
+          "include": "#comment"
+        },
+        {
+          "include": "#shebang"
+        },
+        {
+          "include": "#directive"
+        },
+        {
+          "include": "#raw-interp"
+        },
+        {
+          "include": "#interp-string"
+        },
+        {
+          "include": "#raw-triple"
+        },
+        {
+          "include": "#raw-verbatim"
+        },
+        {
+          "include": "#plain-string"
+        },
+        {
+          "include": "#type-param"
+        },
+        {
+          "include": "#command-single-quote"
+        },
+        {
+          "include": "#yaml-district"
+        },
+        {
+          "include": "#heredoc-district-interp"
+        },
+        {
+          "include": "#heredoc-district"
+        },
+        {
+          "include": "#binder"
+        },
+        {
+          "include": "#within-kind"
+        },
+        {
+          "include": "#adapter-word"
+        },
+        {
+          "include": "#keywords"
+        },
+        {
+          "include": "#reserved"
+        },
+        {
+          "include": "#bool"
+        },
+        {
+          "include": "#not"
+        },
+        {
+          "include": "#field-name"
+        },
+        {
+          "include": "#types"
+        },
+        {
+          "include": "#builtin-types"
+        },
+        {
+          "include": "#field-type"
+        },
+        {
+          "include": "#numbers"
+        },
+        {
+          "include": "#sigil-open"
+        },
+        {
+          "include": "#force-prefix"
+        },
+        {
+          "include": "#splice"
+        },
+        {
+          "include": "#member"
+        },
+        {
+          "include": "#field-sugar"
+        },
+        {
+          "include": "#attribute"
+        },
+        {
+          "include": "#anon-record"
+        },
+        {
+          "include": "#operators"
+        }
+      ]
+    },
+    {
       "include": "#doc-comment"
     },
     {
