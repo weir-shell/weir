@@ -35,10 +35,14 @@ are NUL-terminated. A value containing NUL is refused with a diagnostic
 when the process is started; it is never truncated.
 
 This holds by construction: weir starts processes from an argv vector
-and never builds a shell command line from script values. Its only
-internal use of `/bin/sh` is a fixed script that sets signal
-dispositions and then `exec`s the command, which it receives as
-positional parameters.
+and never builds a shell command line from script values.
+
+There is one place it goes through `/bin/sh`: a command started by an
+`always` cleanup at a terminal, on Linux and macOS, so that Ctrl+C does
+not kill the cleanup. The shell script there is a constant
+(`trap "" INT QUIT; exec "$@"`). The program and its arguments are
+passed to it as separate parameters and are never part of the script
+text. Where there is no `/bin/sh`, the command starts directly.
 
 ### 2. The source decides what runs
 
@@ -245,9 +249,9 @@ It does not cover:
 
 ## Provenance
 
-weir is written mostly by an AI agent working from plans a human
-approves. The evidence for the claims above is in the repository: every
-boundary behaviour is pinned against the compiled binary (`ci/e2e.sh`),
-agreement with F# is checked against the real F# compiler
-(`tests/Weir.Fidelity`), and the parser and checker are fuzzed
-(`tests/Weir.Fuzz`).
+A human decides what gets built and approves the plans; an AI agent
+writes most of the code from them. The evidence for the claims above is
+in the repository: every boundary behaviour is pinned against the
+compiled binary (`ci/e2e.sh`), agreement with F# is checked against the
+real F# compiler (`tests/Weir.Fidelity`), and the parser and checker are
+fuzzed (`tests/Weir.Fuzz`).
