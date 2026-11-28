@@ -7192,6 +7192,47 @@ let matchPipeOffsideTests =
             | Ok te -> Expect.equal te.Ty TStr "the parenthesized match, piped"
             | Error terr -> failtest (formatError terr)
         }
+        test
+            "an if whose own line closes the lambda it sits in is closed: a following |> pipes the paren [D:compound-paren-prune]" {
+            for lines in
+                [
+                    [
+                        "let f xs ="
+                        "    xs"
+                        "    |> Seq.map (fun i ->"
+                        "        if i > 1 then \"a\" else \"b\")"
+                        "    |> Str.join \",\""
+                    ]
+                    [
+                        "let f xs ="
+                        "    Seq.initInfinite (fun i ->"
+                        "        let y = i + 1"
+                        "        if y > 1 then \"a\" else \"b\")"
+                        "    |> Seq.take 2"
+                        "    |> Str.join \",\""
+                    ]
+                ] do
+                match assemble lines with
+                | Ok [ ll ] -> Expect.stringContains ll.Text "else \"b\") |> " "the pipe follows the paren"
+                | other -> failtest $"expected one logical line, got {other}"
+
+            expectValue
+                "let f xs =\n    xs\n    |> Seq.map (fun i ->\n        if i > 1 then \"a\" else \"b\")\n    |> Str.join \",\"\nin f [1; 2]"
+                (VStr "b,a")
+
+            // an if that is NOT closed by its line keeps its rule
+            match
+                assemble [
+                    "let f x ="
+                    "    (fun i ->"
+                    "        if i > 1 then"
+                    "            1"
+                    "    |> ignore)"
+                ]
+            with
+            | Error _ -> ()
+            | Ok lls -> failtest $"a pipe left of an open if must still reject, assembled {lls}"
+        }
         test "a misaligned pipeline stage is still caught" {
             match assemble [ "xs"; "|> Seq.sum"; "  |> print" ] with
             | Error _ -> ()

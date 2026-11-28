@@ -3037,8 +3037,11 @@ let assembleWith (onMisaligned: int -> int -> unit) (numbered: (int * string) li
                                                     let compounds =
                                                         compounds |> List.filter (fun (_, _, d) -> d <= depth)
 
+                                                    // a compound whose own line closes the paren it
+                                                    // was opened inside is balanced already, like the
+                                                    // pruned ones above [D:compound-paren-prune]
                                                     let compounds =
-                                                        if cls.OpensCompound then
+                                                        if cls.OpensCompound && p.ParenDepth <= depth then
                                                             // the piece starts where the join put it:
                                                             // its segment is the newest entry
                                                             let (js, _, _) = List.head joined.Segments
