@@ -1729,7 +1729,9 @@ let lspRenameMemberTests =
 
             Expect.equal (ren "c.weir" c 1 12 "if") (Error "'if' is a keyword, not a name") "a keyword as the new name"
         }
-        test "a [<Wire>]-bearing field renames with its attribute line untouched and `to json` unchanged" {
+        // it swaps the process's console: alone, never beside a test that prints
+        testSequenced
+        <| test "a [<Wire>]-bearing field renames with its attribute line untouched and `to json` unchanged" {
             let lines = [
                 "type Pkg = {"
                 "    [<Wire \"ID\">]"
@@ -3389,6 +3391,9 @@ let semanticTokenTests =
             let clean, _ =
                 Weir.Prelude.extend Weir.Builtins.typeEnvStrict Weir.Builtins.valueEnv.Value
 
+            // the pending list is the thread's: an earlier test on this
+            // thread may have parsed a shape and never checked it
+            Weir.Types.drainAnonDefs () |> ignore
             Weir.Types.pushAnonDef "PendingShapeProbe" [ ("a", Weir.Types.TInt) ]
 
             let withPending, _ =
