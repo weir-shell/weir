@@ -52,7 +52,9 @@ let source = [
     // (SSE-shaped), the pattern print set for streaming, server-side. On
     // the client send path a Stream body materializes (request-body
     // streaming is out of scope v1).
-    "type HttpBody = NoBody | RawJson of seq<string> | Text of string | Stream of seq<string> | Form of seq<string * string>"
+    // one server-sent event with its id [D:serve-event-id]
+    "type ServerEvent = { id: string; data: string }"
+    "type HttpBody = NoBody | RawJson of seq<string> | Text of string | Stream of seq<string> | Events of seq<ServerEvent> | Form of seq<string * string>"
     "type HttpRequest = { method: HttpMethod; url: string; auth: Auth; headers: seq<string * string>; secretHeaders: seq<string * Secret>; body: HttpBody; timeout: Duration; insecure: bool }"
     "type HttpResponse = { status: int; headers: seq<string * string>; body: seq<string> }"
     // the server boundary [D:http-serve] — the ring protocol study's

@@ -391,16 +391,43 @@ until stopped
 ### Response
 
 `body` is an `HttpBody`, the same type the `Http` client uses:
-`NoBody`, `Text`, `RawJson`, `Form`, or `Stream of seq<string>`.
+`NoBody`, `Text`, `RawJson`, `Form`, `Stream of seq<string>` or
+`Events of seq<ServerEvent>`.
 `Json value` builds a `RawJson` from a value. The `Reply` module
 builds the common responses: `empty`, `text`, `html`, `json`,
-`rawJson`, `stream`, `redirect`, and `header` to add one header.
+`rawJson`, `stream`, `events`, `redirect`, and `header` to add one
+header.
 
 `Stream` sends each element as it's produced, as server-sent events:
 one event per element, one `data:` line per line, so a newline can't
 forge an event. If the seq raises partway through, the client gets a
 truncated body (curl exits 18) and the error goes to
 `Server.streamErrors`.
+
+When the client disconnects, the stream is cut where it is waiting: a
+producer that sleeps or runs a command between elements stops there,
+and its handler slot is freed. Nothing is recorded as an error. While
+a stream is open it holds one handler slot and one thread, so size
+`maxConcurrent` for the subscribers you expect.
+
+`Events` is a stream whose events carry an id
+(`type ServerEvent = { id: string; data: string }`):
+
+```weir-demo
+let since n = Seq.initInfinite (fun i -> { id = $"{n + i + 1}"; data = $"message {n + i + 1}" })
+
+let app = fun req ->
+    let last =
+        req.headers
+        |> Seq.where (fun (k, _) -> Str.toLower k == "last-event-id")
+        |> Seq.map (fun (_, v) -> Str.toInt v)
+        |> Seq.fold (fun _ n -> n) 0
+    since last |> Reply.events 200
+```
+
+A browser's `EventSource` remembers the last id it received and sends
+it as the `Last-Event-ID` header when it reconnects, so the handler
+can carry on from there. An id is one line; an empty id sends none.
 
 ### Failures
 

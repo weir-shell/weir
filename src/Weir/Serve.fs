@@ -55,8 +55,10 @@ type SBody =
     // the lazy body [D:http-serve]: each element written and flushed as
     // produced, so a client sees bytes before the seq ends (the
     // incremental law the acceptance pins). Chunked transfer, one SSE
-    // event per element, one `data:` line per line of it.
-    | RStream of seq<string>
+    // event per element, one `data:` line per line of it. Each element is
+    // (id, data): a non-empty id rides as the event's `id:` field
+    // [D:serve-event-id]
+    | RStream of seq<string * string>
 
 type SResp = {
     Status: int
@@ -633,6 +635,10 @@ let accept (h: Handle) : SCtx option =
 
     go ()
 
+/// run `f` when the request's client goes away; dispose to stop watching
+let onClientGone (ctx: SCtx) (f: unit -> unit) : IDisposable =
+    ctx.Http.RequestAborted.Register(Action f) :> IDisposable
+
 /// release a request's delegate once the worker is done with it — every
 /// accepted request is finished exactly once, response or not
 let finish (ctx: SCtx) : unit = ctx.Done.TrySetResult() |> ignore
@@ -885,11 +891,16 @@ let writeResponse (ctx: SCtx) (resp: SResp) (onStreamFailure: string -> unit) : 
                             try
                                 Some(e.MoveNext())
                             with ex ->
-                                // the producer raised mid-body — the
+                                // a producer cut because its client left
+                                // ends quietly [D:serve-stream-cut];
+                                // otherwise it raised mid-body — the
                                 // designated channel, not a raise out of
                                 // the handler
-                                producerError <- Some ex.Message
-                                None
+                                if http.RequestAborted.IsCancellationRequested then
+                                    Some false
+                                else
+                                    producerError <- Some ex.Message
+                                    None
 
                     match hasNext with
                     | None
@@ -898,12 +909,19 @@ let writeResponse (ctx: SCtx) (resp: SResp) (onStreamFailure: string -> unit) : 
                         // one `data:` line per line of the element: SSE
                         // ends a field at CR, LF or CRLF, so an embedded
                         // newline would otherwise forge a new field or event
+                        let (id: string), (data: string) = e.Current
+
                         let fields =
-                            e.Current.Replace("\r\n", "\n").Replace('\r', '\n').Split('\n')
+                            data.Replace("\r\n", "\n").Replace('\r', '\n').Split('\n')
                             |> Array.map (fun l -> $"data: {l}\n")
                             |> String.concat ""
 
-                        let event = Encoding.UTF8.GetBytes(fields + "\n")
+                        // the id is one line by the time it is here: the
+                        // producer side refused a break or a NUL
+                        // [D:serve-event-id]
+                        let idField = if id = "" then "" else $"id: {id}\n"
+
+                        let event = Encoding.UTF8.GetBytes(idField + fields + "\n")
 
                         let frame =
                             if framed then

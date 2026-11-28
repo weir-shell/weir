@@ -1035,7 +1035,17 @@ print $"exit {r.exitCode} timed={r.elapsed >= 0ms}"
   each element as produced (chunked, SSE-shaped: one event per element,
   one `data:` line per line of it — a newline cannot forge an event), so a lazy
   producer streams incrementally — the client sees early elements before
-  the seq ends. If a `Stream` producer RAISES mid-body, the failure is
+  the seq ends. `Events of seq<ServerEvent>` (`evs |> Reply.events 200`,
+  `type ServerEvent = { id: string; data: string }`) is the same stream
+  with an `id:` on each event [D:serve-event-id]: a browser's
+  EventSource that reconnects sends the last id back as the
+  `Last-Event-ID` request header (read it from `req.headers`), so a
+  handler resumes from there; an id is ONE line (a break or a NUL is a
+  producer failure), `""` sends none. A stream whose CLIENT LEAVES is
+  CUT where it waits [D:serve-stream-cut] — a producer that sleeps or
+  runs a command between elements ends there, its children killed, its
+  slot freed, nothing recorded; no heartbeat element is needed. A
+  running stream holds its handler slot and a thread. If a `Stream` producer RAISES mid-body, the failure is
   surfaced to the script through `Server.streamErrors srv` (the
   designated channel, Proc.wait's shape — it is not raised out of the
   handler), and the client sees a TRUNCATED body: the connection closes
@@ -3670,7 +3680,7 @@ not the teaching.
 - `Log`: `debug` `debugWith` `info` `infoWith` `trace` `traceWith` `warn` `warnWith`
 - `Map`: `add` `count` `get` `has` `keys` `ofPairs` `pairs` `remove` `tryGet` `values`
 - `Net`: `portOpen`
-- `Reply`: `empty` `header` `html` `json` `rawJson` `redirect` `stream` `text` — a handler's responses: `Reply.text 200 "ok"`, `Reply.json 200 {| ok = true |}` (the value, as `Json` takes it; rendered lines are `Reply.rawJson 200 lines`), `Reply.html 200 page`, `Reply.redirect 302 "/login"`, `events |> Reply.stream 200`; `resp |> Reply.header "k" "v"` adds a header; each an ordinary `HttpServerResponse`
+- `Reply`: `empty` `events` `header` `html` `json` `rawJson` `redirect` `stream` `text` — `evs |> Reply.events 200` is `stream` with an id on each event; a handler's responses: `Reply.text 200 "ok"`, `Reply.json 200 {| ok = true |}` (the value, as `Json` takes it; rendered lines are `Reply.rawJson 200 lines`), `Reply.html 200 page`, `Reply.redirect 302 "/login"`, `events |> Reply.stream 200`; `resp |> Reply.header "k" "v"` adds a header; each an ordinary `HttpServerResponse`
 - `Result`: `defaultValue` `isOk` `map` `toOption` — what `e |> try result` gives (`Ok v` / `Error msg`)
 - `Option`: `bind` `defaultValue` `defaultWith` `flatten` `iter` `map` `orElse` `orElseWith` — `bind` chains lookups that may each fail (`f` returns an Option; no nesting); `flatten` collapses `Option<Option<T>>`
 - `Path`: `cacheHome` `combine` `configHome` `dir` `extension` `fileName` `glob` `home` `isName` `newTempDir` `normalize` `stateHome` `stem` `tempRoot` `toName` `under` `which` — `isName` is true for one file name valid on Linux, macOS and Windows; `toName` turns any text into one; `which name : Option<string>` is the full path of the program a command head would run, found as the spawn finds it: on the PATH the command runs with (a `within env` overlay's included [D:overlay-path]) and PATHEXT on Windows; a name with a `/` answers itself when the file exists; an ambient read (readonly admits it, pure refuses) [D:path-which]; `normalize` resolves `.`/`..` in the path TEXT (no filesystem, no symlinks; use it where `under` refuses a path that leaves its base); `home`/`configHome`/`stateHome`/`cacheHome` (each `unit -> string`) are home in an EXPRESSION (`File.read $"{Path.home ()}/.bashrc"`) — home is `$HOME` verbatim when set, the OS lookup when unset, and an empty HOME raises [D:home-verbatim]; HOME and `XDG_*` are read through a `within env` overlay [D:home-overlay]; in a COMMAND LINE an unquoted word-leading `~`/`~/…` expands to home at run time [D:tilde] (`cat ~/.bashrc`, `~/bin/tool`) — quoted `"~/x"`, `$"…"` and spliced values stay literal, `~user` too, and `$HOME` never expands. The working directory is `pwd`, a `string` read where it is used [D:pwd-string]; `cd dir` returns the absolute directory it moved to
@@ -3699,7 +3709,7 @@ the checker's own environment [D:surface-gate] — same contract as above:
 - type `FileKind`: `Regular` `Directory` `Symlink`
 - type `FileChunk`: { `lines` `next` }
 - type `FileRow`: { `name` `kind` `target` `bytes` `modified` `hidden` `path` }
-- type `HttpBody`: `NoBody` `RawJson` `Text` `Stream` `Form`
+- type `HttpBody`: `NoBody` `RawJson` `Text` `Stream` `Events` `Form`
 - type `HttpMethod`: `Get` `Post` `Put` `Delete` `Patch` `Head` `Options` `Query` `Other`
 - type `HttpRequest`: { `method` `url` `auth` `headers` `secretHeaders` `body` `timeout` `insecure` }
 - type `HttpResponse`: { `status` `headers` `body` }
@@ -3713,6 +3723,7 @@ the checker's own environment [D:surface-gate] — same contract as above:
 - type `Result`: `Ok` `Error`
 - type `Retry`: { `attempts` `delay` `timeout` }
 - type `ServerBind`: `ServerBind`
+- type `ServerEvent`: { `id` `data` }
 - type `ServerConfig`: { `bind` `port` `maxConcurrent` `maxQueued` `bodyTimeout` `maxBody` `handler` }
 - type `UuidNamespaces`: { `dns` `url` `oid` `x500` }
 - type `Yaml`: `YStr` `YInt` `YFloat` `YBool` `YNull` `YSeq` `YMap`

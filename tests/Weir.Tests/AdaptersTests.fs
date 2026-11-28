@@ -7075,9 +7075,9 @@ let serveTests =
                 Body =
                     Weir.Serve.RStream(
                         seq {
-                            "a\n\nevent: evil\ndata: x"
-                            "b\r\nc\rd"
-                            "e"
+                            "", "a\n\nevent: evil\ndata: x"
+                            "", "b\r\nc\rd"
+                            "", "e"
                         }
                     )
             }
@@ -7371,7 +7371,7 @@ let serveTests =
                 fun _ -> {
                     Status = 200
                     Headers = []
-                    Body = Weir.Serve.RStream lines
+                    Body = Weir.Serve.RStream(lines |> Seq.map (fun l -> "", l))
                 }
 
             let dead =
