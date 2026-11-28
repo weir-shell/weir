@@ -3389,6 +3389,9 @@ let semanticTokenTests =
             let clean, _ =
                 Weir.Prelude.extend Weir.Builtins.typeEnvStrict Weir.Builtins.valueEnv.Value
 
+            // the pending list is the thread's: an earlier test on this
+            // thread may have parsed a shape and never checked it
+            Weir.Types.drainAnonDefs () |> ignore
             Weir.Types.pushAnonDef "PendingShapeProbe" [ ("a", Weir.Types.TInt) ]
 
             let withPending, _ =
