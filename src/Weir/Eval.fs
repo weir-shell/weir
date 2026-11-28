@@ -3634,8 +3634,22 @@ let private jsonGotWord (k: System.Text.Json.JsonValueKind) : string =
 /// every validated type's derived `create`, by the declaration's id: the
 /// `type` statement registers it when it runs (a module's when its body
 /// replays), so a boundary reaches a type it can only name transitively
+/// the built-in validated type's id [D:serve-bind-type]
+let serverBindId = "ServerBind"
+
+/// ServerBind's create: the bind parser is the validator, the text is
+/// kept as given
+let serverBind (payload: Value) : Value =
+    match payload with
+    | VStr s when (Serve.bindOf s).IsSome -> VUnion("ServerBind", Some payload)
+    | VStr s -> failwith $"bind is \"loopback\", \"any\" or an IP address, got \"{quoteData s}\""
+    | v -> unreachable $"the checker rejects ServerBind.create on {formatValue v}"
+
 let private validators =
-    System.Collections.Concurrent.ConcurrentDictionary<string, Value -> Value>()
+    let d = System.Collections.Concurrent.ConcurrentDictionary<string, Value -> Value>()
+
+    d[serverBindId] <- serverBind
+    d
 
 /// run a validated type's `create` over a payload: Ok the built value,
 /// Error the message of whatever validate raised — exit, cancellation and
@@ -9035,10 +9049,10 @@ and private serveScope
     // checked here, before the socket, in the config's own words
     let bind =
         match recGet "bind" cfg with
-        | VStr s ->
+        | VUnion("ServerBind", Some(VStr s)) ->
             match Serve.bindOf s with
             | Some b -> b
-            | None -> failwith $"serve: bind is \"loopback\", \"any\" or an IP address, got \"{quoteData s}\""
+            | None -> unreachable $"a ServerBind holds {quoteData s}"
         | v -> unreachable $"serve bind {formatValue v}"
 
     // the waiting line's bound [D:serve-queue]: past it, 503

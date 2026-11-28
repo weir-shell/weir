@@ -77,9 +77,13 @@ let source = [
     // head name it like any other option
     // maxQueued bounds the requests waiting for a handler slot
     // [D:serve-queue]: past it the server answers 503
-    // bind is where the listener binds [D:serve-bind]: "loopback" (the
-    // default, with its Host allowlist), "any", or an IP literal
-    "type ServerConfig = { bind: string; port: Option<int>; maxConcurrent: int; maxQueued: int; bodyTimeout: Duration; maxBody: Size; handler: HttpServerRequest -> HttpServerResponse }"
+    // where the listener binds [D:serve-bind-type]: validated, so a bad
+    // value fails where it is read (an env var, a flag, a document),
+    // not when the socket opens; its `create` is Eval's own
+    "type ServerBind = ServerBind of string"
+    // bind is where the listener binds [D:serve-bind]: loopback (the
+    // default, with its Host allowlist), any, or an IP literal
+    "type ServerConfig = { bind: ServerBind; port: Option<int>; maxConcurrent: int; maxQueued: int; bodyTimeout: Duration; maxBody: Size; handler: HttpServerRequest -> HttpServerResponse }"
     // the plan/apply Op union [D:plan-apply] — the user-visible,
     // equatable+showable reification of an external mutation captured
     // inside a `plan` block. Each arm mirrors a mutation builtin's
@@ -115,6 +119,23 @@ let private extendTypesClean (typeEnv: TypeEnv) : TypeEnv =
                 | Result.Ok te' -> te'
                 | Result.Error terr -> failwith $"prelude: {Check.formatError terr}")
             typeEnv
+
+    // the one built-in validated type [D:serve-bind-type]: no `validate`
+    // block to check — the runtime's create is native
+    let te =
+        match Map.tryFind "ServerBind" te.Types with
+        | Some(Union u) -> {
+            te with
+                Types =
+                    Map.add
+                        "ServerBind"
+                        (Union {
+                            u with
+                                Validated = Some Eval.serverBindId
+                        })
+                        te.Types
+          }
+        | _ -> te
 
     // register every type name present at prelude-close as built-in
     // [D:desugar-capture]: a later user declaration of one is a

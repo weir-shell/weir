@@ -269,7 +269,7 @@ Each pair replaces one field of `Server.defaults`:
 |---|---|---|
 | `port` | `Option<int>` | `None`: a free port, reported by `Server.port` |
 | `maxConcurrent` | `int` | the number of processors, at least 8 |
-| `bind` | `string` | `"loopback"` |
+| `bind` | `ServerBind` | `Server.loopback` |
 | `maxQueued` | `int` | 16 times the default `maxConcurrent` |
 | `bodyTimeout` | `Duration` | `30s` |
 | `maxBody` | `Size` | `16MiB` |
@@ -330,7 +330,7 @@ and `Server.streamErrors`.
 
 | field | type | default | |
 |---|---|---|---|
-| `bind` | `string` | `"loopback"` | where to listen: `"loopback"`, `"any"` or an IP address |
+| `bind` | `ServerBind` | `Server.loopback` | where to listen: `Server.loopback`, `Server.any`, or `ServerBind.create` of an IP address |
 | `port` | `Option<int>` | required | `None` picks a free port |
 | `maxConcurrent` | `int` | required | handlers at once; the rest queue |
 | `maxQueued` | `int` | 16 × the default `maxConcurrent` | requests waiting for a handler; past it, 503 with `Retry-After: 1` |
@@ -342,7 +342,7 @@ doesn't hold one. Pipelined requests are answered in order.
 
 ### Where it listens
 
-By default, `bind = "loopback"`: it listens on `127.0.0.1` and `[::1]`
+By default, `bind = Server.loopback`: it listens on `127.0.0.1` and `[::1]`
 (skipped if the host has no IPv6), reachable from this machine only.
 A request whose `Host` is not `127.0.0.1`, `localhost` or `[::1]`
 gets 404, which stops a browser on the same machine being pointed at
@@ -350,7 +350,7 @@ it through a name an attacker controls. For a public address behind a
 reverse proxy, keep the default and have the proxy pass a loopback
 `Host`; nginx's default `proxy_pass http://127.0.0.1:8080` does.
 
-`bind = "any"` listens on every interface: one dual-stack socket on
+`bind = Server.any` listens on every interface: one dual-stack socket on
 `[::]`, or `0.0.0.0` if the host has no IPv6. An IP address listens on
 that address alone. The `Host` check follows the address, not the
 word: `"127.0.0.1"` or `"::1"` keep it, anything reachable from
@@ -358,12 +358,23 @@ another machine drops it and every `Host` reaches the handler. A
 pod's probes and its Service name have no fixed spelling to list.
 
 ```weir-demo
-within serve srv bind="any" port=8080 handler=route
+within serve srv bind=Server.any port=8080 handler=route
 until stopped
 ```
 
-A `bind` that is neither word nor an IP address is an error before
-the socket opens.
+`ServerBind.create "10.0.0.5"` builds one from text, and raises on
+anything that is not `loopback`, `any` or an IP address. Declare a
+field as `ServerBind` and the check happens where the value is read:
+
+```weir-demo
+type Config = {
+    [<Default "loopback">]
+    APP_BIND: ServerBind
+}
+let cfg = Env.load Config          // APP_BIND=localhost fails here, naming the variable
+within serve srv bind=cfg.APP_BIND handler=route
+until stopped
+```
 
 ### Request
 

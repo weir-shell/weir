@@ -6297,7 +6297,12 @@ let serveTests =
             match v with
             | VRecord("ServerConfig", f) ->
                 let get n = f |> List.find (fst >> (=) n) |> snd
-                Expect.equal (get "bind") (VStr "loopback") "loopback unless asked otherwise [D:serve-bind]"
+
+                Expect.equal
+                    (get "bind")
+                    (VUnion("ServerBind", Some(VStr "loopback")))
+                    "loopback unless asked otherwise [D:serve-bind]"
+
                 Expect.equal (get "port") (VUnion("None", None)) "a free port"
 
                 Expect.equal
@@ -6391,7 +6396,7 @@ let serveTests =
             clean
                 [
                     okHandler
-                    "let cfg = { bind = \"loopback\"; port = None; maxConcurrent = 1; maxQueued = 8; bodyTimeout = 1s; maxBody = 1MiB; handler = h }"
+                    "let cfg = { bind = Server.loopback; port = None; maxConcurrent = 1; maxQueued = 8; bodyTimeout = 1s; maxBody = 1MiB; handler = h }"
                     "within serve srv = { cfg with handler = h }"
                     "    print \"ok\""
                 ]
@@ -6522,12 +6527,12 @@ let serveTests =
 
                 Expect.stringContains
                     hv
-                    "keys: bind: string, port: Option<int>, maxConcurrent: int, maxQueued: int, bodyTimeout: Duration, maxBody: Size, handler: HttpServerRequest -> HttpServerResponse"
+                    "keys: bind: ServerBind, port: Option<int>, maxConcurrent: int, maxQueued: int, bodyTimeout: Duration, maxBody: Size, handler: HttpServerRequest -> HttpServerResponse"
                     $"the keys, off ServerConfig: {lines}"
 
                 Expect.stringContains
                     hv
-                    $"defaults: bind = \"loopback\", port = None, maxConcurrent = {n}, maxQueued = {16 * n}, bodyTimeout = 30s, maxBody = 16 MiB, handler = <landing page>"
+                    $"defaults: bind = ServerBind \"loopback\", port = None, maxConcurrent = {n}, maxQueued = {16 * n}, bodyTimeout = 30s, maxBody = 16 MiB, handler = <landing page>"
                     $"the defaults, off Server.defaults: {lines}"
 
             Expect.stringContains (hover [ "within" ] 1 3) "within <kind> — a scoped block" "the keyword alone"
@@ -6735,6 +6740,42 @@ let serveTests =
                 (Weir.Serve.bindText (Weir.Serve.Addr System.Net.IPAddress.IPv6Any))
                 "[::]"
                 "a v6 literal is bracketed"
+        }
+        test
+            "ServerBind is validated: create checks, the case never builds, a string in the slot teaches [D:serve-bind-type]" {
+            let msgs = errorMsgsIn "sb.weir"
+
+            expectValue "ServerBind.create \"any\" == Server.any" (VBool true)
+            expectValue "Server.defaults.bind == Server.loopback" (VBool true)
+            expectValue "let (ServerBind raw) = ServerBind.create \"::1\" in raw" (VStr "::1")
+
+            expectValue
+                "ServerBind.create \"my-svc\" |> try result"
+                (VUnion("Error", Some(VStr "bind is \"loopback\", \"any\" or an IP address, got \"my-svc\"")))
+
+            Expect.exists
+                (msgs [ "let b = ServerBind \"any\""; "print $\"{b}\"" ])
+                (fun (m: string) -> m.Contains "ServerBind.create")
+                "the case reads, it never builds"
+
+            Expect.exists
+                (msgs [ "within serve s bind=\"any\""; "    print \"x\"" ])
+                (fun (m: string) -> m.Contains "Server.any" && m.Contains "ServerBind.create")
+                "a string bind names the three spellings"
+
+            Expect.isEmpty
+                (msgs [
+                    "type E = { [<Default \"loopback\">] APP_BIND: ServerBind }"
+                    "let e = Env.load E"
+                    "within serve s bind=e.APP_BIND"
+                    "    print \"x\""
+                ])
+                "an env-loaded bind fits the slot"
+
+            Expect.exists
+                (msgs [ "type ServerBind = X"; "print \"x\"" ])
+                (fun (m: string) -> m.Contains "built-in type")
+                "the name is weir's"
         }
         test "bind any is one dual-stack socket, and every Host reaches the handler [D:serve-bind]" {
             let answer (r: Weir.Serve.SReq) : Weir.Serve.SResp = {

@@ -980,12 +980,16 @@ print $"exit {r.exitCode} timed={r.elapsed >= 0ms}"
 - A SCOPED HTTP LISTENER is `within serve srv port=8080 handler=route`
   + an indented block [D:http-serve]. The head is the server's name,
   then `key=value` OPTIONS — `retry`'s rule, each pair one field of
-  `Server.defaults` [D:serve-defaults]: `bind` (a string: `"loopback"`
-  — the default, 127.0.0.1 and ::1, a Host not naming them gets 404;
-  `"any"` — every interface, `::` dual-stack or 0.0.0.0 without IPv6,
-  the in-cluster shape; or one IP address — the Host check follows the
-  ADDRESS: a loopback literal keeps it, past loopback EVERY Host
-  reaches the handler [D:serve-bind]), `port` (an `Option<int>`,
+  `Server.defaults` [D:serve-defaults]: `bind` (a `ServerBind` [D:serve-bind-type]:
+  `Server.loopback` — the default, 127.0.0.1 and ::1, a Host not naming
+  them gets 404; `Server.any` — every interface, `::` dual-stack or
+  0.0.0.0 without IPv6, the in-cluster shape; or
+  `ServerBind.create "10.0.0.5"` for one address — the Host check
+  follows the ADDRESS: a loopback literal keeps it, past loopback EVERY
+  Host reaches the handler [D:serve-bind]. `ServerBind` is a validated
+  type over the string `loopback`/`any`/an IP: a `ServerBind` field in
+  an `Env.load`/`Args.load` record or a json document is checked as it
+  is read, and a string in the slot is a check error), `port` (an `Option<int>`,
   default `None` = an ephemeral port the kernel picks
   [D:serve-port-option]), `maxConcurrent` (default: the processor
   count, at least 8), `maxQueued` (16 per default slot; past it the
@@ -3673,7 +3677,7 @@ not the teaching.
 - `Poll`: `defaults`
 - `Plan`: `apply` `isEmpty` `ops` `preview` — the value a `plan` block yields: `ops` the recorded `Op`s, `preview` one line each, `apply` performs them in order
 - `Proc`: `pid` `running` `stop` `tail` `wait`
-- `Server`: `defaults` `port` `running` `streamErrors` — `defaults` is the default `ServerConfig` (`{ Server.defaults with port = Some 8080 }`); `streamErrors` lists the errors of `Stream` bodies that raised partway (the client got a truncated body; never raised out of the handler)
+- `Server`: `defaults` `loopback` `any` `port` `running` `streamErrors` — `loopback` and `any` are the two `ServerBind` words as values; `defaults` is the default `ServerConfig` (`{ Server.defaults with port = Some 8080 }`); `streamErrors` lists the errors of `Stream` bodies that raised partway (the client got a truncated body; never raised out of the handler)
 - `Retry`: `defaults`
 - `Secret`: `map` `of` `reveal`
 - `Color`: `red` `green` `yellow` `blue` `magenta` `cyan` `gray` `bold` `dim` `underline` `sgr` — each `string -> string`, wrapping in a colour/attribute. Context-aware: emits the escape only at a terminal with colour on (no `NO_COLOR`) and returns the plain string when piped, so `print (Color.green x)` colours interactively and stays plain in a pipe. Nest to combine (`Color.bold (Color.red "!")`); `Color.sgr "38;5;208" s` is the raw-code escape hatch for 256-colour/truecolor. `print` keeps colour (SGR) at a tty but still neutralizes every terminal-driving escape a value carries (title, clipboard, cursor) and shows bidi controls as a visible `\uXXXX`; a bare CR passes.
@@ -3708,6 +3712,7 @@ the checker's own environment [D:surface-gate] — same contract as above:
 - type `PromptStatus`: { `ok` `exit` `duration` }
 - type `Result`: `Ok` `Error`
 - type `Retry`: { `attempts` `delay` `timeout` }
+- type `ServerBind`: `ServerBind`
 - type `ServerConfig`: { `bind` `port` `maxConcurrent` `maxQueued` `bodyTimeout` `maxBody` `handler` }
 - type `UuidNamespaces`: { `dns` `url` `oid` `x500` }
 - type `Yaml`: `YStr` `YInt` `YFloat` `YBool` `YNull` `YSeq` `YMap`

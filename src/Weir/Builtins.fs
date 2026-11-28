@@ -6929,7 +6929,7 @@ let private serverDefaults: Value =
         "ServerConfig",
         [
             // loopback unless asked otherwise [D:serve-bind]
-            "bind", VStr "loopback"
+            "bind", Eval.serverBind (VStr "loopback")
             "port", VUnion("None", None)
             "maxConcurrent", VInt(int64 (max 8 System.Environment.ProcessorCount))
             // sixteen waiting per default slot [D:serve-queue]: room for a
@@ -6943,6 +6943,10 @@ let private serverDefaults: Value =
 
 let private serverMembers: (string * Ty * Value) list = [
     "defaults", TNamed("ServerConfig", []), serverDefaults
+    // the two words of a bind as values [D:serve-bind-type]: no string to
+    // mistype; an address is `ServerBind.create "10.0.0.5"`
+    "loopback", TNamed("ServerBind", []), Eval.serverBind (VStr "loopback")
+    "any", TNamed("ServerBind", []), Eval.serverBind (VStr "any")
     "port", TFun(serverTy, TInt), VBuiltin(fun v -> VInt(int64 (asServer "Server.port" v).Port))
     "running", TFun(serverTy, TBool), VBuiltin(fun v -> VBool(not (asServer "Server.running" v).Closed))
     // the stream-producer failure channel [D:serve-stream]: a Stream
@@ -8101,9 +8105,19 @@ let builtinDocs: Lazy<Map<string, BuiltinDoc>> =
             // ---- Server: the scoped-listener handle [D:http-serve] ----
             "Server.defaults",
             bd
-                "The default server settings: bind = \"loopback\", port = None (a free port), maxConcurrent = the number of processors, at least 8, maxQueued = 16 times that, bodyTimeout = 30s, maxBody = 16MiB, and a handler that answers `GET /` with a page saying no handler is set. `within serve srv port=8080 handler=route` is short for `within serve srv = { Server.defaults with port = Some 8080; handler = route }`."
+                "The default server settings: bind = Server.loopback, port = None (a free port), maxConcurrent = the number of processors, at least 8, maxQueued = 16 times that, bodyTimeout = 30s, maxBody = 16MiB, and a handler that answers `GET /` with a page saying no handler is set. `within serve srv port=8080 handler=route` is short for `within serve srv = { Server.defaults with port = Some 8080; handler = route }`."
                 (Some "Server.defaults.maxConcurrent >= 8")
                 (Some "The listener accepts connections from this machine only (loopback).")
+            "Server.loopback",
+            bd
+                "Listen on this machine only: 127.0.0.1 and ::1. A request whose Host is not a loopback name gets 404. The default bind."
+                None
+                (Some "`within serve srv bind=Server.loopback handler=route`")
+            "Server.any",
+            bd
+                "Listen on every interface (one dual-stack socket). Every Host reaches the handler. For one address, use `ServerBind.create \"10.0.0.5\"`."
+                None
+                (Some "`within serve srv bind=Server.any port=8080 handler=route`")
             "Server.port",
             bd
                 "The port the listener bound — the port asked for, or the free one picked for `port = None`."
@@ -9862,9 +9876,14 @@ let builtinDocs: Lazy<Map<string, BuiltinDoc>> =
                 "What a `within serve` handler returns: status, headers (pairs) and body, an HttpBody, Stream included. A Json body sets Content-Type itself."
                 None
                 None
+            "ServerBind",
+            bd
+                "Where `within serve` listens: `loopback`, `any` or an IP address. A validated type: `ServerBind.create \"any\"` raises on anything else, and a ServerBind field read by `Env.load`, `Args.load` or `from json` is checked as it is read. `Server.loopback` and `Server.any` are the two words as values."
+                None
+                None
             "ServerConfig",
             bd
-                "`within serve`'s settings: bind (where to listen: `loopback` for 127.0.0.1 and ::1, where only the loopback names are accepted as Host; `any` for every interface; or one IP address), port (Some n for that port, None for a free one the kernel picks), maxConcurrent (handlers at once; the rest queue), maxQueued (how many may queue; past it the answer is 503), bodyTimeout (how long a request body may take to arrive), maxBody (the largest request body accepted) and handler (the function from a request to its response). `Server.defaults` holds the default for each."
+                "`within serve`'s settings: bind (a ServerBind, where to listen: `Server.loopback` for 127.0.0.1 and ::1, where only the loopback names are accepted as Host; `Server.any` for every interface; or `ServerBind.create` of one IP address), port (Some n for that port, None for a free one the kernel picks), maxConcurrent (handlers at once; the rest queue), maxQueued (how many may queue; past it the answer is 503), bodyTimeout (how long a request body may take to arrive), maxBody (the largest request body accepted) and handler (the function from a request to its response). `Server.defaults` holds the default for each."
                 None
                 None
             "Op",
