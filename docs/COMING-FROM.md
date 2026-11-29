@@ -56,7 +56,7 @@ That `printf` gets one argument, brackets and all. Nothing is re-split.
 not a string. bash's `$(cmd)` is one string with trailing newlines
 stripped; weir's is a `seq<string>`, one element per line. For a single
 string, use `cmd | text` (all of stdout) or `cmd | line` (exactly one
-line).
+line). For binary output, `cmd | bytes` gives `Bytes`, undecoded.
 
 It cuts the other way too. Piping a value into a command (`expr | cmd`)
 writes each element as a line, newline included, so `["x"] | sha256sum`
@@ -82,8 +82,10 @@ print "unreached"
   that returns a seq. To pass the matches as arguments, splat them:
   `git add $@(Path.glob "*.txt" |> Seq.freeze)`. (`~` does expand.)
 - Redirects. `>` and `>>` are passed to the command as plain
-  arguments, with a warning that suggests `cmd |> File.write "out.txt"`
-  (or `File.append` for `>>`).
+  arguments, with a warning. A command's output goes to a file with
+  `cmd | into "out.txt"` (`>`) or `cmd | into append "out.txt"` (`>>`):
+  the bytes land as the program wrote them. A weir value goes with
+  `|> File.write` or `File.append`.
 - `;` chaining. Write one command per line; a `;` in a command line is
   passed as a plain argument (with a warning). A failure already stops
   the script, so consecutive lines behave like an `&&` chain.
@@ -100,8 +102,9 @@ print "unreached"
 - `$var` expansion of a lowercase name: that is a weir binding. A
   name that starts uppercase is the environment variable, so
   `echo $HOME` works; unlike bash it raises when the variable is unset
-  and never joins a word (`$HOME/bin` is `$"{$HOME}/bin"`). `NAME=value
-  cmd` sets a variable for one command, as in bash.
+  and never joins a word (`$HOME/bin` is `$"{$HOME}/bin"`). It is an
+  expression too: `let editor = $EDITOR`. `NAME=value cmd` sets a
+  variable for one command, as in bash.
 - `while`. weir has none. Instead:
   - [`retry` and `poll`](GUIDE.md#retrying-and-polling), bounded by
     attempts or time (`retry attempts=5 delay=30s` + a block). Running
@@ -132,6 +135,7 @@ the `string` command.
 | `echo $files` (one word per element) | `echo $@files`; spreading a list into arguments is explicit, and `$x` is always exactly one argument |
 | `set files *.txt` (glob in argv) | `let files = Path.glob "*.txt"`, a function that returns a seq |
 | `string split , $s` / `string trim` | `Str.split "," s` / `Str.trim` |
+| `open data.csv` / `to csv` | `File.read "data.csv" \|> from csv Row` (a record you declare) / `rows \|> to csv` |
 | `string match -r 'v(\d+)' $s` | `match s with \| Regex @"v(\d+)" v -> v \| _ -> "0"` (`v` is typed, and the no-match arm is required) |
 | `if test -f $path` | `let ok = test -f $path \| succeeds` then `if ok then` |
 | `$status` | `cmd \| exitCode` (the output still prints; you get the code as an `int`) |
@@ -415,10 +419,11 @@ ever re-parses your command line.
 | `subprocess.run(["git", "add", f])` | `git add $f` |
 | `f"{n} files"` | `$"{n} files"` |
 | `with tempfile.TemporaryDirectory() as d:` | `within tmp d` + an indented block |
-| `os.environ.get("PORT")` | `Env.get "PORT"`, or `Env.load Config` for typed settings (one error reports every bad field) |
+| `os.environ["PORT"]` | `$PORT` (raises when unset); `os.environ.get("PORT")` is `Env.get "PORT"`, an `Option`, and `.get("PORT", "8080")` is `Env.getOr "PORT" "8080"`. For typed settings, `Env.load Config` (one error reports every bad field) |
 | `argparse` | `Args.load Cli`; the flags come from a record you declare |
 | `json.loads(...)` → dict soup | `\|> from json T` → your declared record |
-| `requests.post(url, json=payload)` | `Http.send { Http.defaults with method = Post; url = u; body = Json payload }` |
+| `csv.DictReader` / `csv.DictWriter` | `\|> from csv Row` → your declared record / `rows \|> to csv` |
+| `requests.post(url, json=payload)` | `Http.send { Http.post u with body = Json payload }` |
 | `-7 % 3 == 2` (floored) | `-7 % 3 == -1` (truncated, as in F#, .NET and C) |
 
 With `Http.send`, the response status is data you inspect, auth can be

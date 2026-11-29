@@ -56,7 +56,7 @@ What command lines don't do:
 | `$var` | splice a weir binding |
 | `$VAR` | the environment variable (first letter uppercase); raises when unset |
 | `&&` | two statements, or [`\| and` / `\| or`](#chaining) |
-| `>` redirects | passed as a literal argument, with a warning suggesting `File.write` |
+| `>` / `>>` redirects | passed as a literal argument, with a warning; a command's output goes to a file with [`\| into path` / `\| into append path`](#bytes-and-into), a weir value with `File.write` / `File.append` |
 
 The one expansion is `~`, typed directly. An unquoted word that is `~`
 or starts with `~/` is your home directory, resolved when the line
@@ -64,8 +64,9 @@ runs: `cat ~/.bashrc`, `~/bin/tool`, `cd ~`. Quoted `"~/x"`,
 interpolations and spliced values stay literal (weir never re-reads
 data as syntax). `~user` is not expanded.
 
-In an expression, use `Path.home ()`: `File.read $"{Path.home
-()}/.bashrc"`. For the XDG directories there are `Path.configHome`,
+In an expression, `$HOME` is the variable itself (`File.read
+$"{$HOME}/.bashrc"`); `Path.home ()` is the same path with the
+platform's lookup as a fallback when `HOME` is unset. For the XDG directories there are `Path.configHome`,
 `Path.stateHome` and `Path.cacheHome`, each `unit -> string`. On
 POSIX they read `$XDG_*` with the usual fallbacks (`~/.config`); on
 Windows, `%APPDATA%`/`%LOCALAPPDATA%`.
@@ -225,6 +226,8 @@ get the exit status, and is discarded by `succeeds`:
 | `cmd \| exitCode` | streams | the code as `int`; never raises |
 | `cmd \| line` | captured | the one trimmed stdout line, a `string`; raises on nonzero or 0-or-2+ lines |
 | `cmd \| text` | captured | the whole stdout as one `string`, trailing blank lines dropped; raises on nonzero |
+| `cmd \| bytes` | captured | the whole stdout as `Bytes`, undecoded; raises on nonzero |
+| `cmd \| into path` | to the file | unit; the file holds stdout byte for byte (`into append path` adds to it); raises on nonzero |
 | `cmd \| exec` | the child's | never returns — the command replaces the weir process |
 
 ```weir
@@ -276,9 +279,9 @@ away, and the error explains what to do:
 sh -c "exit 3" | exitCode // a bare statement discards the code — bind or match it
 ```
 
-### `line`, `text` and `exec`
+### `line`, `text`, `bytes`, `into` and `exec`
 
-The last three rows use the same `|` spelling but aren't about the exit
+The last five rows use the same `|` spelling but aren't about the exit
 code:
 
 - `cmd | line` — the single stdout line, trimmed, as a `string`. It
@@ -287,11 +290,49 @@ code:
 - `cmd | text` — all of stdout as one `string`, with trailing blank
   lines dropped, like bash's `$(…)`. It raises on a nonzero exit:
   `let notes = git log -1 --format=%B | text`.
+- `cmd | bytes` — all of stdout as `Bytes`, exactly as written: no
+  decoding, no line split, no dropped newline. It raises on a nonzero
+  exit: `let key = openssl rand 32 | bytes`.
+- `cmd | into path` — the last program's stdout goes to the file, as
+  a shell's `>`. It is a statement, not a value. See below.
 - `cmd | exec` — replaces the weir process with the command (`execve`;
   on Windows weir runs it, waits, and exits with its code). See below.
 
-All three accept an env overlay (`$e(cmd | line)`), and `line` and
-`text` accept piped input (`xs | grep foo | line`).
+All five accept an env overlay (`$e(cmd | line)`), and all but `exec`
+accept piped input (`xs | grep foo | line`).
+
+#### `bytes` and `into`
+
+`bytes` holds the output in memory, under the capture cap, so it
+suits a small binary or encoding-sensitive result
+(`curl -s $url | bytes |> Bytes.sha256`). A large output belongs in a
+file: `cmd | into path` creates or replaces the file and the program
+writes into it directly, so the bytes land exactly as produced, at
+any size, with nothing decoded or split into lines
+(`curl -s $url | gunzip | into "data.bin"`,
+`tar c src | gzip | into "src.tgz"`). `| into append path` adds to the
+file, as `>>` does. The path is one atom: a string, a `$"…"`, a name
+or a parenthesized expression. It raises on a nonzero exit, with the
+file holding what was written, and is refused inside `plan`. A weir
+value goes to a file with `|> File.write` (lines) or
+`File.writeBytes`; `| into` is for a command's bytes.
+
+```weir
+within tmp d
+    printf "a\\0b" | into $"{d}/raw.bin"
+    printf "c" | into append $"{d}/raw.bin"
+    print (File.readBytes $"{d}/raw.bin" |> Bytes.toHex)
+    sh -c "printf 'x\ny\n'" | tr a-z A-Z | into $"{d}/up.txt"
+    File.read $"{d}/up.txt" |> Seq.iter print
+    let raw = printf "ab" | bytes
+    print (Bytes.toHex raw)
+```
+
+```weir-error
+// the sink needs its file
+echo hi | into
+print "unreached"
+```
 
 #### `exec`
 

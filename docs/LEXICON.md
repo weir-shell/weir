@@ -471,8 +471,9 @@ sigils `!(…)`/`!e(…)` are gone [D:bang-retirement]. A **reifier** is the
 one USER-FACING term of the four [D:reifier-term]: a `|` stage after a
 command — or a whole chain [D:chain-reifiers] — that turns the run into
 a value (`complete`, `succeeds`, `exitCode`, `orFail`, `line`, `text`,
-`exec`); the value it returns decides where the output goes (captured
-into it, streamed to the terminal, or discarded by `succeeds`)
+`bytes`, `exec`) or sends it to a file (`into`); the value it returns
+decides where the output goes (captured into it, streamed to the
+terminal, written to the file, or discarded by `succeeds`)
 [D:exit-reifiers]. A **splat** (`$@xs`) splices N argv words
 [D:argv-splat].
 
