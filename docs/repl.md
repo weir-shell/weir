@@ -151,6 +151,10 @@ and `handler=`. A `yaml` marker offers `patch`, `by=` and
 `schema=`, in the order they're written. Below a `within` block,
 `until <TAB>` offers `stopped`.
 
+A buffer with more lines than the terminal has rows shows the lines
+around the cursor and scrolls as you move through it. Running or
+abandoning the entry prints all of it.
+
 ## What the echo shows
 
 At a terminal, how a value is echoed depends on its type:

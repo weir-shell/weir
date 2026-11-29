@@ -34,6 +34,18 @@
 
 ### Fixed
 
+- **REPL: the cursor is in the right place after wide or combining
+  characters.** CJK text, and letters with combining accents, used to
+  put the cursor in the wrong column, and a wrapped CJK line repainted
+  a new prompt row on every key.
+- **REPL: a buffer taller than the terminal can be edited.** It shows
+  the lines around the cursor and scrolls as you move; the whole entry
+  is printed when you run or abandon it. Before, edits landed on lines
+  other than the one shown and rows were duplicated in the scrollback.
+- **REPL: Ctrl+R without fzf keeps to one line.** A long match no
+  longer leaves stale rows behind, and searching from a multi-line
+  buffer no longer paints over it.
+
 - **A one-line `if` ending a multi-line lambda no longer breaks the
   pipe after it.** `(fun i ->` / `if i > 1 then a else b)` followed by
   a `|>` line was refused as "this arm sits left of its match".

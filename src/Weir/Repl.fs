@@ -1396,11 +1396,37 @@ let private minimalSearch (query0: string) : string option =
     let firstMatch () =
         seq { history.Count - 1 .. -1 .. 0 }
         |> Seq.map (fun i -> history[i])
-        |> Seq.tryFind (fun h -> h.Contains q)
+        // the query may be the buffer as shown, lines joined
+        // [D:repl-search-one-row]
+        |> Seq.tryFind (fun h -> h.Contains q || (displayEntry h).Contains q)
 
+    // the search line is ONE row [D:repl-search-one-row]: cut to the
+    // terminal's width, so every render overwrites the last
     let render () =
         let m = firstMatch () |> Option.map displayEntry |> Option.defaultValue ""
-        Console.Write $"\r(reverse-i-search)`{q}': {m}\x1b[K"
+
+        let width =
+            try
+                max 20 Console.WindowWidth
+            with _ ->
+                80
+
+        let line = Text.StringBuilder()
+        let mutable cells = 0
+
+        for r in ($"(reverse-i-search)`{q}': {m}").EnumerateRunes() do
+            let cw = CellWidth.ofRune r
+
+            if cells + cw <= width - 2 then
+                line.Append(r.ToString()) |> ignore
+                cells <- cells + cw
+            else
+                cells <- width
+
+        if cells >= width then
+            line.Append '\u2026' |> ignore
+
+        Console.Write $"\r{line}\x1b[K"
 
     render ()
 
@@ -1868,10 +1894,57 @@ let private readLineTty () : string option =
         with _ ->
             80
 
-    // display rows a buffer line occupies at width w (prompt included);
-    // a line filling its final row exactly leaves the terminal
-    // wrap-pending, which the ceil and the \r\n emission agree about
-    let dispRows (w: int) (len: int) = max 1 ((promptWidth + len + w - 1) / w)
+    let termHeight () =
+        try
+            let h = Console.WindowHeight
+            if h < 4 then Int32.MaxValue else h
+        with _ ->
+            Int32.MaxValue
+
+    // the first buffer line painted [D:repl-tall-buffer]: a buffer taller
+    // than the terminal shows the window of lines around the cursor
+    let mutable viewTop = 0
+    // the whole buffer, window or not: the paint an entry leaves behind
+    let mutable paintAll = false
+
+    // where `t`'s first `upto` units end on screen at width w, the prompt
+    // before them: (display row, column), in CELLS [D:repl-cell-math] — a
+    // wide character takes two and wraps whole, a combining mark none.
+    // Column w is the wrap-pending cell: the row is full and the
+    // terminal has not moved on, which a line filling its final row
+    // exactly and the \r\n emission agree about
+    let endPos (w: int) (t: Text.StringBuilder) (upto: int) : struct (int * int) =
+        let mutable r = promptWidth / w
+        let mutable x = promptWidth % w
+
+        if x = 0 && r > 0 then
+            r <- r - 1
+            x <- w
+
+        let mutable i = 0
+
+        while i < upto do
+            let cw, n =
+                if Char.IsHighSurrogate t[i] && i + 1 < t.Length && Char.IsLowSurrogate t[i + 1] then
+                    CellWidth.ofRune (Text.Rune(t[i], t[i + 1])), 2
+                elif Char.IsSurrogate t[i] then
+                    1, 1
+                else
+                    CellWidth.ofRune (Text.Rune t[i]), 1
+
+            if cw > 0 && x + cw > w then
+                r <- r + 1
+                x <- 0
+
+            x <- x + cw
+            i <- i + n
+
+        struct (r, x)
+
+    // display rows a buffer line occupies at width w (prompt included)
+    let dispRows (w: int) (t: Text.StringBuilder) =
+        let struct (r, _) = endPos w t t.Length
+        r + 1
 
     // (display-row offset from region top, display column) of the
     // cursor. At an exact wrap boundary ((6+col) % w = 0) the logical
@@ -1885,19 +1958,18 @@ let private readLineTty () : string option =
     let cursorDisplay (w: int) =
         let mutable above = 0
 
-        for i in 0 .. row - 1 do
-            above <- above + dispRows w lines[i].Length
+        for i in viewTop .. row - 1 do
+            above <- above + dispRows w lines[i]
 
-        let dc = (promptWidth + col) % w
-        let dr = (promptWidth + col) / w
+        let struct (r, x) = endPos w lines[row] col
 
-        if dc = 0 && col > 0 then
+        if x = w then
             if col < lines[row].Length then
-                above + dr, 0
+                above + r + 1, 0
             else
-                above + dr - 1, w - 1
+                above + r, w - 1
         else
-            above + dr, dc
+            above + r, x
 
     let cur () = lines[row]
 
@@ -1949,6 +2021,43 @@ let private readLineTty () : string option =
         let env = currentEnv.Value
         let isKnown = knownIn env
 
+        // the lines to paint [D:repl-tall-buffer]: all of them when they
+        // fit (or when the entry is being left behind); otherwise the
+        // window that keeps the cursor's line on screen, moved only as
+        // far as the cursor pushes it
+        let rowsOf = [| for i in 0 .. lines.Count - 1 -> dispRows w lines[i] |]
+
+        let room =
+            if paintAll then
+                Int32.MaxValue
+            else
+                max 1 (termHeight () - 1)
+
+        let viewBot =
+            if Array.sum rowsOf <= room then
+                viewTop <- 0
+                lines.Count - 1
+            else
+                viewTop <- min viewTop row
+
+                let span a b =
+                    let mutable n = 0
+
+                    for i in a..b do
+                        n <- n + rowsOf[i]
+
+                    n
+
+                while viewTop < row && span viewTop row > room do
+                    viewTop <- viewTop + 1
+
+                let mutable bot = row
+
+                while bot < lines.Count - 1 && span viewTop (bot + 1) <= room do
+                    bot <- bot + 1
+
+                bot
+
         let mutable totalRows = 0
 
         // the dedent's third consumer [D:windows-s3]: head verdicts run
@@ -1958,7 +2067,7 @@ let private readLineTty () : string option =
         let bufTexts = [ for i in 0 .. lines.Count - 1 -> lines[i].ToString() ]
         let dedented = dedentEntry bufTexts
 
-        for i in 0 .. lines.Count - 1 do
+        for i in viewTop..viewBot do
             let text = bufTexts[i]
             let ded = dedented[i]
 
@@ -1992,9 +2101,9 @@ let private readLineTty () : string option =
 
             out.Append(if i = 0 then p0 else contPrompt).Append painted |> ignore
 
-            totalRows <- totalRows + dispRows w text.Length
+            totalRows <- totalRows + rowsOf[i]
 
-            if i < lines.Count - 1 then
+            if i < viewBot then
                 out.Append "\r\n" |> ignore
 
         // the paint leaves the cursor at the end of the last line; walk
@@ -2021,6 +2130,7 @@ let private readLineTty () : string option =
 
     let setBuffer (entry: string) =
         lines.Clear()
+        viewTop <- 0
         asked <- false
 
         for l in entry.Split '\n' do
@@ -2064,11 +2174,19 @@ let private readLineTty () : string option =
 
         redraw ()
 
-    // park the cursor at the region end (echoes print below the buffer)
-    let toEnd () =
+    // park the cursor at the buffer's end, inside the window
+    let toWindowEnd () =
         row <- lines.Count - 1
         col <- lines[row].Length
         redraw ()
+
+    // leave the entry behind: the whole buffer painted, the cursor at its
+    // end — a tall one scrolls into the terminal's own history
+    // [D:repl-tall-buffer]
+    let toEnd () =
+        paintAll <- true
+        toWindowEnd ()
+        paintAll <- false
 
     let below (print: unit -> unit) =
         // park at the region end so the list prints below
@@ -2079,7 +2197,7 @@ let private readLineTty () : string option =
         // so a second Tab would complete from the wrong
         // place [D:windows-findings]
         let keepRow, keepCol = row, col
-        toEnd ()
+        toWindowEnd ()
         Console.WriteLine()
         print ()
         row <- keepRow
@@ -2259,9 +2377,20 @@ let private readLineTty () : string option =
                 // [D:repl-bracketed-paste]
                 bracketedPaste false
 
-                (match historySearch (displayEntry (bufText ())) with
+                // the search line takes a row of its own below the buffer
+                // and gives it back [D:repl-search-one-row]
+                let keepRow, keepCol = row, col
+                toWindowEnd ()
+                Console.Write "\r\n"
+                let found = historySearch (displayEntry (bufText ()))
+                Console.Write "\x1b[1A"
+
+                (match found with
                  | Some entry -> setBuffer entry
-                 | None -> redraw ())
+                 | None ->
+                     row <- keepRow
+                     col <- keepCol
+                     redraw ())
 
                 bracketedPaste true
             | ConsoleKey.Backspace ->
