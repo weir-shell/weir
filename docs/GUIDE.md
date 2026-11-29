@@ -1408,6 +1408,40 @@ current directory:
 
 `Path.glob $"{Self.scriptPath |> Path.dir}/fixtures/**/*.txt"`
 
+`ls` gives the current directory as typed rows (`seq<FileRow>`), and
+`Dir.stat p` the same rows for a named directory; `File.stat p` is one
+path's row, so `Path.glob "*.md" |> Seq.map File.stat` filters a glob
+on any field. A row has `name`, `kind` (`Regular`, `Directory` or
+`Symlink`), `target` (`Some` for a symlink), `bytes`, `modified`,
+`hidden` and `path`.
+
+- Rows, `Dir.list`, `Path.glob` and `Env.vars` are sorted by ordinal
+  comparison on every system: uppercase first, never by locale
+  (coreutils `ls` follows `LC_COLLATE`).
+- In a glob, a `[abc]`, `[!abc]` or `[a-z]` class matches one
+  character: a `]` written first is a member, a reversed range matches
+  nothing, and `\` is an ordinary member, never an escape. A name is
+  matched in linear time, so no pattern can hang on a long one. Each
+  path is returned once, however many `**` the pattern has.
+- Match and display with `name`; hand `path` to `File.*`. After a
+  later `cd` a bare name no longer says where the file is.
+- `modified` is an `Instant`. The REPL's table shows it relatively
+  ("a week ago"); `show` and interpolation give ISO.
+- A row describes a symlink itself, so a dangling link is still a row.
+  `File.*` reads follow links, as a shell does, and `**` skips
+  symlinked directories. `..` after a link is physical for file
+  access: `File.read "L/../x"` steps up from where `L` really points,
+  as `cat L/../x` does, and `Path.glob "L/../*"` lists the same place.
+  `cd` and `within cd` keep the shell's logical `..`.
+- `File.write` rewrites the file in place: same inode, so hard links,
+  open handles, `tail -f` and bind mounts keep working, and the file
+  is left untouched if producing the content fails. `File.writeAtomic`
+  swaps the whole file instead (see `#help File.writeAtomic`).
+- `File.move` and `Dir.move` move a symlink as the link, across
+  filesystems too. A `Dir.move` across filesystems copies and then
+  deletes, keeping directory modes and times; `Dir.copy` keeps
+  directory modes, as `cp -R` does.
+
 ## Typed values: durations, instants, sizes, floats
 
 These four types all exist for the same reason: the unit belongs in
@@ -1482,7 +1516,10 @@ if expiry - Instant.now () > 24h * 30 then print "cert healthy" else print "rene
 ```
 
 `Instant.parse` reads ISO 8601. Times with an offset are converted to
-UTC, and a date on its own means midnight UTC. For log lines,
+UTC, and a date on its own means midnight UTC. A time with no offset
+is read as UTC, in the `[<Iso8601>]` codec too. RFC 3339's space
+separator, lowercase `t` and `z`, a time without seconds (`HH:MM`) and
+fractions past 7 digits (truncated) are read as well. For log lines,
 `parseWith` and `tryParseWith` take a format built from
 `%Y %m %d %e %b %H %M %S %f %z`. The format only has to match the
 start of the text, so the rest of a log line is ignored:
@@ -2111,6 +2148,61 @@ the classic way to hang a CI job. And `Http` checks the types of your
 request, not where it goes: guarding against SSRF and building URLs
 safely is up to you ([SECURITY.md](../SECURITY.md)).
 
+### `Http` on the wire
+
+What a request carries, and what is refused before it is sent:
+
+- **`User-Agent`**: every request sends `weir/<version>` unless you
+  set one, in `headers` or `secretHeaders`, in any casing. Yours wins
+  and exactly one is sent. The default is added when the request is
+  sent; it isn't a field of `Http.defaults`, so `show req` doesn't
+  display it.
+- **`Content-Type`**: the body sets the default (`text/plain` for
+  `Text`, `application/json` for `Json`,
+  `application/x-www-form-urlencoded` for `Form`). A header you set
+  wins, and exactly one is sent.
+- **Bodies**: a `Json value` body is sent byte for byte as `to json`
+  renders the value; lines you already rendered go in `RawJson lines`.
+  `Form` percent-encodes its pairs when the request is sent. A
+  response body reads with `from json T` whether it is pretty-printed
+  or minified.
+- **Headers** are pairs, never a map, because a name may repeat.
+  `Http.header "etag"` reads the first value, case-insensitively;
+  `Http.headerAll` gives one entry per received line, in order,
+  never split or joined. `secretHeaders` holds credential headers.
+- **Refused before sending**, with an error naming the header:
+  `Content-Length` and `Transfer-Encoding` (weir frames the body);
+  `auth` together with an `Authorization` header; a CR, LF or NUL, a
+  name that isn't a token (`"Bad Name"`), a control or non-ASCII
+  character in a value; a body header (`Content-Type`, `Expires`) on a
+  `NoBody` request. For a secret value the error gives the byte
+  offset, never the character.
+- **Redirects** are followed. On a redirect to another origin `auth`,
+  every `secretHeaders` name, and plain `Authorization`,
+  `Proxy-Authorization` and `Cookie` headers are dropped. Past 50 hops
+  the request fails as a redirect loop. A transport error names the
+  host that failed, which may be the redirect's target.
+- **Proxies** come from `HTTP_PROXY`/`HTTPS_PROXY`. `NO_PROXY` is read
+  as curl reads it: `example.com` or `.example.com` covers the host
+  and its subdomains, trailing dots are ignored, a non-ASCII host
+  matches by its punycode (write `xn--…`), `*` covers every host, an
+  address or CIDR (`10.0.0.0/8`, `::1`, no brackets) covers IP hosts,
+  and ports aren't supported. A malformed proxy variable
+  (`http://h:99999`) is an error, never a silent direct connection. A
+  dead proxy, or one that refuses the tunnel (407, 403, 502) or closes
+  the connection, is named by host and port, never with its
+  credentials.
+- **`user:pass@` in a URL** is percent-decoded and sent as Basic auth
+  unless the request sets `Authorization`; displays mask it.
+- **`timeout`**: any positive `Duration` is enforced, however long.
+- **Methods**: `Other "PURGE"` sends any verb. Inside a `plan` an
+  `Other` verb counts as a change unless it is GET, HEAD, OPTIONS,
+  QUERY or TRACE (any casing); `readonly` refuses every `Other`. A
+  changing `Http.expect` in a `plan` is an error, since there is no
+  response to return: a check error when the method is visible
+  (`Http.post u`, a literal request), a runtime one when it is held in
+  a variable. Use `Http.send` there.
+
 ### Serving: `within serve`
 
 This is the server side. `within serve` runs an HTTP listener for
@@ -2445,6 +2537,16 @@ print $"count={cli.count} seed={cli.seed}"
 `Self.prompt` is here too. It writes a message to stderr and reads
 one line of input. Unlike the others, it also works in the REPL and
 with `-e`.
+
+`Self.prompt` reads nothing past its line's newline, so a command
+started afterwards reads the rest of stdin. A read that is cut short
+(a `pfirst` loser, a `Ctrl+C` at the REPL) takes no line; the next
+read gets it. A line is never split: one that a cut read had begun is
+finished from the bytes already waiting and kept for the next read,
+and before a child that reads stdin starts, weir finishes any line it
+began. A `Self.stdin` cut before its first read leaves the stream
+unread. At a terminal the line is edited by the terminal as usual, and
+arrow, Home and Delete keys are dropped from the answer.
 
 `Self.scriptPath` is the absolute path of the running script. It's
 worked out when the script starts, from the directory you ran it
@@ -2902,7 +3004,22 @@ Where the guarantee stops:
   under a changed directory, an existence check, and a listing
   (`Dir.list`, `Path.glob`, `ls`) of a directory the plan writes
   into. Rearrange the code so the read doesn't depend on a recorded
-  write.
+  write. Paths are compared through symlinks both ways (ignoring case
+  on Windows and macOS); a `File.write` also blocks a read through
+  another hard link to its file; an inner `plan` sees the changes of
+  every plan around it.
+- **Each change is checked when it is recorded**, against the
+  filesystem as the plan's earlier changes would leave it, and fails
+  there with the error the direct call would give: a copy onto an
+  existing or planned file, a delete of a missing or already-deleted
+  file, a copy or move from a missing source, a `Dir.delete` of a
+  directory the plan filled, a write into a missing or deleted
+  directory, a `Dir.copy` or `Dir.move` into its own subtree. Symlinks
+  are followed as the kernel will follow them (a write through a link
+  lands where it points; a delete or move acts on the link). So a plan
+  never holds a change certain to fail.
+- **`within serve`, `repeat`, `until stopped` and `| into` aren't
+  allowed in a plan** either.
 - **A recorded change inside a `within tmp` directory opened in the
   plan is an error**: that directory is deleted when the block ends,
   before `apply` could use it. Build the content in memory, or do the
