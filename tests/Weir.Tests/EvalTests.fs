@@ -7090,6 +7090,33 @@ let tryTests =
                 (fun m -> m.Contains "no one union declares them all" && m.Contains "'Z' (B)")
                 "the mixed arms"
         }
+        test "Str.urlEncode and Str.urlDecode [D:str-url-encode]" {
+            Expect.equal
+                (run "Str.urlEncode \"a b/c?d&\u{e9}#%+~-._\"")
+                (VStr "a%20b%2Fc%3Fd%26%C3%A9%23%25%2B~-._")
+                "everything but the unreserved set is encoded, as UTF-8"
+
+            Expect.equal
+                (run "Str.urlEncode \"a b/c?d&\u{e9}#%+\" |> Str.urlDecode")
+                (VStr "a b/c?d&\u00e9#%+")
+                "the round trip"
+
+            Expect.equal (run "Str.urlDecode \"a+b%2fc\"") (VStr "a+b/c") "a plus stays; hex digits in either case"
+
+            Expect.equal
+                (run "\"/sub\" |> Http.withQuery [(\"t\", \"a b/c\")]")
+                (VStr("/sub?t=" + "a%20b%2Fc"))
+                "withQuery's escaper"
+
+            let bad src =
+                match run $"{src} |> try result" with
+                | VUnion("Error", Some(VStr m)) -> m
+                | v -> failtest $"expected an Error, got {formatValue v}"
+
+            Expect.stringContains (bad "Str.urlDecode \"100%\"") "\"%\" at index 3" "a bare percent"
+            Expect.stringContains (bad "Str.urlDecode \"a%zzb\"") "\"%zz\" at index 1" "not hex"
+            Expect.stringContains (bad "Str.urlDecode \"%ff\"") "not valid UTF-8" "bytes that are not text"
+        }
         test "Result members" {
             Expect.equal
                 (run "(if 1 == 1 then fail \"x\" else 3) |> try result |> Result.defaultValue 7")

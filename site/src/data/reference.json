@@ -2198,6 +2198,20 @@
           "pointer": null
         },
         {
+          "name": "urlDecode",
+          "signature": "Str.urlDecode (s: string) : string",
+          "summary": "Decode percent escapes (%20) back to text. Raises on a % that is not followed by two hex digits, and when the decoded bytes are not valid UTF-8. A \u002B stays a plus. A within serve request\u0027s path arrives as sent, so decode the segment you take from it.",
+          "example": "Str.urlDecode \u0022a%20b%2Fc\u0022",
+          "pointer": null
+        },
+        {
+          "name": "urlEncode",
+          "signature": "Str.urlEncode (s: string) : string",
+          "summary": "Percent-encode one value for a URL: a path segment or a query part. Everything except letters, digits and - . _ ~ is encoded as UTF-8, so a slash, a space or a ? in the value cannot change the URL\u0027s shape. Encode each segment, not a whole URL. Http.withQuery already does this for a query string.",
+          "example": "$\u0022/topic/{Str.urlEncode \u0022a b/c\u0022}\u0022",
+          "pointer": null
+        },
+        {
           "name": "width",
           "signature": "Str.width (s: string) : int",
           "summary": "The number of terminal columns the string takes when printed: two for a wide character (Chinese, Japanese, Korean, fullwidth forms, emoji), none for a combining mark, a zero-width or control character, or an escape sequence such as a colour, one for the rest. An emoji built from several code points (a family joined by zero-width joiners, a flag) counts once. Use it to pad or align text you print; Str.length counts code points instead.",
