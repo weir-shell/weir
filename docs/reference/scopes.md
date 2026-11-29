@@ -24,17 +24,47 @@ in the block; one the check can't see is refused when it runs.
 
 ### Signals
 
-SIGINT and SIGTERM unwind the scopes, then weir dies by the signal
-(`$?` 130/143). This works at a terminal and detached: a `kill -INT`
-or `kill -TERM` sent to a `setsid` or backgrounded weir behaves the
-same.
+SIGINT, SIGTERM, SIGHUP (the terminal closed, or `kill -HUP`) and
+SIGQUIT (Ctrl+\, no core dump) unwind the scopes, then weir dies by
+the signal (`$?` 130/143/129/131). This works at a terminal and
+detached: a `kill -INT`, `-TERM` or `-HUP` sent to a `setsid` or
+backgrounded weir behaves the same. `nohup weir …` keeps SIGHUP
+ignored.
 
 - Cleanup runs on the flow's own thread (a script's, a REPL entry's).
   No statement after the signal runs: a sleep or a wait on a scoped
-  process is cut short and the block unwinds from there.
+  process is cut short and the block unwinds from there. A flow stuck
+  where no step comes has its cleanups run by a one-second backstop:
+  still whole, once, in reverse order.
+- The body's commands stop, but the commands (and fan-outs) of an
+  `always` block run: teardown commands are what it is for. A cleanup
+  that is running, or about to start, when the signal arrives runs
+  whole; then weir exits by the signal.
+- A signal sent to weir's pid alone (`timeout`, `docker stop`, a CI
+  cancel, `kill -INT`) kills the running foreground command's process
+  tree, and every fan-out arm's command, whether or not a scope is
+  open. A command the teardown kills is reported as the teardown,
+  never as "command failed".
+- A terminal Ctrl+C with no `tmp`, `proc`, `serve` or `always` scope
+  open is different. weir is the terminal's foreground group, so the
+  Ctrl+C reached the command too: weir kills nothing and waits for it
+  (terraform, make or a Python traceback get to handle the Ctrl+C
+  themselves), then dies by SIGINT. A second Ctrl+C kills the command
+  and exits at once. A `kill -INT` of an interactive weir in that
+  state behaves the same way, so its child may survive.
+- The tree kill reaches every descendant still linked to the command
+  by parent pid, a `setsid` child included. One that daemonized away
+  (`(cmd &)`) is out of reach. The kill is SIGKILL (the child's wait
+  status is 137), so a child that traps SIGTERM to flush state, remove
+  a lockfile or deregister never gets to: `within proc` doesn't run
+  your child's cleanup.
 - Running `pmap`, `piter` and `pfirst` arms stop at their next builtin
-  call, command or sleep. The script waits for them before any scope
-  releases.
+  call, command, sleep or wait, and no new arm starts. The script
+  waits for them before any scope releases, so nothing an arm does
+  lands after a lock is released or an `always` begins. A blocked read
+  is cut too (a FIFO, a pipe an orphaned grandchild holds); only an
+  arm busy inside one builtin's own loop holds the teardown, and a
+  second signal still exits.
 - A reader closing weir's stdout (`weir s.weir | head -1`) ends the
   script the same way, with exit 141 (bash's SIGPIPE status) and no
   message.
@@ -46,6 +76,19 @@ same.
   them. They keep the terminal, so a pager in a cleanup works.
   On Linux and macOS this goes through `/bin/sh`; on a system without
   one the command starts directly and Ctrl+C can reach it.
+- Without a terminal, a TERM or HUP sent to the whole group
+  (`kill -- -pgid`) can kill a cleanup's running command. If the
+  command was a statement, the cleanup carries on. If the cleanup was
+  capturing its output, the capture fails: truncated output is never a
+  value.
+- A hung-up terminal doesn't abort weir. Console writes after the
+  hangup are dropped, the cleanups run whole, and weir dies by SIGHUP.
+  A command's own write to the dead terminal is that command's
+  failure.
+- A full or closed stderr (`2>/dev/full`, `2>&-`) never fails a run:
+  `printerr`, `Log.*` and the final error write nothing, and the exit
+  code is the run's own. A closed stdin reads nothing; a closed stdout
+  writes nowhere.
 
 While a `repeat` runs or a scope is held by
 [`until stopped`](#until-stopped), the first SIGINT, SIGTERM or SIGHUP
@@ -54,10 +97,13 @@ killed: the loop finishes its iteration, the held scope stops holding,
 and the scopes close normally. The second signal is the teardown
 above.
 
-Two exceptions, both by design:
+The exceptions, all by design:
 
 - `kill -9` of weir skips cleanup. Only a lock is still released, by
-  the kernel.
+  the kernel. SIGUSR1, SIGUSR2 and SIGALRM aren't handled either:
+  their default action ends weir at once.
+- A SIGTERM that weir inherited as ignored stays ignored, as in
+  shells.
 - A weir started in the background with job control off (`weir … &` in
   a script, `sh -c 'weir … &'`, after `set +m`) inherits SIGINT
   ignored, the shell's rule for background commands. While it keeps a
@@ -131,7 +177,11 @@ A body of one command can go on the same line: `within env A=1 make`,
 Holds no resource; the `always` block runs however the body exits.
 When both the body and the cleanup fail, the body's error is the one
 raised, the cleanup's failure is printed to stderr with a marker,
-and cleanup of the enclosing scopes continues:
+and cleanup of the enclosing scopes continues. A cleanup that fails
+after a clean body raises as any error does. `exit` inside `always` is
+a check error, since teardown has to finish; `retry` and `poll` there
+are fine. A `pfirst` or `within serve` opened inside `always` still
+cuts its own losers and late handlers:
 
 ```weir
 within tmp d
@@ -227,16 +277,50 @@ signal) and `pure`. `stopped` is not a value, just a word after a
 
 ## `lock`
 
-An advisory file lock. It waits for the lock by default; with
-`timeout=30s` it raises an error if the time runs out. It works
-across processes and across parallel `pmap` workers.
+An advisory file lock, held for the block. The file is created if
+missing and nothing is bound. It waits for the lock by default; with
+`timeout=30s` it raises an error if the time runs out. A negative
+timeout, an empty path or a directory is an error.
+
+- It excludes other processes and other `pmap` arms (flock semantics,
+  per open file), and works with `flock(1)`.
+- The kernel releases it however weir dies, `kill -9` included.
+- Advisory means a process that doesn't ask for the lock can ignore
+  it. On NFS and other network filesystems advisory locks are
+  unreliable; use a local path.
+- Taking a lock you already hold (nested, or through a function)
+  waits like any other contender, so give it a timeout.
+- It is the only lock weir takes, so on Linux and macOS the block can
+  read and write the locked file itself. On Windows the lock is a
+  sharing mode and the holder's own reads fail: lock a sidecar file
+  (`within lock "state.json.lock"`), which works everywhere.
 
 ## `proc`
 
 Starts a background process and binds a handle to it. However the
 block exits, the process and its children are killed and cleaned up.
 Several scoped processes are stopped in reverse order of starting. A
-child's own exit status is a value (`Proc.wait`), not an error. The
+child's own exit status is a value (`Proc.wait`), not an error: a
+failure shows through `poll watch=` or `Proc.wait` and nowhere else.
+
+- The command takes splices and env prefixes like any command.
+  Pipelines and reifiers are refused (compose inside `sh -c`), and the
+  block starts on the next line.
+- Both of the child's streams go to files in a private temp
+  directory, never to weir's terminal or stdout, so a server that logs
+  to stdout can't corrupt `weir script | next`. The files are bounded
+  by disk, not memory.
+- `Proc.tail` reads the last 100 or so lines from the end of that
+  output, at most 1 MiB; a line cut by that window starts with `…`.
+- `poll watch=h` fails at the next interval tick if the child has
+  died, with its last output in the error, and reports the child's
+  state on a timeout.
+- There is no `&`. A plain command is synchronous, so the only way a
+  child outlives weir is weir dying while it waits: the group signal
+  or the terminal's hangup then reaps the child, unless the child
+  ignores both.
+
+The
 [guide](../GUIDE.md#parallelism) covers the details: `watch=`, output
 files and `Proc.tail`. A process that must outlive the script is a
 daemon and belongs under systemd; weir has no `nohup`.
@@ -325,6 +409,9 @@ With it, the server runs until Ctrl+C or SIGTERM, then drains.
 
 The handle supports `Server.port` (the bound port), `Server.running`
 and `Server.streamErrors`.
+
+`within serve` is refused inside `plan`: its handlers run on the
+server's threads, outside the capture.
 
 ### Config
 
@@ -428,7 +515,14 @@ let app = fun req ->
 
 A browser's `EventSource` remembers the last id it received and sends
 it as the `Last-Event-ID` header when it reconnects, so the handler
-can carry on from there. An id is one line; an empty id sends none.
+can carry on from there. An id is one line (a line break or a NUL in
+one fails the stream); an empty id sends none.
+
+A HEAD, 1xx, 204 or 304 reply carries no body bytes whatever the
+handler returned; HEAD still declares the GET's length. Framing and
+hop-by-hop headers a handler returns (`Transfer-Encoding`,
+`Content-Length`, `Connection`, `Keep-Alive`, `TE`, `Trailer`,
+`Upgrade`) are dropped: the server frames the response.
 
 ### Failures
 
@@ -449,11 +543,15 @@ When the block exits, the port frees at once and queued requests are
 dropped. Running handlers get 2 seconds, between them, to finish.
 After that each is stopped at its next builtin call, command, sleep
 or request, its commands are killed, and its response is discarded.
-Nothing a handler does happens after the block exits.
+Nothing a handler does happens after the block exits. A stopped
+handler's own `always` cleanup still runs whole, however long it
+takes, before the scope returns; a handler busy in pure computation
+holds the return until its next step.
 
 A signal skips the 2 seconds and stops handlers at once, unless the
 scope is held by `until stopped`: then the first signal gets the
-normal 2-second drain.
+normal 2-second drain. The close itself waits at most 2 seconds, then
+joins the handlers' cleanups.
 
 ### Not supported
 

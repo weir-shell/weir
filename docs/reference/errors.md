@@ -55,6 +55,25 @@ lib.weir:7:5: error: command failed with exit code 9: sh -c exit 9
 Inline lambdas and `for` bodies add no `called from` line; they're
 part of their statement.
 
+Data quoted in a runtime error (a parse input, a document excerpt, a
+path, a file name, an env var name) is shown escaped, at a terminal
+and piped alike: CR, LF and escape characters appear as `\x0d`, `\x0a`
+and `\x1b`. Renderers that draw a value do the same for CR and colour
+escapes: `show` writes a CR as `\r`, and the REPL and `-e` echo,
+`Plan.preview` lines, `weir verify`/`restore` lines and `weir add
+sig`'s output show them visibly.
+
+When the type being read holds a `Secret` anywhere, a read error shows
+`<excerpt withheld: the type holds a Secret>` in place of the
+document. A raise inside `Secret.map` keeps its kind and the builtin's
+name, and withholds the message.
+
+At a terminal `print`, `printerr`, `Log.*`, the `Self.prompt` message,
+`Args.load`'s `--help` and weir's own diagnostics neutralize escape
+sequences that drive the terminal. Colour and a bare CR pass, so a
+progress line can rewrite itself. Redirected, the bytes pass
+unchanged.
+
 ## Raising
 
 Operations raise on failure. `|> try` / `|> try result` (or

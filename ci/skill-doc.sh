@@ -6,6 +6,15 @@ set -euo pipefail
 
 BIN="${WEIR_BIN:-$HOME/.local/bin/weir}"
 
+# the size budget [D:skill-budget]: the skill is the authoring surface —
+# each form stated once; how it behaves at the edges lives in the docs
+SKILL_MAX_BYTES=160000
+skill_bytes=$(wc -c < "$(dirname "$0")/../skills/weir/SKILL.md")
+if [ "$skill_bytes" -gt "$SKILL_MAX_BYTES" ]; then
+    echo "skill-doc FAIL: skills/weir/SKILL.md is $skill_bytes bytes, over the $SKILL_MAX_BYTES-byte budget [D:skill-budget] — keep the rule in one line with a pointer and put the detail in docs/reference/<page>.md (or docs/GUIDE.md, docs/repl.md, docs/tooling.md)" >&2
+    exit 1
+fi
+
 # stale-binary guard [D:masking-mechanized]: the one shared gate — a
 # doc-test validating against a stale binary is exactly the masked
 # failure the gate exists to prevent

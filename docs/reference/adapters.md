@@ -122,6 +122,13 @@ fields, which yaml refuses both ways. Use a seq of pairs,
 - Sequences may nest on the dash line (`- - x`, any depth), read as
   PyYAML reads them. A `yaml` block takes the same forms.
 - Text after a quoted value's closing quote (`'a'b`) is an error.
+- A plain value holding `: ` (`f: a: b`) is an error, as in every YAML
+  reader. Quote it.
+- Of the flow collections only the empty ones, `{}` and `[]`, are
+  read. Populated flow (`{a: 1}`, `[1, 2]`) and anchors are errors.
+- `bool` is exactly `true` or `false`.
+- An input element that holds line breaks counts as several lines, as
+  for json and toml.
 
 ### YAML numbers
 
@@ -158,7 +165,9 @@ Literal block scalars (`key: |`, `key: |-`) read as strings. An
 indentation indicator (`|2`, `|2-`, which kubeconfigs sometimes carry)
 sets the content's indentation relative to the key, so the first line
 can keep leading spaces. Folded scalars (`>`) and `|+` are not
-supported.
+supported. `|` means the value ends with one newline and `|-` with
+none, both reading and writing. A `yaml` block literal takes no
+indentation indicator.
 
 ### Streams
 
@@ -181,6 +190,11 @@ shape.
   and `to json`, naming the key. Reading JSON into a seq of pairs keeps
   the last value of a repeated key, at the first key's position.
 - A multiline string is written as a block scalar.
+- A seq inside a seq nests block-wise under a bare `-`. Empty
+  collections are written as `[]` and `{}` at any depth, so `Some []`
+  reads back as `Some []`.
+- Record fields are written in declaration order; a `YMap` keeps the
+  order you gave it.
 - A float in exponent form gets a dot and a signed exponent
   (`1.0e-05`), which 1.1 readers need to see a number.
 - An integer beyond int64, held as a `YFloat`, writes back its
@@ -202,6 +216,13 @@ quoted by the same rule as a value.
 
 Each form reads back with its reader: `to yaml |> from yaml seq<T>`,
 `to yaml stream |> from yaml stream T`.
+
+In a `yaml` block the marker sits on the binding line (`let d = yaml`;
+`weir fmt` rewrites the next-line spelling). Blanks around the `=` are
+free, but the marker line may not end in one. Only a bare `yaml` or a
+`= yaml` right-hand side opens a block: `yaml` as a command argument
+(`kubectl get po -o yaml`) is an argument. A block with no `schema=`
+is not validated.
 
 The `yaml` template literal (checked structure, splices as nodes,
 `schema=`) is covered in the [guide](../GUIDE.md#commands-and-processes);
@@ -289,6 +310,14 @@ string or record. Nothing else.
 - The top level is one root, so there is no `from xml seq<T>`; read
   repeated children with a `seq< >` field.
 - There is no `to xml`.
+
+Three things are errors rather than a guess:
+
+- a DTD (`<!DOCTYPE …>`): no declared entity is expanded or resolved
+- an element that repeats under a `string`, `Option<string>` or record
+  field (never silently the first one); declare a `seq< >`
+- a text field over mixed content (`<n>a<b/>c</n>`); the error names
+  the element and the field
 
 Element text is read as written, whitespace included, as Python's
 `xml.etree` does: `<Sep>&#32;</Sep>` reads `" "`, `<Two>  </Two>`

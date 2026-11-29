@@ -14,8 +14,27 @@ init.weir, the prompt and completion.
 At an idle prompt `Ctrl+C` abandons the current line. While an entry
 runs, it stops what the entry is waiting on and returns to the prompt:
 a command, a sleep, a `poll` or `retry` wait, a lock, an Http request,
-a `Self.prompt` (which takes no input), or the rest of a `pmap` or
-`piter`.
+a `Self.prompt` (which takes no input), `Proc.wait`, or the rest of a
+`pmap` or `piter`. The prompt shows `↳ exit 130 (SIGINT —
+interrupted/cancelled)`.
+
+- A foreground command dies of the terminal's SIGINT, with the message
+  a script would give. In a fan-out no new arm starts, and an arm
+  whose command died of the `Ctrl+C` counts as the interrupt, not as a
+  failure.
+- An entry of several statements is one evaluation: a `Ctrl+C` or a
+  failure ends all of it.
+- `within` scopes close as on any error. An `always` block runs as
+  written unless you press `Ctrl+C` again.
+- Computation stops too: every function and builtin call is a point
+  where `Ctrl+C` lands, and so is a long range, so
+  `Seq.initInfinite id |> Seq.freeze` returns to the prompt.
+- A `Ctrl+C` that cuts a `within serve` handler is not a failure: its
+  connection closes unanswered and nothing is recorded.
+
+A foreground command stuck reading stdin ends with `Ctrl+D` twice: the
+first delivers the partial line (mid-line, `Ctrl+D` is not end of
+input), the second, on the now-empty line, is end of input.
 
 A `repeat`, or a scope held by `until stopped`, is the exception. The
 first `Ctrl+C` asks it to stop: the loop finishes its iteration (the

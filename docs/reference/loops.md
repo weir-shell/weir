@@ -182,6 +182,38 @@ error:
 [1] |> Seq.pmapWith 0 (fun x -> x) |> Seq.freeze // degree must be >= 1
 ```
 
+The default limit is per fan-out and shrinks with nesting: 64 at the
+top level, 8 inside another fan-out's worker, and one at a time below
+that, so nested fan-outs can't multiply into a width nobody chose. A
+number you write with a `…With` form is never reduced, nested or not.
+
+`exit n` in a worker stops the fan-out: no new worker starts, the
+running ones are stopped (a blocked read too) and waited for, their
+`always` cleanups run whole, and the script exits `n`. Another
+worker's error never hides it.
+
+## `Seq.pfirst`
+
+`xs |> Seq.pfirst f` is a race: the first worker to succeed wins.
+The losers' processes are killed with their children, and their
+errors are discarded. If every worker fails, the earliest item's error
+is raised; an empty seq is an error. `Seq.pfirstWith n` sets the
+limit.
+
+- A loser stops at its next builtin call, command, sleep or Http send;
+  a request in flight is cut. `pfirst` waits for every loser before it
+  returns, so nothing a loser does happens afterwards. Only a loser
+  busy inside one builtin's own loop (`Seq.length` of a huge range)
+  delays the return.
+- A loser's `always` cleanup still runs whole, commands included,
+  before `pfirst` returns.
+- A loser blocked reading stdin or a FIFO is stopped too (POSIX
+  systems). On Linux the same goes for one writing, hashing or copying a
+  FIFO, and stopping a reader closes the FIFO, so a later read gets
+  the writer's data. `File.writeAtomic` refuses a FIFO; `Dir.copy`
+  recreates one without opening it.
+- `exit n` in a worker ends the race and the script, as in `pmap`.
+
 ## `pfor`
 
 `pfor x in xs do body` is `xs |> Seq.piter (fun x -> body)` written as

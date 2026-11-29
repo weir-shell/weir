@@ -147,7 +147,9 @@ variable names exactly, with no case conversion (use
 `[<Wire "NAME">]` for a name that is not a legal identifier).
 `[<Default>]` fills in missing variables, and a `Secret` field is the
 standard way to take in a token. Env bools are read from text
-(`FLAG=false`), not from whether the variable is set.
+(`FLAG=false`), not from whether the variable is set. On Windows the
+environment itself is case-insensitive, so a differently-cased name
+resolves there and not on POSIX; that difference is the platform's.
 
 When a variable has a fixed set of allowed values, declare it as a
 union of cases without payloads. Matching is case-insensitive (env
