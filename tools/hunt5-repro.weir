@@ -102,9 +102,8 @@ let b1SumTry = <<<
     | _ -> exit 7
 
 let a1IntoCan = <<<
-    let p = "/x/into-b.bin"
     printf "x" | into "/x/into-a.bin"
-    printf "x" | into append p
+    printf "x" | into append "/x/into-b.bin"
 
 let a2PathLast = <<<
     let h = File.readBytesAt 0B 1B "/etc/hostname"
