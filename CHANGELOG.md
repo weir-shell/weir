@@ -136,6 +136,11 @@
 - **Debugger: a breakpoint on a line that is just a name stops.** A
   function ending in a bare `t` never stopped there while `t + 0` did;
   a name read on its own line is now a line the debugger enters.
+- **`to csv` of an empty seq writes the header.** It wrote nothing, so
+  `rows |> Seq.where … |> to csv |> File.write p` could leave a 0-byte
+  file that `from csv` then refused as empty input. The header is the
+  type's, so it is always written; the round trip reads zero rows.
+
 - **CSV error positions and hints.** The column counts code points (an
   emoji is one column); an unclosed quote names the line and the
   column where it opened; a short record says so instead of

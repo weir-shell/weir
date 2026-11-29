@@ -9063,8 +9063,8 @@ let csvTests =
             Expect.equal
                 (runC [] "[{ a = \"1\"; b = \"2\" }] |> Seq.where (fun r -> r.a == \"zz\") |> to csv"
                  |> texts)
-                []
-                "no rows, no header"
+                [ "a,b" ]
+                "no rows: the header alone [D:csv-hunt5]"
         }
         test "coded cells: Uuid, an Instant, a Duration and a Size cross by their attributes" {
             let src = [
@@ -9137,6 +9137,20 @@ let csvTests =
                 "the exact spelling decides"
         }
         testList "hunt 5 findings" [
+            test "to csv of an empty seq writes the header; the round trip is zero rows [D:csv-hunt5]" {
+                Expect.equal
+                    (runC [] "[{ id = 1; ok = true; extra = None }] |> Seq.where (fun r -> r.id > 5) |> to csv"
+                     |> texts)
+                    [ "Order ID,ok,extra" ]
+                    "the header carries the wire names"
+
+                Expect.equal
+                    (runC
+                        []
+                        "[{ a = \"1\"; b = \"2\" }] |> Seq.where (fun r -> r.a == \"zz\") |> to csv |> from csv CText |> Seq.length")
+                    (VInt 0L)
+                    "zero rows back, no 'empty input'"
+            }
             test "an empty header cell is ignored when no field reads it [D:csv-hunt5]" {
                 Expect.equal
                     (runC [ ",a,b"; "0,1,x"; "1,2,y" ] "src |> from csv CText |> Seq.map (fun r -> r.a + r.b)"

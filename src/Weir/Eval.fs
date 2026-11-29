@@ -4688,18 +4688,22 @@ let private csvRows (who: string) (def: RecordDef) (lines: string list) : Value 
         )
 
 /// write records as CSV [D:csv-adapter]: the header, then a record per
-/// element, columns in the declared field order the node carries. A
-/// header is the field's wire name; None is an empty cell
+/// element, columns in the declared field order the node carries. The
+/// header is the node's too, so an empty seq still writes it
+/// [D:csv-hunt5]; None is an empty cell
 let private csvLines
     (renames: Map<string, Map<string, string>>)
     (codecs: Map<string, Map<string, Codec>>)
     (rows: seq<Value>)
     : seq<Value> =
-    let order =
-        Map.tryFind "|csv-order" renames
+    let column (key: string) =
+        Map.tryFind key renames
         |> Option.defaultValue Map.empty
         |> Map.toList
         |> List.map snd
+
+    let order = column "|csv-order"
+    let header = column "|csv-header"
 
     let rec cell (where: string) (codec: Codec option) (v: Value) : string =
         match codec, v with
@@ -4718,22 +4722,11 @@ let private csvLines
         | None, other -> unreachable $"the checker restricts CSV cells to scalars: {formatValue other}"
 
     seq {
-        let mutable headed = false
+        yield VStr(Csv.line header)
 
         for row in rows do
             match row with
             | VRecord(rname, fields) ->
-                if not headed then
-                    headed <- true
-                    let wires = Map.tryFind rname renames |> Option.defaultValue Map.empty
-
-                    yield
-                        VStr(
-                            order
-                            |> List.map (fun f -> Map.tryFind f wires |> Option.defaultValue f)
-                            |> Csv.line
-                        )
-
                 let cods = Map.tryFind rname codecs |> Option.defaultValue Map.empty
 
                 yield

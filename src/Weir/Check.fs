@@ -5944,13 +5944,19 @@ let rec private infer (ctx: Ctx) (env: TypeEnv) (expr: Expr) : Result<TypedExpr,
             | "csv", TSeq(TNamed(n, []) as elem) ->
                 // to csv [D:csv-adapter]: a header row, then a record per
                 // element, the columns in the type's declared field order.
-                // The order rides the node beside the wire names: values
-                // carry their fields in any order [D:record-order]
+                // The order and the header ride the node beside the wire
+                // names: values carry their fields in any order
+                // [D:record-order], and an empty seq still writes the
+                // header [D:csv-hunt5]
                 match typeDefFor env n with
                 | Some(Record def) when def.Params.IsEmpty ->
                     do! csvableRecord toExpr.Span def
-
                     let order = def.Fields |> List.mapi (fun i (f, _) -> $"{i:D6}", f) |> Map.ofList
+
+                    let header =
+                        def.Fields
+                        |> List.mapi (fun i (f, _) -> $"{i:D6}", wireName def f)
+                        |> Map.ofList
 
                     return {
                         Kind =
@@ -5960,7 +5966,9 @@ let rec private infer (ctx: Ctx) (env: TypeEnv) (expr: Expr) : Result<TypedExpr,
                                     Kind =
                                         TETo(
                                             "csv",
-                                            wireRenamesOf env elem |> Map.add "|csv-order" order,
+                                            wireRenamesOf env elem
+                                            |> Map.add "|csv-order" order
+                                            |> Map.add "|csv-header" header,
                                             wireCodecsOf env elem,
                                             Map.empty,
                                             false,
