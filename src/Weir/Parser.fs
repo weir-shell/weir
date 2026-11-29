@@ -544,7 +544,12 @@ let private reifierHereMsg (name: string) =
         else
             ""
 
-    $"'{name}' is a reifier, not a PATH program — it goes right after a command, as in `let r = <command> | {name}`{exprHint}; to run a program called '{name}', write ^{name}"
+    // `into` is a statement, not a value: its example takes the file, and
+    // a weir value's way to a file is named [D:into-file]
+    if name = "into" then
+        "'into' writes a command's output to a file — it goes right after a command, as in `<command> | into \"out.txt\"`; a weir value goes to a file with `|> File.write \"out.txt\"`; to run a program called 'into', write ^into"
+    else
+        $"'{name}' is a reifier, not a PATH program — it goes right after a command, as in `let r = <command> | {name}`{exprHint}; to run a program called '{name}', write ^{name}"
 
 let private reifierWordEnd: Parser<unit, unit> =
     notFollowedBy (
@@ -579,8 +584,19 @@ let private barePipeHint: Parser<unit, unit> =
          (attempt (
              ws >>. getPosition
              .>>. (choice (reifierNames |> List.map pstring) .>> reifierWordEnd)
+             .>>. lookAhead (manySatisfy (fun c -> c <> '\n' && c <> sibSep))
           )
-          >>= fun (at, name) -> failFatallyAt at (reifierHereMsg name))
+          >>= fun ((at, name), rest) ->
+              // `| into $p` inside a block lands here, not in the stage
+              // guard: the same path teaching [D:reifier-stage-teach]
+              let rest = rest.Trim()
+
+              if name = "into" && rest.StartsWith "$" then
+                  failFatallyAt
+                      at
+                      "'into' takes its path as one expression — a quoted string (`| into \"/dev/null\"`), a name (`| into path`) or a parenthesised expression (`| into (Path.combine dir \"out.txt\")`); a bare path is not one"
+              else
+                  failFatallyAt at (reifierHereMsg name))
          // `<value> | and`/`| or` [D:value-chain-word]: and/or branch on an
          // exit code, which a weir value does not have
          <|> (attempt (
@@ -3302,9 +3318,20 @@ let private retryExprBody =
             | LoopPoll -> "|pollDefaults"
             | LoopRepeat -> "|repeatDefaults"
 
+        // an operator glued to a head value is a compound the atom cannot
+        // hold [D:loop-body-teach]: say so, not "needs a body"
+        let atomOnly (what: string) : Parser<unit, unit> =
+            (attempt (
+                skipMany (anyOf " \t") >>. getPosition
+                .>> (anyOf "+-*/%<>" .>> notFollowedBy (pchar '>'))
+             )
+             >>= fun at -> failFatallyAt at $"{what} is an atom — parenthesize the compound: (…)")
+            <|> preturn ()
+
         let kv =
             attempt (identSpanned .>> pchar '=')
             .>>. (postfixAtom <?> "the key's value (an atom; parenthesize a compound)")
+            >>= fun (((k, _), _) as pair) -> atomOnly $"'{k}='s value" >>% pair
 
         many kv
         >>= fun pairs ->
@@ -3355,6 +3382,7 @@ let private retryExprBody =
                     opt (
                         attempt (keyword "from" >>. identSpanned .>> ws .>> pchar '=' .>> ws)
                         .>>. (postfixAtom <?> "the state's first value (an atom; parenthesize a compound)")
+                        .>> atomOnly "the state's first value"
                         .>> ws
                     )
                     >>= fun from ->
