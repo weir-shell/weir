@@ -64,7 +64,7 @@ let rows: ModuleRow list = [
     row "Poll" "poll's options record: defaults" (NoEffect)
     row "Proc" "scoped process handles: pid, running, tail, wait, stop" (Writes "touches a process")
     row "Reply" "a handler's responses: empty, text, html, json, rawJson, stream, redirect" (NoEffect)
-    row "Result" "the value or the error message `|> try result` gives: map, defaults, toOption" (NoEffect)
+    row "Result" "the value or the error message `|> try result` gives: map, bind, defaults, toOption" (NoEffect)
     row "Retry" "retry's options record: defaults" (NoEffect)
     row "Secret" "rendering-masked values: of, map, reveal" (NoEffect)
     row "Self" "the process's own facts: args, stdin, pid, paths — and prompt" (NoEffect)
