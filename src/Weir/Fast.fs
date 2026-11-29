@@ -2157,18 +2157,9 @@ and private binderParams (st: St) : Pattern list =
     else
         let ps = List.rev ps
 
-        // duplicate params are the grammar's fatal
-        let names =
-            ps
-            |> List.choose (fun p ->
-                match p.PKind with
-                | PVar n -> Some n
-                | _ -> None)
-
-        if List.length names <> (Set.ofList names).Count then
-            refuse st
-        else
-            ps
+        // duplicate params are the grammar's fatal — a name repeated
+        // inside a parameter's pattern too [D:pattern-binds-once]
+        if (duplicateBinder ps).IsSome then refuse st else ps
 
 and private pat (st: St) : Pattern =
     // cons is the one infix: right-associative over patCore; the nesting

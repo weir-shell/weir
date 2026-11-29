@@ -1874,6 +1874,10 @@ let rec private typeBinOp
     // the deferred `+` already applies once a side resolves to Instant
     | "+", TVar _, TInstant -> retryAfter (bind ctx env l.Span TDur l.Ty)
     | "+", TInstant, TVar _ -> retryAfter (bind ctx env r.Span TDur r.Ty)
+    // a Duration or a Size scales by an int and by nothing else
+    // [D:unit-scale-infer], so the unknown factor or divisor is one
+    | "*", TVar _, (TDur | TSize) -> retryAfter (bind ctx env l.Span TInt l.Ty)
+    | ("*" | "/"), (TDur | TSize), TVar _ -> retryAfter (bind ctx env r.Span TInt r.Ty)
     | _, TVar _, ((TInt | TFloat | TStr | TBool | TDur | TSize | TInstant | TUuid) as t) ->
         retryAfter (bind ctx env l.Span t l.Ty)
     | _, ((TInt | TFloat | TStr | TBool | TDur | TSize | TInstant | TUuid) as t), TVar _ ->
@@ -3242,6 +3246,13 @@ let private ambiguousCaseMsg (env: TypeEnv) (ctor: string) (owners: string list)
     $"case '{ctor}' is ambiguous — more than one import declares it; write the qualified case: {quotedOrList spellings}"
 
 let rec private checkPattern (ctx: Ctx) (env: TypeEnv) (ty: Ty) (p: Pattern) : Result<(string * Ty) list, TypeError> =
+    // a name binds once in a pattern [D:pattern-binds-once]: the second
+    // would silently win
+    match duplicateBinder [ p ] with
+    | Some(n, span) -> err span $"'{n}' is bound twice in this pattern — each name binds once; rename one"
+    | None -> checkPatternShape ctx env ty p
+
+and private checkPatternShape (ctx: Ctx) (env: TypeEnv) (ty: Ty) (p: Pattern) : Result<(string * Ty) list, TypeError> =
     // a pattern whose shape determines a type binds an unresolved
     // scrutinee instead of demanding one [D:record-pattern-rows] — the
     // arms unify against the row a record pattern emits, so a literal
@@ -3545,7 +3556,7 @@ let rec private checkPattern (ctx: Ctx) (env: TypeEnv) (ty: Ty) (p: Pattern) : R
 // pushed lambda domain, a `for` element, a let's value when a case needs
 // it): a case resolves against it first, as a match arm resolves against
 // its scrutinee [D:qualified-case-patterns]
-let rec private binderShapeAt
+let rec private binderShapeCore
     (ctx: Ctx)
     (env: TypeEnv)
     (hint: Ty option)
@@ -3659,6 +3670,17 @@ let rec private binderShapeAt
     | PSeqNil
     | PCons _
     | PSeqList _ -> err p.PSpan "this pattern can fail; use match"
+
+// a name binds once in a binder too [D:pattern-binds-once]
+and private binderShapeAt
+    (ctx: Ctx)
+    (env: TypeEnv)
+    (hint: Ty option)
+    (p: Pattern)
+    : Result<Ty * (string * Ty) list, TypeError> =
+    match duplicateBinder [ p ] with
+    | Some(n, span) -> err span $"'{n}' is bound twice in this pattern — each name binds once; rename one"
+    | None -> binderShapeCore ctx env hint p
 
 and private binderShape (ctx: Ctx) (env: TypeEnv) (p: Pattern) : Result<Ty * (string * Ty) list, TypeError> =
     binderShapeAt ctx env None p
@@ -10013,7 +10035,14 @@ let checkDecl (env: TypeEnv) (decl: Decl) : Result<TypeEnv, TypeError> =
     // ride the returned env like any registration
     let env = withDefList env (pendingAnonRecords ())
 
-    if not preludeLoading.Value && builtinTypeNames.ContainsKey decl.Name then
+    // the lowercase scalars and `seq` are never a type's name
+    // [D:scalar-names-reserved]: a type position reads them as the
+    // built-ins whatever is declared
+    if
+        not preludeLoading.Value
+        && (builtinTypeNames.ContainsKey decl.Name
+            || List.contains decl.Name [ "int"; "float"; "string"; "bool"; "unit"; "seq" ])
+    then
         err decl.Span $"'{decl.Name}' is a built-in type — pick another name"
     else
         match canonDecl env decl with
@@ -10025,9 +10054,71 @@ let checkDecl (env: TypeEnv) (decl: Decl) : Result<TypeEnv, TypeError> =
             let selfArity = decl.Params.Length
             let selfTy = TNamed(decl.Name, decl.Params |> List.map TVar)
 
-            match firstDup decl.Params with
-            | Some dup -> err decl.Span $"duplicate type parameter '{dup}"
-            | None ->
+            // a type that names itself at a GROWING instance never
+            // closes [D:regular-recursion]: N<'a> holding N<Option<'a>>
+            // holds N<Option<Option<'a>>>, and on — every walk over its
+            // shape (can it show, compare, order, cross the wire) would
+            // run forever. Its own parameters, in any order, and closed
+            // types are the arguments a self-reference takes
+            let growing =
+                let rec find (t: Ty) : Ty option =
+                    match t with
+                    | TNamed(n, args) when
+                        n = decl.Name
+                        && args
+                           |> List.exists (fun a ->
+                               match a with
+                               | TVar _ -> false
+                               | a -> not (Set.isEmpty (tyVars a)))
+                        ->
+                        Some t
+                    | TNamed(_, args) -> List.tryPick find args
+                    | TSeq e -> find e
+                    | TTuple es -> List.tryPick find es
+                    | TFun(a, b) -> find a |> Option.orElseWith (fun () -> find b)
+                    | TRowVar(_, fs) -> fs |> List.tryPick (snd >> find)
+                    | _ -> None
+
+                match decl.Body with
+                | DRecord fields -> fields |> List.tryPick (fun (_, t, _) -> find t)
+                | DUnion cases -> cases |> List.tryPick (fun (_, p, _) -> p |> Option.bind find)
+
+            // a capitalized scalar's name (`Size`, `Duration`) may be a
+            // script's own type, used through its cases and fields — but a
+            // TYPE POSITION still reads the built-in, so naming it there is
+            // refused with the reason [D:scalar-names-reserved]
+            let shadowedScalar =
+                let rec find (t: Ty) : string option =
+                    match t with
+                    | TDur
+                    | TSize
+                    | TInstant
+                    | TUuid
+                    | TSecret
+                    | TBytes when (typeDefFor env (formatTy t)).IsSome || decl.Name = formatTy t -> Some(formatTy t)
+                    | TNamed(_, args) -> List.tryPick find args
+                    | TSeq e -> find e
+                    | TTuple es -> List.tryPick find es
+                    | TFun(a, b) -> find a |> Option.orElseWith (fun () -> find b)
+                    | _ -> None
+
+                match decl.Body with
+                | DRecord fields -> fields |> List.tryPick (fun (_, t, _) -> find t)
+                | DUnion cases -> cases |> List.tryPick (fun (_, p, _) -> p |> Option.bind find)
+
+            match firstDup decl.Params, growing with
+            | _ when shadowedScalar.IsSome ->
+                let n = shadowedScalar.Value
+
+                err
+                    decl.Span
+                    $"'{n}' in a type position is the built-in {n}, not the type this script declares under that name — rename the script's type to use it here"
+            | _, Some t ->
+                err
+                    decl.Span
+                    $"'{decl.Name}' holds itself as {formatTy t}, a larger type at every level — a recursive type names itself with its own parameters as they are ({formatTy selfTy})"
+            | Some dup, _ -> err decl.Span $"duplicate type parameter '{dup}"
+            | None, None ->
                 match decl.Body with
                 | DRecord _ when decl.Validate.IsSome ->
                     err
