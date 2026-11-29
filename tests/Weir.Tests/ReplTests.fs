@@ -5381,7 +5381,25 @@ let sigDynamicTests =
                         while Array.exists alive pids && clock.ElapsedMilliseconds < 1000L do
                             System.Threading.Thread.Sleep 20
 
-                        not (Array.exists alive pids)
+                        // name the survivor: its stat line says which of the
+                        // shell and its child it is, and whose child it is now
+                        let left =
+                            pids
+                            |> Array.filter alive
+                            |> Array.map (fun pid ->
+                                try
+                                    (File.ReadAllText $"/proc/{pid.Trim()}/stat").Split(' ')
+                                    |> Array.truncate 6
+                                    |> String.concat " "
+                                with _ ->
+                                    pid)
+
+                        if left.Length > 0 then
+                            let all = String.concat "," pids
+                            let which = String.concat " | " left
+                            failtest $"still alive of {all}: {which}"
+
+                        true
 
                     let hung = $"echo $$ >> '{pidFile}'; sleep 30 & echo $! >> '{pidFile}'; wait"
                     let clock = System.Diagnostics.Stopwatch.StartNew()
