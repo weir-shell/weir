@@ -742,7 +742,9 @@ type private Adapter() =
                         for file, lines in lock pending (fun () -> List.ofSeq pending) do
                             askBreakpoints file lines |> ignore
 
-                        event "initialized" ignore
+                    // a script that died at its check never linked: the
+                    // session still opens, and its exit follows
+                    event "initialized" ignore
 
                     child.WaitForExit()
                     outPump.Join 2000 |> ignore
