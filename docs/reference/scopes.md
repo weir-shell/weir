@@ -467,7 +467,10 @@ until stopped
 
 - `method`: an `HttpMethod`. `QUERY` is `Query`; other valid methods
   are `Other of string`; a malformed one gets 400.
-- `path`
+- `path`: percent-decoded (`/caf%C3%A9` arrives as `/café`), except
+  that a `%2F` stays, so a slash inside a segment never splits it; dot
+  segments are normalised. A malformed escape (`%zz`, a lone `%`) gets
+  400 before any handler.
 - `query`: the raw string, no leading `?`
 - `headers`: one pair per value, in arrival order. Repeated headers
   stay whole. Compare names case-insensitively.

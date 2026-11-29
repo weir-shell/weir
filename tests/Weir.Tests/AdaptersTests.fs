@@ -7650,6 +7650,61 @@ let serveTests =
                     (VSeq [ VInt 0L; VInt 2L; VInt 4L ])
             }
 
+            test "the path arrives percent-decoded, a %2F kept, the query raw [D:serve-path-decoded]" {
+                let seen = System.Collections.Concurrent.ConcurrentQueue<string * string>()
+
+                let answer (r: Weir.Serve.SReq) : Weir.Serve.SResp =
+                    seen.Enqueue((r.Path, r.Query))
+
+                    {
+                        Status = 200
+                        Headers = []
+                        Body = Weir.Serve.RText "ok"
+                    }
+
+                let paths = [ "/caf%C3%A9"; "/a%20b"; "/a%2Fb"; "/a%2fb"; "/%2e%2e/x"; "/a%25b?q=a%20b%2F" ]
+                let replies = wireWith (16L * 1024L * 1024L) answer (paths |> List.map (get "GET"))
+
+                for r in replies do
+                    Expect.equal (statusLines r) [ "HTTP/1.1 200 OK" ] "answered"
+
+                Expect.equal
+                    (List.ofSeq seen)
+                    [
+                        "/café", ""
+                        "/a b", ""
+                        "/a%2Fb", ""
+                        "/a%2Fb", ""
+                        "/x", ""
+                        "/a%b", "q=a%20b%2F"
+                    ]
+                    "decoded except %2F (spelled %2F); dot segments normalised; the query raw"
+            }
+
+            test "a malformed percent-escape in the path is 400 before any handler [D:serve-path-decoded]" {
+                let mutable called = 0
+
+                let answer (_: Weir.Serve.SReq) : Weir.Serve.SResp =
+                    called <- called + 1
+
+                    {
+                        Status = 200
+                        Headers = []
+                        Body = Weir.Serve.RText "ok"
+                    }
+
+                for raw in [ "/%zz"; "/%"; "/a%2"; "/%2e%2e/%zz" ] do
+                    let reply =
+                        serving (16L * 1024L * 1024L) answer (fun port ->
+                            use c = new System.Net.Sockets.TcpClient("127.0.0.1", port)
+                            send c (get "GET" raw)
+                            readUntil 10000 (fun s -> s.Contains "request path") c)
+
+                    Expect.equal (statusLines reply) [ "HTTP/1.1 400 Bad Request" ] $"{raw} is refused"
+                    Expect.stringContains reply "malformed percent-escape in request path" "and says why"
+
+                Expect.equal called 0 "no handler ran"
+            }
         ]
     ]
 

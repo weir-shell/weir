@@ -48,6 +48,13 @@
   `Duration.sleep` or on a command holds no thread. Open streams are
   not capped.
 
+- **A handler's `rq.path` is percent-decoded.** `/caf%C3%A9` arrives
+  as `/café` and `/a%20b` as `/a b`, so a `| Get, "/café"` arm matches
+  what a browser sends. A `%2F` stays as written, so a slash inside a
+  segment never splits it; `rq.query` is still the raw string. A
+  malformed escape (`/%zz`, a lone `%`) is answered 400 before any
+  handler runs.
+
 ### Fixed
 
 - **`Seq.sum` and `Seq.average` of floats, durations or sizes work
