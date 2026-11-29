@@ -2268,6 +2268,39 @@ let hunt4Tests =
 
 // the JSON builder writes what the writer calls it stands for write
 // [D:json-builder]
+let hunt5Tests =
+    let caps (lines: string list) : string =
+        let _, pairs, _, _, _ = Weir.Analyze.analyzeLines "hunt5.weir" lines
+
+        Weir.Can.collect "hunt5.weir" (Weir.Can.ofChecked pairs)
+        |> Weir.Can.renderHuman "hunt5.weir"
+
+    testList "hunt 5 findings" [
+        test "--can reads a reader's path from its own slot [D:file-reader-order]" {
+            let out =
+                caps [
+                    "let a = File.readBytesAt 0B 1B \"/x/a\""
+                    "let b = File.readFrom 0B \"/x/b\""
+                    "let c = \"/x/c\" |> File.readFrom 0B"
+                    "let d = [\"/x/d\"] |> Seq.map (File.readBytesAt 0B 1B)"
+                    "print $\"{Bytes.length a} {b.next} {c.next} {Seq.length d}\""
+                ]
+
+            for needle in
+                [
+                    "File.readBytesAt /x/a"
+                    "File.readFrom /x/b"
+                    "File.readFrom /x/c"
+                    "File.readBytesAt (path not statically known)"
+                ] do
+                Expect.stringContains out needle "the path is read where the member takes it"
+
+            Expect.isFalse
+                (out.Contains "File.readFrom (path not statically known)")
+                "a literal in the path slot is named"
+        }
+    ]
+
 let jsonBuilderTests =
     let render (n: Weir.Json.Node) : string =
         use ms = new System.IO.MemoryStream()

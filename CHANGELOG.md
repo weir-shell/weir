@@ -106,6 +106,11 @@
   with typed lines going to whichever arm read first and one empty
   line resuming both. The prompts now take turns, and the banner names
   the arm: `break at f.weir:3 (arm 2 of 5)`.
+- **`weir check --can` names the literal path of `File.readBytesAt`
+  and `File.readFrom`.** Since the path moved last in v0.0.101 the
+  report read the first argument and called every such path "not
+  statically known"; it now reads each member's own path slot, piped
+  in or applied.
 - **Debugger: a breakpoint on a comment or blank line moves to the
   next statement; one past the end is refused.** Every breakpoint was
   answered "verified" and those on a comment, a blank line, line 0 or

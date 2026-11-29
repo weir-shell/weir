@@ -134,6 +134,16 @@ let private envOneVar = Set [ "Env.get"; "Env.need"; "Env.getOr" ]
 
 let private procMembers = Set [ "Proc.stop"; "Proc.wait" ]
 
+// which argument a path-taking member's path is [D:file-reader-order]: the
+// two offset readers take it last, so a literal there is read from its own
+// slot; every other File/Dir member (and the one-var Env reads) leads
+// with it
+let private pathSlotOf (qual: string) : int =
+    match qual with
+    | "File.readBytesAt" -> 2
+    | "File.readFrom" -> 1
+    | _ -> 0
+
 // overlay names, when literal [D:can-report]: Env.pair lists and
 // Env.ofPairs tuple lists carry their keys statically; a let-bound
 // overlay resolves through the binds map (top-level and expression
@@ -188,6 +198,22 @@ let rec private walkExpr
         | TEStr s -> Some s
         | _ -> None
 
+    let rec headOf (e: TypedExpr) =
+        match e.Kind with
+        | TEApp(g, _) -> headOf g
+        | k -> k
+
+    let rec argsOf (e: TypedExpr) =
+        match e.Kind with
+        | TEApp(g, a) -> argsOf g @ [ a ]
+        | _ -> []
+
+    // a dotted head's member name, "" for any other head
+    let memberOf (e: TypedExpr) =
+        match headOf e with
+        | TEVar q when q.Contains "." -> q
+        | _ -> ""
+
     let addProg (slot: TypedExpr) =
         match literalStr slot with
         | Some p ->
@@ -213,6 +239,31 @@ let rec private walkExpr
         match e.Kind with
         | TEApp({ Kind = TEVar ctor }, { Kind = TEStr lit }) when httpCtorMembers.Contains ctor -> Some lit
         | _ -> None
+
+    // a module member applied (or piped into): the fact its name carries,
+    // upgraded by a literal in its path slot
+    let classifyMember (qual: string) (pathArg: TypedExpr option) (span: Span) =
+        match pathArg |> Option.bind literalStr with
+        | Some lit when qual = "File.readSecret" ->
+            add (FsRead(qual, Some lit)) span
+            add (SecretLoad $"File.readSecret {lit}") span
+        | Some lit when isFsRead qual -> add (FsRead(qual, Some lit)) span
+        | Some lit when isFsWrite qual -> add (FsWrite(qual, Some lit)) span
+        | Some lit when envOneVar.Contains qual -> add (EnvRead $"{lit} ({qual})") span
+        | _ when qual = "File.readSecret" ->
+            add (FsRead(qual, None)) span
+            add (SecretLoad "File.readSecret") span
+        | _ ->
+            // non-literal application still counts as the bare fact
+            if isFsRead qual then
+                add (FsRead(qual, None)) span
+            elif isFsWrite qual then
+                add (FsWrite(qual, None)) span
+            elif networkMembers.Contains qual then
+                // an `Http.get "lit"`-shaped request names its url
+                add (Network(qual, pathArg |> Option.bind requestUrlLit)) span
+            elif envOneVar.Contains qual then
+                add (EnvRead $"a named variable ({qual})") span
 
     let mutable skipChildren = false
 
@@ -302,31 +353,28 @@ let rec private walkExpr
              add (EnvRead $"a named variable ({qual})") te.Span
          elif qual = "Env.vars" then
              add (EnvRead "the entire environment (Env.vars)") te.Span
-     | TEApp({ Kind = TEVar qual }, arg) when qual.Contains "." ->
-         (match literalStr arg with
-          | Some lit when qual = "File.readSecret" ->
-              add (FsRead(qual, Some lit)) te.Span
-              add (SecretLoad $"File.readSecret {lit}") te.Span
-          | Some lit when isFsRead qual -> add (FsRead(qual, Some lit)) te.Span
-          | Some lit when isFsWrite qual -> add (FsWrite(qual, Some lit)) te.Span
-          | Some lit when envOneVar.Contains qual -> add (EnvRead $"{lit} ({qual})") te.Span
-          | _ when qual = "File.readSecret" ->
-              add (FsRead(qual, None)) te.Span
-              add (SecretLoad "File.readSecret") te.Span
-          | _ ->
-              // non-literal application still counts as the bare fact
-              if isFsRead qual then
-                  add (FsRead(qual, None)) te.Span
-              elif isFsWrite qual then
-                  add (FsWrite(qual, None)) te.Span
-              elif networkMembers.Contains qual then
-                  // an `Http.get "lit"`-shaped request names its url
-                  add (Network(qual, requestUrlLit arg)) te.Span
-              elif envOneVar.Contains qual then
-                  add (EnvRead $"a named variable ({qual})") te.Span)
+     // the whole application at once, so the path is read from the
+     // member's own slot [D:file-reader-order]; short of that slot (a
+     // partial application) the fact stays bare
+     | TEApp _ when memberOf te <> "" ->
+         let qual = memberOf te
+         let args = argsOf te
+         classifyMember qual (List.tryItem (pathSlotOf qual) args) te.Span
 
-         // the fn side is fully handled; walk only the argument
-         walkExpr binds site acc arg
+         // the fn side is fully handled; walk only the arguments
+         for a in args do
+             walkExpr binds site acc a
+
+         skipChildren <- true
+     // the path piped in (`path |> File.readFrom 0B`): the pipe's left
+     // side fills the member's last slot
+     | TEPipe(lhs, rhs) when memberOf rhs <> "" && pathSlotOf (memberOf rhs) = List.length (argsOf rhs) ->
+         classifyMember (memberOf rhs) (Some lhs) te.Span
+         walkExpr binds site acc lhs
+
+         for a in argsOf rhs do
+             walkExpr binds site acc a
+
          skipChildren <- true
      // the piped idiom (`Http.get u |> Http.expect`) [D:fetch-retired]:
      // upgrade the bare network fact with the request's literal url; the
@@ -345,16 +393,6 @@ let rec private walkExpr
          // the reifier desugar [D:exit-reifiers]: the program rides as
          // a literal argument to the internal |complete family — the
          // third spawn shape, still statically visible
-         let rec headOf (e: TypedExpr) =
-             match e.Kind with
-             | TEApp(g, _) -> headOf g
-             | k -> k
-
-         let rec argsOf (e: TypedExpr) =
-             match e.Kind with
-             | TEApp(g, a) -> argsOf g @ [ a ]
-             | _ -> []
-
          match headOf te with
          // only a command reifier is a spawn here [D:desugar-namespace]:
          // a library desugar (|seqIter from `for`, |seqRange from a
