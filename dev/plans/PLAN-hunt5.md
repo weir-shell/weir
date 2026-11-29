@@ -1,6 +1,6 @@
 # PLAN — the fifth bug hunt (H5-*)
 
-Status: ROUND 1 REPORTED (2026-11-29). Black-box against the AOT binary
+Status: ROUND 1 REPORTED (2026-11-29); rulings taken and fixes under way on fix/hunt5 (PLAN-hunt5-fixes.md, harness tools/hunt5-repro.weir). Black-box against the AOT binary
 built from main @ bf88699e (`0.0.0-dev+bf88699e`, the v0.0.104 tree).
 3 high, 21 medium, 39 low; one agent finding withdrawn as a harness
 error (D2 below). No fixes here: fixes come after rulings, in
