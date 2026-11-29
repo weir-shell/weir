@@ -4571,9 +4571,23 @@ let private csvRows (who: string) (def: RecordDef) (lines: string list) : Value 
 
     match Csv.parse (lines |> List.mapi (fun i l -> i + 1, l)) with
     | Error e -> failwith $"{who}: {e}"
-    | Ok(header, rows) ->
+    | Ok(hline, header, rows) ->
         let headers = List.toArray header
         let seen = header |> String.concat ", "
+
+        let twice (h: string) =
+            failwith $"{who}: line {hline}: the header names '{excerpt h}' twice — columns are matched by name"
+
+        let where (pick: string -> bool) =
+            headers |> Array.indexed |> Array.filter (snd >> pick) |> Array.map fst
+
+        // the one column the name picks; two of one name refuse only
+        // when a field reads them [D:csv-hunt5]
+        let one (idx: int array) =
+            match idx with
+            | [||] -> None
+            | [| i |] -> Some i
+            | _ -> twice headers[idx[0]]
 
         let fieldCols =
             def.Fields
@@ -4586,23 +4600,23 @@ let private csvRows (who: string) (def: RecordDef) (lines: string list) : Value 
 
                 let hit =
                     if hasWire then
-                        headers |> Array.tryFindIndex (fun h -> h = wire)
+                        one (where ((=) wire))
                     else
-                        headers
-                        |> Array.tryFindIndex (fun h -> h = fname)
+                        one (where ((=) fname))
                         |> Option.orElseWith (fun () ->
-                            match
-                                headers
-                                |> Array.indexed
-                                |> Array.filter (fun (_, h) -> Table.matchKey h = Table.matchKey fname)
-                            with
-                            | [||] -> None
-                            | [| (i, _) |] -> Some i
-                            | hits ->
-                                let a, b = snd hits[0], snd hits[1]
+                            let key = Table.matchKey fname
 
-                                failwith
-                                    $"{who}: columns '{excerpt a}' and '{excerpt b}' both match the field '{fname}' — spell one exactly as the field, or name the column with [<Wire \"…\">]")
+                            match where (fun h -> Table.matchKey h = key) with
+                            | [||] -> None
+                            | [| i |] -> Some i
+                            | hits ->
+                                let a, b = headers[hits[0]], headers[hits[1]]
+
+                                if a = b then
+                                    twice a
+                                else
+                                    failwith
+                                        $"{who}: columns '{excerpt a}' and '{excerpt b}' both match the field '{fname}' — spell one exactly as the field, or name the column with [<Wire \"…\">]")
 
                 match hit, fty with
                 | None, TNamed("Option", _) -> fname, fty, -1

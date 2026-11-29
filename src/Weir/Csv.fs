@@ -106,33 +106,22 @@ let records (lines: (int * string) list) : Result<(int * string list) list, stri
             $"line {l}, col {c}: a quoted cell is never closed — the cell that opens here runs to the end of the input"
     | None -> Ok(List.ofSeq out)
 
-/// the header and the data records under it: every record must carry
-/// the header's number of cells, and a header names each column once
-let parse (lines: (int * string) list) : Result<string list * (int * string list) list, string> =
+/// the header (with its line) and the data records under it: every
+/// record must carry the header's number of cells. What the header
+/// names is the binder's question [D:csv-hunt5]
+let parse (lines: (int * string) list) : Result<int * string list * (int * string list) list, string> =
     match records lines with
     | Error e -> Error e
     | Ok [] -> Error "empty input — expected a header row naming the columns"
     | Ok((hline, header) :: rows) ->
-        let dup =
-            header
-            |> List.countBy id
-            |> List.tryFind (fun (_, k) -> k > 1)
-            |> Option.map fst
-
-        match header |> List.tryFindIndex (fun h -> h.Trim() = ""), dup with
-        | Some i, _ ->
+        match rows |> List.tryFind (fun (_, cs) -> cs.Length <> header.Length) with
+        | Some(n, cs) when cs.Length > header.Length ->
             Error
-                $"line {hline}: the header's column {i + 1} has no name — a CSV read needs a header row naming every column"
-        | _, Some d -> Error $"line {hline}: the header names '{Types.excerpt d}' twice — columns are matched by name"
-        | None, None ->
-            match rows |> List.tryFind (fun (_, cs) -> cs.Length <> header.Length) with
-            | Some(n, cs) when cs.Length > header.Length ->
-                Error
-                    $"line {n}: {cs.Length} cell(s), the header has {header.Length} — a comma or a quote inside a cell needs the cell quoted"
-            | Some(n, cs) ->
-                Error
-                    $"line {n}: {cs.Length} cell(s), the header has {header.Length} — the record is short; every column needs a cell, an empty one included"
-            | None -> Ok(header, rows)
+                $"line {n}: {cs.Length} cell(s), the header has {header.Length} — a comma or a quote inside a cell needs the cell quoted"
+        | Some(n, cs) ->
+            Error
+                $"line {n}: {cs.Length} cell(s), the header has {header.Length} — the record is short; every column needs a cell, an empty one included"
+        | None -> Ok(hline, header, rows)
 
 /// one cell as written: quoted when it holds a comma, a quote, a line
 /// break, or space at either end (which a reader may otherwise trim)

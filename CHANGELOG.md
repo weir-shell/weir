@@ -39,9 +39,14 @@
   too.** In a `within serve` handler, `req |> Http.header
   "last-event-id"` replaces filtering `req.headers` by hand. They take
   anything with a `headers` field; responses work as before.
-- **CSV: a line of spaces is a record.** `from csv` skipped every
-  whitespace-only line as blank, so a one-column file lost rows
-  silently; now only an empty line is skipped, as RFC 4180 reads it.
+- **CSV: a line of spaces is a record, and a header no field reads
+  may be empty or repeated.** `from csv` skipped every whitespace-only
+  line as blank, so a one-column file lost rows silently; now only an
+  empty line is skipped, as RFC 4180 reads it. An empty header cell
+  (what pandas writes for its index column) or a repeated header name
+  refused the whole file; both are ignored unless a field reads that
+  column, and then the read still refuses, naming the duplicate.
+
 
 - **An open stream no longer blocks other requests or holds a
   thread.** A `Reply.stream` or `Reply.events` subscription kept one of

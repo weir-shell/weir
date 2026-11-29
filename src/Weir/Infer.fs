@@ -963,7 +963,7 @@ let private csvDecls
     |> Seq.mapi (fun i l -> i + 1, l)
     |> List.ofSeq
     |> Csv.parse
-    |> Result.map (fun (header, rows) -> header |> List.map (fun h -> { Table.Header = h; Table.Start = 0 }), rows)
+    |> Result.map (fun (_, header, rows) -> header |> List.map (fun h -> { Table.Header = h; Table.Start = 0 }), rows)
     |> columnDecls reserved topName "a CSV file" "empty" (fun s -> s = "")
 
 // ---- format dispatch --------------------------------------------------

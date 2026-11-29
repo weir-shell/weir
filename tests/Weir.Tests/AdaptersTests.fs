@@ -8828,6 +8828,7 @@ let csvTests =
         |> declare "type CGen<'a> = { v: 'a }"
         |> declare "type COne = { n: Option<int> }"
         |> declare "type COneS = { sole: string }"
+        |> declare "type CKey = { k: int }"
 
     let checkOkC input =
         match typecheck tenv (parse input) with
@@ -8999,11 +9000,14 @@ let csvTests =
             clean "a cell error's column name" cell
             Expect.stringContains cell "expected int, got 'x'" "the message is still the cell's"
 
-            let dup = raises [ $"\"{hostile}\",\"{hostile}\""; "1,2" ] "src |> from csv CText"
+            let dup =
+                raises [ $"\"{hostile}\",\"{hostile}\",customer,qty,price"; "1,2,c,3,4.0" ] "src |> from csv COrder"
+
             clean "a repeated header" dup
             Expect.stringContains dup "twice" "the refusal is the duplicate's"
 
-            let long = String.replicate 5000 "h"
+            // normalizes to `a`, so the field reads both
+            let long = "a" + String.replicate 5000 "-"
             let dupLong = raises [ $"{long},{long}"; "1,2" ] "src |> from csv CText"
             Expect.isLessThan dupLong.Length 400 "a huge header cell is excerpted, not reproduced"
 
@@ -9133,6 +9137,36 @@ let csvTests =
                 "the exact spelling decides"
         }
         testList "hunt 5 findings" [
+            test "an empty header cell is ignored when no field reads it [D:csv-hunt5]" {
+                Expect.equal
+                    (runC [ ",a,b"; "0,1,x"; "1,2,y" ] "src |> from csv CText |> Seq.map (fun r -> r.a + r.b)"
+                     |> texts)
+                    [ "1x"; "2y" ]
+                    "a pandas index column"
+
+                Expect.equal
+                    (runC [ "a,b,"; "1,2," ] "src |> from csv CText |> Seq.map (fun r -> r.a + r.b)"
+                     |> texts)
+                    [ "12" ]
+                    "a trailing comma in the header"
+            }
+            test "a duplicated header is ignored when no field reads it, refused when one does [D:csv-hunt5]" {
+                Expect.equal
+                    (runC [ "k,x,x"; "1,2,3" ] "src |> from csv CKey |> Seq.map (fun r -> show r.k)"
+                     |> texts)
+                    [ "1" ]
+                    "the unread duplicate is no one's"
+
+                Expect.stringContains
+                    (raises [ "k,k"; "1,2" ] "src |> from csv CKey")
+                    "line 1: the header names 'k' twice — columns are matched by name"
+                    "the exact name twice"
+
+                Expect.stringContains
+                    (raises [ "ORDERID,ORDERID,customer,qty,price"; "1,2,c,3,4.0" ] "src |> from csv COrder")
+                    "the header names 'ORDERID' twice"
+                    "the loose name twice"
+            }
             test "a line of whitespace is a record; only an empty line is skipped [D:csv-hunt5]" {
                 Expect.equal
                     (runC [ "sole"; "   "; "x"; "\t"; ""; " "; "" ] "src |> from csv COneS |> Seq.map (fun r -> r.sole)"
