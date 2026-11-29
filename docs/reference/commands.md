@@ -72,7 +72,8 @@ POSIX they read `$XDG_*` with the usual fallbacks (`~/.config`); on
 Windows, `%APPDATA%`/`%LOCALAPPDATA%`.
 
 `cd dir` changes the session's directory (relative to the current one;
-`cd` alone goes home) and returns the absolute path. `pwd` is the
+`cd` alone goes home) and returns the absolute path; as a statement in a
+script it prints nothing. `pwd` is the
 current directory as a `string`, read when used.
 
 If one command's arguments and environment exceed the OS limit
