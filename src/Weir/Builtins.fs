@@ -3735,7 +3735,7 @@ type private WindowStream(inner: Stream, start: int64, len: int64) =
 // `off` up to the size at open (a snapshot), and the offset just past the
 // last one's '\n'. File.read's decoding and line split over that window;
 // a UTF-8 BOM is skipped only at offset 0.
-let private readLinesFrom (op: string) (r: string) (off: int64) : string[] * int64 =
+let private readLinesFrom (op: string) (r: string) (off: int64) : string[] * int64[] * int64 =
     withReadStream r (fun s ->
         if not s.CanSeek then
             failwith $"{op}: {quoteData r} is not a regular file (a FIFO or device cannot seek to an offset)"
@@ -3770,7 +3770,16 @@ let private readLinesFrom (op: string) (r: string) (off: int64) : string[] * int
             if (b0 = 0xFFuy && b1 = 0xFEuy) || (b0 = 0xFEuy && b1 = 0xFFuy) || utf32be then
                 failwith $"{op}: {quoteData r} starts with a UTF-16/32 byte order mark — byte offsets need UTF-8 text"
 
-        if off > 0L && readByteAt (off - 1L) <> 10uy then
+        // a line start: past a '\n', or past a lone '\r' — every line's
+        // `end` is one [D:readfrom-line-ends]
+        let atLineStart =
+            off = 0L
+            || (match readByteAt (off - 1L) with
+                | 10uy -> true
+                | 13uy -> off = size || readByteAt off <> 10uy
+                | _ -> false)
+
+        if not atLineStart then
             failwith
                 $"{op}: the offset {off} is not at a line start in {quoteData r} — the byte before it is not a newline (pass 0 or a 'next' File.readFrom returned)"
 
@@ -3794,12 +3803,52 @@ let private readLinesFrom (op: string) (r: string) (off: int64) : string[] * int
             scan size
 
         if lastLf < 0L then
-            [||], off
+            [||], [||], off
         else
             let next = lastLf + 1L
+
+            // each line's end, as the reader below splits them: at '\n',
+            // '\r\n' or a lone '\r' [D:readfrom-line-ends]
+            let ends =
+                let acc = ResizeArray<int64>()
+                let buf = Array.zeroCreate<byte> 65536
+                let mutable p = off
+                let mutable cr = false
+                s.Position <- off
+
+                while p < next do
+                    let n = int (min (int64 buf.Length) (next - p))
+                    s.ReadExactly(buf, 0, n)
+
+                    for i in 0 .. n - 1 do
+                        let at = p + int64 i
+
+                        match buf[i] with
+                        | 10uy ->
+                            // the '\n' of a '\r\n' moves the end it closed
+                            if cr then
+                                acc[acc.Count - 1] <- at + 1L
+                            else
+                                acc.Add(at + 1L)
+
+                            cr <- false
+                        | 13uy ->
+                            acc.Add(at + 1L)
+                            cr <- true
+                        | _ -> cr <- false
+
+                    p <- p + int64 n
+
+                acc.ToArray()
+
             use w = new WindowStream(s, off, next - off)
             use sr = new StreamReader(w, System.Text.UTF8Encoding(false), (off = 0L))
-            readAllLines sr, next)
+            let lines = readAllLines sr
+
+            if lines.Length <> ends.Length then
+                failwith $"unreachable: {op} split {lines.Length} line(s) and found {ends.Length} end(s)"
+
+            lines, ends, next)
 
 let private readTextShared (r: string) : string =
     withReadStream r (fun s ->
@@ -5193,10 +5242,14 @@ let private fileMembers: (string * Ty * Value) list = [
                 PlanMode.checkRead "File.readFrom" r
                 readGuard "File.readFrom" r
 
-                let lines, next =
+                let lines, ends, next =
                     ioGuarded "File.readFrom" r (fun () -> readLinesFrom "File.readFrom" r off)
 
-                VRecord("FileChunk", [ "lines", VSeq(Array.map VStr lines :> seq<Value>); "next", VSize next ])
+                // a line with where it ends [D:readfrom-line-ends]
+                let rows =
+                    Array.map2 (fun l e -> VRecord("FileLine", [ "line", VStr l; "end", VSize e ])) lines ends
+
+                VRecord("FileChunk", [ "lines", VSeq(rows :> seq<Value>); "next", VSize next ])
             | _ -> unreachable "the checker rejects 'File.readFrom' on these arguments"))
     // a token in a file is a real pattern [D:secret]: a mounted
     // container secret is a file. One member (a family would be
@@ -9104,9 +9157,9 @@ let builtinDocs: Lazy<Map<string, BuiltinDoc>> =
              |> named [ "path" ])
             "File.readFrom",
             (bd
-                "Read the complete lines of a file from a byte offset, for polling a file that is being appended to. Returns a FileChunk: lines, and next, the offset to pass on the next call. Only the bytes from the offset to the file's size when the read starts are read, and a last line without its newline yet is left for the next call, so every line is returned once and whole. Lines decode as File.read's do (a BOM is skipped only at offset 0, and a \\r\\n line ending counts as two bytes). Raises when the offset is past the end (the file was truncated or replaced) or is not at the start of a line; pass 0 or a next this function returned."
+                "Read the complete lines of a file from a byte offset, for polling a file that is being appended to. Returns a FileChunk: lines, each a FileLine (its text as line, and end, the byte offset just past it), and next, the offset to pass on the next call (the last line's end). Only the bytes from the offset to the file's size when the read starts are read, and a last line without its newline yet is left for the next call, so every line is returned once and whole. Lines decode as File.read's do (a BOM is skipped only at offset 0, and a \\r\\n line ending counts as two bytes). Raises when the offset is past the end (the file was truncated or replaced) or is not at the start of a line; pass 0, a next, or a line's end."
                 (Some
-                    "let d = Path.newTempDir ()\nlet f = $\"{d}/log.txt\"\n[\"a\"; \"b\"] |> File.append f\nlet c = File.readFrom 0B f\nc.lines |> Seq.iter print\n[\"c\"] |> File.append f\n(File.readFrom c.next f).lines |> Seq.iter print\nDir.deleteAll d")
+                    "let d = Path.newTempDir ()\nlet f = $\"{d}/log.txt\"\n[\"a\"; \"b\"] |> File.append f\nlet c = File.readFrom 0B f\nc.lines |> Seq.iter (fun l -> print l.line)\n[\"c\"] |> File.append f\n(File.readFrom c.next f).lines |> Seq.iter (fun l -> print l.line)\nDir.deleteAll d")
                 None
              |> named [ "offset"; "path" ])
             "File.readBytes",
@@ -9812,9 +9865,14 @@ let builtinDocs: Lazy<Map<string, BuiltinDoc>> =
                 None
                 None
             "EnvVar", bd "A name/value environment pair. From `Env.vars` / `pair` / `ofPairs` / `fromFile`." None None
+            "FileLine",
+            bd
+                "One line of a File.readFrom chunk: line, its text, and end, the byte offset just past it. An end is a valid offset for File.readFrom, so a reader can resume after any line."
+                None
+                None
             "FileChunk",
             bd
-                "What File.readFrom returns: lines, the complete lines read, and next, the byte offset just past the last one (the offset you started from when there were none). Pass next to the following File.readFrom."
+                "What File.readFrom returns: lines, the complete lines read (each a FileLine), and next, the byte offset just past the last one (the offset you started from when there were none). Pass next to the following File.readFrom."
                 None
                 None
             "FileKind",

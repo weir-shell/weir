@@ -2704,17 +2704,25 @@ let fileTests =
         test "File.readFrom: offsets 0 and mid-file, next, partial tail, CRLF, UTF-8, BOM, edges" {
             let path = weirPath (tempPath "weir-readfrom" + ".txt")
 
-            let chunk (off: int) =
+            // each line is a FileLine: its text and where it ends
+            // [D:readfrom-line-ends]
+            let rows (off: int) =
                 match run $"File.readFrom (Size.bytes {off}) \"{path}\"" with
                 | VRecord("FileChunk", [ "lines", VSeq ls; "next", VSize n ]) ->
                     (ls
                      |> Seq.map (fun v ->
                          match v with
-                         | VStr s -> s
+                         | VRecord("FileLine", [ "line", VStr s; "end", VSize e ]) -> s, e
                          | v -> failtest $"{v}")
                      |> List.ofSeq),
                     n
                 | v -> failtest $"unexpected {v}"
+
+            let chunk (off: int) =
+                let ls, n = rows off
+                List.map fst ls, n
+
+            let ends (off: int) = rows off |> fst |> List.map snd
 
             let raises (off: int) (frag: string) =
                 let ex =
@@ -2734,6 +2742,11 @@ let fileTests =
                 raises 15 "(14 bytes)"
                 raises 5 "the offset 5 is not at a line start"
                 raises (-1) "negative"
+                Expect.equal (ends 0) [ 4L; 8L; 14L ] "each line's end is the offset past its newline"
+                Expect.equal (ends 4) [ 8L; 14L ] "ends are file offsets, whatever the start"
+
+                for e in ends 0 do
+                    Expect.equal (snd (chunk (int e))) 14L "every end is an offset the next read takes"
 
                 // the snapshot ends mid-line: the partial line waits
                 put (utf8 "a\nhalf")
@@ -2746,17 +2759,26 @@ let fileTests =
                 put (utf8 "a\r\nbb\r\nc\r")
                 Expect.equal (chunk 0) ([ "a"; "bb" ], 7L) "CRLF lines, next past the LF"
                 Expect.equal (chunk 3) ([ "bb" ], 7L) "from after the first CRLF"
+                Expect.equal (ends 0) [ 3L; 7L ] "a CRLF line ends past its LF"
+                raises 2 "the offset 2 is not at a line start"
+
+                // a lone CR ends a line, as File.read splits it, and its end resumes
+                put (utf8 "a\rb\nc\n")
+                Expect.equal (rows 0) ([ "a", 2L; "b", 4L; "c", 6L ], 6L) "a lone CR is a line end"
+                Expect.equal (chunk 2) ([ "b"; "c" ], 6L) "the offset past a lone CR is a line start"
 
                 // multibyte UTF-8: next counts bytes, not chars
                 put (utf8 "\u00E9\uD83D\uDE00\nx\n")
                 Expect.equal (chunk 0) ([ "\u00E9\uD83D\uDE00"; "x" ], 9L) "2 + 4 + 1 + 2 bytes"
                 Expect.equal (chunk 7) ([ "x" ], 9L) "from the second line"
+                Expect.equal (ends 0) [ 7L; 9L ] "ends count bytes"
                 raises 1 "not at a line start"
 
                 // a BOM is skipped at offset 0 only, and counted in next
                 put (Array.append [| 0xEFuy; 0xBBuy; 0xBFuy |] (utf8 "x\ny\n"))
                 Expect.equal (chunk 0) ([ "x"; "y" ], 7L) "the BOM is not part of the first line"
                 Expect.equal (chunk 5) ([ "y" ], 7L) "mid-file"
+                Expect.equal (ends 0) [ 5L; 7L ] "the BOM's bytes count toward the first end"
 
                 put (Array.concat [ utf8 "x\n"; [| 0xEFuy; 0xBBuy; 0xBFuy |]; utf8 "y\n" ])
                 Expect.equal (chunk 2) ([ "\uFEFFy" ], 7L) "a BOM past offset 0 is content, as File.read keeps it"

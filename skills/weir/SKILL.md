@@ -685,7 +685,10 @@ print $"{[1; 2] |> Seq.skip 5 |> Seq.freeze |> try result}"
   [D:wire-codecs], or convert via `Size.toBytes`. No `print` (holes
   render: `$"{sz}"`).
 - Polling an append-only file is `File.readFrom offset path :
-  FileChunk` [D:file-readfrom] — `{ lines: seq<string>; next: Size }`:
+  FileChunk` [D:file-readfrom] — `{ lines: seq<FileLine>; next: Size }`,
+  a `FileLine` being `{ line: string; end: Size }` [D:readfrom-line-ends]
+  (`c.lines |> Seq.map _.line` for the text alone; `end` is the offset
+  just past that line, itself a valid offset to resume from):
   the COMPLETE lines from byte `offset` up to the file's size when the
   read starts (a snapshot — bytes appended during the read wait), and
   `next`, the offset just past the last returned line's `\n` (the
@@ -698,18 +701,18 @@ print $"{[1; 2] |> Seq.skip 5 |> Seq.freeze |> try result}"
   `File.read`, and decode as its lines do (a UTF-8 BOM is skipped at
   offset 0 only; `\r\n` counts two bytes). An offset past the end (the
   file was truncated or replaced) raises naming both numbers; one that
-  is not at a line start (the byte before it is not `\n`) raises —
-  pass `0B` or a `next`. A read: `readonly` admits it, `pure` refuses.
+  is not at a line start (the byte before it is not `\n`, nor a lone
+  `\r`) raises — pass `0B`, a `next`, or a line's `end`. A read: `readonly` admits it, `pure` refuses.
 
 ```weir
 within tmp d
     let log = $"{d}/events.jsonl"
     ["a"; "b"] |> File.append log
     let c = File.readFrom 0B log
-    c.lines |> Seq.iter print
+    c.lines |> Seq.iter (fun l -> print $"{l.line} ends at {l.end}")
     ["c"] |> File.append log
     let c2 = File.readFrom c.next log
-    print $"{c2.lines |> Seq.head} next={c2.next}"
+    print $"{(Seq.head c2.lines).line} next={c2.next}"
 ```
 - Time is `Duration` (integer ms inside): literals `500ms`/`30s`/`2m`/`1h`
   (single-unit, expression position; in command position `30s` is an
@@ -3708,6 +3711,7 @@ the checker's own environment [D:surface-gate] — same contract as above:
 - type `EnvVar`: { `name` `value` }
 - type `FileKind`: `Regular` `Directory` `Symlink`
 - type `FileChunk`: { `lines` `next` }
+- type `FileLine`: { `line` `end` }
 - type `FileRow`: { `name` `kind` `target` `bytes` `modified` `hidden` `path` }
 - type `HttpBody`: `NoBody` `RawJson` `Text` `Stream` `Events` `Form`
 - type `HttpMethod`: `Get` `Post` `Put` `Delete` `Patch` `Head` `Options` `Query` `Other`
