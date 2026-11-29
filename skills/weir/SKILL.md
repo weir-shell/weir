@@ -322,10 +322,10 @@ type T = { [<Shrot "c">] A: int } // unknown attribute: did you mean 'Short'?
   is PURE (the `pure` rules; `fail` is fine, `exit` refuses), may not
   call its own `create`, and belongs to single-case unions with a
   payload only. Every boundary runs it: `from
-  json`/`jsonl`/`yaml`/`toml` (the error names the path: `from json:
+  json`/`jsonl`/`yaml`/`toml`/`csv` (the error names the path: `from json:
   users[0].email: not an email: x`), `Args.load`/`Env.load` (a usage
-  error, exit 2; `--help` shows `--to <Email>`); `to json`/`to yaml`
-  write the payload. `show`, interpolation and `==` see an ordinary
+  error, exit 2; `--help` shows `--to <Email>`); `to json`/`to yaml`/
+  `to csv` write the payload. `show`, interpolation and `==` see an ordinary
   single-case union. See docs/reference/types.md#validated-types.
 
 ```weir
@@ -2160,18 +2160,24 @@ refs |> Seq.iter (fun r -> print r.Include)
   that only match it loosely refuse. An element holding line breaks is
   several lines. A cell may be QUOTED: inside, a comma is data, `""` is one
   quote, and a line break belongs to the cell (a record can span
-  lines). Cells are `string`/`int`/`float`/`bool`/`Uuid`, or `Option`
-  of one; an `Instant`/`Duration`/`Size` field needs the wire attribute
-  it needs for json (`[<Iso8601>]`, `[<Millis>]`, `[<ByteCount>]`…);
+  lines). Cells are `string`/`int`/`float`/`bool`/`Uuid`/`Secret`, or
+  `Option` of one; an `Instant`/`Duration`/`Size` field needs the wire
+  attribute it needs for json (`[<Iso8601>]`, `[<Millis>]`,
+  `[<ByteCount>]`…); a validated type over one of those is its
+  payload's cell (`validate` runs; the error names line and column);
   records, seqs and unions are refused at CHECK. An EMPTY cell is None
-  for an Option, `""` for a string, an error elsewhere. A column no
-  field names is ignored; a field with no column must be an Option.
-  Nothing is guessed: a wrong cell count, an unparseable cell, a stray
-  or unclosed quote raises naming line and column. `to csv` writes the
-  header then a record per element, columns in the type's DECLARED
-  field order (an anonymous record's: alphabetical), quoting a cell
-  that needs it; None is an empty cell. No `seq`/`stream`/`Map` around
-  the type. `#infer <src> |> from csv as Row` drafts the record.
+  for an Option, `""` for a string, an error elsewhere. An EMPTY LINE
+  is skipped; a line of spaces is a record. A column no field names is
+  ignored (an empty or repeated header too); a field with no column
+  must be an Option. Nothing is guessed: a wrong cell count, an
+  unparseable cell, a stray or unclosed quote raises naming line and
+  column. `to csv` writes the header (an empty seq: the header alone)
+  then a record per element, columns in the type's DECLARED field
+  order (an anonymous record's: alphabetical), quoting a cell that
+  needs it; None is an empty cell; a `Secret` field is refused at
+  CHECK. No `seq`/`stream`/`Map` around the type; a generic record's
+  instance (`from csv Row<string>`) is fine. `#infer <src> |> from csv
+  as Row` drafts the record.
 
 ```weir
 type Order = { orderId: int; customer: string; qty: int; note: Option<string> }

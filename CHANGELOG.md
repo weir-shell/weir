@@ -48,6 +48,14 @@
   column, and then the read still refuses, naming the duplicate.
 
 
+- **CSV cells can be validated types and `Secret`.** A field typed
+  `Email` (a validated type over a string) parses the cell as the
+  payload and runs `validate`; a refusal is
+  `from csv: line 3: column 'email': not an email: x`. A `Secret`
+  field wraps its cell, and an error in a row type holding a `Secret`
+  withholds the bad cell. `to csv` of a `Secret` field is a check
+  error that names `Secret.reveal`.
+
 - **An open stream no longer blocks other requests or holds a
   thread.** A `Reply.stream` or `Reply.events` subscription kept one of
   the server's `maxConcurrent` slots for as long as it was open, so a

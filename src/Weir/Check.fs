@@ -2548,19 +2548,30 @@ let private tableableRecord (span: Span) (def: RecordDef) : Result<unit, TypeErr
 
 // a CSV cell [D:csv-adapter]: a scalar or Option of one. An Instant, a
 // Duration or a Size has no one text form, so its field's wire codec
-// says which — the declaration law the other adapters already apply
+// says which — the declaration law the other adapters already apply.
+// A validated type is its payload's cell and a Secret reads as json
+// reads it [D:csv-hunt5]
 let private csvAdmittedSet =
-    "a CSV cell is string, int, float, bool or Uuid, an Instant, Duration or Size carrying its wire attribute, or Option of one of those"
+    "a CSV cell is string, int, float, bool, Uuid or Secret, an Instant, Duration or Size carrying its wire attribute, a validated type over one of those, or Option of one of those"
 
-let private csvableRecord (span: Span) (def: RecordDef) : Result<unit, TypeError> =
+let private csvableRecord (reading: bool) (env: TypeEnv) (span: Span) (def: RecordDef) : Result<unit, TypeError> =
     allOk def.Fields (fun (name, ty) ->
-        let cell (t: Ty) =
+        let rec cell (t: Ty) =
             match t with
             | TStr
             | TInt
             | TFloat
             | TBool
             | TUuid -> Ok()
+            | TSecret when reading -> Ok()
+            | TNamed(n, []) when
+                (match typeDefFor env n with
+                 | Some(Union udef) -> udef.Validated.IsSome
+                 | _ -> false)
+                ->
+                (match typeDefFor env n with
+                 | Some(Union { Cases = [ (_, Some pty) ] }) -> cell pty
+                 | _ -> failwith "unreachable: checkDecl admits validate on one case with a payload")
             | TInstant
             | TDur
             | TSize when (fieldCodec def name).IsSome -> Ok()
@@ -2574,6 +2585,9 @@ let private csvableRecord (span: Span) (def: RecordDef) : Result<unit, TypeError
                     $"field '{name}': a Duration has no one CSV spelling — say which with [<Millis>] or [<Seconds>]"
             | TSize ->
                 err span $"field '{name}': a Size has no one CSV spelling — write its byte count with [<ByteCount>]"
+            | WireRefused teach ->
+                let why = teach "CSV"
+                err span $"field '{name}': {why}"
             | t -> err span $"field '{name}': type {formatTy t} is not admitted; {csvAdmittedSet}"
 
         match ty with
@@ -5955,7 +5969,8 @@ let rec private infer (ctx: Ctx) (env: TypeEnv) (expr: Expr) : Result<TypedExpr,
                 | TSeq(TNamed(n, []) as elem) ->
                     match typeDefFor wenv n with
                     | Some(Record def) when def.Params.IsEmpty ->
-                        do! csvableRecord toExpr.Span def
+                        do! csvableRecord false wenv toExpr.Span def
+                        let! unions = unionWriteTable toExpr.Span wenv elem
                         let order = def.Fields |> List.mapi (fun i (f, _) -> $"{i:D6}", f) |> Map.ofList
 
                         let header =
@@ -5975,7 +5990,7 @@ let rec private infer (ctx: Ctx) (env: TypeEnv) (expr: Expr) : Result<TypedExpr,
                                                 |> Map.add "|csv-order" order
                                                 |> Map.add "|csv-header" header,
                                                 wireCodecsOf wenv elem,
-                                                Map.empty,
+                                                unions,
                                                 false,
                                                 None
                                             )
@@ -7054,10 +7069,18 @@ let rec private infer (ctx: Ctx) (env: TypeEnv) (expr: Expr) : Result<TypedExpr,
             | "csv", Some name ->
                 match typeDefFor env name with
                 | Some(Record def) when def.Params.IsEmpty ->
-                    do! csvableRecord expr.Span def
+                    do! csvableRecord true env expr.Span def
 
                     return {
-                        Kind = TEFrom("csv", TopRec def, Map.ofList [ def.Name, def ], Map.empty, false, false)
+                        Kind =
+                            TEFrom(
+                                "csv",
+                                TopRec def,
+                                Map.ofList [ def.Name, def ],
+                                jsonUnionsClosure env Map.empty (TNamed(name, [])),
+                                false,
+                                false
+                            )
                         // an instance reads as itself [D:wire-generics]
                         Ty = TFun(TSeq TStr, TSeq slotTy)
                         Span = expr.Span

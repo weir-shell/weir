@@ -312,10 +312,10 @@ let e = Email "x" // 'Email' is validated — build it with Email.create (it rai
   that uses it (`Dir.exists`, or the failing `File.read`). Raising is
   not an effect, so `fail` is fine; `exit` is refused. It cannot call
   its own `T.create` (weir has no recursion).
-- **Every boundary runs it.** `from json`/`jsonl`/`yaml`/`toml`,
+- **Every boundary runs it.** `from json`/`jsonl`/`yaml`/`toml`/`csv`,
   `Args.load` and `Env.load` read the payload and then validate,
   failing with the field path, flag or variable
-  ([Adapters](adapters.md#validated-types-at-the-boundaries)); `to json`/`to yaml`
+  ([Adapters](adapters.md#validated-types-at-the-boundaries)); `to json`/`to yaml`/`to csv`
   write the payload. `show`, interpolation and `==` treat the value as
   any single-case union. `Args.load` and `Env.load` refuse a validated
   field over an optional payload (`Port of Option<int>`): one flag or

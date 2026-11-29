@@ -4560,14 +4560,25 @@ let private tableRows (who: string) (def: RecordDef) (lines: string list) : Valu
 /// read comma-separated records under the declared row record
 /// [D:csv-adapter]: the first record is the header; each field reads the
 /// column named for it ([<Wire "…">] verbatim, otherwise the normalized
-/// names match, as a table's do). A column no field names is ignored; a
-/// field with no column is None when it is an Option and an error
-/// otherwise. An empty cell is None for an Option, "" for a string, and
-/// an error for any other type
-let private csvRows (who: string) (def: RecordDef) (lines: string list) : Value =
+/// names match, as a table's do). A column no field names is ignored,
+/// whatever its name [D:csv-hunt5]; a field with no column is None when
+/// it is an Option and an error otherwise. An empty cell is None for an
+/// Option, "" for a string, and an error for any other type
+let private csvRows
+    (who: string)
+    (def: RecordDef)
+    (udefs: Map<string, UnionDef>)
+    (holdsSecret: bool)
+    (lines: string list)
+    : Value =
     // an element holding line breaks is several lines, as the other
     // adapters read it
     let lines = lines |> List.collect (fun l -> l.Split '\n' |> List.ofArray)
+
+    // a bad cell is withheld when the row type holds a Secret
+    // [D:from-secret-excerpt]
+    let cite (s: string) =
+        if holdsSecret then secretExcerpt else $"'{quoteData s}'"
 
     match Csv.parse (lines |> List.mapi (fun i l -> i + 1, l)) with
     | Error e -> failwith $"{who}: {e}"
@@ -4627,38 +4638,59 @@ let private csvRows (who: string) (def: RecordDef) (lines: string list) : Value 
                         $"{who}: missing column {want} for field '{fname}' — the header has: {quoteData seen} (declare the field Option to read a file without it)"
                 | Some i, _ -> fname, fty, i)
 
+        // a validated type's cell is its payload's [D:csv-hunt5]
+        let validated (t: Ty) =
+            match t with
+            | TNamed(n, []) when udefs.ContainsKey n && udefs[n].Validated.IsSome ->
+                match udefs[n].Cases with
+                | [ (_, Some pty) ] -> Some(udefs[n].Validated.Value, pty)
+                | _ -> unreachable "checkDecl admits validate on one case with a payload"
+            | _ -> None
+
+        let rec payloadTy (t: Ty) =
+            match validated t with
+            | Some(_, pty) -> payloadTy pty
+            | None -> t
+
         let cellValue (line: int) (fname: string) (col: int) (ty: Ty) (raw: string) : Value =
             // the header is the file's own text [D:tty-diag-sanitize]
             let at = $"{who}: line {line}: column '{excerpt headers[col]}'"
 
-            let scalar (t: Ty) (s: string) =
-                match t, Types.fieldCodec def fname with
-                | _, Some c ->
+            let rec scalar (t: Ty) (s: string) =
+                match validated t, t, Types.fieldCodec def fname with
+                | Some(id, pty), _, _ ->
+                    match runCreate id (scalar pty s) with
+                    | Ok v -> v
+                    | Error msg -> failwith $"{at}: {msg}"
+                | _, _, Some c ->
                     let num =
                         match System.Int64.TryParse s with
                         | true, n -> Some n
                         | _ -> None
 
                     decodeCoded at c (Some s) num
-                | TStr, _ -> VStr s
-                | TInt, _ ->
+                | _, TStr, _ -> VStr s
+                // the cell wraps on the way in [D:secret-read]
+                | _, TSecret, _ -> VSecret s
+                | _, TInt, _ ->
                     match System.Int64.TryParse s with
                     | true, n -> VInt n
-                    | _ -> failwith $"{at}: expected int, got '{quoteData s}'"
-                | TFloat, _ ->
+                    | _ -> failwith $"{at}: expected int, got {cite s}"
+                | _, TFloat, _ ->
                     match parseFloat s with
                     | Ok f -> VFloat f
-                    | Error _ -> failwith $"{at}: expected float, got '{quoteData s}'"
-                | TBool, _ ->
+                    | Error _ -> failwith $"{at}: expected float, got {cite s}"
+                | _, TBool, _ ->
                     match s with
                     | "true" -> VBool true
                     | "false" -> VBool false
-                    | _ -> failwith $"{at}: expected bool (exactly true/false), got '{quoteData s}'"
-                | TUuid, _ ->
+                    | _ -> failwith $"{at}: expected bool (exactly true/false), got {cite s}"
+                | _, TUuid, _ ->
                     match parseUuid s with
                     | Ok g -> VUuid g
+                    | Error _ when holdsSecret -> failwith $"{at}: expected uuid, got {cite s}"
                     | Error e -> failwith $"{at}: {e}"
-                | t, _ -> unreachable $"the checker restricts CSV cells to scalars: {formatTy t}"
+                | _, t, _ -> unreachable $"the checker restricts CSV cells to scalars: {formatTy t}"
 
             match ty with
             | TNamed("Option", [ inner ]) ->
@@ -4666,7 +4698,11 @@ let private csvRows (who: string) (def: RecordDef) (lines: string list) : Value 
                     VUnion("None", None)
                 else
                     VUnion("Some", Some(scalar inner raw))
-            | TStr when (Types.fieldCodec def fname).IsNone -> VStr raw
+            | t when
+                (payloadTy t = TStr || payloadTy t = TSecret)
+                && (Types.fieldCodec def fname).IsNone
+                ->
+                scalar t raw
             | t when raw = "" -> failwith $"{at}: an empty cell — declare Option<{formatTy t}> to read it as None"
             | t -> scalar t raw
 
@@ -4690,10 +4726,11 @@ let private csvRows (who: string) (def: RecordDef) (lines: string list) : Value 
 /// write records as CSV [D:csv-adapter]: the header, then a record per
 /// element, columns in the declared field order the node carries. The
 /// header is the node's too, so an empty seq still writes it
-/// [D:csv-hunt5]; None is an empty cell
+/// [D:csv-hunt5]; a validated cell is its payload; None is an empty cell
 let private csvLines
     (renames: Map<string, Map<string, string>>)
     (codecs: Map<string, Map<string, Codec>>)
+    (unions: Map<string, WireCase>)
     (rows: seq<Value>)
     : seq<Value> =
     let column (key: string) =
@@ -4709,6 +4746,7 @@ let private csvLines
         match codec, v with
         | _, VUnion("None", None) -> ""
         | _, VUnion("Some", Some inner) -> cell where codec inner
+        | _, VUnion(c, Some payload) when Map.tryFind c unions = Some WireValidated -> cell where codec payload
         | Some c, v ->
             match encodeCoded where c v with
             | VStr s -> s
@@ -4828,7 +4866,7 @@ let private fromAdapter
                 let strs = lines |> Seq.map (lineText "from") |> List.ofSeq
 
                 match top with
-                | TopRec def -> csvRows "from csv" def strs
+                | TopRec def -> csvRows "from csv" def udefs holdsSecret strs
                 | TopUnion _
                 | TopValue _ -> unreachable "the checker admits only records at the CSV boundary"
             | v -> unreachable $"the checker rejects 'from' on {formatValue v}")
@@ -8015,11 +8053,11 @@ and private evalNode (env: Scope) (te: TypedExpr) : Value =
             match v with
             | VSeq items -> VSeq(items |> Seq.map (encodeTree "jsonl" codecs >> jsonLine renames unions >> VStr))
             | v -> unreachable $"the checker rejects 'to jsonl' on {formatValue v}")
-    | TETo("csv", renames, codecs, _, _, _) ->
+    | TETo("csv", renames, codecs, unions, _, _) ->
         // a header and a record per element [D:csv-adapter], lazily
         VBuiltin(fun v ->
             match v with
-            | VSeq rows -> VSeq(csvLines renames codecs rows)
+            | VSeq rows -> VSeq(csvLines renames codecs unions rows)
             | v -> unreachable $"the checker rejects 'to csv' on {formatValue v}")
     | TETo(fmt, renames, codecs, unions, _, _) ->
         // one document [D:to-jsonl] — the whole value through the same

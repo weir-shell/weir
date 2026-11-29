@@ -9204,6 +9204,49 @@ let csvTests =
                     "'CGen' is generic — name the instance the rows hold, e.g. from csv CGen<int>"
                     "a bare generic name"
             }
+            test "validated types and Secret are cells: validate runs, a Secret wraps and is never echoed [D:csv-hunt5]" {
+                let script = [
+                    "type Email = Email of string"
+                    "    validate s = if not (Str.contains \"@\" s) then fail $\"not an email: {s}\""
+                    "type Small = Small of int"
+                    "    validate n = if n > 9 then fail \"too big\""
+                    "type U = { name: string; email: Email; n: Option<Small> }"
+                    "let ok = [\"name,email,n\"; \"ada,a@b,3\"] |> from csv U |> Seq.freeze"
+                    "if show (Seq.head ok).email <> \"Email \\\"a@b\\\"\" then fail (show (Seq.head ok))"
+                    "if (ok |> to csv |> Str.join \"/\") <> \"name,email,n/ada,a@b,3\" then fail \"write\""
+                    "match [\"name,email,n\"; \"ada,a@b,1\"; \"b,x,2\"] |> from csv U |> Seq.freeze |> try result with"
+                    "| Error m when m == \"from csv: line 3: column 'email': not an email: x\" -> ()"
+                    "| other -> fail (show other)"
+                    "match [\"name,email,n\"; \"ada,a@b,12\"] |> from csv U |> Seq.freeze |> try result with"
+                    "| Error m when m == \"from csv: line 2: column 'n': too big\" -> ()"
+                    "| other -> fail (show other)"
+                    "type R = { user: string; n: int; tok: Secret }"
+                    "let r = [\"user,n,tok\"; \"ada,1,hunter2\"] |> from csv R |> Seq.head"
+                    "if Secret.reveal r.tok <> \"hunter2\" || show r.tok <> \"***\" then fail \"secret\""
+                    "match [\"user,n,tok\"; \"ada,xx,hunter2\"] |> from csv R |> Seq.freeze |> try result with"
+                    "| Error m when m == \"from csv: line 2: column 'n': expected int, got <excerpt withheld: the type holds a Secret>\" -> ()"
+                    "| other -> fail (show other)"
+                ]
+
+                withTempDir "weir-csv-h5" (fun td ->
+                    let path = Path.Combine(td, "v.weir")
+                    File.WriteAllLines(path, script)
+                    Expect.isEmpty (errorMsgsIn path script) "checks clean"
+                    Expect.equal (Weir.Script.run path []) 0 "the self-checking script runs clean")
+
+                Expect.exists
+                    (errorMsgsIn "w.weir" [
+                        "type R = { user: string; tok: Secret }"
+                        "[{ user = \"a\"; tok = Secret.of \"x\" }] |> to csv |> Seq.iter print"
+                    ])
+                    (fun m -> m.Contains "field 'tok': a Secret must not cross to CSV — Secret.reveal it")
+                    "to csv of a Secret refuses at check"
+
+                Expect.stringContains
+                    (checkErrC "src |> from csv CBadSeq").Message
+                    "a CSV cell is string, int, float, bool, Uuid or Secret, an Instant, Duration or Size carrying its wire attribute, a validated type over one of those, or Option of one of those"
+                    "the admitted set names them"
+            }
             test "a line of whitespace is a record; only an empty line is skipped [D:csv-hunt5]" {
                 Expect.equal
                     (runC [ "sole"; "   "; "x"; "\t"; ""; " "; "" ] "src |> from csv COneS |> Seq.map (fun r -> r.sole)"
