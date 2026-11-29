@@ -605,6 +605,151 @@ type ModuleLoads() =
 
             realias (result ())
 
+/// the import statements of a module source, located (line, col, path),
+/// read by the real assembler and parser; a source that does not decode
+/// or assemble yields none here, and validation reports it located
+let importsOfSource (bytes: byte[]) : (int * int * string) list =
+    try
+        let body, off, _ = scriptBody (decodeSourceLines bytes)
+        let numbered = body |> List.mapi (fun i l -> off + i + 1, l)
+
+        match assemble numbered with
+        | Error _ -> []
+        | Ok lls ->
+            let r = resolver (moduleBaseTypeEnv "/vendored.weir")
+
+            lls
+            |> List.choose (fun ll ->
+                if ll.Text.TrimStart().StartsWith "import" then
+                    match Parser.parseLineFull r ll.Text with
+                    | Ok(SImport(p, span, _)) ->
+                        let l, c = translate ll span.Start.Col
+                        Some(l, c, p)
+                    | _ -> None
+                else
+                    None)
+    with _ -> []
+
+// ---- a vendored module's identity [D:vendored-identity] --------------------
+
+// the .weir/modules directory a file sits under, if any
+let private vendoredRoot (real: string) : string option =
+    let rec up (dir: string) =
+        if isNull dir then
+            None
+        elif
+            IO.Path.GetFileName dir = "modules"
+            && IO.Path.GetFileName(IO.Path.GetDirectoryName dir |> Option.ofObj |> Option.defaultValue "") = ".weir"
+        then
+            Some dir
+        else
+            up (IO.Path.GetDirectoryName dir)
+
+    up (IO.Path.GetDirectoryName real)
+
+// each vendored file's identity: its bytes and its imports' identities, so
+// two copies are one module only when everything they reach is the same
+let private vendoredIdentities (root: string) (files: string list) : Map<string, string> =
+    let inRoot = Set.ofList files
+    let ids = Collections.Generic.Dictionary<string, string>()
+
+    let rec idOf (visiting: Set<string>) (file: string) : string =
+        match ids.TryGetValue file with
+        | true, id -> id
+        | _ ->
+            let bytes = IO.File.ReadAllBytes file
+
+            let deps =
+                importsOfSource bytes
+                |> List.map (fun (_, _, path) ->
+                    let target = realPath (resolveImportPathRaw file path)
+
+                    if inRoot.Contains target && not (visiting.Contains target) then
+                        idOf (visiting.Add file) target
+                    else
+                        path)
+
+            use sha =
+                Security.Cryptography.IncrementalHash.CreateHash Security.Cryptography.HashAlgorithmName.SHA256
+
+            sha.AppendData bytes
+
+            for d in deps do
+                sha.AppendData [| 0uy |]
+                sha.AppendData(Text.Encoding.UTF8.GetBytes d)
+
+            let id = Convert.ToHexStringLower(sha.GetHashAndReset())
+            ids[file] <- id
+            id
+
+    files |> List.map (fun f -> f, idOf Set.empty f) |> Map.ofList
+
+let private vendoredTables =
+    Collections.Concurrent.ConcurrentDictionary<string, (string * int64 * int64) list * Map<string, string>>()
+
+// file -> identity for one .weir/modules tree, recomputed when a file in
+// it changes (an editor outlives a `weir add`)
+let private vendoredIdsOf (root: string) : Map<string, string> =
+    let files =
+        IO.Directory.EnumerateFiles(root, "*.weir", IO.SearchOption.AllDirectories)
+        |> Seq.map realPath
+        |> Seq.distinct
+        |> Seq.sortWith (fun a b -> String.CompareOrdinal(a, b))
+        |> List.ofSeq
+
+    let stamp =
+        files
+        |> List.map (fun f ->
+            let i = IO.FileInfo f
+            f, i.Length, i.LastWriteTimeUtc.Ticks)
+
+    match vendoredTables.TryGetValue root with
+    | true, (was, table) when was = stamp -> table
+    | _ ->
+        let table = vendoredIdentities root files
+        vendoredTables[root] <- (stamp, table)
+        table
+
+/// a module's identity [D:module-once]: its real path — and, under
+/// .weir/modules, the first path (ordinal) holding the same content
+/// [D:vendored-identity], so a module vendored twice is imported once
+let internal moduleKey (absPath: string) : string =
+    let real = realPath absPath
+
+    try
+        match vendoredRoot real with
+        | None -> real
+        | Some root ->
+            let table = vendoredIdsOf root
+
+            match Map.tryFind real table with
+            | None -> real
+            | Some id -> table |> Map.toSeq |> Seq.find (fun (_, other) -> other = id) |> fst
+    with _ ->
+        real
+
+/// vendored files that share a name and differ in content
+/// [D:vendored-identity]: (file name, paths relative to .weir), for the
+/// note `weir add module` prints
+let vendoredSplits (weirDir: string) : (string * string list) list =
+    try
+        let root = realPath (IO.Path.Combine(weirDir, "modules"))
+
+        if not (IO.Directory.Exists root) then
+            []
+        else
+            let table = vendoredIdsOf root
+
+            let rel (f: string) =
+                IO.Path.GetRelativePath(realPath weirDir, f).Replace('\\', '/')
+
+            table
+            |> Map.toList
+            |> List.groupBy (fun (f, _) -> IO.Path.GetFileName f)
+            |> List.filter (fun (_, group) -> (group |> List.map snd |> List.distinct).Length > 1)
+            |> List.map (fun (name, group) -> name, group |> List.map (fst >> rel))
+    with _ -> []
+
 // a `weir:` import names a vendored module, never a path [D:add-module]
 let private vendoredNameFault (path: string) : bool =
     path.StartsWith "weir:"
@@ -639,8 +784,11 @@ let rec loadModuleCachedWith
     // the path as the user reaches it (diagnostics, the LSP's locations)
     // and the identity [D:module-once] apart: on macOS /var is a link to
     // /private/var, and an editor must get back the path it opened
-    let absPath = resolveImportPathRaw importingAbsPath path
-    let key = realPath absPath
+    let reached = resolveImportPathRaw importingAbsPath path
+    let key = moduleKey reached
+    // a second vendored copy loads from the one its identity names
+    // [D:vendored-identity]
+    let absPath = if key = realPath reached then reached else key
 
     // an import-statement error reports at the import line (File=None)
     let stmt msg =
@@ -658,7 +806,7 @@ let rec loadModuleCachedWith
         stmt "a weir: import names a vendored module, never a path — weir:<name>, no separators"
     elif (vendoredFault importingAbsPath path).IsSome then
         stmt (vendoredFault importingAbsPath path).Value
-    elif key = realPath importingAbsPath then
+    elif key = moduleKey importingAbsPath then
         stmt "a file cannot import itself"
     elif List.contains key chain then
         // a cycle — same detector as self-import, different rendering
@@ -1085,7 +1233,7 @@ let private expose (alias: string) (members: (string * Scheme) list) (from: Eval
         into
 
 let rec replayModule (procFacts: (string * Eval.Value) list) (lm: LoadedModule) : Eval.Env =
-    let key = realPath lm.AbsPath
+    let key = moduleKey lm.AbsPath
 
     match replayed.TryGetValue key with
     | true, (body, venv) when obj.ReferenceEquals(body, lm.Body) -> venv
@@ -1160,31 +1308,6 @@ let checkVendoredModule (absPath: string) : Result<int, string> =
             |> memberCountOf
 
 // ---- vendoring a module's closure [D:add-module-closure] ------------------
-
-/// the import statements of a module source, located (line, col, path),
-/// read by the real assembler and parser; a source that does not decode
-/// or assemble yields none here, and validation reports it located
-let importsOfSource (bytes: byte[]) : (int * int * string) list =
-    try
-        let body, off, _ = scriptBody (decodeSourceLines bytes)
-        let numbered = body |> List.mapi (fun i l -> off + i + 1, l)
-
-        match assemble numbered with
-        | Error _ -> []
-        | Ok lls ->
-            let r = resolver (moduleBaseTypeEnv "/vendored.weir")
-
-            lls
-            |> List.choose (fun ll ->
-                if ll.Text.TrimStart().StartsWith "import" then
-                    match Parser.parseLineFull r ll.Text with
-                    | Ok(SImport(p, span, _)) ->
-                        let l, c = translate ll span.Start.Col
-                        Some(l, c, p)
-                    | _ -> None
-                else
-                    None)
-    with _ -> []
 
 let private repoSegments (p: string) = p.Split '/' |> List.ofArray
 
@@ -1353,8 +1476,9 @@ let private discoverImports (mkR: TypeEnv -> Parser.Resolver) (loads: ModuleLoad
 
             for path, alias in sitesOf lls do
                 try
-                    let absPath = resolveImportPathRaw importerAbs path
-                    let key = realPath absPath
+                    let reached = resolveImportPathRaw importerAbs path
+                    let key = moduleKey reached
+                    let absPath = if key = realPath reached then reached else key
 
                     if
                         vendoredNameFault path
@@ -1393,7 +1517,7 @@ let private discoverImports (mkR: TypeEnv -> Parser.Resolver) (loads: ModuleLoad
             else
                 Some(List.ofSeq deps)
 
-        visit [ entryAbs ] entryAbs (realPath entryAbs) entryLines |> ignore
+        visit [ entryAbs ] entryAbs (moduleKey entryAbs) entryLines |> ignore
     | _ -> ()
 
 // a file's import loader [D:modules-v1]: imports resolve against the

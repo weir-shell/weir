@@ -506,6 +506,15 @@ let main argv =
             else
                 let shortSha (h: string) = h.Substring(0, 12) + "…"
 
+                // one name vendored at two contents [D:vendored-identity]:
+                // said here, where the second copy arrives
+                let splitNote () =
+                    for file, paths in ModuleLoader.vendoredSplits weirDir do
+                        let listed = paths |> List.map quoteData |> String.concat ", "
+
+                        Console.Error.WriteLine
+                            $"note: {quoteData file} is vendored {paths.Length} times with different content ({listed}) — each copy is its own module, so a value of one's types is not a value of the other's; re-add them from the same commit to share one"
+
                 // the single-file form, unchanged [D:add-module]
                 let addLeaf (url: string) (bytes: byte[]) =
                     // validate before any .weir/ write [D:add-validates]:
@@ -548,6 +557,7 @@ let main argv =
 
                             Console.WriteLine $"import it:  import \"weir:{name}\" as {derivedAlias}"
                             userinfoNote url
+                            splitNote ()
                             0
 
                 // the closure form [D:add-module-closure]: validated whole in
@@ -612,6 +622,7 @@ let main argv =
 
                             Console.WriteLine $"import it:  import \"weir:{name}\" as {derivedAlias}"
                             userinfoNote src.Url
+                            splitNote ()
                             0
 
                 let fetchFail (src: Contracts.ResolvedModuleSource) (e: string) =

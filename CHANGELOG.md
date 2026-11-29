@@ -11,6 +11,14 @@
 
 ### Changed
 
+- **A module vendored twice is one module while the copies match.**
+  A file that sits under `.weir/modules` twice (inside a module that
+  imports it, and added on its own) was two modules with two sets of
+  types, so passing a value from one to the other failed with
+  "expected Hook, got Webhook.Hook" even when the files were
+  identical. Identical copies, compared by their bytes and everything
+  they import, are now one module. Copies that differ stay separate,
+  and `weir add module` prints a note naming them.
 - **`Seq.sum` and `Seq.average` work on floats, durations and sizes,
   not just ints.** `[1.5; 2.5] |> Seq.sum` is `4.0` and
   `ls |> Seq.map _.bytes |> Seq.sum` is a `Size`. The average of ints
