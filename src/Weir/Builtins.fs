@@ -3854,9 +3854,20 @@ type private WindowStream(inner: Stream, start: int64, len: int64) =
 // last one's '\n'. File.read's decoding and line split over that window;
 // a UTF-8 BOM is skipped only at offset 0.
 let private readLinesFrom (op: string) (r: string) (off: int64) : string[] * int64[] * int64 =
-    withReadStream r (fun s ->
-        if not s.CanSeek then
+    withReadStream r (fun s0 ->
+        if not s0.CanSeek then
             failwith $"{op}: {quoteData r} is not a regular file (a FIFO or device cannot seek to an offset)"
+
+        // a /proc file seeks but reports no length [D:file-readbytesat]:
+        // its bytes are read whole, so the snapshot has a size to scan
+        let s: Stream =
+            if s0.Length = 0L then
+                let ms = new MemoryStream()
+                s0.CopyTo ms
+                ms.Position <- 0L
+                ms
+            else
+                s0
 
         let size = s.Length
 
