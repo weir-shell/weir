@@ -3531,12 +3531,60 @@ let hoverAt (path: string) (lines: string list) (line: int) (col: int) : string 
                 | _ -> None)
             |> Option.bind (fun key -> Map.tryFind key Builtins.builtinDocs.Value)
 
+        // a word is a builtin's only where it can BE the builtin
+        // [D:hover-word-is-builtin]: not after a dot (a field or a
+        // member's last segment — a qualified builtin answers by its
+        // node), not a label, a declared field or a binder (the word
+        // before `=` or `:`)
+        let wordIsName =
+            let t = ll.Text
+
+            let isId (c: char) =
+                Char.IsLetterOrDigit c || c = '_' || c = '\''
+
+            let at = min (max 0 (jcol - 1)) (max 0 (t.Length - 1))
+
+            if t.Length = 0 || not (isId t[at]) then
+                true
+            else
+                let mutable a = at
+
+                while a > 0 && isId t[a - 1] do
+                    a <- a - 1
+
+                let mutable b = at
+
+                while b + 1 < t.Length && isId t[b + 1] do
+                    b <- b + 1
+
+                let mutable n = b + 1
+
+                while n < t.Length && t[n] = ' ' do
+                    n <- n + 1
+
+                let afterDot = a > 0 && t[a - 1] = '.'
+
+                let labels =
+                    n < t.Length
+                    && (t[n] = ':' || (t[n] = '=' && not (n + 1 < t.Length && t[n + 1] = '=')))
+
+                not afterDot && not labels
+
         let wordDoc =
-            wordAt ll.Text jcol
-            |> Option.bind (fun w -> Map.tryFind w Builtins.builtinDocs.Value)
+            if wordIsName then
+                wordAt ll.Text jcol
+                |> Option.bind (fun w -> Map.tryFind w Builtins.builtinDocs.Value)
+            else
+                None
+
+        // a name the script itself binds is not the builtin it shadows
+        let userBound = (definitionTarget path lines line col).IsSome
 
         let builtinDoc =
-            nodeDoc |> Option.orElse wordDoc |> Option.map Builtins.renderBuiltinDoc
+            if userBound then
+                None
+            else
+                nodeDoc |> Option.orElse wordDoc |> Option.map Builtins.renderBuiltinDoc
 
         // the `///` doc: at the cursor for a declaration site
         let sourceDoc =
