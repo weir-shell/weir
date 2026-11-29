@@ -176,6 +176,7 @@ replPtyProbes() {
         replProbe repl-b repl-paste.py "repl paste repaint" "e2e ok: repl a pasted line paints once — output grows with its length, not its square [D:repl-paste-repaint]"
         replProbe repl-b repl-echo-interrupt.py "repl echo interrupt" "e2e ok: repl a ^C during a large echo stops it between lines — lines, table and literal — and keeps the binding [D:echo-interrupt]"
         replProbe repl-b repl-bracketed-paste.py "repl bracketed paste" "e2e ok: repl a pasted block is one entry — its first line does not run alone, Enter runs it, the mode is off outside the editor [D:repl-bracketed-paste]"
+        replProbe repl-b repl-cells.py "repl cell math, tall buffers, one-row search" "e2e ok: repl the cursor counts cells (wide, combining), a tall buffer shows a window and leaves whole, the built-in search keeps to one row [D:repl-cell-math] [D:repl-tall-buffer] [D:repl-search-one-row]"
         replProbe repl-b repl-directives.py "repl directives" "e2e ok: repl directives (#help x3, #quit, :q retired, comments no-op, #echo cap)"
         replProbe repl-b repl-pathquote.py "repl path-quote completion" "e2e ok: repl path completion quotes in expression position, bare in command-argv [D:repl-path-quote]"
         replProbe repl-b repl-mapkeys.py "repl map-key completion" "e2e ok: repl map-key completion — a bound value's keys inside a Map lookup literal; a pipeline receiver stays silent [D:value-key-complete]"
