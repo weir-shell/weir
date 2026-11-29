@@ -6790,8 +6790,21 @@ let rec private infer (ctx: Ctx) (env: TypeEnv) (expr: Expr) : Result<TypedExpr,
                     let n = defaultArg tyName "T"
                     err expr.Span $"'from yaml' does not take Map<string, {n}> yet — 'from json' does"
                 elif fmt = "csv" && (seqOf || mapOf || streamOf) then
-                    let n = defaultArg tyName "Row"
-                    err expr.Span $"'from csv {n}' already yields seq<{n}> — rows are its records; write from csv {n}"
+                    // a value type in the wrap names no row [D:csv-hunt5]
+                    let n =
+                        match inner with
+                        | Some(FromName n)
+                        | Some(FromApp(n, _)) -> n
+                        | _ -> "Row"
+
+                    if mapOf then
+                        err
+                            expr.Span
+                            $"a CSV file reads rows, not a keyed object — write from csv {n} (it yields seq<{n}>)"
+                    else
+                        err
+                            expr.Span
+                            $"'from csv {n}' already yields seq<{n}> — rows are its records; write from csv {n}"
                 elif fmt = "table" && seqOf then
                     // matching jsonl: rows are already plural
                     let n = defaultArg tyName "Row"

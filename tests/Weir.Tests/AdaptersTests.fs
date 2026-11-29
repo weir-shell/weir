@@ -9151,6 +9151,18 @@ let csvTests =
                     (VInt 0L)
                     "zero rows back, no 'empty input'"
             }
+            test "a line of whitespace is a record; only an empty line is skipped [D:csv-hunt5]" {
+                Expect.equal
+                    (runC [ "sole"; "   "; "x"; "\t"; ""; " "; "" ] "src |> from csv COneS |> Seq.map (fun r -> r.sole)"
+                     |> texts)
+                    [ "   "; "x"; "\t"; " " ]
+                    "spaces and a tab are cells"
+
+                Expect.equal
+                    (Weir.Csv.records [ 1, "a"; 2, ""; 3, "\r"; 4, " \r" ])
+                    (Ok [ 1, [ "a" ]; 4, [ " " ] ])
+                    "an empty line and a lone CR skip; a space before the CR is a cell"
+            }
             test "an empty header cell is ignored when no field reads it [D:csv-hunt5]" {
                 Expect.equal
                     (runC [ ",a,b"; "0,1,x"; "1,2,y" ] "src |> from csv CText |> Seq.map (fun r -> r.a + r.b)"
@@ -9247,17 +9259,11 @@ let csvTests =
                     "a CSV cell is string, int, float, bool, Uuid or Secret, an Instant, Duration or Size carrying its wire attribute, a validated type over one of those, or Option of one of those"
                     "the admitted set names them"
             }
-            test "a line of whitespace is a record; only an empty line is skipped [D:csv-hunt5]" {
-                Expect.equal
-                    (runC [ "sole"; "   "; "x"; "\t"; ""; " "; "" ] "src |> from csv COneS |> Seq.map (fun r -> r.sole)"
-                     |> texts)
-                    [ "   "; "x"; "\t"; " " ]
-                    "spaces and a tab are cells"
-
-                Expect.equal
-                    (Weir.Csv.records [ 1, "a"; 2, ""; 3, "\r"; 4, " \r" ])
-                    (Ok [ 1, [ "a" ]; 4, [ " " ] ])
-                    "an empty line and a lone CR skip; a space before the CR is a cell"
+            test "a bad cell is excerpted in the error [D:csv-hunt5] [D:excerpt]" {
+                let m = raises [ "k"; String.replicate 100000 "x" ] "src |> from csv CKey"
+                Expect.isLessThan m.Length 300 "capped"
+                Expect.stringContains m "expected int, got 'xxxx" "the head"
+                Expect.stringContains m "… (100000 chars)'" "and the length"
             }
             test "columns count code points; a short row, an unclosed quote and a Map wrap teach [D:csv-hunt5]" {
                 Expect.stringContains
@@ -9280,11 +9286,16 @@ let csvTests =
                     "line 2, col 3: a quoted cell is never closed — the cell that opens here runs to the end of the input"
                     "the quote's own position"
 
+                Expect.stringContains
+                    (checkErrC "src |> from csv Map<string, int>").Message
+                    "a CSV file reads rows, not a keyed object — write from csv Row (it yields seq<Row>)"
+                    "a Map wrap names a row, not the value type"
             }
         ]
     ]
 
 let fromTableTests =
+
     // the aligned-table boundary [D:from-table]: fixtures build by
     // padded widths so header offsets and cell offsets agree by
     // construction — the tabwriter reality both kubectl and docker emit

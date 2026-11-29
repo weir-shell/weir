@@ -47,7 +47,6 @@
   refused the whole file; both are ignored unless a field reads that
   column, and then the read still refuses, naming the duplicate.
 
-
 - **CSV cells can be validated types and `Secret`.** A field typed
   `Email` (a validated type over a string) parses the cell as the
   payload and runs `validate`; a refusal is
@@ -153,10 +152,14 @@
   `from json Row<string>` does; a bare `from csv Row` says to name
   the instance.
 
+- **A huge bad CSV cell is excerpted in the error,** not echoed whole:
+  `expected int, got 'xxx… (1048576 chars)'`.
+
 - **CSV error positions and hints.** The column counts code points (an
   emoji is one column); an unclosed quote names the line and the
   column where it opened; a short record says so instead of
-  suggesting quoting.
+  suggesting quoting; `from csv Map<string, int>` says to write a row
+  record.
 
 - **Editors: a record field named like a builtin hovers as the
   field.** A field called `id` showed the documentation of the `id`

@@ -4575,10 +4575,10 @@ let private csvRows
     // adapters read it
     let lines = lines |> List.collect (fun l -> l.Split '\n' |> List.ofArray)
 
-    // a bad cell is withheld when the row type holds a Secret
-    // [D:from-secret-excerpt]
+    // a bad cell is excerpted [D:excerpt], or withheld when the row
+    // type holds a Secret [D:from-secret-excerpt]
     let cite (s: string) =
-        if holdsSecret then secretExcerpt else $"'{quoteData s}'"
+        if holdsSecret then secretExcerpt else $"'{excerpt s}'"
 
     match Csv.parse (lines |> List.mapi (fun i l -> i + 1, l)) with
     | Error e -> failwith $"{who}: {e}"
