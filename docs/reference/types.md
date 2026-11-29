@@ -155,7 +155,9 @@ declaration needed. Once the parts need names, use a record. `fst` and
 ## Records
 
 Records are nominal with a fixed field set. A literal names every
-field; `with` copies with some fields changed but can't add new ones:
+field; `with` copies with some fields changed but can't add new ones.
+Adding a field is `{| r with extra = v |}`: a new anonymous record of
+`r`'s fields plus the named ones, where `r`'s type is known.
 
 ```weir
 type Score = { Name: string; Points: int }
@@ -168,7 +170,7 @@ print $"{s2.Points}"
 ```weir-error
 type P = { N: int }
 let p = { N = 1 }
-let q = { p with Extra = 2 } // record update cannot add fields
+let q = { p with Extra = 2 } // record update cannot add fields; {| p with Extra = 2 |} does
 print $"{q}"
 ```
 
@@ -176,7 +178,14 @@ Two declared records with the same fields are different types.
 Anonymous records like `{| ip: string |}` are the exception: same
 fields, same type, whatever the order. Use them to read an external
 shape once (`from json {| ip: string |}`); declare a record for your
-own data.
+own data. `{| r with f = v |}` builds one from any record whose type
+is known where it is written, adding or replacing the named fields:
+
+```weir
+type Book = { title: string; year: int }
+let rows = [{ title = "Emma"; year = 1815 }] |> Seq.map (fun b -> {| b with age = 2026 - b.year |})
+rows |> Seq.iter (fun r -> print $"{r.title} {r.age}")
+```
 
 Fields take attributes ([Lexical](lexical.md#attributes)), read at
 check time with no runtime effect. A JSON/YAML key that isn't a legal

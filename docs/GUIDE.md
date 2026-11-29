@@ -266,8 +266,8 @@ print $"{log |> Seq.length} {snapshot |> Seq.length}"
 
 These forms run right away instead:
 
-- the reifiers: `| line`, `| text`, `| complete`, `| succeeds`,
-  `| exitCode`, `| orFail`, and `| and`/`| or`
+- the reifiers: `| line`, `| text`, `| bytes`, `| complete`,
+  `| succeeds`, `| exitCode`, `| orFail`, `| into`, and `| and`/`| or`
 - `Seq.freeze`, and anything else that reads the whole sequence
   (`Seq.length`, `Seq.iter`, a `for` loop, `$@xs` in a command)
 - `$(…)` when something reads it at once, such as a command argument;
@@ -368,6 +368,19 @@ type P = { N: int }
 let p = { N = 1 }
 let q = { p with Extra = 2 } // record update cannot add fields
 print $"{q}"
+```
+
+To add a field, write `{| p with Extra = 2 |}` instead: it builds a
+new anonymous record with every field of `p` plus the ones you name
+(a named field `p` already has is replaced). `p`'s type must be known
+where you write it, so it works on a declared record or inside a
+lambda a typed seq flows into:
+
+```weir
+type Book = { title: string; year: int }
+let books = [{ title = "Emma"; year = 1815 }; { title = "Ulysses"; year = 1922 }]
+let rows = books |> Seq.map (fun b -> {| b with age = 2026 - b.year |})
+rows |> Seq.iter (fun r -> print $"{r.title} {r.age}")
 ```
 
 Record fields can have attributes, written as in F#:
@@ -730,29 +743,35 @@ Things weir command lines don't do:
   `$"{$HOME}/bin"`, not `$HOME/bin`. A `NAME=value` in front of a
   command covers that whole command, its own words included:
   `FOO=1 echo $FOO` prints `1`, where bash would print the `FOO` it
-  had before. It is the one-line form of `within env FOO=1`.
+  had before. It is the one-line form of `within env FOO=1`. The same
+  `$NAME` is an expression: `let editor = $EDITOR`, `$"{$HOME}/bin"`.
 - `~` typed directly is your home
   directory: an unquoted word that is `~` or starts with `~/` is
   expanded when the line runs (`cat ~/.bashrc`). Quoted strings and
   spliced values are never expanded, so data is never treated as
   syntax. See below for home in an expression.
 - No redirects. `>` and `>>` are passed to the program as plain
-  arguments, with a warning telling you what to use instead
-  (`cmd |> File.write "out.txt"`, or `File.append`).
+  arguments, with a warning telling you what to use instead. A
+  command's output goes to a file with `cmd | into "out.txt"` (`>`)
+  or `cmd | into append "out.txt"` (`>>`); a weir value goes with
+  `|> File.write` or `File.append`.
 
-In an expression, build a home path with `Path.home ()`:
-`File.read $"{Path.home ()}/.bashrc"`. `Path.configHome`,
-`Path.stateHome` and `Path.cacheHome` give the XDG directories. All
-four are `unit -> string` functions that use the platform's native
-locations.
+In an expression, a home path is `$"{$HOME}/.bashrc"`, or
+`Path.home ()`, which falls back to the platform's lookup when `HOME`
+is unset. `Path.configHome`, `Path.stateHome` and `Path.cacheHome`
+give the XDG directories. All four are `unit -> string` functions
+that use the platform's native locations.
 
 When you need bash behavior, run bash: `sh -c "the bash line"`.
 
 ```weir
-// redirection: a function on the right takes |> (the pipe rule)
+// redirection: a command's bytes go through | into; a value through |> File.write
 within tmp d
-    echo redirected |> File.write $"{d}/out.txt"
+    echo redirected | into $"{d}/out.txt"
+    echo again | into append $"{d}/out.txt"
     File.read $"{d}/out.txt" |> Seq.iter print
+    ["a value"] |> File.write $"{d}/val.txt"
+    File.read $"{d}/val.txt" |> Seq.iter print
 ```
 
 Watch out for one trap with `sh -c`: inside the quoted line, `$w` is
@@ -1051,11 +1070,12 @@ A **reifier** is a `|` stage after a command that turns the command's
 run into a value: whether it succeeded, its exit code, or its output.
 Each one decides where the command's output goes:
 
-- the value contains the output (`complete`, `line`, `text`): stdout
-  is captured into it. `complete` captures stderr too; with `line`
-  and `text` stderr still reaches your terminal.
+- the value contains the output (`complete`, `line`, `text`, `bytes`):
+  stdout is captured into it. `complete` captures stderr too; with the
+  others stderr still reaches your terminal.
 - you only get the exit status (`exitCode`, `orFail`): the output
   streams to your terminal while the command runs.
+- `into` sends it to a file, as a shell's `>` does.
 - `succeeds`, a plain yes/no, discards it.
 
 | form | output | result |
@@ -1066,12 +1086,14 @@ Each one decides where the command's output goes:
 | `cmd \| exitCode` | streams | the code as `int`; never raises |
 | `cmd \| line` | captured | the one trimmed stdout line, a `string`; raises on nonzero or 0-or-2+ lines |
 | `cmd \| text` | captured | the whole stdout as one `string`, trailing blank lines dropped; raises on nonzero |
+| `cmd \| bytes` | captured | the whole stdout as `Bytes`, undecoded; raises on nonzero |
+| `cmd \| into path` | to the file | unit; the file holds stdout byte for byte (`into append path` adds to it); raises on nonzero |
 | `cmd \| exec` | the child's | never returns — the command replaces the weir process |
 
 The rule of thumb: if you're asking a question about the command
-(`succeeds`, `complete`, `line`, `text`), its output is part of the
-answer or not wanted, so its stdout doesn't reach the terminal. If
-you only use the exit status to stop or to branch (`orFail`,
+(`succeeds`, `complete`, `line`, `text`, `bytes`), its output is part
+of the answer or not wanted, so its stdout doesn't reach the terminal.
+If you only use the exit status to stop or to branch (`orFail`,
 `exitCode`), the output is for you to watch, so it streams.
 
 `succeeds` means exactly `exitCode == 0`, so grep finding no match
@@ -1120,6 +1142,24 @@ and drops trailing blank lines, as bash's `$(…)` does:
 ```weir
 let notes = printf "first\nsecond\n" | text
 print notes
+```
+
+When the output isn't text, `| bytes` captures it as `Bytes`, exactly
+as written: `let key = openssl rand 32 | bytes`. It's held in memory,
+so it suits small results. A large or binary output belongs in a file:
+`cmd | into path` writes the last program's stdout to the file byte for
+byte, with nothing decoded or split into lines (`curl -s $url | gunzip
+| into "data.bin"`, `tar c src | gzip | into "src.tgz"`), and
+`| into append path` adds to it. It's a statement, not a value, and
+raises on a nonzero exit, with the file holding what was written:
+
+```weir
+within tmp d
+    printf "a\\0b" | into $"{d}/raw.bin"
+    printf "c" | into append $"{d}/raw.bin"
+    print (File.readBytes $"{d}/raw.bin" |> Bytes.toHex)
+    let digest = printf "ab" | bytes |> Bytes.sha256
+    print digest
 ```
 
 `cmd | exec` replaces the running weir process with the command,
@@ -1570,13 +1610,16 @@ To get `Bytes`:
   or `"disk.img" |> File.readBytesAt 0B 512B`).
   Only that range is read, so it suits large files. Where the file
   ends first you get the bytes that are there.
+- `cmd | bytes` captures a command's stdout undecoded
+  (`openssl rand 32 | bytes`).
 - `Bytes.fromBase64` decodes base64 and raises on bad input;
   `tryFromBase64` returns `None` instead.
 - `Str.toUtf8` encodes a string.
 
 To get data back out:
 
-- `File.writeBytes` writes a file.
+- `File.writeBytes` writes a file. A command's output goes straight to
+  a file with `cmd | into path`, never passing through a value.
 - `Bytes.toBase64` encodes as base64.
 - `Str.fromUtf8` and `tryFromUtf8` turn bytes back into text. If the
   bytes aren't valid UTF-8, or contain a NUL, they raise or return
@@ -2090,7 +2133,7 @@ let handler = fun rq ->
     | Get, "/health" -> Reply.text 200 "ok"
     | Post, Regex @"^/topic/([^/]+)$" topic ->
         Reply.text 202 $"queued on {topic}"
-    | Get, "/events" -> HttpServerResponse { status = 200; headers = []; body = Stream (Seq.initInfinite show) }
+    | Get, "/events" -> Seq.initInfinite show |> Reply.stream 200
     | _ -> Reply.text 404 "not found"
 
 within serve srv port=8080 handler=handler
@@ -2769,7 +2812,7 @@ clock and stdin. That's why it's called read-only rather than pure.
 ```weir
 let cfg =
     readonly
-        let home = Path.home ()
+        let home = $HOME
         $"{home}/config"
 print cfg
 ```
