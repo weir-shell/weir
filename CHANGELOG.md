@@ -1,5 +1,14 @@
 # Changelog
 
+## v0.0.104
+
+### Changed
+
+- **`Http.header` and `Http.headerAll` read headers from a request
+  too.** In a `within serve` handler, `req |> Http.header
+  "last-event-id"` replaces filtering `req.headers` by hand. They take
+  anything with a `headers` field; responses work as before.
+
 ## v0.0.103
 
 ### Added

@@ -4303,6 +4303,33 @@ let httpTests =
                 (VUnion("Some", Some(VStr "a")))
                 "header is the first line"
         }
+        test
+            "Http.header reads anything that carries headers: a handler's request, a response being built [D:header-any-record]" {
+            let msgs = errorMsgsIn "hh.weir"
+
+            expectValue
+                "Reply.text 200 \"x\" |> Reply.header \"ETag\" \"v1\" |> Http.header \"etag\""
+                (VUnion("Some", Some(VStr "v1")))
+
+            expectValue
+                "let r = {| headers = [(\"X-A\", \"1\"); (\"x-a\", \"2\")] |} in r |> Http.headerAll \"X-a\" |> Str.join \",\""
+                (VStr "1,2")
+
+            Expect.isEmpty
+                (msgs [
+                    "let app req ="
+                    "    let last = req |> Http.header \"last-event-id\" |> Option.map Str.toInt |> Option.defaultValue 0"
+                    "    Reply.text 200 $\"{last} {req.path}\""
+                    "within serve s handler=app"
+                    "    print \"up\""
+                ])
+                "a handler's request"
+
+            Expect.exists
+                (msgs [ "let r = {| name = 1 |}"; "let x = r |> Http.header \"x\""; "print $\"{x}\"" ])
+                (fun (m: string) -> m.Contains "has no field 'headers'")
+                "a record without headers says so"
+        }
         test "an undecodable response charset is its own error, never 'cannot reach' (H15)" {
             let port, _ =
                 rawServe (fun head ->

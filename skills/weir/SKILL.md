@@ -842,7 +842,10 @@ print $"exit {r.exitCode} timed={r.elapsed >= 0ms}"
   `url |> Http.withQuery [(k, v)]` percent-encodes
   a query string (appended to an existing one with `&`, placed BEFORE
   a `#fragment` — a parameter inside the fragment is never sent). `resp |> Http.header "etag" : Option<string>` reads a
-  response header case-insensitively (HTTP's own law — a hand-rolled
+  header case-insensitively, from ANYTHING with a `headers` field
+  [D:header-any-record] — a response, a `within serve` handler's
+  request (`req |> Http.header "authorization"`), a response being
+  built — (HTTP's own law — a hand-rolled
   pairs filter misses ETag vs etag) — the first line's value;
   `Http.headerAll` is the multiplicity read for repeating headers
   (Set-Cookie): one entry per received header line, wire order kept,
@@ -1042,7 +1045,7 @@ print $"exit {r.exitCode} timed={r.elapsed >= 0ms}"
   `type ServerEvent = { id: string; data: string }`) is the same stream
   with an `id:` on each event [D:serve-event-id]: a browser's
   EventSource that reconnects sends the last id back as the
-  `Last-Event-ID` request header (read it from `req.headers`), so a
+  `Last-Event-ID` request header (`req |> Http.header "last-event-id"`), so a
   handler resumes from there; an id is ONE line (a break or a NUL is a
   producer failure), `""` sends none. A stream whose CLIENT LEAVES is
   CUT where it waits [D:serve-stream-cut] — a producer that sleeps or
