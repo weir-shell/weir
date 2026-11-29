@@ -2414,8 +2414,8 @@ let jsonBuilderTests =
         }
     ]
 
-let hunt5Tests =
-    testList "hunt 5 findings" [
+let hunt5CheckerTests =
+    testList "hunt 5 findings (checker and eval)" [
         test "the into hints never show `| into` with no path (H5-A4)" {
             mustSayIn
                 "a4.weir"
