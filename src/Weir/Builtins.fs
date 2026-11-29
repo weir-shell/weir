@@ -204,6 +204,7 @@ type private ChainEnumerator(root: Chain) =
     let mutable parkedValue = VUnit
     let mutable parkedRest: Stage list = []
     let mutable parkedStop: Stage option = None
+    let mutable waiting = 0
     do pending.Push(Node(root, []))
 
     let dropLeaf () =
@@ -385,6 +386,19 @@ type private ChainEnumerator(root: Chain) =
 
             r = 1
         )
+
+    // a puller that knows only the seq — the serve stream loop
+    // [D:serve-stream-suspends] — drives the same two steps
+    interface ISuspPull with
+        member this.TryNext() : bool =
+            waiting <- this.TryAdvance()
+            waiting = 1
+
+        member this.NextAsync(flow: Flow) : Task<bool> =
+            if waiting >= 0 then
+                Task.FromResult((waiting = 1))
+            else
+                this.Resume(flow, waiting)
 
     interface System.Collections.Generic.IEnumerator<Value> with
         member _.Current = current

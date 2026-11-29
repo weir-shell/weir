@@ -1049,9 +1049,11 @@ print $"exit {r.exitCode} timed={r.elapsed >= 0ms}"
   handler resumes from there; an id is ONE line (a break or a NUL is a
   producer failure), `""` sends none. A stream whose CLIENT LEAVES is
   CUT where it waits [D:serve-stream-cut] — a producer that sleeps or
-  runs a command between elements ends there, its children killed, its
-  slot freed, nothing recorded; no heartbeat element is needed. A
-  running stream holds its handler slot and a thread. If a `Stream` producer RAISES mid-body, the failure is
+  runs a command between elements ends there, its children killed,
+  nothing recorded; no heartbeat element is needed. An OPEN stream holds
+  no handler slot (`maxConcurrent` does not bound subscribers
+  [D:serve-stream-slot]) and no thread while its producer waits
+  [D:serve-stream-suspends]. If a `Stream` producer RAISES mid-body, the failure is
   surfaced to the script through `Server.streamErrors srv` (the
   designated channel, Proc.wait's shape — it is not raised out of the
   handler), and the client sees a TRUNCATED body: the connection closes
