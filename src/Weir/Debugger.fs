@@ -82,6 +82,16 @@ type private Engine(channel: Stream) =
     let breakpoints =
         Collections.Generic.Dictionary<string, Collections.Generic.HashSet<int>>()
 
+    // the lines the walk can stop at, per file: where a node starts — the
+    // table PlaceOf answers from, so a breakpoint is verified against the
+    // same lines it is tested on; set once the script's check is done
+    let mutable stoppable: (string * int[]) list = []
+
+    // the adapter's lines, read by one thread: a breakpoint request lands
+    // in the table as it arrives, the script running or stopped; every
+    // other line waits here for the thread that is stopped or starting
+    let inbox = new Collections.Concurrent.BlockingCollection<string>()
+
     let views = new Threading.ThreadLocal<ThreadView>(fun () -> ThreadView())
     // one thread stops at a time; a second that reaches a node waits here
     let stopGate = obj ()
@@ -103,6 +113,21 @@ type private Engine(channel: Stream) =
         lock breakpoints (fun () ->
             breakpoints
             |> Seq.exists (fun kv -> sameFile kv.Key file && kv.Value.Contains line))
+
+    // a requested line, resolved to the line the walk stops at: the first
+    // node start at or after it (a comment, a blank, the inside of a
+    // multi-line statement all move down); nothing there, or a file no
+    // statement of the run is in, refuses
+    let resolve (file: string) (line: int) : Result<int, string> =
+        match stoppable |> List.tryFind (fun (f, _) -> sameFile f file) with
+        | None -> Error "no statement of this run is in the file"
+        | Some(_, lines) ->
+            if line < 1 then
+                Error "lines start at 1"
+            else
+                match lines |> Array.tryFind (fun l -> l >= line) with
+                | Some l -> Ok l
+                | None -> Error $"no statement at or after line {line}"
 
     // a value for the variables pane: never forces a lazy seq, never long
     let render (v: Eval.Value) : string =
@@ -149,12 +174,21 @@ type private Engine(channel: Stream) =
             )
         }
 
+    // the next line the adapter sent, null once it is gone
+    let takeLine () : string =
+        let mutable text = null
+
+        if inbox.TryTake(&text, Threading.Timeout.Infinite) then
+            text
+        else
+            null
+
     // the stopped thread answers questions until it is told to go on
     let rec serve (depth: int) : unit =
         let frames = views.Value.Frames
         stepThread <- Environment.CurrentManagedThreadId
 
-        match reader.ReadLine() with
+        match takeLine () with
         | null ->
             // the adapter is gone: a script with nobody to stop for runs on
             mode <- Running
@@ -168,9 +202,6 @@ type private Engine(channel: Stream) =
             | "stepIn" -> mode <- StepIn
             | "next" -> mode <- StepOver depth
             | "stepOut" -> mode <- StepOut depth
-            | "breakpoints" ->
-                setBreakpoints m
-                serve depth
             | "stack" ->
                 send (
                     jfields {
@@ -243,40 +274,106 @@ type private Engine(channel: Stream) =
                 serve depth
             | _ -> serve depth
 
+    // a file's breakpoints replaced by the request's, each line resolved;
+    // the answer says where each one landed, or why it did not
     and setBreakpoints (m: JsonElement) : unit =
         let file = str m "file"
 
-        lock breakpoints (fun () ->
-            let lines = Collections.Generic.HashSet<int>()
-
+        let requested = [
             match m.TryGetProperty "lines" with
             | true, arr when arr.ValueKind = JsonValueKind.Array ->
                 for l in arr.EnumerateArray() do
                     match l.TryGetInt32() with
-                    | true, n -> lines.Add n |> ignore
+                    | true, n -> n
                     | _ -> ()
             | _ -> ()
+        ]
 
-            for key in breakpoints.Keys |> Seq.filter (fun k -> sameFile k file) |> List.ofSeq do
-                breakpoints.Remove key |> ignore
+        let resolved =
+            lock breakpoints (fun () ->
+                let resolved = requested |> List.map (fun l -> l, resolve file l)
+                let lines = Collections.Generic.HashSet<int>()
 
-            if lines.Count > 0 then
-                breakpoints[file] <- lines)
+                for _, r in resolved do
+                    match r with
+                    | Ok l -> lines.Add l |> ignore
+                    | Error _ -> ()
 
-    /// before the script's first statement: breakpoints arrive, then the
-    /// word to start
-    member _.AwaitStart() : unit =
+                for key in breakpoints.Keys |> Seq.filter (fun k -> sameFile k file) |> List.ofSeq do
+                    breakpoints.Remove key |> ignore
+
+                if lines.Count > 0 then
+                    breakpoints[file] <- lines
+
+                resolved)
+
+        send (
+            jfields {
+                "reply", "breakpoints"
+
+                "breakpoints",
+                [
+                    for line, r in resolved ->
+                        jobj {
+                            "line", line
+
+                            match r with
+                            | Ok at ->
+                                "verified", true
+                                "at", at
+                            | Error why ->
+                                "verified", false
+                                "message", why
+                        }
+                ]
+            }
+        )
+
+    // the reader: breakpoint requests are applied here, at once; the rest
+    // queue for the stopped or starting thread
+    let pump () =
+        try
+            let mutable text = reader.ReadLine()
+
+            while not (isNull text) do
+                let applied =
+                    try
+                        use doc = JsonDocument.Parse text
+
+                        if str doc.RootElement "do" = "breakpoints" then
+                            setBreakpoints doc.RootElement
+                            true
+                        else
+                            false
+                    with _ ->
+                        false
+
+                if not applied then
+                    inbox.Add text
+
+                text <- reader.ReadLine()
+        with _ ->
+            ()
+
+        inbox.CompleteAdding()
+
+    do Threading.Thread(pump, IsBackground = true).Start()
+
+    /// the script's check is done: its node table is known, the adapter
+    /// may hand over breakpoints, and the word to start is awaited
+    member _.Ready(stopLines: unit -> (string * int[]) list) : unit =
+        lock breakpoints (fun () -> stoppable <- stopLines ())
+        send (jfields { "event", "ready" })
         let mutable started = false
 
         while not started do
-            match reader.ReadLine() with
+            match takeLine () with
             | null -> started <- true
             | text ->
                 use doc = JsonDocument.Parse text
                 let m = doc.RootElement
 
                 match str m "do" with
-                | "breakpoints" -> setBreakpoints m
                 | "start" ->
                     if flag m "stopOnEntry" then
                         mode <- Pausing
@@ -343,10 +440,9 @@ type private Engine(channel: Stream) =
 
 let mutable private attached: Engine = null
 
-/// the script's side: connect to the adapter named by WEIR_DEBUG_PORT, take
-/// its breakpoints and wait for its word to start. Without the variable a
-/// run has no debugger and pays nothing
-let attachIfAsked (hooks: Session.RunHooks) : unit =
+/// the script's side: connect to the adapter named by WEIR_DEBUG_PORT.
+/// Without the variable a run has no debugger and pays nothing
+let attachIfAsked () : unit =
     match Environment.GetEnvironmentVariable "WEIR_DEBUG_PORT" with
     | null
     | "" -> ()
@@ -372,15 +468,22 @@ let attachIfAsked (hooks: Session.RunHooks) : unit =
                 let hello = Encoding.ASCII.GetBytes(word + "\n")
                 stream.Write(hello, 0, hello.Length)
                 stream.Flush()
-                let engine = Engine(stream)
-                attached <- engine
-                engine.AwaitStart()
-                hooks.OnNode <- Action<obj, obj>(fun node scope -> engine.OnNode(node, scope :?> Eval.Scope))
-                Session.debugging <- true
+                attached <- Engine(stream)
             with ex ->
                 Console.Error.WriteLine
                     $"weir: the debugger at port {p} did not answer — running without it ({ex.Message})"
         | _ -> ()
+
+/// after the check, before the first statement: the adapter learns the
+/// lines a stop can land on, hands over its breakpoints, and says start;
+/// from here the walk tells the engine each node
+let startIfAttached (hooks: Session.RunHooks) (stopLines: unit -> (string * int[]) list) : unit =
+    match attached with
+    | null -> ()
+    | engine ->
+        engine.Ready stopLines
+        hooks.OnNode <- Action<obj, obj>(fun node scope -> engine.OnNode(node, scope :?> Eval.Scope))
+        Session.debugging <- true
 
 // ---- the adapter ------------------------------------------------------------
 
@@ -397,6 +500,8 @@ type private Adapter() =
     let mutable stopOnEntry = false
     let pending = ResizeArray<string * int list>()
     let mutable finished = false
+    // set when the script's check is done: breakpoints verify from here
+    let ready = new Threading.ManualResetEventSlim(false)
 
     let sendMessage (build: Utf8JsonWriter -> unit) : unit =
         use buf = new MemoryStream()
@@ -458,15 +563,33 @@ type private Adapter() =
         else
             None
 
-    let sendBreakpoints (file: string) (lines: int list) : unit =
-        toChild (
-            jfields {
-                "do", "breakpoints"
-                "file", file
-                "lines", [ for l in lines -> Json.num l ]
-            }
-        )
-        |> ignore
+    // a file's breakpoints, handed to the script and answered: each
+    // (requested line, verified, the line it landed on, the reason it did
+    // not); None when the script is not there to ask
+    let askBreakpoints (file: string) (lines: int list) : (int * bool * int * string) list option =
+        if not ready.IsSet then
+            None
+        else
+            match
+                ask (
+                    jfields {
+                        "do", "breakpoints"
+                        "file", file
+                        "lines", [ for l in lines -> Json.num l ]
+                    }
+                )
+            with
+            | Some doc ->
+                use doc = doc
+
+                Some [
+                    match doc.RootElement.TryGetProperty "breakpoints" with
+                    | true, bs ->
+                        for b in bs.EnumerateArray() do
+                            num b "line", flag b "verified", num b "at", str b "message"
+                    | _ -> ()
+                ]
+            | None -> None
 
     let forward (category: string) (stream: StreamReader) : Threading.Thread =
         let pump () =
@@ -502,7 +625,8 @@ type private Adapter() =
                     (use doc = JsonDocument.Parse text
                      let m = doc.RootElement
 
-                     if str m "event" = "stopped" then
+                     match str m "event" with
+                     | "stopped" ->
                          event
                              "stopped"
                              (jfields {
@@ -510,8 +634,8 @@ type private Adapter() =
                                  "threadId", 1
                                  "allThreadsStopped", true
                              })
-                     else
-                         replies.Add text)
+                     | "ready" -> ready.Set()
+                     | _ -> replies.Add text)
 
                     text <- reader.ReadLine()
             with _ ->
@@ -609,8 +733,14 @@ type private Adapter() =
                     if linked then
                         readChild link
 
+                        // the script says when its check is done; one that
+                        // dies first (a check error) ends the wait, and the
+                        // session still runs to its exit
+                        while not (ready.Wait 20) && not child.HasExited do
+                            ()
+
                         for file, lines in lock pending (fun () -> List.ofSeq pending) do
-                            sendBreakpoints file lines
+                            askBreakpoints file lines |> ignore
 
                         event "initialized" ignore
 
@@ -673,23 +803,30 @@ type private Adapter() =
                 pending.RemoveAll(fun (f, _) -> f = file) |> ignore
                 pending.Add(file, lines))
 
-            sendBreakpoints file lines
+            // verified against the script's own lines once it is there to
+            // ask; before that (an early request) each is taken as given
+            // and handed over when the script is ready
+            let answer =
+                match askBreakpoints file lines with
+                | Some resolved -> [
+                    for line, verified, at, message in resolved ->
+                        jobj {
+                            "verified", verified
+                            "line", (if verified then at else line)
 
-            respond
-                request
-                true
-                ""
-                (jfields {
-                    "breakpoints",
-                    [
-                        for l in lines ->
-                            jobj {
-                                "verified", true
-                                "line", l
-                            }
-                    ]
-                })
+                            if not verified then
+                                "message", message
+                        }
+                  ]
+                | None -> [
+                    for l in lines ->
+                        jobj {
+                            "verified", true
+                            "line", l
+                        }
+                  ]
 
+            respond request true "" (jfields { "breakpoints", answer })
             true
         | "setExceptionBreakpoints" ->
             respond request true "" ignore

@@ -277,7 +277,7 @@ let run (path: string) (scriptArgs: string list) : int =
                             | true, (file, _, l, _) -> struct (IO.Path.GetFullPath file, l)
                             | _ -> struct ("", 0))
 
-                Debugger.attachIfAsked hooks
+                Debugger.attachIfAsked ()
 
                 hooks.OnBreak <-
                     System.Action<int64, obj>(fun scope venv ->
@@ -694,6 +694,33 @@ let run (path: string) (scriptArgs: string list) : int =
                                 Ok venv
                             with ex ->
                                 fail lineNo ex
+
+                    // an editor's debugger learns the lines a stop can land
+                    // on [D:step-debugger]: where a node the walk enters
+                    // starts, per file — the table PlaceOf answers from,
+                    // less the literals the walk reads without entering
+                    Debugger.startIfAttached hooks (fun () ->
+                        runPositions
+                        |> Seq.filter (fun kv ->
+                            match kv.Key with
+                            | :? Check.TypedExpr as n ->
+                                (match n.Kind with
+                                 | Check.TEInt _
+                                 | Check.TEStr _
+                                 | Check.TEBool _
+                                 | Check.TEUnit -> false
+                                 | _ -> true)
+                            | _ -> true)
+                        |> Seq.map (fun kv -> kv.Value)
+                        |> Seq.groupBy (fun (file, _, _, _) -> IO.Path.GetFullPath file)
+                        |> Seq.map (fun (file, places) ->
+                            file,
+                            places
+                            |> Seq.map (fun (_, _, l, _) -> l)
+                            |> Seq.distinct
+                            |> Seq.sort
+                            |> Array.ofSeq)
+                        |> List.ofSeq)
 
                     let mutable venv = valueEnv0
                     let mutable rest = stmts

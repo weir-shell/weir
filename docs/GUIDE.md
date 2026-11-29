@@ -3232,7 +3232,11 @@ editor that speaks the Debug Adapter Protocol starts it and gets
 breakpoints, step in, step over, step out, the call stack, and the
 names in scope at each frame. The VS Code extension wires it up: open
 a script, set a breakpoint in the gutter, press F5. The script's own
-output appears in the debug console.
+output appears in the debug console. A breakpoint on a comment, a
+blank line or the inside of a multi-line statement moves down to the
+next line the script can stop at, and the editor shows it there; one
+past the last statement is refused. A breakpoint added while the
+script runs takes effect at the next line it reaches.
 
 [`examples/debug-tour.weir`](https://github.com/weir-shell/weir/blob/main/examples/debug-tour.weir) is a script
 made for trying it: its comments mark five breakpoints and say what

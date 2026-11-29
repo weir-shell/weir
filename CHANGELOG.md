@@ -106,6 +106,15 @@
   with typed lines going to whichever arm read first and one empty
   line resuming both. The prompts now take turns, and the banner names
   the arm: `break at f.weir:3 (arm 2 of 5)`.
+- **Debugger: a breakpoint on a comment or blank line moves to the
+  next statement; one past the end is refused.** Every breakpoint was
+  answered "verified" and those on a comment, a blank line, line 0 or
+  a line past the end never stopped. The editor now shows where a
+  breakpoint landed, and one with nowhere to land is marked unverified
+  with the reason.
+- **Debugger: a breakpoint added while the script runs stops.** It was
+  answered "verified" and ignored until the next stop; it now takes
+  effect at the next line the script reaches.
 - **Debugger: a breakpoint on a line that is just a name stops.** A
   function ending in a bare `t` never stopped there while `t + 0` did;
   a name read on its own line is now a line the debugger enters.
