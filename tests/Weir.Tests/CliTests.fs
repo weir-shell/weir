@@ -2361,3 +2361,70 @@ let jsonBuilderTests =
             Expect.isNone (Weir.Json.tryProp "absent" r) ""
         }
     ]
+
+let hunt5Tests =
+    testList "hunt 5 findings" [
+        test "the into hints never show `| into` with no path (H5-A4)" {
+            mustSayIn
+                "a4.weir"
+                [ "let xs = [\"a\"]"; "xs | into \"f\"" ]
+                "a weir value goes to a file"
+                "a value head names the value's own way to a file"
+
+            mustSayIn
+                "a4b.weir"
+                [ "let p = \"o.txt\""; "if 1 == 1 then"; "    printf \"x\" | into $p" ]
+                "takes its path as one expression"
+                "the block-level splice gets the path teaching"
+        }
+        test "a compound loop-head value is told to parenthesize (H5-B2)" {
+            mustSayIn
+                "b2.weir"
+                [
+                    "let n = repeat interval=10ms from count = 1 + 1"
+                    "    count + 1"
+                    "until c"
+                    "    c >= 3"
+                    "print $\"{n}\""
+                ]
+                "the state's first value is an atom — parenthesize the compound"
+                "from"
+
+            mustSayIn
+                "b2b.weir"
+                [ "retry attempts=3 delay=1ms * 2"; "    true" ]
+                "'delay='s value is an atom — parenthesize the compound"
+                "a key value"
+        }
+        test "an argv word starting with `in` parses in a block let (H5-E2) [D:block-let-cmd]" {
+            errorsCleanIn
+                "e2.weir"
+                [ "within cd \"/tmp\""; "    let _y = echo in-scope | line"; "    print \"x\"" ]
+                "in-scope is argv, not the let-in keyword"
+
+            errorsCleanIn
+                "e2b.weir"
+                [ "if 1 == 1 then"; "    let _z = echo in.txt | line"; "    print \"y\"" ]
+                "in.txt too"
+        }
+        test "a bare cd statement is an expression, never a streamed command (H5-X1) [D:cd-silent-statement]" {
+            let _, stmts, _, _, _ =
+                Weir.Analyze.analyzeLines "x1.weir" [ "cd /tmp"; "print \"after\"" ]
+
+            match stmts with
+            | (_, first) :: _ ->
+                match first.Kind with
+                | Weir.Statements.KExpr _ -> ()
+                | other -> failtest $"cd classified as {other.GetType().Name}, not KExpr"
+            | [] -> failtest "no statements"
+        }
+        test "File.readFrom reads a /proc file whose size is 0 (H5-A3) [D:file-readbytesat]" {
+            if System.IO.File.Exists "/proc/self/status" then
+                match run "File.readFrom 0B \"/proc/self/status\"" with
+                | VRecord(_, fields) ->
+                    match fields |> List.tryFind (fun (k, _) -> k = "lines") with
+                    | Some(_, VSeq lines) -> Expect.isNonEmpty (List.ofSeq lines) "the lines are there"
+                    | other -> failtest $"no lines field: {other}"
+                | v -> failtest $"not a record: {v}"
+        }
+    ]

@@ -54,6 +54,27 @@
   under `|> try`.** `[1s; 2s] |> Seq.sum |> try result` stopped the
   script with an internal "unreachable" error that `try` did not
   catch; it is `Ok (3s)` now, and `|> orFail` bodies are covered too.
+- **`File.readFrom` reads a `/proc` file.** It returned no lines and
+  `next = 0 B` for a file the kernel reports as empty; it now reads the
+  bytes that are there, as `File.readBytesAt` already did.
+- **The `| into` messages always show a path.** A value piped straight
+  into `into` (`xs | into "f"`) was told to write `let r = <command> |
+  into`; it now says a command's output goes to a file with `| into
+  "out.txt"` and a weir value with `|> File.write`. A spliced path
+  (`| into $p`) inside a block gets the same teaching it gets at the
+  top level.
+- **A compound value in a loop head says to parenthesize.** `repeat
+  interval=10ms from n = 1 + 1` and `retry delay=1ms * 2` were refused
+  with "needs a body"; the error now names the value and the fix,
+  `(1 + 1)`.
+- **`--trace` shows the command `| exec` replaces weir with.** It was
+  the one command a trace never showed.
+- **`let x = echo in-place.txt | line` parses inside a block.** A word
+  starting with `in` followed by `-` or `.` was read as the `let … in`
+  keyword there; it is an argument, as at the top level.
+- **A bare `cd dir` statement prints nothing in a script.** It wrote
+  the directory it moved to on stdout, the data channel; the REPL still
+  echoes it.
 - **Editors: a record field named like a builtin hovers as the
   field.** A field called `id` showed the documentation of the `id`
   function under its type; so did a variable of your own named `id`.

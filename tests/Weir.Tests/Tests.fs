@@ -290,6 +290,7 @@ let allTests =
         fileTests
         portOverlayTests
         hunt4Tests
+        hunt5Tests
         framingTests
         jsonBuilderTests
         valueRendererTests
