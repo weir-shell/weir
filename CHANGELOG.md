@@ -1,5 +1,15 @@
 # Changelog
 
+## v0.0.104
+
+### Added
+
+- **Loops can carry state: `from`.** `repeat interval=1s from offset = 0`
+  names a value the block reads as `offset`; the block's result is
+  the value for the next iteration. It replaces keeping a counter or a
+  cursor in a file. Works on `repeat`, `poll` and `retry`; with
+  `until s` the loop returns the state that passed.
+
 ## v0.0.103
 
 ### Added

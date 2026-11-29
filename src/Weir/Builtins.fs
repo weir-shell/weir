@@ -10496,7 +10496,12 @@ let internalAliases: (string * Ty * Value) list =
                 | "|seqPiter" -> pforImpl
                 | _ -> v
 
-            key, ty, v
+            yield key, ty, v
+
+        // a loop's carried state [D:loop-state]: `from s = init` desugars
+        // the body to `|loopFrom init (fun s -> body)`, so the checker
+        // types the state like any application; the loop itself threads it
+        yield Ast.loopFromKey, TFun(tA, TFun(TFun(tA, tA), tA)), VBuiltin(fun init -> VBuiltin(fun f -> apply f init))
     ]
 
 let bareAliasHomesOf (table: (string * (string * Ty * Value) list) list) : Map<string, string> =

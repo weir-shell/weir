@@ -1470,6 +1470,38 @@ repeat interval=10ms
     print $"got {n}"
     true
 ```
+- A loop CARRIES STATE with `from` [D:loop-state] — weir has no
+  assignment, so what a loop remembers between iterations rides its
+  head: `repeat interval=1s from offset = 0` names the state and its
+  first value (an atom — parenthesize a compound), the block reads
+  `offset`, and the BLOCK'S VALUE is the next iteration's state (same
+  type). `until s` then binds the new state and the loop returns the
+  one that passed; a `repeat` with no `until` runs until stopped and is
+  unit (a statement); a `retry`/`poll` carrying state REQUIRES `until`.
+  A `bool` state is state, never the done-predicate. Several things
+  ride as a tuple or a record (`from acc = (0, 0)`). `Seq.fold`/
+  `Seq.scan` remain the way over a seq.
+
+```weir
+let n = repeat interval=10ms from count = 0
+    count + 1
+until c
+    c >= 3
+print $"counted to {n}"
+let (twice, steps) = poll timeout=5s interval=10ms from acc = (1, 0)
+    let (a, b) = acc
+    (a * 2, b + 1)
+until s
+    let (_, k) = s
+    k == 4
+print $"{twice} after {steps}"
+```
+```weir-error
+// a retry that carries state must say when the state is its answer
+let x = retry attempts=3 delay=1ms from n = 0
+    n + 1
+print $"{x}"
+```
 - No `let rec`, no mutation. Iteration: pipelines TRANSFORM
   (`|> Seq.map/where/fold`); `for x in xs do body` EFFECTS (it IS
   `Seq.iter` — desugared to the piped shape, eager, body must be

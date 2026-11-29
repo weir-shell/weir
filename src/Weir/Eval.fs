@@ -7413,6 +7413,28 @@ let inline private armServe
 // evaluators; `delay` is the wait between two of them — blocking for
 // `eval`, suspended for a flow — and answers whether it ran out of time.
 // Raises propagate: retry retries on the predicate, never on exceptions
+// a loop body that carries state [D:loop-state]: the parser's
+// `|loopFrom init (fun s -> body)`, taken apart for the loop to thread
+[<Struct>]
+type private LoopFrom = {
+    Name: string
+    Init: TypedExpr
+    Body: TypedExpr
+}
+
+let private loopFromOf (body: TypedExpr) : LoopFrom voption =
+    match body.Kind with
+    | TEApp({
+                Kind = TEApp({ Kind = TEVar k }, init)
+            },
+            { Kind = TELambda(name, _, inner) }) when k = Ast.loopFromKey ->
+        ValueSome {
+            Name = name
+            Init = init
+            Body = inner
+        }
+    | _ -> ValueNone
+
 let inline private armRetry
     ([<InlineIfLambda>] ev: Scope -> TypedExpr -> Value)
     ([<InlineIfLambda>] delay: RetryCtl -> bool)
@@ -7425,10 +7447,25 @@ let inline private armRetry
         let mutable n = 1
         let mutable result = VUnit
         let mutable go = true
+        // carried state [D:loop-state]: the first value once, then each
+        // body's answer is the next body's state
+        let slot = loopFromOf body
+        let mutable state = VUnit
+
+        if slot.IsSome then
+            state <- ev env slot.Value.Init
 
         while go do
             ctl.Before()
-            let v = ev env body
+
+            let v =
+                match slot with
+                | ValueSome s ->
+                    let next = ev (env.Add(s.Name, state)) s.Body
+                    state <- next
+                    next
+                | ValueNone -> ev env body
+
             let mutable met = false
 
             match until with
@@ -7477,6 +7514,13 @@ let inline private armRepeat
         let mutable last: Value option = None
         let mutable result = VUnit
         let mutable go = true
+        // carried state [D:loop-state]: the first value once, then each
+        // block's answer is the next block's state
+        let slot = loopFromOf body
+        let mutable state = VUnit
+
+        if slot.IsSome then
+            state <- ev env slot.Value.Init
 
         while go do
             if Session.stopRequested () && ctl.Stoppable last then
@@ -7486,7 +7530,14 @@ let inline private armRepeat
                 let mutable v: Value option = None
 
                 try
-                    let r = ev env body
+                    let r =
+                        match slot with
+                        | ValueSome s ->
+                            let next = ev (env.Add(s.Name, state)) s.Body
+                            state <- next
+                            next
+                        | ValueNone -> ev env body
+
                     v <- Some r
                 with ex when ctl.StopCaused ex && ctl.Stoppable last ->
                     ()
@@ -7495,7 +7546,8 @@ let inline private armRepeat
                 | None ->
                     result <- ctl.Finish last
                     go <- false
-                | Some x when ctl.Predicate x ->
+                // carried state with no until is no predicate, bool or not
+                | Some x when (slot.IsNone || until.IsSome) && ctl.Predicate x ->
                     result <- (if until.IsSome then x else VUnit)
                     go <- false
                 | Some x when Session.stopRequested () ->
