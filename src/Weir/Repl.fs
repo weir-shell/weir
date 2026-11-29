@@ -1913,7 +1913,7 @@ let private readLineTty () : string option =
     // Column w is the wrap-pending cell: the row is full and the
     // terminal has not moved on, which a line filling its final row
     // exactly and the \r\n emission agree about
-    let endPos (w: int) (t: Text.StringBuilder) (upto: int) : struct (int * int) =
+    let endPos (w: int) (t: string) (upto: int) : struct (int * int) =
         let mutable r = promptWidth / w
         let mutable x = promptWidth % w
 
@@ -1924,13 +1924,19 @@ let private readLineTty () : string option =
         let mutable i = 0
 
         while i < upto do
+            let c = t[i]
+
             let cw, n =
-                if Char.IsHighSurrogate t[i] && i + 1 < t.Length && Char.IsLowSurrogate t[i + 1] then
-                    CellWidth.ofRune (Text.Rune(t[i], t[i + 1])), 2
-                elif Char.IsSurrogate t[i] then
+                // the common case first: below the combining marks every
+                // character is one cell
+                if c < '\u0300' then
+                    1, 1
+                elif Char.IsHighSurrogate c && i + 1 < t.Length && Char.IsLowSurrogate t[i + 1] then
+                    CellWidth.ofRune (Text.Rune(c, t[i + 1])), 2
+                elif Char.IsSurrogate c then
                     1, 1
                 else
-                    CellWidth.ofRune (Text.Rune t[i]), 1
+                    CellWidth.ofRune (Text.Rune c), 1
 
             if cw > 0 && x + cw > w then
                 r <- r + 1
@@ -1942,7 +1948,9 @@ let private readLineTty () : string option =
         struct (r, x)
 
     // display rows a buffer line occupies at width w (prompt included)
-    let dispRows (w: int) (t: Text.StringBuilder) =
+    // a string, not the builder: indexing a builder walks its chunks, and
+    // a long typed line has hundreds [D:repl-cell-math]
+    let dispRows (w: int) (t: string) =
         let struct (r, _) = endPos w t t.Length
         r + 1
 
@@ -1959,9 +1967,9 @@ let private readLineTty () : string option =
         let mutable above = 0
 
         for i in viewTop .. row - 1 do
-            above <- above + dispRows w lines[i]
+            above <- above + dispRows w (lines[i].ToString())
 
-        let struct (r, x) = endPos w lines[row] col
+        let struct (r, x) = endPos w (lines[row].ToString()) col
 
         if x = w then
             if col < lines[row].Length then
@@ -2025,7 +2033,7 @@ let private readLineTty () : string option =
         // fit (or when the entry is being left behind); otherwise the
         // window that keeps the cursor's line on screen, moved only as
         // far as the cursor pushes it
-        let rowsOf = [| for i in 0 .. lines.Count - 1 -> dispRows w lines[i] |]
+        let rowsOf = [| for i in 0 .. lines.Count - 1 -> dispRows w (lines[i].ToString()) |]
 
         let room =
             if paintAll then

@@ -17,7 +17,7 @@ assert_fresh(WEIR, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."
 failures = []
 
 
-def paste(n):
+def paste(n, chunk=1024, gap=0.02):
     pid, fd = pty.fork()
     if pid == 0:
         os.environ["TERM"] = "xterm-256color"
@@ -46,33 +46,49 @@ def paste(n):
         _, w, _ = select.select([], [fd], [], 5)
         if not w:
             break
-        sent += os.write(fd, line[sent : sent + 1024])
-        pump(lambda: False, 0.02)
+        sent += os.write(fd, line[sent : sent + chunk])
+        pump(lambda: False, gap)
     pump(lambda: False, 1.5)
-    os.write(fd, b"\r")
+    # an editor that has stopped reading would block this write for good:
+    # wait for room, and fail in words if there is none
+    _, w, _ = select.select([], [fd], [], 30)
+    if w and sent == len(line):
+        os.write(fd, b"\r")
     pump(lambda: b"\n" + str(n).encode() in out.replace(b"\r", b""), 30)
     emitted = len(out) - before
     answered = b"\n" + str(n).encode() in out.replace(b"\r", b"")
     # a REPL still repainting would block on the terminal: do not wait on it
+    cpu = 0.0
     try:
         os.kill(pid, signal.SIGKILL)
-        os.waitpid(pid, 0)
+        _, _, usage = os.wait4(pid, 0)
+        cpu = usage.ru_utime + usage.ru_stime
     except (ProcessLookupError, ChildProcessError):
         pass
     os.close(fd)
-    return emitted, answered
+    return emitted, answered, cpu
 
 
 for n in (2000, 8000):
     if os.environ.get("PASTE_REPORT"):
         print(n, *paste(n))
         continue
-    emitted, answered = paste(n)
+    emitted, answered, _ = paste(n)
     if not answered:
         failures.append(f"a {n}-character pasted line must evaluate whole")
     # the old editor wrote ~n*n/2 bytes (2.2 MB at 2000, 33 MB at 8000)
     if emitted > 200 * n:
         failures.append(f"a {n}-character paste wrote {emitted} bytes — more than 200 per character")
+
+# the same line in small pieces is hundreds of repaints: each one's screen
+# math is a pass over the line, never a walk of the buffer's chunks per
+# character [D:repl-cell-math] (0.3 s of CPU here; 6 s when it was)
+if not os.environ.get("PASTE_REPORT"):
+    _, answered, cpu = paste(8000, chunk=16, gap=0.003)
+    if not answered:
+        failures.append("an 8000-character line typed in small pieces must evaluate whole")
+    if cpu > 3.0:
+        failures.append(f"8000 characters in small pieces cost {cpu:.1f} s of CPU — the repaint's screen math is not linear")
 
 if failures:
     for f in failures:
