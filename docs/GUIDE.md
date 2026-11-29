@@ -3218,10 +3218,11 @@ break> #continue
 ```
 
 Expressions echo their value and type, a `let` lasts until you
-continue, and commands run. The prompt needs a terminal: when stdin is
-a pipe or a file the break is skipped with a note, so a forgotten one
-cannot hang a CI job. `weir check` warns at every `Debug.peek` and
-`Debug.break`, since neither is meant to stay.
+continue, and commands run. The prompt needs a terminal on stdin and on
+stderr: when either is a pipe or a file — a CI job, a script another
+script runs with `| complete` — the break is skipped with a note naming
+the stream, so a forgotten one cannot hang. `weir check` warns at every
+`Debug.peek` and `Debug.break`, since neither is meant to stay.
 
 **Step through it in the editor.** `weir dap` is a debug adapter: an
 editor that speaks the Debug Adapter Protocol starts it and gets

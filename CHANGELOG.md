@@ -93,6 +93,14 @@
   streams, 100 threads) although the same wait under `Seq.map` did not.
   The generator now suspends like a `map` stage, so the claim above
   holds for it too.
+- **`Debug.break ()` no longer hangs a script run from another script.**
+  The prompt opened whenever stdin was a terminal, so a child started
+  with `| complete` from a terminal inherited the tty, opened the
+  prompt and had its banner captured with its stderr: a silent hang.
+  The break now needs a terminal on stdin and on stderr, and the skip
+  note names the stream that is not one. `weir -e` with a
+  `Debug.break ()` and no terminal prints the note too; it printed
+  nothing.
 - **Editors: a record field named like a builtin hovers as the
   field.** A field called `id` showed the documentation of the `id`
   function under its type; so did a variable of your own named `id`.

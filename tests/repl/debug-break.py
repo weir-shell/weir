@@ -3,10 +3,14 @@
 # prompt that sees the scope the break is written in — a parameter's
 # value, a pattern's binds — echoes an expression with its type, keeps a
 # `let` for the prompt's life, names a mistake without ending the
-# script, and goes on at an empty line; #quit ends the script.
+# script, and goes on at an empty line; #quit ends the script. Without
+# a terminal on both stdin and stderr the break is skipped with a note
+# [D:debug-break-terminals]: a child run under `| complete` from a
+# terminal, and `weir -e` with no terminal at all.
 import os
 import pty
 import select
+import subprocess
 import sys
 import tempfile
 import time
@@ -30,15 +34,21 @@ print $"total {total}"
 failures = []
 
 
-def session(lines):
+def session(lines, script=SCRIPT, files={}, env=None):
     d = tempfile.mkdtemp()
     path = os.path.join(d, "b.weir")
     with open(path, "w") as f:
-        f.write(SCRIPT)
+        f.write(script)
+    for name, text in files.items():
+        with open(os.path.join(d, name), "w") as f:
+            f.write(text)
     pid, fd = pty.fork()
     if pid == 0:
         os.chdir(d)
-        os.execv(WEIR, [WEIR, "b.weir"])
+        if env is None:
+            os.execv(WEIR, [WEIR, "b.weir"])
+        else:
+            os.execve(WEIR, [WEIR, "b.weir"], env)
     out = b""
 
     def pump(done, limit=30):
@@ -83,6 +93,32 @@ if code != 0:
 text, code = session(["#quit"])
 if "total" in text or code != 1:
     failures.append(f"#quit ends the script with exit 1: exit {code}, {text[-300:]!r}")
+
+# a child weir under `| complete` inherits the terminal's stdin but its
+# stderr is the parent's capture: the break is skipped, not opened with
+# its banner captured [D:debug-break-terminals]
+bindir = tempfile.mkdtemp()
+os.symlink(WEIR, os.path.join(bindir, "weir"))
+child_env = dict(os.environ, PATH=bindir + os.pathsep + os.environ.get("PATH", ""))
+text, code = session(
+    [],
+    script='let c = weir child.weir | complete\nprint $"child exit {c.exitCode}"\nc.stderr |> Seq.iter print\n',
+    files={"child.weir": 'let x = 41\nDebug.break ()\nprint $"after {x + 1}"\nexit 3\n'},
+    env=child_env,
+)
+for needle, what in [
+    ("child exit 3", "the child finishes with its own exit code"),
+    ("Debug.break at child.weir:2: skipped — stderr is not a terminal", "the note names the captured stream"),
+]:
+    if needle not in text:
+        failures.append(f"{what}: expected {needle!r} in {text[-600:]!r}")
+if "break> " in text:
+    failures.append(f"a child whose stderr is captured must not open the prompt: {text[-600:]!r}")
+
+# -e with no terminal: the note, not silence
+r = subprocess.run([WEIR, "-e", "Debug.break ()"], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=30)
+if "Debug.break at -e: skipped — stdin is not a terminal" not in r.stderr or r.returncode != 0:
+    failures.append(f"-e without a terminal must say the break was skipped: exit {r.returncode}, {r.stderr!r}")
 
 if failures:
     for f in failures:

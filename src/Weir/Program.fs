@@ -16,6 +16,18 @@ let private evalOnce (input: string) : int =
 
     let valueEnv = Eval.splitBase valueEnv
 
+    // `Debug.break ()` in a -e program reaches the prompt — or its skip
+    // note — as it does in a file [D:debug-aids] [D:debug-break-terminals]
+    let hooks = Session.RunHooks()
+    use _hooks = Session.withRunHooks hooks
+    use _breaks = Check.capturingBreaks ()
+
+    hooks.OnBreak <-
+        Action<int64, obj>(fun scope venv ->
+            match Check.settledBreakScope scope with
+            | Some tenv -> Script.breakPrompt "-e" tenv (venv :?> Eval.Env)
+            | None -> ())
+
     let printHint (line: string) =
         Diagnose.hint
             (fun n -> Map.containsKey n typeEnv.Values || Map.containsKey n typeEnv.Modules)

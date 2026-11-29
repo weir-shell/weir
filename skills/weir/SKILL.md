@@ -2919,7 +2919,8 @@ print port
   `file:line` and hands it on unchanged. `Debug.break ()` stops there
   and opens a prompt over the names in scope (an empty line or
   `#continue` goes on, `#vars` lists the names, `#quit` ends the
-  script; skipped without a terminal). Write it APPLIED — `Debug.break`
+  script; skipped without a terminal on stdin AND stderr). Write it
+  APPLIED — `Debug.break`
   passed as a value does nothing. `weir check` WARNS at each aid: they
   are not meant to stay. See docs/GUIDE.md, "Debugging".
 - `Log.trace/debug/info/warn "msg"` — levelled diagnostics, ALWAYS to

@@ -54,11 +54,18 @@ let bindStatement (venv: Eval.Env) (kind: CheckedKind) : StatementBinds = bindCh
 
 // the prompt `Debug.break ()` opens [D:debug-aids]: one line an entry,
 // checked against the scope the break stands in and run over its values;
-// a name bound here lasts until the script goes on
-let private breakPrompt (at: string) (tenv0: TypeEnv) (venv0: Eval.Env) : unit =
-    if Console.IsInputRedirected then
-        Console.Error.WriteLine $"Debug.break at {at}: skipped — stdin is not a terminal"
-    else
+// a name bound here lasts until the script goes on. Both stdin and stderr
+// must be terminals [D:debug-break-terminals]: a banner nobody sees is a
+// hang, so a captured stderr skips the break as a piped stdin does
+let breakPrompt (at: string) (tenv0: TypeEnv) (venv0: Eval.Env) : unit =
+    let notTerminal =
+        if Console.IsInputRedirected then Some "stdin"
+        elif Console.IsErrorRedirected then Some "stderr"
+        else None
+
+    match notTerminal with
+    | Some stream -> Console.Error.WriteLine $"Debug.break at {at}: skipped — {stream} is not a terminal"
+    | None ->
         let savedNode = Eval.RunPos.Current
         let savedExact = Eval.RunPos.Exact
         Console.Out.Flush()
