@@ -6997,6 +6997,14 @@ let tryTests =
             Expect.equal (formatTy (checkOk "3 |> try").Ty) "Option<int>" "Option"
             Expect.equal (formatTy (checkOk "3 |> try result").Ty) "Result<int, string>" "Result"
         }
+        test "a typed Seq.sum inside the form keeps its implementation [D:seq-sum-additive] (H5-B1)" {
+            // the finalize walk must enter try/orFail bodies, or a float,
+            // Duration or Size sum there runs the int implementation
+            Expect.equal (run "[1s; 2s] |> Seq.sum |> try result") (VUnion("Ok", Some(VDur 3000L))) "Duration"
+            Expect.equal (run "[1.5; 2.5] |> Seq.sum |> try") (VUnion("Some", Some(VFloat 4.0))) "float"
+            Expect.equal (run "[1KiB] |> Seq.average |> try") (VUnion("Some", Some(VSize 1024L))) "Size average"
+            Expect.equal (run "Some ([1.5] |> Seq.sum) |> orFail") (VFloat 1.5) "inside orFail"
+        }
         test "a raise becomes None / Error with the message" {
             Expect.equal (run "(if 1 == 1 then fail \"boom\" else 3) |> try") (VUnion("None", None)) "None"
 

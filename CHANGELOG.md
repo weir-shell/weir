@@ -50,6 +50,10 @@
 
 ### Fixed
 
+- **`Seq.sum` and `Seq.average` of floats, durations or sizes work
+  under `|> try`.** `[1s; 2s] |> Seq.sum |> try result` stopped the
+  script with an internal "unreachable" error that `try` did not
+  catch; it is `Ok (3s)` now, and `|> orFail` bodies are covered too.
 - **Editors: a record field named like a builtin hovers as the
   field.** A field called `id` showed the documentation of the `id`
   function under its type; so did a variable of your own named `id`.

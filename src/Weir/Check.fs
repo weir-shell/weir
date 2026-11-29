@@ -8490,6 +8490,20 @@ let rec private finalizeExpr (ctx: Ctx) (te: TypedExpr) : TypedExpr =
         | TEHold b ->
             let b' = fin b
             if same b' b then k0 else TEHold b'
+        // the form bodies are walked too [D:seq-sum-additive]: a Seq.sum
+        // inside `|> try` must still pick its typed implementation
+        | TETry(b, r) ->
+            let b' = fin b
+            if same b' b then k0 else TETry(b', r)
+        | TEOrFail(b, m, site) ->
+            let b' = fin b
+            let m' = shareOpt fin m
+            let site' = fin site
+
+            if same b' b && same m' m && same site' site then
+                k0
+            else
+                TEOrFail(b', m', site')
         | TEEnvLoad _
         | TEArgsLoad _ -> k0
         | leaf -> leaf
