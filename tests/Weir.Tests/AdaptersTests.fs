@@ -9181,6 +9181,29 @@ let csvTests =
                     "the header names 'ORDERID' twice"
                     "the loose name twice"
             }
+            test "a generic record's instance reads and writes as json's does [D:csv-hunt5]" {
+                Expect.equal
+                    (checkOkC "src |> from csv CGen<string>").Ty
+                    (TSeq(TNamed("CGen", [ TStr ])))
+                    "the instance is the row type"
+
+                Expect.equal
+                    (runC [ "v"; "x" ] "src |> from csv CGen<string> |> Seq.map (fun r -> r.v)"
+                     |> texts)
+                    [ "x" ]
+                    "reads"
+
+                Expect.equal
+                    (runC [ "v"; "2" ] "src |> from csv CGen<int> |> Seq.map (fun r -> { v = r.v + 1 }) |> to csv"
+                     |> texts)
+                    [ "v"; "3" ]
+                    "and writes"
+
+                Expect.stringContains
+                    (checkErrC "src |> from csv CGen").Message
+                    "'CGen' is generic — name the instance the rows hold, e.g. from csv CGen<int>"
+                    "a bare generic name"
+            }
             test "a line of whitespace is a record; only an empty line is skipped [D:csv-hunt5]" {
                 Expect.equal
                     (runC [ "sole"; "   "; "x"; "\t"; ""; " "; "" ] "src |> from csv COneS |> Seq.map (fun r -> r.sole)"

@@ -5941,51 +5941,61 @@ let rec private infer (ctx: Ctx) (env: TypeEnv) (expr: Expr) : Result<TypedExpr,
                     err
                         toExpr.Span
                         "'to table' does not exist — the table boundary is read-only ('from table T'); write JSON or YAML instead"
-            | "csv", TSeq(TNamed(n, []) as elem) ->
+            | "csv", TSeq(TNamed _) ->
                 // to csv [D:csv-adapter]: a header row, then a record per
                 // element, the columns in the type's declared field order.
                 // The order and the header ride the node beside the wire
                 // names: values carry their fields in any order
                 // [D:record-order], and an empty seq still writes the
-                // header [D:csv-hunt5]
-                match typeDefFor env n with
-                | Some(Record def) when def.Params.IsEmpty ->
-                    do! csvableRecord toExpr.Span def
-                    let order = def.Fields |> List.mapi (fun i (f, _) -> $"{i:D6}", f) |> Map.ofList
+                // header [D:csv-hunt5]. Generic records cross
+                // monomorphized [D:wire-generics]
+                let wty, wenv = wireMono ctx env targ.Ty
 
-                    let header =
-                        def.Fields
-                        |> List.mapi (fun i (f, _) -> $"{i:D6}", wireName def f)
-                        |> Map.ofList
+                match wty with
+                | TSeq(TNamed(n, []) as elem) ->
+                    match typeDefFor wenv n with
+                    | Some(Record def) when def.Params.IsEmpty ->
+                        do! csvableRecord toExpr.Span def
+                        let order = def.Fields |> List.mapi (fun i (f, _) -> $"{i:D6}", f) |> Map.ofList
 
-                    return {
-                        Kind =
-                            TEPipe(
-                                targ,
-                                {
-                                    Kind =
-                                        TETo(
-                                            "csv",
-                                            wireRenamesOf env elem
-                                            |> Map.add "|csv-order" order
-                                            |> Map.add "|csv-header" header,
-                                            wireCodecsOf env elem,
-                                            Map.empty,
-                                            false,
-                                            None
-                                        )
-                                    Ty = TFun(targ.Ty, TSeq TStr)
-                                    Span = toExpr.Span
-                                }
-                            )
-                        Ty = TSeq TStr
-                        Span = expr.Span
-                    }
-                | _ ->
+                        let header =
+                            def.Fields
+                            |> List.mapi (fun i (f, _) -> $"{i:D6}", wireName def f)
+                            |> Map.ofList
+
+                        return {
+                            Kind =
+                                TEPipe(
+                                    targ,
+                                    {
+                                        Kind =
+                                            TETo(
+                                                "csv",
+                                                wireRenamesOf wenv elem
+                                                |> Map.add "|csv-order" order
+                                                |> Map.add "|csv-header" header,
+                                                wireCodecsOf wenv elem,
+                                                Map.empty,
+                                                false,
+                                                None
+                                            )
+                                        Ty = TFun(targ.Ty, TSeq TStr)
+                                        Span = toExpr.Span
+                                    }
+                                )
+                            Ty = TSeq TStr
+                            Span = expr.Span
+                        }
+                    | _ ->
+                        return!
+                            err
+                                arg.Span
+                                $"'to csv' writes a seq of records, a row each — {n} is not a record with a fixed set of fields"
+                | ty ->
                     return!
                         err
                             arg.Span
-                            $"'to csv' writes a seq of records, a row each — {n} is not a record with a fixed set of fields"
+                            $"'to csv' needs a seq of records (a row per element), got {formatTy ty} — one record is [r] |> to csv"
             | "csv", ty ->
                 return!
                     err
@@ -6692,7 +6702,7 @@ let rec private infer (ctx: Ctx) (env: TypeEnv) (expr: Expr) : Result<TypedExpr,
                     // [D:wire-generics]: json/jsonl/yaml read it through
                     // its monomorphic instance (wireMono's key)
                     match typeDefFor env n with
-                    | _ when not (List.contains fmt [ "json"; "jsonl"; "yaml" ]) ->
+                    | _ when not (List.contains fmt [ "json"; "jsonl"; "yaml"; "csv" ]) ->
                         err expr.Span $"'from {fmt}' needs a monomorphic record; '{n}' is generic"
                     | Some(Record def) when def.Params.Length = args.Length ->
                         match args |> List.tryFind (fun a -> not (Set.isEmpty (tyVars a))) with
@@ -7048,10 +7058,17 @@ let rec private infer (ctx: Ctx) (env: TypeEnv) (expr: Expr) : Result<TypedExpr,
 
                     return {
                         Kind = TEFrom("csv", TopRec def, Map.ofList [ def.Name, def ], Map.empty, false, false)
-                        Ty = TFun(TSeq TStr, TSeq(TNamed(name, [])))
+                        // an instance reads as itself [D:wire-generics]
+                        Ty = TFun(TSeq TStr, TSeq slotTy)
                         Span = expr.Span
                     }
-                | Some(Record _) -> return! err expr.Span $"'from csv' needs a monomorphic record; '{name}' is generic"
+                | Some(Record def) ->
+                    let args = def.Params |> List.map (fun _ -> "int") |> String.concat ", "
+
+                    return!
+                        err
+                            expr.Span
+                            $"'{name}' is generic — name the instance the rows hold, e.g. from csv {name}<{args}>"
                 | Some(Union _) ->
                     return! err expr.Span $"'from csv' needs a row record; '{name}' is a union — a CSV row is its cells"
                 | None -> return! err expr.Span (unknownTypeMsg env name)

@@ -141,6 +141,10 @@
   file that `from csv` then refused as empty input. The header is the
   type's, so it is always written; the round trip reads zero rows.
 
+- **`from csv Row<string>` reads a generic record's instance,** as
+  `from json Row<string>` does; a bare `from csv Row` says to name
+  the instance.
+
 - **CSV error positions and hints.** The column counts code points (an
   emoji is one column); an unclosed quote names the line and the
   column where it opened; a short record says so instead of
