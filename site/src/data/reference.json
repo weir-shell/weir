@@ -260,13 +260,6 @@
       "name": "Duration",
       "members": [
         {
-          "name": "average",
-          "signature": "Duration.average (xs: seq\u003CDuration\u003E) : Duration",
-          "summary": "The mean duration, truncated to whole milliseconds. Raises on an empty sequence.",
-          "example": "[90s; 30s] |\u003E Duration.average",
-          "pointer": null
-        },
-        {
           "name": "h",
           "signature": "Duration.h (n: int) : Duration",
           "summary": "A duration of n hours.",
@@ -313,13 +306,6 @@
           "signature": "Duration.sleep (d: Duration) : unit",
           "summary": "Pause for the duration. Zero returns immediately; a negative duration raises. The OS timer resolution (about 15ms on Windows, 1ms on Linux) means a short sleep may last longer than asked, never shorter. It is called Duration.sleep so that plain \u0060sleep\u0060 still runs the system command.",
           "example": "Duration.sleep 10ms",
-          "pointer": null
-        },
-        {
-          "name": "sum",
-          "signature": "Duration.sum (xs: seq\u003CDuration\u003E) : Duration",
-          "summary": "Sum durations.",
-          "example": "[90s; 30s] |\u003E Duration.sum",
           "pointer": null
         },
         {
@@ -548,13 +534,6 @@
           "pointer": null
         },
         {
-          "name": "average",
-          "signature": "Float.average (xs: seq\u003Cfloat\u003E) : float",
-          "summary": "The mean of a float sequence. Raises on an empty sequence or a non-finite result.",
-          "example": "[1.0; 2.0] |\u003E Float.average",
-          "pointer": null
-        },
-        {
           "name": "near",
           "signature": "Float.near (a: float) (b: float) (eps: float) : bool",
           "summary": "True when a and b differ by at most eps. This is how to compare floats, since \u0060==\u0060 does not accept them.",
@@ -580,13 +559,6 @@
           "signature": "Float.round (f: float) : float",
           "summary": "Round to the nearest whole number, with halves rounded away from zero (2.5 becomes 3.0).",
           "example": "Float.round 2.5",
-          "pointer": null
-        },
-        {
-          "name": "sum",
-          "signature": "Float.sum (xs: seq\u003Cfloat\u003E) : float",
-          "summary": "Add up a sequence of floats; raises if the sum is not finite. Seq.sum is for ints only; each numeric type has its own sum.",
-          "example": "[1.5; 2.5] |\u003E Float.sum",
           "pointer": null
         },
         {
@@ -1428,8 +1400,8 @@
         },
         {
           "name": "average",
-          "signature": "Seq.average (xs: seq\u003Cint\u003E) : float",
-          "summary": "The mean of an int sequence, as a float. Raises on an empty sequence. For floats, sizes and durations use Float.average, Size.average or Duration.average.",
+          "signature": "Seq.average (xs: seq\u003C\u0027a\u003E) : \u0027b",
+          "summary": "The mean of ints (as a float), floats, Durations or Sizes. A Duration or Size mean keeps its type, truncated to whole milliseconds or bytes. Raises on an empty sequence.",
           "example": "[1; 2] |\u003E Seq.average",
           "pointer": null
         },
@@ -1778,8 +1750,8 @@
         },
         {
           "name": "sum",
-          "signature": "Seq.sum (xs: seq\u003Cint\u003E) : int",
-          "summary": "Add the elements of an int sequence.",
+          "signature": "Seq.sum (xs: seq\u003C\u0027a\u003E) : \u0027a",
+          "summary": "Add up the elements: ints, floats, Durations or Sizes, and the total is the same type. An empty sequence sums to that type\u0027s zero. Raises on integer overflow or a non-finite float total.",
           "example": "Seq.sum [1; 2; 3]",
           "pointer": null
         },
@@ -1920,13 +1892,6 @@
       "name": "Size",
       "members": [
         {
-          "name": "average",
-          "signature": "Size.average (xs: seq\u003CSize\u003E) : Size",
-          "summary": "The mean size, truncated to whole bytes. Raises on an empty sequence.",
-          "example": "[1KiB; 3KiB] |\u003E Size.average",
-          "pointer": null
-        },
-        {
           "name": "bytes",
           "signature": "Size.bytes (n: int) : Size",
           "summary": "A size of n bytes. The function form of a literal like 512B.",
@@ -1938,13 +1903,6 @@
           "signature": "Size.parse (text: string) : Size",
           "summary": "Parse a size. Binary units are powers of 1024 (1.5MiB); SI units are powers of 10 (1MB is 10^6 bytes); B means bytes. Raises if the value is not a whole number of bytes.",
           "example": "Size.parse \u00221.5MiB\u0022",
-          "pointer": null
-        },
-        {
-          "name": "sum",
-          "signature": "Size.sum (xs: seq\u003CSize\u003E) : Size",
-          "summary": "Add up sizes; the total is a Size.",
-          "example": "[1KiB; 512B] |\u003E Size.sum",
           "pointer": null
         },
         {

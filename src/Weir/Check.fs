@@ -54,6 +54,10 @@ let private retiredMember (m: string) (field: string) : string option =
     // readability argument still holds but is outweighed by the same
     // one-name rule that retired filter
     | "Seq", "first" -> Some "weir's first is 'Seq.take' — one name per operation"
+    // one sum, one mean [D:seq-sum-additive]
+    | ("Float" | "Size" | "Duration"), ("sum" | "average") ->
+        let does = if field = "sum" then "adds" else "averages"
+        Some $"'Seq.{field}' {does} ints, floats, Durations and Sizes alike — write xs |> Seq.{field}"
     | _ -> None
 
 // retired fields teach their replacement at the access site
@@ -614,6 +618,11 @@ type private Ctx = {
     // order: span + operand/result types) is stranded at the boundary
     mutable Adds: Map<string, (int * (unit -> Result<unit, TypeError>)) list>
     mutable AddsOpen: Map<int, Span * Ty list>
+    // a Seq.sum or Seq.average whose element type is still unknown
+    // [D:seq-sum-additive]: parked in Adds like a `+`; the open set
+    // (span, element and result types, the retry) takes the int default
+    // at the boundary
+    mutable SumsOpen: Map<int, Span * Ty list * (unit -> Result<unit, TypeError>)>
     // block-level recovery [D:block-recovery]: Some = a failed block
     // element becomes a hole (recorded here with its span) and the
     // block continues; None = the failure propagates, as every
@@ -647,6 +656,7 @@ let private newCtx () = {
     HoleDefaulted = []
     Adds = Map.empty
     AddsOpen = Map.empty
+    SumsOpen = Map.empty
     Recovered = None
 }
 
@@ -1142,6 +1152,11 @@ let private envFreeVars (ctx: Ctx) (env: TypeEnv) : Set<string> =
         ctx.AddsOpen
         |> Map.fold (fun acc _ (_, tys) -> tys |> List.fold (fun a t -> a + tyVars (finalTy ctx t)) acc) fromEnv
 
+    // an undecided sum or mean too [D:seq-sum-additive]
+    let adds =
+        ctx.SumsOpen
+        |> Map.fold (fun acc _ (_, tys, _) -> tys |> List.fold (fun a t -> a + tyVars (finalTy ctx t)) acc) adds
+
     // so do an argv splice and a point-free print awaiting the boundary
     // [D:pending-stays-mono]: a generalized copy would escape their law
     let splices =
@@ -1540,6 +1555,25 @@ let containsScheme: Scheme = {
     HoleDefaults = []
 }
 
+// Seq.sum and Seq.average [D:seq-sum-additive]: sentinel schemes — a
+// use is typed by typeSumFamily, which decides the element type as `+`
+// decides its operands; the mean's result follows the element type
+let sumScheme: Scheme = {
+    Forall = Set.singleton "__sum"
+    Cs = Map.empty
+    Ty = TFun(TSeq(TVar "__sum"), TVar "__sum")
+    RowOrigins = Map.empty
+    HoleDefaults = []
+}
+
+let averageScheme: Scheme = {
+    Forall = Set [ "__mean"; "b" ]
+    Cs = Map.empty
+    Ty = TFun(TSeq(TVar "__mean"), TVar "b")
+    RowOrigins = Map.empty
+    HoleDefaults = []
+}
+
 // Seq.distinct : Eq a => seq<a> -> seq<a> [D:seq-distinct]
 let distinctScheme: Scheme = {
     Forall = Set.singleton "a"
@@ -1784,6 +1818,56 @@ let private printArgTy (ctx: Ctx) (env: TypeEnv) (span: Span) (ty: Ty) : Result<
         // (gzip output, say); the alternatives are deliberate
         err span "print will not render Bytes — Bytes.toBase64 b for text, or File.writeBytes path b for a file"
     | t -> err span $"print takes a string, int, float, bool, Uuid, or seq<string>; this is {formatTy t}"
+
+// a use of Seq.sum or Seq.average [D:seq-sum-additive]: the element
+// type is int, float, Duration or Size — whichever the statement makes
+// it, as `+` over two unknowns is decided [D:plus-defer]. The mean of
+// ints is a float; every other mean keeps the element type, so a
+// Duration or Size result decides the element too
+let private typeSumFamily (ctx: Ctx) (env: TypeEnv) (span: Span) (mean: bool) : Ty =
+    let elem = TVar(freshName ctx "a")
+    let res = if mean then TVar(freshName ctx "a") else elem
+    let id = ctx.Fresh
+    let subject = if mean then "'Seq.average' averages" else "'Seq.sum' adds"
+
+    let rec attempt () : Result<unit, TypeError> =
+        if not (ctx.SumsOpen.ContainsKey id) then
+            Ok()
+        else
+            let close () =
+                ctx.SumsOpen <- Map.remove id ctx.SumsOpen
+
+            match resolve ctx elem, resolve ctx res with
+            | TVar _, ((TDur | TSize) as t) ->
+                close ()
+                bind ctx env span t elem
+            | TVar _, _ ->
+                for t in [ elem; res ] do
+                    match resolve ctx t with
+                    | TVar v ->
+                        let fs = Map.tryFind v ctx.Adds |> Option.defaultValue []
+
+                        if not (fs |> List.exists (fun (k, _) -> k = id)) then
+                            ctx.Adds <- Map.add v ((id, attempt) :: fs) ctx.Adds
+                    | _ -> ()
+
+                Ok()
+            | TInt, _ ->
+                close ()
+                if mean then bind ctx env span res TFloat else Ok()
+            | (TFloat | TDur | TSize) as t, _ ->
+                close ()
+                if mean then bind ctx env span res t else Ok()
+            | t, _ ->
+                close ()
+
+                err
+                    span
+                    $"{subject} ints, floats, Durations or Sizes; this sequence holds {formatTy (finalTy ctx t)}, which does not add"
+
+    ctx.SumsOpen <- Map.add id (span, [ elem; res ], attempt) ctx.SumsOpen
+    attempt () |> ignore
+    TFun(TSeq elem, res)
 
 // the (op) desugar target [D:operator-values]: `fun a b -> a op b`
 // verbatim — params carry the un-typeable '|' prefix so nothing can
@@ -4793,11 +4877,19 @@ let rec private infer (ctx: Ctx) (env: TypeEnv) (expr: Expr) : Result<TypedExpr,
                 ->
                 err expr.Span (validatedCtorMsg name owner)
             | _ ->
-                Ok {
-                    Kind = TEVar name
-                    Ty = instantiate ctx expr.Span sch
-                    Span = expr.Span
-                }
+                // the bare alias types as the member [D:seq-sum-additive]
+                if sch = sumScheme || sch = averageScheme then
+                    Ok {
+                        Kind = TEVar(if sch = sumScheme then "Seq.sum" else "Seq.average")
+                        Ty = typeSumFamily ctx env expr.Span (sch = averageScheme)
+                        Span = expr.Span
+                    }
+                else
+                    Ok {
+                        Kind = TEVar name
+                        Ty = instantiate ctx expr.Span sch
+                        Span = expr.Span
+                    }
         | None ->
             if Map.containsKey name env.Modules then
                 let members = env.Modules[name] |> Map.keys |> Seq.truncate 5 |> String.concat ", "
@@ -6075,6 +6167,12 @@ let rec private infer (ctx: Ctx) (env: TypeEnv) (expr: Expr) : Result<TypedExpr,
             let members = env.Modules[m]
 
             match Map.tryFind field members with
+            | Some sch when sch = sumScheme || sch = averageScheme ->
+                return {
+                    Kind = TEVar $"{m}.{field}"
+                    Ty = typeSumFamily ctx env expr.Span (sch = averageScheme)
+                    Span = expr.Span
+                }
             | Some sch ->
                 return {
                     Kind = TEVar $"{m}.{field}"
@@ -8188,10 +8286,17 @@ let private resolvePendingSplicesCore (ctx: Ctx) (env: TypeEnv) (generic: Set<st
         allOk (List.rev ctx.PendingPrints) (fun (v, span) -> printArgTy ctx env span (TVar v) |> Result.map ignore))
 
 let private resolvePendingSplices (ctx: Ctx) (env: TypeEnv) (generic: Set<string>) : Result<unit, TypeError> =
-    // a `+` nothing decided [D:plus-defer] — the first one written
-    match ctx.AddsOpen |> Map.toList |> List.tryHead with
-    | Some(_, (span, _)) -> err span "cannot infer the operand types of '+'; pipe data in or use concrete values"
-    | None -> resolvePendingSplicesCore ctx env generic
+    // a sum or mean nothing decided adds ints [D:seq-sum-additive] —
+    // before the `+` check, which one of them may settle
+    allOk (ctx.SumsOpen |> Map.toList) (fun (_, (span, tys, attempt)) ->
+        match resolve ctx tys.Head with
+        | TVar _ -> bind ctx env span TInt tys.Head |> Result.bind attempt
+        | _ -> attempt ())
+    |> Result.bind (fun () ->
+        // a `+` nothing decided [D:plus-defer] — the first one written
+        match ctx.AddsOpen |> Map.toList |> List.tryHead with
+        | Some(_, (span, _)) -> err span "cannot infer the operand types of '+'; pipe data in or use concrete values"
+        | None -> resolvePendingSplicesCore ctx env generic)
 
 // List.map that hands back `xs` itself when `f` changed no element
 let private shareMap (f: 'a -> 'a) (xs: 'a list) : 'a list =
@@ -8390,6 +8495,18 @@ let rec private finalizeExpr (ctx: Ctx) (te: TypedExpr) : TypedExpr =
         | leaf -> leaf
 
     let ty = finalTy ctx te.Ty
+
+    // the element type picks the implementation [D:seq-sum-additive]:
+    // erased types cannot tell an empty sequence's zero at run time
+    let kind =
+        match kind, ty with
+        | TEVar "Seq.sum", TFun(TSeq TFloat, _) -> TEVar "|seqSumFloat"
+        | TEVar "Seq.sum", TFun(TSeq TSize, _) -> TEVar "|seqSumSize"
+        | TEVar "Seq.sum", TFun(TSeq TDur, _) -> TEVar "|seqSumDuration"
+        | TEVar "Seq.average", TFun(TSeq TFloat, _) -> TEVar "|seqAverageFloat"
+        | TEVar "Seq.average", TFun(TSeq TSize, _) -> TEVar "|seqAverageSize"
+        | TEVar "Seq.average", TFun(TSeq TDur, _) -> TEVar "|seqAverageDuration"
+        | _ -> kind
 
     if same kind k0 && same ty te.Ty then
         te

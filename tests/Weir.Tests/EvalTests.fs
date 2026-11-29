@@ -4914,11 +4914,6 @@ let seqGapsTests =
             Expect.equal (msgOf "[1] |> Seq.where (fun _ -> false) |> Seq.max") "max: empty sequence" ""
             Expect.equal (msgOf "[1] |> Seq.where (fun _ -> false) |> Seq.average") "average: empty sequence" ""
 
-            Expect.equal
-                (msgOf "[1.0] |> Seq.where (fun _ -> false) |> Float.average")
-                "Float.average: empty sequence"
-                ""
-
             Expect.equal (msgOf "[1] |> Seq.chunkBySize 0") "chunkBySize: the chunk size must be positive; got 0" ""
 
             Expect.equal
@@ -4929,16 +4924,82 @@ let seqGapsTests =
             Expect.equal (msgOf "[1; 2] |> Seq.take -1 |> Seq.freeze") "take: the count must be non-negative; got -1" ""
             Expect.equal (msgOf "[1; 2] |> Seq.skip -1 |> Seq.freeze") "skip: the count must be non-negative; got -1" ""
         }
-        test "the sum ruling: Seq.sum stays seq<int>; each numeric type owns its own [D:seq-gaps]" {
+        test "one sum, one mean: Seq.sum and Seq.average over the additive types [D:seq-sum-additive]" {
+            Expect.equal (run "[1; 2; 3] |> Seq.sum") (VInt 6L) "int"
+            Expect.equal (run "[1.5; 2.5] |> Seq.sum") (VFloat 4.0) "float"
+            Expect.equal (run "[90s; 30s] |> Seq.sum") (VDur 120000L) "Duration"
+            Expect.equal (run "[1KiB; 512B] |> Seq.sum") (VSize 1536L) "Size"
+            Expect.equal (run "Seq.sum [1.5; 2.5]") (VFloat 4.0) "applied, not piped"
+
             Expect.equal (checkOk "[1; 2] |> Seq.average").Ty TFloat "the mean of ints IS a float"
-            Expect.equal (run "[1.5; 2.5] |> Float.sum") (VFloat 4.0) ""
-            Expect.equal (run "[1KiB; 1KiB; 1KiB] |> Size.average") (VSize 1024L) ""
-            Expect.equal (run "[90s; 30s] |> Duration.sum") (VDur 120000L) ""
+            Expect.equal (run "[1; 2] |> Seq.average") (VFloat 1.5) "int"
+            Expect.equal (run "[1.0; 2.0] |> Seq.average") (VFloat 1.5) "float"
+            Expect.equal (checkOk "[90s; 30s] |> Seq.average").Ty TDur "a Duration mean is a Duration"
+            Expect.equal (run "[1s; 1s; 2ms] |> Seq.average") (VDur 667L) "truncated to whole ms"
+            Expect.equal (checkOk "[1KiB; 3KiB] |> Seq.average").Ty TSize "a Size mean is a Size"
+            Expect.equal (run "[1KiB; 1KiB; 1KiB] |> Seq.average") (VSize 1024L) "Size"
+            Expect.equal (run "[1B; 2B] |> Seq.average") (VSize 1L) "truncated to whole bytes"
 
             let m =
-                (Expect.throwsC (fun () -> run "[1e308; 1e308] |> Float.sum" |> ignore) id).Message
+                (Expect.throwsC (fun () -> run "[1e308; 1e308] |> Seq.sum" |> ignore) id).Message
 
             Expect.stringContains m "not finite" "the floats law reaches the sum"
+        }
+        test "an empty sum is the element type's zero; an empty mean raises [D:seq-sum-additive]" {
+            let none = "Seq.where (fun _ -> false)"
+            Expect.equal (run $"[1] |> {none} |> Seq.sum") (VInt 0L) "int"
+            Expect.equal (run $"[1.5] |> {none} |> Seq.sum") (VFloat 0.0) "float"
+            Expect.equal (run $"[1s] |> {none} |> Seq.sum") (VDur 0L) "Duration"
+            Expect.equal (run $"[1KiB] |> {none} |> Seq.sum") (VSize 0L) "Size"
+
+            for one in [ "1"; "1.5"; "1s"; "1KiB" ] do
+                Expect.equal (msgOf $"[{one}] |> {none} |> Seq.average") "average: empty sequence" one
+        }
+        test "an element type nothing decides is int; a later use in the statement decides it [D:seq-sum-additive]" {
+            Expect.equal (run "Seq.sum []") (VInt 0L) "the empty literal sums as ints"
+            Expect.equal (checkOk "Seq.sum []").Ty TInt ""
+            Expect.equal (checkOk "fun xs -> Seq.sum xs").Ty (TFun(TSeq TInt, TInt)) "the int default at the boundary"
+            Expect.equal (checkOk "fun xs -> Seq.average xs").Ty (TFun(TSeq TInt, TFloat)) ""
+            Expect.equal (run "let total xs = Seq.sum xs in total [1.5; 2.5]") (VFloat 4.0) "a local let stays open"
+            Expect.equal (run "let f xs ys = Seq.sum xs + Seq.sum ys in f [1] [2]") (VInt 3L) "settles an open '+'"
+            Expect.equal (run "[[1.5]; [2.5]] |> Seq.map Seq.sum |> Seq.sum") (VFloat 4.0) "as a value"
+            Expect.equal (run "[1.0; 3.0] |> (Seq.map (fun x -> x * 2.0) >> Seq.average)") (VFloat 4.0) "composed"
+
+            Expect.equal
+                (checkOk "fun xs -> Duration.sleep (Seq.average xs)").Ty
+                (TFun(TSeq TDur, TUnit))
+                "a Duration mean decides the element"
+        }
+        test "a type that does not add is a check error at the member [D:seq-sum-additive]" {
+            let src = "[\"a\"; \"b\"] |> Seq.sum"
+            let e = checkErr src
+
+            Expect.equal
+                e.Message
+                "'Seq.sum' adds ints, floats, Durations or Sizes; this sequence holds string, which does not add"
+                ""
+
+            Expect.equal (e.Span.Start.Line, e.Span.Start.Col) (1, src.IndexOf "Seq.sum" + 1) "at Seq.sum"
+
+            Expect.equal
+                (checkErr "[true] |> Seq.average").Message
+                "'Seq.average' averages ints, floats, Durations or Sizes; this sequence holds bool, which does not add"
+                ""
+
+            Expect.stringContains (checkErr "ls |> Seq.sum").Message "this sequence holds FileRow" "a record"
+            Expect.stringContains (checkErr "[Instant.now ()] |> Seq.sum").Message "holds Instant" "points do not add"
+        }
+        test "the removed per-type sums and means teach Seq.sum and Seq.average [D:seq-sum-additive]" {
+            for m, lit in [ "Float", "1.5"; "Size", "1KiB"; "Duration", "1s" ] do
+                Expect.equal
+                    (checkErr $"[{lit}] |> {m}.sum").Message
+                    $"'{m}.sum' is retired: 'Seq.sum' adds ints, floats, Durations and Sizes alike — write xs |> Seq.sum"
+                    m
+
+                Expect.equal
+                    (checkErr $"[{lit}] |> {m}.average").Message
+                    $"'{m}.average' is retired: 'Seq.average' averages ints, floats, Durations and Sizes alike — write xs |> Seq.average"
+                    m
         }
         test "extrema and key-less sorts are Ord-constrained (records refuse)" {
             let m = (checkErr "ls |> Seq.sort").Message

@@ -4186,7 +4186,7 @@ let blockRecoveryTests =
             let line = "let n = [1; 2; 3] |> Seq.map show |> Seq.sum"
             let e = firstErrorIn "pipe.weir" [ line; "print $\"{n}\"" ]
             Expect.equal (e.Line, e.Col) (1, line.IndexOf "Seq.sum" + 1) "at Seq.sum"
-            Expect.equal e.Message "expected int, got string" "the mismatch"
+            Expect.stringContains e.Message "this sequence holds string" "the mismatch"
 
             let m =
                 firstErrorIn "pipe.weir" [

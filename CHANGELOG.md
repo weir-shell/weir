@@ -11,6 +11,16 @@
 
 ### Changed
 
+- **`Seq.sum` and `Seq.average` work on floats, durations and sizes,
+  not just ints.** `[1.5; 2.5] |> Seq.sum` is `4.0` and
+  `ls |> Seq.map _.bytes |> Seq.sum` is a `Size`. The average of ints
+  is still a float; a duration or size average keeps its type. The
+  separate `Float.sum`, `Float.average`, `Duration.sum`,
+  `Duration.average`, `Size.sum` and `Size.average` are gone — write
+  `Seq.sum` or `Seq.average` instead; the check error on an old name
+  says so. Summing anything else (strings, records) is a check error
+  that lists the types that add.
+
 - **`Http.header` and `Http.headerAll` read headers from a request
   too.** In a `within serve` handler, `req |> Http.header
   "last-event-id"` replaces filtering `req.headers` by hand. They take
