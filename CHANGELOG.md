@@ -106,6 +106,9 @@
   with typed lines going to whichever arm read first and one empty
   line resuming both. The prompts now take turns, and the banner names
   the arm: `break at f.weir:3 (arm 2 of 5)`.
+- **Debugger: a breakpoint on a line that is just a name stops.** A
+  function ending in a bare `t` never stopped there while `t + 0` did;
+  a name read on its own line is now a line the debugger enters.
 - **Editors: a record field named like a builtin hovers as the
   field.** A field called `id` showed the documentation of the `id`
   function under its type; so did a variable of your own named `id`.

@@ -191,6 +191,30 @@ check(exited["body"]["exitCode"] == 0 and "5" in s.output("stdout"), f"the paral
 s.request("disconnect")
 s.p.wait(timeout=10)
 
+# a function whose last line is a bare name [D:step-debugger]: the result
+# line is a line the walk enters, so a breakpoint there stops, with the
+# name bound
+bare = os.path.join(d, "bare.weir")
+with open(bare, "w") as f:
+    f.write("let twice n =\n    let t = n * 2\n    t\nlet r = twice 21\nprint $\"{r}\"\n")
+s = Session(d)
+s.request("initialize", {"adapterID": "weir"})
+s.request("launch", {"program": bare, "cwd": d})
+s.wait_event("initialized")
+r = s.request("setBreakpoints", {"source": {"path": bare}, "breakpoints": [{"line": 3}]})
+check(r["success"] and [(b["verified"], b["line"]) for b in r["body"]["breakpoints"]] == [(True, 3)], f"the bare-name line verifies: {r}")
+s.request("configurationDone")
+stop = s.wait_event("stopped")
+frames = s.request("stackTrace", {"threadId": 1})["body"]["stackFrames"]
+scopes = s.request("scopes", {"frameId": frames[0]["id"]})["body"]["scopes"]
+got = {v["name"]: v["value"] for v in s.request("variables", {"variablesReference": scopes[0]["variablesReference"]})["body"]["variables"]}
+check(stop["body"]["reason"] == "breakpoint" and frames[0]["line"] == 3 and got.get("t") == "42", f"a bare name's line stops with the name bound: {frames} {got}")
+s.request("continue", {"threadId": 1})
+exited = s.wait_event("exited")
+check(exited["body"]["exitCode"] == 0 and "42" in s.output("stdout"), f"the script finishes: {exited} {s.output('stdout')!r}")
+s.request("disconnect")
+s.p.wait(timeout=10)
+
 # a script that fails its check never reaches a breakpoint: its error is
 # output, and the session ends with its exit code
 bad = os.path.join(d, "bad.weir")

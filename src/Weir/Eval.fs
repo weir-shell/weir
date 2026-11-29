@@ -7697,7 +7697,10 @@ and evalIn (env: Scope) (te: TypedExpr) : Value =
 and private evalInCore (env: Scope) (te: TypedExpr) : Value =
 #endif
     // a literal and a plain variable read neither raise nor wait: no
-    // position to record, no boundary to cross
+    // position to record, no boundary to cross. A debugger watching is
+    // the exception for a name: a bare name on its own line (a function's
+    // result) is then a line the walk enters, so a breakpoint there stops
+    // [D:step-debugger]
     match te.Kind with
     | TEInt n -> VInt(int64 n)
     | TEStr s -> VStr s
@@ -7708,6 +7711,7 @@ and private evalInCore (env: Scope) (te: TypedExpr) : Value =
 
         if
             obj.ReferenceEquals(v, null)
+            || Session.debugging
             || ((ambientNameLengths >>> name.Length) &&& 1L <> 0L && isAmbientOriginal v)
         then
             evalNode env te
