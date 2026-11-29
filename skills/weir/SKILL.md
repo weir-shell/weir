@@ -1693,9 +1693,13 @@ within tmp d
   lazy — the one infinite source; bound it with `take`/`takeWhile`/a
   slice before forcing); `max`/`min`/`maxBy`/`minBy` (Ord — scalars,
   `Option`, `[<Ord n>]`-numbered types; raise on empty; one pass, no sort); `take` (`first` is retired [D:first-retired]). Sums: `Seq.sum`
-  is `seq<int>`; `Float.sum`/`Size.sum`/`Duration.sum` (and their
-  `average`s) own the other types — `Seq.average` alone crosses types
-  (the mean of ints is a float). `Seq.filter` teaches `where`.
+  and `Seq.average` take int, float, Duration or Size elements
+  [D:seq-sum-additive] — the sum is the element type (empty: its zero);
+  the mean of ints is a float, a Duration/Size mean keeps its type
+  (truncated to whole ms/bytes), and an empty mean raises. Any other
+  element type is a check error; an element type nothing determines is
+  int (`let total xs = Seq.sum xs` is `seq<int> -> int`). There is no
+  `Float.sum`/`Size.sum`/`Duration.sum`. `Seq.filter` teaches `where`.
   `Seq.groupBy` yields `(key, items)` PAIRS — F#'s own shape, the same
   tuples `countBy`/`zip`/`pairwise` speak; the pairs feed
   `Map.ofPairs` directly, any equatable key [D:groupby-pairs]; it
@@ -3701,10 +3705,10 @@ not the teaching.
 
 - `Args`: `flag` `load` `value`
 - `Dir`: `copy` `create` `delete` `deleteAll` `exists` `list` `move` `stat`
-- `Duration`: `average` `h` `m` `measure` `ms` `parse` `s` `sleep` `sum` `toMillis` `toSeconds` `tryParse`
+- `Duration`: `h` `m` `measure` `ms` `parse` `s` `sleep` `toMillis` `toSeconds` `tryParse`
 - `Env`: `fromFile` `get` `getOr` `load` `need` `ofPairs` `pair` `vars`
 - `File`: `append` `copy` `delete` `exists` `isExecutable` `mode` `move` `read` `readBytes` `readBytesAt` `readFrom` `readSecret` `sha1` `sha256` `size` `stat` `write` `writeAtomic` `writeBytes` — `mode` is the permissions as `Some "rwxr-xr-x"` (`None` on Windows); `stat` is one path's `FileRow` (a symlink describes the link itself); `append` is kernel-atomic for CONCURRENT appenders (O_APPEND on Unix, one write per call: calls land contiguous and intact, no lock ever blocks a reader) [D:append-oappend]; `write` is in-place (same inode, hardlinks/held handles/`tail -f`/bind mounts keep working) and leaves the file untouched when its payload raises; `writeAtomic` is the whole-file swap (same-dir temp + fsync + rename): a reader sees complete old or complete new, never a window — but the INODE CHANGES (hardlinks split, held handles and `tail -f` keep the old file, a Docker single-file bind mount breaks); it replaces a symlink's TARGET and preserves mode and an existing BOM [D:write-integrity], and refuses a FIFO (use `write`) [D:fifo-ops-polled] — the temp file is born with that mode, so a 0600 file's new content is never readable wider [D:private-temp]
-- `Float`: `abs` `average` `near` `ofInt` `parse` `round` `sum` `toInt` `tryParse`
+- `Float`: `abs` `near` `ofInt` `parse` `round` `toInt` `tryParse`
 - `Instant`: `epochMs` `now` `ofEpochMs` `parse` `parseWith` `tryParse` `tryParseWith`
 - `Uuid`: `fromBytes` `instant` `max` `nil` `ns` `parse` `toBytes` `toString` `tryParse` `v4` `v5` `v7` `v7At` `version`
 - `Json`: `inferShape`
@@ -3733,7 +3737,7 @@ not the teaching.
 - `Self`: `prompt`, everywhere — writes its message to stderr and reads one stdin line (raises at end of input); and `args` `entryPath` `pid` `scriptPath` `stdin` (script-only — absent in the REPL, so `#help` does not list it)
 - `Seq`: `append` `average` `choose` `chunkBySize` `collect` `concat` `contains` `countBy` `distinct` `distinctBy` `equal` `except` `exactlyOne` `exists` `find` `fold` `forall` `freeze` `groupBy` `head` `indexed` `initInfinite` `isEmpty` `item` `iter` `last` `length` `map` `max` `maxBy` `min` `minBy` `pairwise` `pfirst` `pfirstWith` `pick` `piter` `piterWith` `pmap` `pmapWith` `range` `reduce` `replicate` `rev` `scan` `skip` `skipWhile` `sort` `sortBy` `sortByDescending` `sortDescending` `sum` `take` `takeWhile` `tryExactlyOne` `tryFind` `tryHead` `tryItem` `tryLast` `tryPick` `tryReduce` `where` `windowed` `zip`
 - `Bytes`: `fromBase64` `fromHex` `hmacSha256` `length` `sha1` `sha256` `sub` `toBase64` `toHex` `tryFromBase64`
-- `Size`: `average` `bytes` `parse` `sum` `toBytes` `tryParse`
+- `Size`: `bytes` `parse` `toBytes` `tryParse`
 - `Str`: `contains` `endsWith` `fields` `fromBase64` `isEmpty` `isMatch` `join` `length` `nonEmpty` `padLeft` `padRight` `replace` `replicate` `rmatch` `rmatchAll` `rreplace` `rsplit` `rsplitOnce` `sha1` `sha256` `split` `splitOnce` `startsWith` `sub` `toBase64` `toInt` `toLower` `toUpper` `toUtf8` `trim` `trimEnd` `trimStart` `tryFromBase64` `tryFromUtf8` `tryIndexOf` `tryRsplitOnce` `trySplitOnce` `tryToInt` `fromUtf8` `width`
 
 Bare builtins and the prelude types (a union lists its cases, the

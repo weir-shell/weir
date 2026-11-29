@@ -112,6 +112,14 @@ let libraryDesugars: (string * string * string) list = [
     // `xs[^n]` [D:range-slicing]: classified as Seq.item; its value is
     // the from-end twin (Builtins.internalAliases)
     "|seqItemFromEnd", "Seq", "item"
+    // Seq.sum and Seq.average at a non-int element type
+    // [D:seq-sum-additive]: classified as the member, valued per type
+    "|seqSumFloat", "Seq", "sum"
+    "|seqSumSize", "Seq", "sum"
+    "|seqSumDuration", "Seq", "sum"
+    "|seqAverageFloat", "Seq", "average"
+    "|seqAverageSize", "Seq", "average"
+    "|seqAverageDuration", "Seq", "average"
     "|retryDefaults", "Retry", "defaults"
     "|pollDefaults", "Poll", "defaults"
     // repeat's desugar base [D:repeat]: internal only (interval is

@@ -214,9 +214,11 @@ by default:
 - slice and search: `indexed`, `chunkBySize`, `takeWhile`, `find`,
   `pick`, and their `try` variants
 
-One difference from F#: `Seq.sum` only works on ints. `Float`,
-`Size` and `Duration` each have their own `sum` and `average`
-(`ls |> Seq.map _.bytes |> Size.sum`).
+`Seq.sum` and `Seq.average` work on ints, floats, sizes and durations
+(`ls |> Seq.map _.bytes |> Seq.sum` is a `Size`). The average of ints
+is a float; a size or duration average keeps its type, truncated to
+whole bytes or milliseconds. When nothing says what a sequence holds,
+they take it to hold ints, so `let total xs = Seq.sum xs` adds ints.
 
 ### Lazy values: a `let` is a recipe
 

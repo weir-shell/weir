@@ -3143,10 +3143,9 @@ let private averageImpl: Value =
                 VFloat(float total / float count)
         | v -> unreachable $"the checker rejects 'average' on {formatValue v}")
 
-// the per-type sums and means [D:seq-gaps]: Seq.sum stays seq<int> ->
-// int; Float/Size/Duration own theirs (module-qualified, as
-// Duration.sleep is) — a general numeric sum needs a class weir
-// does not have
+// Seq.sum and Seq.average over the other additive types
+// [D:seq-sum-additive]: the checker names the element type's own
+// implementation, so an empty sequence still sums to that type's zero
 let private typedSumImpl (name: string) (get: Value -> int64) (mk: int64 -> Value) : Value =
     VBuiltin(fun s ->
         match s with
@@ -3182,6 +3181,70 @@ let private typedAverageImpl (name: string) (get: Value -> int64) (mk: int64 -> 
             else
                 mk (total / count)
         | v -> unreachable $"the checker rejects '{name}' on {formatValue v}")
+
+let private floatSumImpl: Value =
+    VBuiltin(fun s ->
+        match s with
+        | VSeq items ->
+            let total =
+                items
+                |> Seq.fold
+                    (fun acc v ->
+                        match v with
+                        | VFloat f -> acc + f
+                        | v -> unreachable $"the checker rejects summing {formatValue v}")
+                    0.0
+
+            if System.Double.IsFinite total then
+                VFloat total
+            else
+                failwith "sum: the sum is not finite"
+        | v -> unreachable $"the checker rejects 'sum' on {formatValue v}")
+
+let private floatAverageImpl: Value =
+    VBuiltin(fun s ->
+        match s with
+        | VSeq items ->
+            let mutable total = 0.0
+            let mutable count = 0L
+
+            for x in items do
+                match x with
+                | VFloat f ->
+                    total <- total + f
+                    count <- count + 1L
+                | v -> unreachable $"the checker rejects averaging {formatValue v}"
+
+            if count = 0L then
+                failwith "average: empty sequence"
+            elif System.Double.IsFinite(total / float count) then
+                VFloat(total / float count)
+            else
+                failwith "average: the mean is not finite"
+        | v -> unreachable $"the checker rejects 'average' on {formatValue v}")
+
+let private sizeOf (v: Value) : int64 =
+    match v with
+    | VSize b -> b
+    | v -> unreachable $"the checker rejects summing {formatValue v}"
+
+let private durOf (v: Value) : int64 =
+    match v with
+    | VDur d -> d
+    | v -> unreachable $"the checker rejects summing {formatValue v}"
+
+// the implementation the checker names for each element type
+// [D:seq-sum-additive]; a Size or Duration mean truncates to the whole
+// base unit (bytes, milliseconds)
+let private additiveImpls: Map<string, Ty * Value> =
+    Map [
+        "|seqSumFloat", (TFun(TSeq TFloat, TFloat), floatSumImpl)
+        "|seqSumSize", (TFun(TSeq TSize, TSize), typedSumImpl "sum" sizeOf VSize)
+        "|seqSumDuration", (TFun(TSeq TDur, TDur), typedSumImpl "sum" durOf VDur)
+        "|seqAverageFloat", (TFun(TSeq TFloat, TFloat), floatAverageImpl)
+        "|seqAverageSize", (TFun(TSeq TSize, TSize), typedAverageImpl "average" sizeOf VSize)
+        "|seqAverageDuration", (TFun(TSeq TDur, TDur), typedAverageImpl "average" durOf VDur)
+    ]
 
 let private prefixSuspended (flow: Flow) (items: seq<Value>) (n: int) (finish: Value -> Value) : Task<Value> =
     Microsoft.FSharp.Core.CompilerServices.StateMachineHelpers.__runtimeAsyncReturn (
@@ -5845,49 +5908,6 @@ let private floatMembers: (string * Ty * Value) list = [
             | v -> unreachable $"the checker rejects 'Float.near' on {formatValue v}"))
     "parse", TFun(TStr, TFloat), fst (parsePairImpl "Float" parseFloat VFloat)
     "tryParse", TFun(TStr, TNamed("Option", [ TFloat ])), snd (parsePairImpl "Float" parseFloat VFloat)
-    // the per-type sum/mean [D:seq-gaps] — Seq.sum stays seq<int>;
-    // each numeric type owns its own (no numeric class in weir)
-    "sum",
-    TFun(TSeq TFloat, TFloat),
-    VBuiltin(fun s ->
-        match s with
-        | VSeq items ->
-            let total =
-                items
-                |> Seq.fold
-                    (fun acc v ->
-                        match v with
-                        | VFloat f -> acc + f
-                        | v -> unreachable $"the checker rejects summing {formatValue v}")
-                    0.0
-
-            if System.Double.IsFinite total then
-                VFloat total
-            else
-                failwith "Float.sum: the sum is not finite"
-        | v -> unreachable $"the checker rejects 'Float.sum' on {formatValue v}")
-    "average",
-    TFun(TSeq TFloat, TFloat),
-    VBuiltin(fun s ->
-        match s with
-        | VSeq items ->
-            let mutable total = 0.0
-            let mutable count = 0L
-
-            for x in items do
-                match x with
-                | VFloat f ->
-                    total <- total + f
-                    count <- count + 1L
-                | v -> unreachable $"the checker rejects averaging {formatValue v}"
-
-            if count = 0L then
-                failwith "Float.average: empty sequence"
-            elif System.Double.IsFinite(total / float count) then
-                VFloat(total / float count)
-            else
-                failwith "Float.average: the mean is not finite"
-        | v -> unreachable $"the checker rejects 'Float.average' on {formatValue v}")
 ]
 
 // ---- Size [D:size]: integer bytes; decimals only in text -----------
@@ -6005,24 +6025,6 @@ let private sizeMembers: (string * Ty * Value) list = [
         | v -> unreachable $"the checker rejects 'Size.toBytes' on {formatValue v}")
     "parse", TFun(TStr, TSize), fst (parsePairImpl "Size" parseSize VSize)
     "tryParse", TFun(TStr, TNamed("Option", [ TSize ])), snd (parsePairImpl "Size" parseSize VSize)
-    // the per-type sum/mean [D:seq-gaps]; the mean truncates to whole
-    // bytes (integer division — bytes are the unit)
-    "sum",
-    TFun(TSeq TSize, TSize),
-    typedSumImpl
-        "Size.sum"
-        (function
-        | VSize b -> b
-        | v -> unreachable $"the checker rejects summing {formatValue v}")
-        VSize
-    "average",
-    TFun(TSeq TSize, TSize),
-    typedAverageImpl
-        "Size.average"
-        (function
-        | VSize b -> b
-        | v -> unreachable $"the checker rejects averaging {formatValue v}")
-        VSize
 ]
 
 // ---- Duration [D:duration]: integer ms; decimals only in text ------
@@ -6105,24 +6107,6 @@ let private durationMembers: (string * Ty * Value) list = [
         | v -> unreachable $"the checker rejects 'Duration.toSeconds' on {formatValue v}")
     "parse", TFun(TStr, TDur), fst (parsePairImpl "Duration" parseDurationMs VDur)
     "tryParse", TFun(TStr, TNamed("Option", [ TDur ])), snd (parsePairImpl "Duration" parseDurationMs VDur)
-    // the per-type sum/mean [D:seq-gaps]; the mean truncates to whole
-    // milliseconds (ms is the base unit)
-    "sum",
-    TFun(TSeq TDur, TDur),
-    typedSumImpl
-        "Duration.sum"
-        (function
-        | VDur d -> d
-        | v -> unreachable $"the checker rejects summing {formatValue v}")
-        VDur
-    "average",
-    TFun(TSeq TDur, TDur),
-    typedAverageImpl
-        "Duration.average"
-        (function
-        | VDur d -> d
-        | v -> unreachable $"the checker rejects averaging {formatValue v}")
-        VDur
     // the one consumer worth landing with the type — module-qualified
     // so the coreutils sleep is never shadowed (bindings-beat-PATH
     // would flip `sleep 5`'s meaning)
@@ -8361,7 +8345,10 @@ let builtinDocs: Lazy<Map<string, BuiltinDoc>> =
             (bd "True when the sequence has no elements." (Some "Seq.isEmpty [1; 2; 3]") None
              |> named [ "xs" ])
             "Seq.sum",
-            (bd "Add the elements of an int sequence." (Some "Seq.sum [1; 2; 3]") None
+            (bd
+                "Add up the elements: ints, floats, Durations or Sizes, and the total is the same type. An empty sequence sums to that type's zero. Raises on integer overflow or a non-finite float total."
+                (Some "Seq.sum [1; 2; 3]")
+                None
              |> named [ "xs" ])
             "Seq.contains",
             (bd "True when an element is present." (Some "Seq.contains 2 [1; 2; 3]") None
@@ -8579,36 +8566,8 @@ let builtinDocs: Lazy<Map<string, BuiltinDoc>> =
             |> named [ "xs" ]
             "Seq.average",
             bd
-                "The mean of an int sequence, as a float. Raises on an empty sequence. For floats, sizes and durations use Float.average, Size.average or Duration.average."
+                "The mean of ints (as a float), floats, Durations or Sizes. A Duration or Size mean keeps its type, truncated to whole milliseconds or bytes. Raises on an empty sequence."
                 (Some "[1; 2] |> Seq.average")
-                None
-            |> named [ "xs" ]
-            "Float.sum",
-            bd
-                "Add up a sequence of floats; raises if the sum is not finite. Seq.sum is for ints only; each numeric type has its own sum."
-                (Some "[1.5; 2.5] |> Float.sum")
-                None
-            |> named [ "xs" ]
-            "Float.average",
-            bd
-                "The mean of a float sequence. Raises on an empty sequence or a non-finite result."
-                (Some "[1.0; 2.0] |> Float.average")
-                None
-            |> named [ "xs" ]
-            "Size.sum",
-            bd "Add up sizes; the total is a Size." (Some "[1KiB; 512B] |> Size.sum") None
-            |> named [ "xs" ]
-            "Size.average",
-            bd
-                "The mean size, truncated to whole bytes. Raises on an empty sequence."
-                (Some "[1KiB; 3KiB] |> Size.average")
-                None
-            |> named [ "xs" ]
-            "Duration.sum", bd "Sum durations." (Some "[90s; 30s] |> Duration.sum") None |> named [ "xs" ]
-            "Duration.average",
-            bd
-                "The mean duration, truncated to whole milliseconds. Raises on an empty sequence."
-                (Some "[90s; 30s] |> Duration.average")
                 None
             |> named [ "xs" ]
             "Seq.pmap",
@@ -10531,6 +10490,9 @@ let internalAliases: (string * Ty * Value) list =
                 | "|seqPiter" -> pforImpl
                 | _ -> v
 
+            // the per-type sums and means [D:seq-sum-additive]
+            let ty, v = Map.tryFind key additiveImpls |> Option.defaultValue (ty, v)
+
             yield key, ty, v
 
         // a loop's carried state [D:loop-state]: `from s = init` desugars
@@ -10657,6 +10619,8 @@ let private eqSeqEqual: Scheme = {
 // [D:bare-partition]: a bare `sortBy` must keep its Ord key, or the
 // bare spelling would be laxer than the qualified one
 let private seqSchemeOverrides: (string * Scheme) list = [
+    "sum", Check.sumScheme
+    "average", Check.averageScheme
     "contains", Check.containsScheme
     "equal", eqSeqEqual
     "distinct", Check.distinctScheme
