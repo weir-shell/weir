@@ -2438,6 +2438,7 @@ let private runParallelWith (degree: int) (f: Value) (items: seq<Value>) : Value
 
                 while i < arr.Length do
                     Session.enterWorker parentCwd
+                    Session.setArmPosition (i + 1) arr.Length
                     RunPos.Current <- callNode
 
                     try
@@ -2559,6 +2560,7 @@ let private runRaceWith (degree: int) (f: Value) (items: seq<Value>) : Value =
                   && not (Session.stopTakingArms ())
                   && not (Session.interruptRequested ()) do
                 Session.enterWorker parentCwd
+                Session.setArmPosition (i + 1) arr.Length
                 // null once the race was won meanwhile: the arm never starts
                 let armNode = Session.tryOpenArm raceNode
 

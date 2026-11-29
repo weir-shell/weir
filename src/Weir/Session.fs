@@ -236,9 +236,20 @@ let exitImportGuard () : unit =
 
 let enterWorker (parentCwd: string) : unit = localCwd.Value <- Some parentCwd
 
+// which arm of a fan-out this logical context runs, one-based with the
+// arm count, (0, 0) outside one [D:debug-aids]: the break prompt's banner
+// names the arm it stands in
+let private armPosition = System.Threading.AsyncLocal<struct (int * int)>()
+
+let armPositionNow () : struct (int * int) = armPosition.Value
+
+let setArmPosition (index: int) (count: int) : unit =
+    armPosition.Value <- struct (index, count)
+
 let exitWorker () : unit =
     localCwd.Value <- None
     localEnvOverlay.Value <- None
+    armPosition.Value <- struct (0, 0)
 
 let resolve (path: string) : string =
     // the run-time root guard [D:nul-path]: a NUL in the path makes

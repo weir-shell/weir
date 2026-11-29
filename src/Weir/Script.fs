@@ -52,6 +52,10 @@ let bindChecked (venv: Eval.Env) (stmt: CheckedStmt) : StatementBinds =
 
 let bindStatement (venv: Eval.Env) (kind: CheckedKind) : StatementBinds = bindChecked venv (checkedOf kind)
 
+// one prompt at a time [D:debug-aids]: parallel arms reaching a break
+// share the one terminal, so each waits for the prompt before it to close
+let private promptGate = obj ()
+
 // the prompt `Debug.break ()` opens [D:debug-aids]: one line an entry,
 // checked against the scope the break stands in and run over its values;
 // a name bound here lasts until the script goes on. Both stdin and stderr
@@ -66,70 +70,87 @@ let breakPrompt (at: string) (tenv0: TypeEnv) (venv0: Eval.Env) : unit =
     match notTerminal with
     | Some stream -> Console.Error.WriteLine $"Debug.break at {at}: skipped — {stream} is not a terminal"
     | None ->
-        let savedNode = Eval.RunPos.Current
-        let savedExact = Eval.RunPos.Exact
-        Console.Out.Flush()
 
-        Console.Error.WriteLine
-            $"break at {at} — an empty line or #continue goes on, #vars lists the names, #quit ends the script"
+        lock promptGate (fun () ->
+            let savedNode = Eval.RunPos.Current
+            let savedExact = Eval.RunPos.Exact
+            Console.Out.Flush()
 
-        let mutable tenv = tenv0
-        let mutable venv = venv0
-        let mutable go = true
+            // the banner names the arm inside a fan-out, so the one who reads
+            // knows which arm's names the prompt sees
+            let arm =
+                match Session.armPositionNow () with
+                | struct (0, _) -> ""
+                | struct (i, n) -> $" (arm {i} of {n})"
 
-        while go do
-            Console.Error.Write "break> "
+            Console.Error.WriteLine
+                $"break at {at}{arm} — an empty line or #continue goes on, #vars lists the names, #quit ends the script"
 
-            match Console.In.ReadLine() with
-            | null ->
-                Console.Error.WriteLine ""
-                go <- false
-            | line ->
-                match line.Trim() with
-                | ""
-                | "#continue" -> go <- false
-                | "#quit" -> raise (Eval.ExitRequest 1)
-                | "#vars" ->
-                    for KeyValue(n, _) in venv do
-                        if not (n.StartsWith "Self.") then
-                            match Map.tryFind n tenv.Values with
-                            | Some sch -> Console.Error.WriteLine $"{n} : {formatEchoTy sch.Ty}"
-                            | None -> Console.Error.WriteLine n
-                | text ->
-                    match
-                        checkStatement false None resolver sessionImportLoader tenv (singleLine (stripComment text))
-                    with
-                    | Error d -> Console.Error.WriteLine $"error: {d.Message}"
-                    | Ok chk ->
-                        try
-                            match bindStatement venv chk.Kind with
-                            | Binds(bound, _) ->
-                                venv <- bound
-                                tenv <- chk.Env
-                            | Runs(te, true) -> printResult (Eval.eval venv te)
-                            | Runs(te, false) ->
-                                let v = Eval.eval venv te
+            let mutable tenv = tenv0
+            let mutable venv = venv0
+            let mutable go = true
 
-                                if v <> Eval.VUnit then
-                                    let shown = Eval.echoPrep v
+            while go do
+                Console.Error.Write "break> "
 
-                                    // binary refuses the terminal here as at every echo
-                                    // [D:binary-echo]
-                                    if not Console.IsErrorRedirected && Eval.echoBinary Eval.echoPipedCap shown then
-                                        Console.Error.WriteLine
-                                            $": {formatEchoTy te.Ty} (binary output — the echo refuses a terminal; print it deliberately)"
-                                    else
-                                        let struct (rendered, tail) =
-                                            Eval.echoShown Console.IsErrorRedirected Eval.echoPipedCap shown
-
-                                        Console.Error.WriteLine $"{rendered} : {formatEchoTy te.Ty}{tail}"
-                            | Declares -> Console.Error.WriteLine "error: a module line belongs in a file"
+                match Console.In.ReadLine() with
+                | null ->
+                    Console.Error.WriteLine ""
+                    go <- false
+                | line ->
+                    match line.Trim() with
+                    | ""
+                    | "#continue" -> go <- false
+                    | "#quit" -> raise (Eval.ExitRequest 1)
+                    | "#vars" ->
+                        for KeyValue(n, _) in venv do
+                            if not (n.StartsWith "Self.") then
+                                match Map.tryFind n tenv.Values with
+                                | Some sch -> Console.Error.WriteLine $"{n} : {formatEchoTy sch.Ty}"
+                                | None -> Console.Error.WriteLine n
+                    | text ->
+                        match
+                            checkStatement
+                                false
+                                None
+                                resolver
+                                sessionImportLoader
+                                tenv
+                                (singleLine (stripComment text))
                         with
-                        | Eval.ExitRequest _ -> reraise ()
-                        | ex -> Console.Error.WriteLine $"error: {ex.Message}"
+                        | Error d -> Console.Error.WriteLine $"error: {d.Message}"
+                        | Ok chk ->
+                            try
+                                match bindStatement venv chk.Kind with
+                                | Binds(bound, _) ->
+                                    venv <- bound
+                                    tenv <- chk.Env
+                                | Runs(te, true) -> printResult (Eval.eval venv te)
+                                | Runs(te, false) ->
+                                    let v = Eval.eval venv te
 
-        Eval.RunPos.Current <- savedNode
-        Eval.RunPos.Exact <- savedExact
+                                    if v <> Eval.VUnit then
+                                        let shown = Eval.echoPrep v
+
+                                        // binary refuses the terminal here as at every echo
+                                        // [D:binary-echo]
+                                        if
+                                            not Console.IsErrorRedirected && Eval.echoBinary Eval.echoPipedCap shown
+                                        then
+                                            Console.Error.WriteLine
+                                                $": {formatEchoTy te.Ty} (binary output — the echo refuses a terminal; print it deliberately)"
+                                        else
+                                            let struct (rendered, tail) =
+                                                Eval.echoShown Console.IsErrorRedirected Eval.echoPipedCap shown
+
+                                            Console.Error.WriteLine $"{rendered} : {formatEchoTy te.Ty}{tail}"
+                                | Declares -> Console.Error.WriteLine "error: a module line belongs in a file"
+                            with
+                            | Eval.ExitRequest _ -> reraise ()
+                            | ex -> Console.Error.WriteLine $"error: {ex.Message}"
+
+            Eval.RunPos.Current <- savedNode
+            Eval.RunPos.Exact <- savedExact)
 
 /// `--trace` or WEIR_TRACE=1 [D:command-trace]: a run tells stderr each
 /// command it starts

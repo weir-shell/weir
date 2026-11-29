@@ -101,6 +101,11 @@
   note names the stream that is not one. `weir -e` with a
   `Debug.break ()` and no terminal prints the note too; it printed
   nothing.
+- **`Debug.break ()` in parallel arms opens one prompt at a time.** Two
+  `pmap` arms reaching a break opened two prompts over one terminal,
+  with typed lines going to whichever arm read first and one empty
+  line resuming both. The prompts now take turns, and the banner names
+  the arm: `break at f.weir:3 (arm 2 of 5)`.
 - **Editors: a record field named like a builtin hovers as the
   field.** A field called `id` showed the documentation of the `id`
   function under its type; so did a variable of your own named `id`.

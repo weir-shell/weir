@@ -94,6 +94,21 @@ text, code = session(["#quit"])
 if "total" in text or code != 1:
     failures.append(f"#quit ends the script with exit 1: exit {code}, {text[-300:]!r}")
 
+# two parallel arms reach a break together: the prompts open one at a
+# time, each banner naming its arm, and each goes on at its own empty
+# line [D:debug-aids]
+text, code = session(
+    ["n", "", "n", ""],
+    script='let work n =\n    Debug.break ()\n    n * 10\nlet rs = [1; 2] |> Seq.pmap work |> Seq.sum\nprint $"{rs}"\n',
+)
+banners = [l for l in text.splitlines() if l.startswith("break at b.weir:2 (arm ")]
+if sorted(banners) != ["break at b.weir:2 (arm 1 of 2) — an empty line or #continue goes on, #vars lists the names, #quit ends the script", "break at b.weir:2 (arm 2 of 2) — an empty line or #continue goes on, #vars lists the names, #quit ends the script"]:
+    failures.append(f"each arm's prompt names the arm: {banners} in {text[-800:]!r}")
+if text.count("break> ") != 4 or "1 : int" not in text or "2 : int" not in text:
+    failures.append(f"the prompts open one after the other, each over its arm's names: {text[-800:]!r}")
+if "\n30\n" not in text.replace("\r", "") or code != 0:
+    failures.append(f"both arms go on and the script finishes: exit {code}, {text[-300:]!r}")
+
 # a child weir under `| complete` inherits the terminal's stdin but its
 # stderr is the parent's capture: the break is skipped, not opened with
 # its banner captured [D:debug-break-terminals]
