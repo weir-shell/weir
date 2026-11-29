@@ -2727,6 +2727,61 @@ let ifSucceedsTests =
         }
     ]
 
+let loopStateTests =
+    // what a loop remembers rides its head [D:loop-state]
+    let msgs = errorMsgsIn "ls.weir"
+
+    let says (lines: string list) (needle: string) (label: string) =
+        Expect.exists (msgs lines) (fun (m: string) -> m.Contains needle) $"{label}: got {msgs lines}"
+
+    testList "a loop carries state with from [D:loop-state]" [
+        test "the block reads the state and answers the next; until returns the one that passed" {
+            expectValue "repeat interval=1ms from count = 0\n    count + 1\nuntil c\n    c >= 5" (VInt 5L)
+
+            expectValue
+                "poll timeout=5s interval=1ms from acc = (1, 0)\n    match acc with | (a, b) -> (a * 2, b + 1)\nuntil s\n    match s with | (_, k) -> k == 4"
+                (VTuple [ VInt 16L; VInt 4L ])
+
+            expectValue "retry attempts=9 delay=0ms from n = 1\n    n * 3\nuntil v\n    v > 20" (VInt 27L)
+        }
+        test "a bool state is state: it ends nothing by itself" {
+            expectValue "repeat interval=1ms from flag = false\n    not flag\nuntil f\n    f" (VBool true)
+        }
+        test "the state has one type, and the first value fixes it" {
+            says
+                [
+                    "let x = repeat interval=1ms from n = 0"
+                    "    \"text\""
+                    "until s"
+                    "    true"
+                    "print $\"{x}\""
+                ]
+                "expected int, got string"
+                "the block answers the state's type"
+        }
+        test "a repeat with no until is a statement; a retry or a poll must say when" {
+            Expect.isEmpty
+                (msgs [ "repeat interval=1s from n = 0"; "    print $\"tick {n}\""; "    n + 1" ])
+                "unit, so it stands as a statement"
+
+            for head in [ "retry attempts=3 delay=1ms"; "poll timeout=1s interval=10ms" ] do
+                says
+                    [ $"let x = {head} from n = 0"; "    n + 1"; "print $\"{x}\"" ]
+                    "carries state says when the state is its answer"
+                    head
+        }
+        test "the state's name is the block's own: it shadows, and is gone after" {
+            expectValue
+                "let n = 100 in (repeat interval=1ms from n = 0\n    n + 1\nuntil v\n    v >= 2) + n"
+                (VInt 102L)
+        }
+        test "the fast parser leaves a from clause to the grammar, and both agree on the plain forms" {
+            match Weir.Parser.parseExpr "repeat interval=1ms from s = 0\n    s + 1\nuntil v\n    v > 1" with
+            | Ok e -> Expect.stringContains (show e) "|loopFrom" "the body is the state application"
+            | Error m -> failtest m
+        }
+    ]
+
 let repeatTests =
     let sx (input: string) = show (parse input)
 

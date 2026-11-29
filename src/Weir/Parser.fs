@@ -3350,48 +3350,90 @@ let private retryExprBody =
                          }
                      })
                 >>= fun optsE ->
-                    stmtSepOpt
-                    // the body is statement territory [D:statement-lets]
-                    >>. (stmtBodyP
-                         // nothing that starts a body [D:loop-body-teach]
-                         <|> (getPosition
-                              >>= fun at -> failFatallyAt at $"'{headWord}' needs a body — the indented lines below it"))
-                    >>= fun body ->
-                        opt (
-                            attempt (stmtSepOpt >>. keyword "until") >>. identSpanned
-                            >>= fun (b, bspan) ->
-                                let pred =
-                                    stmtSepOpt
-                                    >>. (withPatNames { PKind = PVar b; PSpan = bspan } stmtBodyP
-                                         <?> "the until predicate")
+                    // `from s = init` [D:loop-state]: the state the body reads
+                    // as `s` and answers with its next value
+                    opt (
+                        attempt (keyword "from" >>. identSpanned .>> ws .>> pchar '=' .>> ws)
+                        .>>. (postfixAtom <?> "the state's first value (an atom; parenthesize a compound)")
+                        .>> ws
+                    )
+                    >>= fun from ->
+                        stmtSepOpt
+                        // the body is statement territory [D:statement-lets]
+                        >>. ((match from with
+                              | Some((s, sspan), _) -> withPatNames { PKind = PVar s; PSpan = sspan } stmtBodyP
+                              | None -> stmtBodyP)
+                             // nothing that starts a body [D:loop-body-teach]
+                             <|> (getPosition
+                                  >>= fun at ->
+                                      failFatallyAt at $"'{headWord}' needs a body — the indented lines below it"))
+                        >>= fun body ->
+                            // the body becomes `|loopFrom init (fun s -> body)`
+                            let body =
+                                match from with
+                                | Some((s, sspan), init) ->
+                                    let at (k: ExprKind) = { Kind = k; Span = body.Span }
 
-                                // a block-less `until stopped` is a within's held
-                                // section [D:held-scope]; a repeat already ends
-                                // when stopped
-                                (if b = "stopped" then
-                                     attempt pred
-                                     <|> failFatallyAtCol
-                                             bspan.Start.Col
-                                             (match kind with
-                                              | LoopRepeat ->
-                                                  "a repeat already ends when stopped — drop `until stopped`; use `until x` and a predicate block for a condition"
-                                              | LoopRetry
-                                              | LoopPoll ->
-                                                  $"`until stopped` holds a within scope; a {headWord}'s until names the body's value and takes a predicate block (`until x`, then the condition indented)")
-                                 else
-                                     pred)
-                                |>> fun pred -> ((b, bspan), pred)
-                        )
-                        |>> fun until ->
-                            let endSpan =
-                                match until with
-                                | Some(_, pr) -> pr.Span.End
-                                | None -> body.Span.End
+                                    at (
+                                        EApp(
+                                            at (
+                                                EApp(
+                                                    {
+                                                        Kind = EVar loopFromKey
+                                                        Span = sspan
+                                                    },
+                                                    init
+                                                )
+                                            ),
+                                            at (ELambda(s, sspan, body))
+                                        )
+                                    )
+                                | None -> body
 
-                            {
-                                Kind = ERetry(kind, optsE, watchE, body, until)
-                                Span = { Start = pos p; End = endSpan }
-                            }
+                            opt (
+                                attempt (stmtSepOpt >>. keyword "until") >>. identSpanned
+                                >>= fun (b, bspan) ->
+                                    let pred =
+                                        stmtSepOpt
+                                        >>. (withPatNames { PKind = PVar b; PSpan = bspan } stmtBodyP
+                                             <?> "the until predicate")
+
+                                    // a block-less `until stopped` is a within's held
+                                    // section [D:held-scope]; a repeat already ends
+                                    // when stopped
+                                    (if b = "stopped" then
+                                         attempt pred
+                                         <|> failFatallyAtCol
+                                                 bspan.Start.Col
+                                                 (match kind with
+                                                  | LoopRepeat ->
+                                                      "a repeat already ends when stopped — drop `until stopped`; use `until x` and a predicate block for a condition"
+                                                  | LoopRetry
+                                                  | LoopPoll ->
+                                                      $"`until stopped` holds a within scope; a {headWord}'s until names the body's value and takes a predicate block (`until x`, then the condition indented)")
+                                     else
+                                         pred)
+                                    |>> fun pred -> ((b, bspan), pred)
+                            )
+                            >>= fun until ->
+                                let endSpan =
+                                    match until with
+                                    | Some(_, pr) -> pr.Span.End
+                                    | None -> body.Span.End
+
+                                // a stateful repeat with no until runs until it is
+                                // stopped; a retry or a poll has to say when its
+                                // state is the answer [D:loop-state]
+                                match from, until, kind with
+                                | Some((s, sspan), _), None, (LoopRetry | LoopPoll) ->
+                                    failFatallyAtCol
+                                        sspan.Start.Col
+                                        $"a {headWord} that carries state says when the state is its answer — add `until {s}` and a predicate block"
+                                | _ ->
+                                    preturn {
+                                        Kind = ERetry(kind, optsE, watchE, body, until)
+                                        Span = { Start = pos p; End = endSpan }
+                                    }
 
 let private retryExpr = deepenAfter [ "retry"; "poll"; "repeat" ] retryExprBody // [D:depth-guard]
 

@@ -3799,6 +3799,9 @@ and private retryForm (st: St) : Expr =
 
             if not st.Ok then
                 Unchecked.defaultof<_>
+            // a `from` clause is the grammar's [D:loop-state]
+            elif keyword st "from" then
+                refuse st
             else
                 (strWs st ";" || strWs st sibSepStr) |> ignore
                 let body = stmtBody st

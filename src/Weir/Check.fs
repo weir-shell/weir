@@ -4579,8 +4579,15 @@ let rec private infer (ctx: Ctx) (env: TypeEnv) (expr: Expr) : Result<TypedExpr,
             | Some((b, bs), pred) ->
                 // a bool body is its own predicate [D:retry-poll]: an
                 // until segment on top of one is a contradiction
+                // carried state [D:loop-state]: the body's value is the next
+                // state whatever its type — a bool one is no predicate
+                let carries =
+                    match body.Kind with
+                    | EApp({ Kind = EApp({ Kind = EVar k }, _) }, _) -> k = loopFromKey
+                    | _ -> false
+
                 match resolve ctx tbody.Ty with
-                | TBool ->
+                | TBool when not carries ->
                     return!
                         err
                             body.Span
@@ -4604,7 +4611,15 @@ let rec private infer (ctx: Ctx) (env: TypeEnv) (expr: Expr) : Result<TypedExpr,
                     Span = expr.Span
                 }
 
+                let carries =
+                    match body.Kind with
+                    | EApp({ Kind = EApp({ Kind = EVar k }, _) }, _) -> k = loopFromKey
+                    | _ -> false
+
                 match kind, resolve ctx tbody.Ty with
+                // carried state with no until [D:loop-state]: the block's
+                // value is the next state, the loop runs until stopped
+                | LoopRepeat, _ when carries -> return unitLoop
                 // a repeat's block is work: unit, or a bool that ends it
                 // like poll's predicate [D:repeat]
                 | LoopRepeat, TBool -> return unitLoop

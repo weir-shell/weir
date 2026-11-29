@@ -123,6 +123,43 @@ a signal ends). It takes no `until stopped`: it already ends when
 stopped. To hold a scope open with no loop, end the `within` with
 `until stopped` ([scopes](scopes.md#until-stopped)).
 
+## Carrying state: `from`
+
+weir has no assignment, so a loop cannot update a variable. A loop
+that must remember something between iterations (a counter, a cursor,
+the last value seen) carries it instead. `from name = value` in the
+head names the state and gives its first value; the block reads it by
+that name, and the block's value is the state for the next iteration:
+
+```weir
+let n = repeat interval=10ms from count = 0
+    count + 1
+until c
+    c >= 3
+print $"counted to {n}"
+```
+
+- With `until`, the name after it is the new state, and the loop
+  returns the state that passed.
+- A `repeat` with no `until` runs until it is stopped and is a
+  statement; the state is the loop's own.
+- A `retry` or a `poll` that carries state needs an `until`.
+- The state can be any value: a tuple or a record carries several
+  things at once.
+- The first value is an atom, like a key's value: parenthesize
+  anything longer (`from acc = (0, [])`).
+- A state of type `bool` is state, not the "done" answer; say when to
+  stop with `until`.
+
+Following an append-only file, with the cursor as the state:
+
+```weir-demo
+repeat interval=300ms from offset = 0
+    let c = File.readFrom (Size.bytes offset) "events.jsonl"
+    c.lines |> Seq.iter (fun l -> print l.line)
+    Size.toBytes c.next
+```
+
 ## `Seq.pmap` / `Seq.piter`
 
 These run a function over a seq in parallel. Results come back in

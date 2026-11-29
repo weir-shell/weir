@@ -77,6 +77,7 @@ let allTests =
         retryPollTests
         stopRequestTests
         repeatTests
+        loopStateTests
         heldScopeTests
         sigTests
         sigCompleteTests
