@@ -6,12 +6,13 @@ module Weir.Csv
 // line break is part of the cell — so one record can span several of the
 // lines weir hands an adapter. Nothing is guessed: a quote in a bare cell,
 // text after a closing quote and a quote never closed are errors naming
-// the line.
+// the line and the column (code points [D:str-code-points]).
 
 /// the cells of the records in `lines` (1-based line numbers, as read):
-/// each record with the line it starts on. Blank lines between records
-/// are skipped; a UTF-8 byte-order mark before the first cell and a CR
-/// at a line's end are dropped
+/// each record with the line it starts on. Empty lines between records
+/// are skipped — a line of spaces is a record holding them [D:csv-hunt5];
+/// a UTF-8 byte-order mark before the first cell and a CR at a line's end
+/// are dropped
 let records (lines: (int * string) list) : Result<(int * string list) list, string> =
     let out = ResizeArray<int * string list>()
     let cells = ResizeArray<string>()
@@ -19,6 +20,8 @@ let records (lines: (int * string) list) : Result<(int * string list) list, stri
     // where the record under way began; 0 between records
     let mutable start = 0
     let mutable quoted = false
+    // where the open quote sits, for the never-closed error
+    let mutable openedAt = (0, 0)
     // the cell was closed by its quote: only a comma or the line's end may follow
     let mutable closed = false
     let mutable error = None
@@ -42,13 +45,16 @@ let records (lines: (int * string) list) : Result<(int * string list) list, stri
             if quoted then
                 // a line break inside a quoted cell is the cell's own
                 cell.Append '\n' |> ignore
-            elif line.Trim() = "" then
+            elif line = "" || line = "\r" then
                 ()
             else
                 start <- n
 
             if quoted || start = n then
                 let mutable i = 0
+
+                let col () =
+                    Types.CodePoints.length (line.Substring(0, i)) + 1
 
                 while error.IsNone && i < line.Length do
                     let c = line[i]
@@ -71,14 +77,15 @@ let records (lines: (int * string) list) : Result<(int * string list) list, stri
                     elif closed then
                         error <-
                             Some
-                                $"line {n}, col {i + 1}: text after a closing quote — a quoted cell ends at its quote; a quote inside one is written \"\""
+                                $"line {n}, col {col ()}: text after a closing quote — a quoted cell ends at its quote; a quote inside one is written \"\""
                     elif c = '"' then
                         if cell.Length = 0 then
                             quoted <- true
+                            openedAt <- (n, col ())
                         else
                             error <-
                                 Some
-                                    $"line {n}, col {i + 1}: a quote inside an unquoted cell — quote the whole cell and write the quote as \"\""
+                                    $"line {n}, col {col ()}: a quote inside an unquoted cell — quote the whole cell and write the quote as \"\""
                     else
                         cell.Append c |> ignore
 
@@ -93,7 +100,10 @@ let records (lines: (int * string) list) : Result<(int * string list) list, stri
     match error with
     | Some e -> Error e
     | None when quoted ->
-        Error $"line {start}: a quoted cell is never closed — the record that starts here runs to the end of the input"
+        let l, c = openedAt
+
+        Error
+            $"line {l}, col {c}: a quoted cell is never closed — the cell that opens here runs to the end of the input"
     | None -> Ok(List.ofSeq out)
 
 /// the header and the data records under it: every record must carry
@@ -116,9 +126,12 @@ let parse (lines: (int * string) list) : Result<string list * (int * string list
         | _, Some d -> Error $"line {hline}: the header names '{Types.excerpt d}' twice — columns are matched by name"
         | None, None ->
             match rows |> List.tryFind (fun (_, cs) -> cs.Length <> header.Length) with
-            | Some(n, cs) ->
+            | Some(n, cs) when cs.Length > header.Length ->
                 Error
                     $"line {n}: {cs.Length} cell(s), the header has {header.Length} — a comma or a quote inside a cell needs the cell quoted"
+            | Some(n, cs) ->
+                Error
+                    $"line {n}: {cs.Length} cell(s), the header has {header.Length} — the record is short; every column needs a cell, an empty one included"
             | None -> Ok(header, rows)
 
 /// one cell as written: quoted when it holds a comma, a quote, a line
@@ -136,6 +149,6 @@ let cellText (s: string) : string =
 /// one record as written
 let line (cells: string list) : string =
     match cells with
-    // a lone empty cell is quoted: a blank line is no record to a reader
+    // a lone empty cell is quoted: an empty line is no record to a reader
     | [ "" ] -> "\"\""
     | _ -> cells |> List.map cellText |> String.concat ","

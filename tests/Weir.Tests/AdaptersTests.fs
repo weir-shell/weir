@@ -8882,7 +8882,11 @@ let csvTests =
 
             Expect.stringContains (err [ "a,b\"c" ]) "line 1, col 4: a quote inside an unquoted cell" "a stray quote"
             Expect.stringContains (err [ "\"a\"b" ]) "line 1, col 4: text after a closing quote" "text after the quote"
-            Expect.stringContains (err [ "x"; "\"open"; "more" ]) "line 2: a quoted cell is never closed" "unclosed"
+
+            Expect.stringContains
+                (err [ "x"; "\"open"; "more" ])
+                "line 2, col 1: a quoted cell is never closed"
+                "unclosed"
         }
         test "a cell is quoted exactly when it must be" {
             Expect.equal (Weir.Csv.line [ "a"; "b c"; "" ]) "a,b c," "plain cells stay bare"
@@ -9128,6 +9132,42 @@ let csvTests =
                 [ "6" ]
                 "the exact spelling decides"
         }
+        testList "hunt 5 findings" [
+            test "a line of whitespace is a record; only an empty line is skipped [D:csv-hunt5]" {
+                Expect.equal
+                    (runC [ "sole"; "   "; "x"; "\t"; ""; " "; "" ] "src |> from csv COneS |> Seq.map (fun r -> r.sole)"
+                     |> texts)
+                    [ "   "; "x"; "\t"; " " ]
+                    "spaces and a tab are cells"
+
+                Expect.equal
+                    (Weir.Csv.records [ 1, "a"; 2, ""; 3, "\r"; 4, " \r" ])
+                    (Ok [ 1, [ "a" ]; 4, [ " " ] ])
+                    "an empty line and a lone CR skip; a space before the CR is a cell"
+            }
+            test "columns count code points; a short row, an unclosed quote and a Map wrap teach [D:csv-hunt5]" {
+                Expect.stringContains
+                    (raises [ "a,b"; "😀😀,x\"y" ] "src |> from csv CText")
+                    "line 2, col 5: a quote inside an unquoted cell"
+                    "an emoji is one column"
+
+                Expect.stringContains
+                    (raises [ "a,b"; "1" ] "src |> from csv CText")
+                    "line 2: 1 cell(s), the header has 2 — the record is short; every column needs a cell, an empty one included"
+                    "too few cells"
+
+                Expect.stringContains
+                    (raises [ "a,b"; "1,2,3" ] "src |> from csv CText")
+                    "line 2: 3 cell(s), the header has 2 — a comma or a quote inside a cell needs the cell quoted"
+                    "too many cells"
+
+                Expect.stringContains
+                    (raises [ "a,b"; "1,\"abc"; "2,x" ] "src |> from csv CText")
+                    "line 2, col 3: a quoted cell is never closed — the cell that opens here runs to the end of the input"
+                    "the quote's own position"
+
+            }
+        ]
     ]
 
 let fromTableTests =

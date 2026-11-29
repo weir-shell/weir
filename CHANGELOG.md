@@ -39,6 +39,10 @@
   too.** In a `within serve` handler, `req |> Http.header
   "last-event-id"` replaces filtering `req.headers` by hand. They take
   anything with a `headers` field; responses work as before.
+- **CSV: a line of spaces is a record.** `from csv` skipped every
+  whitespace-only line as blank, so a one-column file lost rows
+  silently; now only an empty line is skipped, as RFC 4180 reads it.
+
 - **An open stream no longer blocks other requests or holds a
   thread.** A `Reply.stream` or `Reply.events` subscription kept one of
   the server's `maxConcurrent` slots for as long as it was open, so a
@@ -127,6 +131,11 @@
 - **Debugger: a breakpoint on a line that is just a name stops.** A
   function ending in a bare `t` never stopped there while `t + 0` did;
   a name read on its own line is now a line the debugger enters.
+- **CSV error positions and hints.** The column counts code points (an
+  emoji is one column); an unclosed quote names the line and the
+  column where it opened; a short record says so instead of
+  suggesting quoting.
+
 - **Editors: a record field named like a builtin hovers as the
   field.** A field called `id` showed the documentation of the `id`
   function under its type; so did a variable of your own named `id`.
