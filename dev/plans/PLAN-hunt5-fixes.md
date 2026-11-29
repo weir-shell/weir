@@ -1,5 +1,11 @@
 # PLAN — fixing hunt 5 (H5-*)
 
+Status: FIXED (2026-11-29) — every high and medium, 29 commits on
+fix/hunt5; `tools/hunt5-repro.weir` 19/19 OK, tests/dap and tests/repl
+probes ok, unit suite 3025 green, fantomas and decision-keys clean, every
+doc fence holds, hunt-4 and hunt-3r7 harnesses unchanged. Not run here:
+the full `ci/e2e.sh` (hours) — the user's push runs it.
+
 Source: hunt 5 (2026-11-29), five briefs against main @ bf88699e:
 commands and bytes, checker and types, csv, serve and http, debugging
 and cli. 3 high, 21 medium, 39 low. Scope (user 2026-11-29): the highs
