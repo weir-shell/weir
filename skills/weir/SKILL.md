@@ -2818,7 +2818,8 @@ print $"exit={r.exitCode}"
   `if x == "" then fail "usage"` then the result line at same indent.
 - `weir check --can script.weir` reports what a script CAN do before
   anything runs [D:can-report] — capability, not behaviour (an untaken
-  branch still counts): commands, filesystem reads/writes, network
+  branch still counts): commands, filesystem reads/writes (`| into
+  path` included), network
   members, environment reads/writes, Secret loads (and any Secret
   reaching a command's argv), scoped processes. `sh -c` and the other
   interpreters are OPAQUE sites — the header says "incomplete: N

@@ -106,6 +106,10 @@
   with typed lines going to whichever arm read first and one empty
   line resuming both. The prompts now take turns, and the banner names
   the arm: `break at f.weir:3 (arm 2 of 5)`.
+- **`weir check --can` reports the file `| into` writes.** `cmd | into
+  "out.txt"` showed only the command; the report now lists the sink
+  under writes, `| into out.txt` (or `| into append …`), and a
+  computed path as not statically known.
 - **`weir check --can` names the literal path of `File.readBytesAt`
   and `File.readFrom`.** Since the path moved last in v0.0.101 the
   report read the first argument and called every such path "not

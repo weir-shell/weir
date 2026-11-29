@@ -2276,6 +2276,25 @@ let hunt5Tests =
         |> Weir.Can.renderHuman "hunt5.weir"
 
     testList "hunt 5 findings" [
+        test "--can reports the file | into writes [D:can-report] [D:into-file]" {
+            let out =
+                caps [
+                    "printf \"x\" | into \"/x/out.txt\""
+                    "printf \"y\" | into append \"/x/log.txt\""
+                    "printf \"z\" | tr a b | into \"/x/chain.txt\""
+                    "let p = \"/x/q\""
+                    "printf \"w\" | into p"
+                ]
+
+            for needle in
+                [
+                    "| into /x/out.txt  hunt5.weir:1:14"
+                    "| into append /x/log.txt  hunt5.weir:2:14"
+                    "| into /x/chain.txt"
+                    "| into (path not statically known)  hunt5.weir:5:14"
+                ] do
+                Expect.stringContains out needle "the sink is a write"
+        }
         test "--can reads a reader's path from its own slot [D:file-reader-order]" {
             let out =
                 caps [

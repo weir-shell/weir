@@ -265,6 +265,16 @@ let rec private walkExpr
             elif envOneVar.Contains qual then
                 add (EnvRead $"a named variable ({qual})") span
 
+    // the file sink's destination [D:into-file]: the (append, path) pair
+    // the desugar carries ahead of the program; a literal path names the
+    // write, as `File.write` would
+    let addIntoDest (dest: TypedExpr option) (span: Span) =
+        match dest with
+        | Some {
+                   Kind = TETuple [ { Kind = TEBool append }; pathE ]
+               } -> add (FsWrite((if append then "| into append" else "| into"), literalStr pathE)) span
+        | _ -> ()
+
     let mutable skipChildren = false
 
     (match te.Kind with
@@ -402,6 +412,9 @@ let rec private walkExpr
          // (prog, argv, env) is its own spawn — the same facts a single
          // command reports (orFail's msg rides ahead of the stage list)
          | TEVar h when h.StartsWith "|chain" ->
+             if h = "|chainIntoed" then
+                 addIntoDest (argsOf te |> List.tryItem 0) te.Span
+
              match
                  argsOf te
                  |> List.tryItem (if h = "|chainOrFailed" || h = "|chainIntoed" then 1 else 0)
@@ -446,6 +459,9 @@ let rec private walkExpr
              // the program slot carries the command's own span;
              // the application's starts at the reifier marker
              argsOf te |> List.tryItem progSlot |> Option.iter addProg
+
+             if h.StartsWith "|intoed" then
+                 addIntoDest (argsOf te |> List.tryItem (progSlot - 1)) te.Span
 
              // an Env twin leads its program with the overlay — the same
              // fact the plain command's sigil or prefix reports
