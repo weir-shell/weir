@@ -1288,6 +1288,13 @@
       "name": "Result",
       "members": [
         {
+          "name": "bind",
+          "signature": "Result.bind (f: \u0027a -\u003E Result\u003C\u0027b, \u0027e\u003E) (r: Result\u003C\u0027a, \u0027e\u003E) : Result\u003C\u0027b, \u0027e\u003E",
+          "summary": "Chain a step that can itself fail: apply a function returning a Result to the value inside Ok; an Error stays as it is and the function is not called.",
+          "example": "\u002242\u0022 |\u003E Str.toInt |\u003E try result |\u003E Result.bind (fun n -\u003E n / 2 |\u003E try result)",
+          "pointer": null
+        },
+        {
           "name": "defaultValue",
           "signature": "Result.defaultValue (fallback: \u0027a) (r: Result\u003C\u0027a, \u0027e\u003E) : \u0027a",
           "summary": "The value inside Ok, or the fallback for an Error.",
@@ -1306,6 +1313,13 @@
           "signature": "Result.map (f: \u0027a -\u003E \u0027b) (r: Result\u003C\u0027a, \u0027e\u003E) : Result\u003C\u0027b, \u0027e\u003E",
           "summary": "Apply a function to the value inside Ok; an Error stays as it is.",
           "example": "File.read \u0022n.txt\u0022 |\u003E Seq.length |\u003E try result |\u003E Result.map (fun n -\u003E n * 2)",
+          "pointer": null
+        },
+        {
+          "name": "mapError",
+          "signature": "Result.mapError (f: \u0027e -\u003E \u0027f) (r: Result\u003C\u0027a, \u0027e\u003E) : Result\u003C\u0027a, \u0027f\u003E",
+          "summary": "Apply a function to the error inside Error; an Ok stays as it is.",
+          "example": "File.read \u0022n.txt\u0022 |\u003E try result |\u003E Result.mapError (fun e -\u003E $\u0022config: {e}\u0022)",
           "pointer": null
         },
         {

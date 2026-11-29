@@ -76,8 +76,9 @@ The expression twin of `| complete`:
 
 - `e |> try` is `Option<'T>`: `Some value`, or `None` if `e` raised.
 - `e |> try result` is `Result<'T, string>`: `Ok value` or
-  `Error message`. `Result` has `map`, `defaultValue`, `toOption` and
-  `isOk`.
+  `Error message`. `Result` has `map`, `bind`, `mapError`,
+  `defaultValue`, `toOption` and `isOk`. `Result.bind` chains a step
+  that returns a `Result` itself; there is no bind operator.
 - It captures everything to its left (`|>` groups left to right) and
   evaluates it fully, sequences included, so no failure surfaces after
   `try` returns. An infinite sequence on the left never finishes.

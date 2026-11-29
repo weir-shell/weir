@@ -2,6 +2,13 @@
 
 ## v0.0.104
 
+### Added
+
+- **`Result.bind` and `Result.mapError`.** `r |> Result.bind f` runs a
+  step that returns a `Result` itself and stops at the first `Error`,
+  so two fallible steps need one `match`, not two nested ones.
+  `Result.mapError` rewrites the error.
+
 ### Changed
 
 - **`Http.header` and `Http.headerAll` read headers from a request

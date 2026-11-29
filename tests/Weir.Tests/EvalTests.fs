@@ -7041,6 +7041,27 @@ let tryTests =
                 "map + toOption"
 
             Expect.equal (run "3 |> try result |> Result.isOk") (VBool true) "isOk"
+
+            Expect.equal
+                (run "3 |> try result |> Result.bind (fun n -> n + 1 |> try result)")
+                (VUnion("Ok", Some(VInt 4L)))
+                "bind chains an Ok"
+
+            Expect.equal
+                (run "3 |> try result |> Result.bind (fun n -> Error $\"no {n}\") |> Result.map (fun n -> n + 1)")
+                (VUnion("Error", Some(VStr "no 3")))
+                "bind's Error ends the chain"
+
+            Expect.equal
+                (run
+                    "(if 1 == 1 then fail \"x\" else 3) |> try result |> Result.bind (fun n -> fail \"never called\") |> Result.mapError Str.length")
+                (VUnion("Error", Some(VInt 1L)))
+                "an Error skips bind's function, and mapError may change the error's type"
+
+            Expect.equal
+                (run "3 |> try result |> Result.mapError Str.length")
+                (VUnion("Ok", Some(VInt 3L)))
+                "mapError leaves an Ok"
         }
     ]
 

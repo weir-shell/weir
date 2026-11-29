@@ -4474,6 +4474,22 @@ let private resultMapImpl: Value =
             | VUnion("Error", Some _) -> r
             | v -> unreachable $"the checker rejects 'Result.map' on {formatValue v}"))
 
+let private resultBindImpl: Value =
+    VBuiltin(fun f ->
+        VBuiltin(fun r ->
+            match r with
+            | VUnion("Ok", Some v) -> apply f v
+            | VUnion("Error", Some _) -> r
+            | v -> unreachable $"the checker rejects 'Result.bind' on {formatValue v}"))
+
+let private resultMapErrorImpl: Value =
+    VBuiltin(fun f ->
+        VBuiltin(fun r ->
+            match r with
+            | VUnion("Ok", Some _) -> r
+            | VUnion("Error", Some e) -> VUnion("Error", Some(apply f e))
+            | v -> unreachable $"the checker rejects 'Result.mapError' on {formatValue v}"))
+
 let private resultDefaultValueImpl: Value =
     VBuiltin(fun fallback ->
         VBuiltin(fun r ->
@@ -4498,6 +4514,8 @@ let private resultIsOkImpl: Value =
 
 let private resultMembers: (string * Ty * Value) list = [
     "map", TFun(TFun(tA, tB), TFun(resultTy tA, resultTy tB)), resultMapImpl
+    "bind", TFun(TFun(tA, resultTy tB), TFun(resultTy tA, resultTy tB)), resultBindImpl
+    "mapError", TFun(TFun(tE, TVar "f"), TFun(resultTy tA, TNamed("Result", [ tA; TVar "f" ]))), resultMapErrorImpl
     "defaultValue", TFun(tA, TFun(resultTy tA, tA)), resultDefaultValueImpl
     "toOption", TFun(resultTy tA, TNamed("Option", [ tA ])), resultToOptionImpl
     "isOk", TFun(resultTy tA, TBool), resultIsOkImpl
@@ -8658,6 +8676,18 @@ let builtinDocs: Lazy<Map<string, BuiltinDoc>> =
             (bd
                 "Apply a function to the value inside Ok; an Error stays as it is."
                 (Some "File.read \"n.txt\" |> Seq.length |> try result |> Result.map (fun n -> n * 2)")
+                None
+             |> named [ "f"; "r" ])
+            "Result.bind",
+            (bd
+                "Chain a step that can itself fail: apply a function returning a Result to the value inside Ok; an Error stays as it is and the function is not called."
+                (Some "\"42\" |> Str.toInt |> try result |> Result.bind (fun n -> n / 2 |> try result)")
+                None
+             |> named [ "f"; "r" ])
+            "Result.mapError",
+            (bd
+                "Apply a function to the error inside Error; an Ok stays as it is."
+                (Some "File.read \"n.txt\" |> try result |> Result.mapError (fun e -> $\"config: {e}\")")
                 None
              |> named [ "f"; "r" ])
             "Result.defaultValue",
