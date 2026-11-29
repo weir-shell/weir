@@ -6078,7 +6078,8 @@ let selfFactTests =
     ]
 
 let scopeCellTests =
-    testList "a name reads the nearest bind, in a function body and in a parallel arm" [
+    testSequenced
+    <| testList "a name reads the nearest bind, in a function body and in a parallel arm" [
         test "a parameter, a let, a pattern and a match arm shadow the top level and leave it as it was" {
             withTempDir "weir-scope" (fun td ->
                 let path = System.IO.Path.Combine(td, "scope.weir")
@@ -6113,7 +6114,19 @@ let scopeCellTests =
                     ]
                 )
 
-                Expect.equal (Weir.Script.run path []) 0 "every read saw its own bind")
+                // what the script said, should it fail: the console is the
+                // process's, so the test runs alone
+                let err = new System.IO.StringWriter()
+                let prior = System.Console.Error
+                System.Console.SetError err
+
+                let code =
+                    try
+                        Weir.Script.run path []
+                    finally
+                        System.Console.SetError prior
+
+                Expect.equal code 0 $"every read saw its own bind; the script said: {err}")
         }
     ]
 
