@@ -7632,6 +7632,24 @@ let serveTests =
                 Expect.equal t.Result 0 "and the script ends 0"
             }
 
+            test
+                "Seq.initInfinite with a waiting generator offers the suspending pull [D:serve-stream-suspends] [D:async-seq]" {
+                let pullOf (src: string) =
+                    match run src with
+                    | VSeq items -> (items.GetEnumerator() :? Weir.Eval.ISuspPull)
+                    | v -> failtest $"not a seq: {v}"
+
+                Expect.isTrue
+                    (pullOf "Seq.initInfinite (fun i -> Duration.sleep 1ms; i)")
+                    "a sleeping generator suspends"
+
+                Expect.isFalse (pullOf "Seq.initInfinite (fun i -> i * i)") "a pure one is the plain map"
+
+                expectValue
+                    "Seq.initInfinite (fun i -> Duration.sleep 1ms; i * 2) |> Seq.take 3 |> Seq.freeze"
+                    (VSeq [ VInt 0L; VInt 2L; VInt 4L ])
+            }
+
         ]
     ]
 

@@ -9,10 +9,10 @@ let handler = fun req ->
 // two events a second apart: an open stream holds no slot and, while it
 // waits, no thread [D:serve-stream-suspends] [D:serve-stream-slot]
 let streamHandler = fun _req ->
-    [0; 1]
-    |> Seq.map (fun i ->
+    Seq.initInfinite (fun i ->
         if i > 0 then Duration.sleep 1s
         "ok")
+    |> Seq.take 2
     |> Reply.stream 200
 
 let arm i =

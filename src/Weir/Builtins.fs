@@ -640,7 +640,15 @@ let private sumImpl: Value =
 // F#'s Seq.initInfinite [D:init-infinite]: f 0, f 1, … lazily, the one
 // infinite-sequence spelling; an int64 index, so no int32 ceiling
 let private initInfiniteImpl: Value =
-    VBuiltin(fun f -> VSeq(Seq.unfold (fun i -> Some(VInt i, i + 1L)) 0L |> Seq.map (apply f)))
+    VBuiltin(fun f ->
+        let indices = Seq.unfold (fun i -> Some(VInt i, i + 1L)) 0L
+        // a generator that waits is a stage that suspends [D:async-seq]: a
+        // stream's producer sleeping between elements holds no thread
+        // [D:serve-stream-suspends]
+        if maySuspend f then
+            stagedCalling f indices (fun _ r -> Emit r)
+        else
+            VSeq(indices |> Seq.map (apply f)))
 
 let private notImpl: Value =
     VBuiltin(fun v ->

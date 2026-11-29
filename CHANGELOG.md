@@ -80,6 +80,12 @@
   `until stopped`) cut the running handler and then sent its client an
   empty `200`. The connection now closes unanswered, as the drain
   already did; a handler that finishes within the drain still answers.
+- **A stream built with `Seq.initInfinite` holds no thread while it
+  waits.** A producer written as `Seq.initInfinite (fun i ->
+  Duration.sleep 1s; …)` parked a thread per open stream (100 idle
+  streams, 100 threads) although the same wait under `Seq.map` did not.
+  The generator now suspends like a `map` stage, so the claim above
+  holds for it too.
 - **Editors: a record field named like a builtin hovers as the
   field.** A field called `id` showed the documentation of the `id`
   function under its type; so did a variable of your own named `id`.
