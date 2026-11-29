@@ -953,7 +953,8 @@ let private tableDecls
 
 /// draft the row record from a CSV sample [D:csv-adapter]: the header's
 /// names and the per-column scan a table gets; only an empty cell is
-/// absent
+/// absent. A column with no name or a repeated one is no field's
+/// [D:csv-hunt5], so the draft skips it and says so
 let private csvDecls
     (reserved: Set<string>)
     (topName: string)
@@ -963,8 +964,38 @@ let private csvDecls
     |> Seq.mapi (fun i l -> i + 1, l)
     |> List.ofSeq
     |> Csv.parse
-    |> Result.map (fun (_, header, rows) -> header |> List.map (fun h -> { Table.Header = h; Table.Start = 0 }), rows)
-    |> columnDecls reserved topName "a CSV file" "empty" (fun s -> s = "")
+    |> Result.bind (fun (_, header, rows) ->
+        let skipped = ResizeArray<Note>()
+        let named = System.Collections.Generic.HashSet<string>()
+
+        let keep =
+            header
+            |> List.indexed
+            |> List.filter (fun (i, h) ->
+                if h = "" then
+                    skipped.Add $"column {i + 1} has no name — skipped: no field can read it"
+                    false
+                elif not (named.Add h) then
+                    skipped.Add $"column {i + 1} repeats '{Weir.Types.excerpt h}' — skipped: a field reads the first"
+                    false
+                else
+                    true)
+            |> List.map fst
+
+        let pick (cells: string list) =
+            let arr = List.toArray cells
+            keep |> List.map (fun i -> arr[i])
+
+        let cols = pick header |> List.map (fun h -> { Table.Header = h; Table.Start = 0 })
+
+        columnDecls
+            reserved
+            topName
+            "a CSV file"
+            "empty"
+            (fun s -> s = "")
+            (Ok(cols, rows |> List.map (fun (n, cs) -> n, pick cs)))
+        |> Result.map (fun (decls, notes) -> decls, notes @ List.ofSeq skipped))
 
 // ---- format dispatch --------------------------------------------------
 

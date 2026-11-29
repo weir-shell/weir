@@ -9175,6 +9175,19 @@ let csvTests =
                      |> texts)
                     [ "12" ]
                     "a trailing comma in the header"
+
+                match Weir.Infer.infer Weir.Parser.keywords Set.empty Weir.Infer.Csv "Row" [ ",a,a"; "0,1,x" ] with
+                | Ok(decls, notes) ->
+                    Expect.equal decls [ "type Row = {\n    a: int\n}" ] "#infer drafts the readable columns"
+
+                    Expect.equal
+                        (notes |> List.filter (fun n -> n.Contains "skipped"))
+                        [
+                            "column 1 has no name — skipped: no field can read it"
+                            "column 3 repeats 'a' — skipped: a field reads the first"
+                        ]
+                        "and says what it skipped"
+                | Error e -> failtest $"expected a draft, got {e}"
             }
             test "a duplicated header is ignored when no field reads it, refused when one does [D:csv-hunt5]" {
                 Expect.equal

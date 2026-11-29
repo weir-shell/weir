@@ -46,6 +46,7 @@
   (what pandas writes for its index column) or a repeated header name
   refused the whole file; both are ignored unless a field reads that
   column, and then the read still refuses, naming the duplicate.
+  `#infer … |> from csv` skips such a column and says so.
 
 - **CSV cells can be validated types and `Secret`.** A field typed
   `Email` (a validated type over a string) parses the cell as the
