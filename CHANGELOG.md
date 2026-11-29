@@ -1,6 +1,6 @@
 # Changelog
 
-## v0.0.104
+## v0.0.103
 
 ### Added
 
@@ -9,10 +9,6 @@
   the value for the next iteration. It replaces keeping a counter or a
   cursor in a file. Works on `repeat`, `poll` and `retry`; with
   `until s` the loop returns the state that passed.
-
-## v0.0.103
-
-### Added
 
 - **Editors: a space after a tool that has a signature opens its
   subcommands.** In VS Code and other editors the list used to open
