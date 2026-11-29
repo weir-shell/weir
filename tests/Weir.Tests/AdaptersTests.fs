@@ -7520,6 +7520,119 @@ let serveTests =
                 ])
                 "a sendable header passes; a framing header is dropped by design, not refused"
         }
+        // the serve scope under test runs in-process as `weir script` would,
+        // on a thread of its own; the test is its client and its signal
+        testSequenced
+        <| testList "hunt 5 findings" [
+            let runScript (lines: string list) : System.Threading.Tasks.Task<int> =
+                let path = tempPath "weir-h5serve" + ".weir"
+                File.WriteAllLines(path, lines)
+
+                System.Threading.Tasks.Task.Factory.StartNew(
+                    (fun () ->
+                        try
+                            Weir.Script.run path []
+                        finally
+                            File.Delete path),
+                    System.Threading.Tasks.TaskCreationOptions.LongRunning
+                )
+
+            let rec findNode (n: Weir.Session.Node) (kind: Weir.Session.NodeKind) : Weir.Session.Node option =
+                let kids = lock n (fun () -> if isNull n.Kids then [] else List.ofSeq n.Kids)
+
+                match kids |> List.tryFind (fun k -> k.Kind = kind) with
+                | Some k -> Some k
+                | None -> kids |> List.tryPick (fun k -> findNode k kind)
+
+            let awaitNode (kind: Weir.Session.NodeKind) : Weir.Session.Node =
+                let deadline = System.Diagnostics.Stopwatch.StartNew()
+                let mutable found = None
+
+                while found.IsNone && deadline.ElapsedMilliseconds < 10000L do
+                    found <- findNode (Weir.Session.currentNode ()) kind
+
+                    if found.IsNone then
+                        System.Threading.Thread.Sleep 20
+
+                match found with
+                | Some n -> n
+                | None -> failtest $"no {kind} node appeared"
+
+            let connect (port: int) : System.Net.Sockets.TcpClient =
+                let deadline = System.Diagnostics.Stopwatch.StartNew()
+                let mutable c = null
+
+                while isNull c && deadline.ElapsedMilliseconds < 10000L do
+                    try
+                        c <- new System.Net.Sockets.TcpClient("127.0.0.1", port)
+                    with _ ->
+                        System.Threading.Thread.Sleep 50
+
+                if isNull c then
+                    failtest "the server never listened"
+
+                c
+
+            // the peer closed or reset within `ms`, with nothing received
+            let closedUnanswered (ms: int) (c: System.Net.Sockets.TcpClient) : bool =
+                c.Client.Poll(ms * 1000, System.Net.Sockets.SelectMode.SelectRead)
+                && (try
+                        c.Client.Receive(Array.zeroCreate<byte> 1) = 0
+                    with _ ->
+                        true)
+
+            test "a handler cut by a signal closes its connection unanswered, never a 200 [D:serve-cut]" {
+                let port = freePort ()
+
+                let t =
+                    runScript [
+                        "let route = fun rq ->"
+                        "    Duration.sleep 10s"
+                        "    Reply.text 200 \"late\""
+                        $"within serve srv port={port} handler=route"
+                        "    Duration.sleep 3s"
+                    ]
+
+                use c = connect port
+                send c (get "GET" "/x")
+                let handler = awaitNode Weir.Session.NodeKind.Handler
+                // what the teardown of a SIGINT/SIGTERM does to the handler's node
+                Weir.Session.cutNode handler 1 Weir.Session.CutReason.Teardown true
+                Expect.isTrue (closedUnanswered 5000 c) "the connection closes with no bytes: no synthetic status"
+                Expect.isTrue (t.Wait 20000) "the scope closes once its block ends"
+                Expect.equal t.Result 0 "and the script ends 0"
+            }
+
+            test
+                "the close drains: a handler done within 2s answers, one past it is reset [D:serve-cut] [D:serve-drain]" {
+                let port = freePort ()
+
+                let t =
+                    runScript [
+                        "let route = fun rq ->"
+                        "    match rq.path with"
+                        "    | \"/fast\" ->"
+                        "        Duration.sleep 300ms"
+                        "        Reply.text 200 \"fast\""
+                        "    | _ ->"
+                        "        Duration.sleep 8s"
+                        "        Reply.text 200 \"slow\""
+                        $"within serve srv port={port} handler=route"
+                        "    Duration.sleep 1s"
+                    ]
+
+                use fast = connect port
+                use slow = connect port
+                send slow (get "GET" "/slow")
+                send fast (get "GET" "/fast")
+                let reply = readUntil 10000 (fun s -> s.Contains "fast") fast
+                Expect.equal (statusLines reply) [ "HTTP/1.1 200 OK" ] "the fast handler is answered"
+                Expect.isTrue (closedUnanswered 8000 slow) "the slow one is reset past the drain, not answered"
+                Expect.isTrue (t.Wait 20000) "the scope closes"
+                Expect.equal t.Result 0 "and the script ends 0"
+            }
+
+        ]
     ]
 
 // validated types [D:validated-types]: a single-case union's `validate`

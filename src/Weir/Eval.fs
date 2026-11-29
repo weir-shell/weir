@@ -9371,7 +9371,14 @@ and private serveScope
                                 let i, d = eventOf events e.Current
                                 id <- i
                                 data <- d
-                        with ex ->
+                        with
+                        // the handler's own cut [D:serve-cut]: a signal, the
+                        // scope's close or the client leaving — no producer
+                        // failure to record; the connection is abandoned where
+                        // the handler's cut is
+                        | :? Session.Cancelled
+                        | :? Session.Interrupted -> reraise ()
+                        | ex ->
                             more <- false
 
                             if not (out.Gone()) then
@@ -9490,8 +9497,10 @@ and private serveScope
                 | Serve.ResponseStatusRefused n ->
                     recordHandlerError seen $"status {n} is not an HTTP status (100 to 999)"
                     internalError ctx
-                // cut past the scope: detached, nothing to answer
-                | :? Session.Cancelled -> ()
+                // cut by a signal or the scope's close [D:serve-cut]: the
+                // connection closes unanswered — never Kestrel's default 200
+                // for a delegate that returns with nothing written
+                | :? Session.Cancelled -> Serve.abandon ctx
                 // `exit n` in a handler stops the scope [D:serve-handler-exit]:
                 // no new request, the other handlers and the body cut
                 // (their children killed, their cleanups whole), the

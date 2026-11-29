@@ -75,6 +75,11 @@
 - **A bare `cd dir` statement prints nothing in a script.** It wrote
   the directory it moved to on stdout, the data channel; the REPL still
   echoes it.
+- **A handler cut by a signal no longer answers `200 OK`.** Ctrl+C or
+  SIGTERM during a `within serve` block (or the second Ctrl+C under
+  `until stopped`) cut the running handler and then sent its client an
+  empty `200`. The connection now closes unanswered, as the drain
+  already did; a handler that finishes within the drain still answers.
 - **Editors: a record field named like a builtin hovers as the
   field.** A field called `id` showed the documentation of the `id`
   function under its type; so did a variable of your own named `id`.
