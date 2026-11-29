@@ -417,11 +417,7 @@ a stream is open it holds one handler slot and one thread, so size
 let since n = Seq.initInfinite (fun i -> { id = $"{n + i + 1}"; data = $"message {n + i + 1}" })
 
 let app = fun req ->
-    let last =
-        req.headers
-        |> Seq.where (fun (k, _) -> Str.toLower k == "last-event-id")
-        |> Seq.map (fun (_, v) -> Str.toInt v)
-        |> Seq.fold (fun _ n -> n) 0
+    let last = req |> Http.header "last-event-id" |> Option.map Str.toInt |> Option.defaultValue 0
     since last |> Reply.events 200
 ```
 

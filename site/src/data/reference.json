@@ -669,15 +669,15 @@
         },
         {
           "name": "header",
-          "signature": "Http.header (name: string) (resp: HttpResponse) : Option\u003Cstring\u003E",
-          "summary": "The first value of a response header, or None when it is missing. Header names match case-insensitively, as HTTP requires, so ETag and etag are the same header. For headers that can repeat (Set-Cookie), use Http.headerAll.",
+          "signature": "Http.header (name: string) (resp: { headers: seq\u003Cstring * string\u003E; .. }) : Option\u003Cstring\u003E",
+          "summary": "The first value of a header, or None when it is missing. Takes anything with a \u0060headers\u0060 field: a response from \u0060Http.send\u0060, the request a \u0060within serve\u0060 handler receives, or a response being built. Header names match case-insensitively, as HTTP requires, so ETag and etag are the same header. For headers that can repeat (Set-Cookie), use Http.headerAll.",
           "example": null,
-          "pointer": "After a send: \u0060let r = Http.get url |\u003E Http.send\u0060, then \u0060r |\u003E Http.header \u0022etag\u0022\u0060. An HttpResponse only comes from a send, so code that reads headers takes the response it was given rather than building one."
+          "pointer": "After a send: \u0060let r = Http.get url |\u003E Http.send\u0060, then \u0060r |\u003E Http.header \u0022etag\u0022\u0060. In a handler: \u0060req |\u003E Http.header \u0022last-event-id\u0022\u0060."
         },
         {
           "name": "headerAll",
-          "signature": "Http.headerAll (name: string) (resp: HttpResponse) : seq\u003Cstring\u003E",
-          "summary": "Every value of a response header, in the order received, matching the name case-insensitively. Use it for headers that can repeat (Set-Cookie). Empty when the header is missing.",
+          "signature": "Http.headerAll (name: string) (resp: { headers: seq\u003Cstring * string\u003E; .. }) : seq\u003Cstring\u003E",
+          "summary": "Every value of a header, in the order received, matching the name case-insensitively. Takes anything with a \u0060headers\u0060 field, as Http.header does. Use it for headers that can repeat (Set-Cookie). Empty when the header is missing.",
           "example": null,
           "pointer": null
         },

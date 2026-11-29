@@ -6760,7 +6760,7 @@ let private httpHeaderImpl (all: bool) : Value =
     VBuiltin(fun nameV ->
         VBuiltin(fun respV ->
             match nameV, respV with
-            | VStr name, VRecord("HttpResponse", f) ->
+            | VStr name, VRecord(_, f) ->
                 let hits =
                     headerPairs (recGet "headers" f)
                     |> List.filter (fun (k, _) ->
@@ -6775,6 +6775,9 @@ let private httpHeaderImpl (all: bool) : Value =
                     | [] -> VUnion("None", None)
             | v, _ -> unreachable $"the checker rejects 'Http.header' on {formatValue v}"))
 
+// a record with a `headers` field of name/value pairs
+let private headersRow = TRowVar("h", [ "headers", TSeq(TTuple [ TStr; TStr ]) ])
+
 let private httpMembers: (string * Ty * Value) list =
     let ctorTy = TFun(TStr, TNamed("HttpRequest", []))
 
@@ -6783,8 +6786,10 @@ let private httpMembers: (string * Ty * Value) list =
         "send", TFun(TNamed("HttpRequest", []), TNamed("HttpResponse", [])), httpSendImpl
         "expect", TFun(TNamed("HttpRequest", []), TSeq TStr), httpExpectImpl
         "withQuery", TFun(TSeq(TTuple [ TStr; TStr ]), TFun(TStr, TStr)), httpWithQueryImpl
-        "header", TFun(TStr, TFun(TNamed("HttpResponse", []), TNamed("Option", [ TStr ]))), httpHeaderImpl false
-        "headerAll", TFun(TStr, TFun(TNamed("HttpResponse", []), TSeq TStr)), httpHeaderImpl true
+        // anything that carries headers [D:header-any-record]: a client's
+        // response, a handler's request, a response being built
+        "header", TFun(TStr, TFun(headersRow, TNamed("Option", [ TStr ]))), httpHeaderImpl false
+        "headerAll", TFun(TStr, TFun(headersRow, TSeq TStr)), httpHeaderImpl true
         "get", ctorTy, httpCtor "Get"
         "post", ctorTy, httpCtor "Post"
         "put", ctorTy, httpCtor "Put"
@@ -9440,14 +9445,14 @@ let builtinDocs: Lazy<Map<string, BuiltinDoc>> =
              |> named [ "request" ])
             "Http.header",
             (bd
-                "The first value of a response header, or None when it is missing. Header names match case-insensitively, as HTTP requires, so ETag and etag are the same header. For headers that can repeat (Set-Cookie), use Http.headerAll."
+                "The first value of a header, or None when it is missing. Takes anything with a `headers` field: a response from `Http.send`, the request a `within serve` handler receives, or a response being built. Header names match case-insensitively, as HTTP requires, so ETag and etag are the same header. For headers that can repeat (Set-Cookie), use Http.headerAll."
                 None
                 (Some
-                    "After a send: `let r = Http.get url |> Http.send`, then `r |> Http.header \"etag\"`. An HttpResponse only comes from a send, so code that reads headers takes the response it was given rather than building one.")
+                    "After a send: `let r = Http.get url |> Http.send`, then `r |> Http.header \"etag\"`. In a handler: `req |> Http.header \"last-event-id\"`.")
              |> named [ "name"; "resp" ])
             "Http.headerAll",
             (bd
-                "Every value of a response header, in the order received, matching the name case-insensitively. Use it for headers that can repeat (Set-Cookie). Empty when the header is missing."
+                "Every value of a header, in the order received, matching the name case-insensitively. Takes anything with a `headers` field, as Http.header does. Use it for headers that can repeat (Set-Cookie). Empty when the header is missing."
                 None
                 None
              |> named [ "name"; "resp" ])
