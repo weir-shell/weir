@@ -25,6 +25,14 @@
   too.** In a `within serve` handler, `req |> Http.header
   "last-event-id"` replaces filtering `req.headers` by hand. They take
   anything with a `headers` field; responses work as before.
+- **An open stream no longer blocks other requests or holds a
+  thread.** A `Reply.stream` or `Reply.events` subscription kept one of
+  the server's `maxConcurrent` slots for as long as it was open, so a
+  handful of idle subscribers stopped every other request; each one
+  also held a thread while its producer slept. The slot is now free
+  once the handler has returned the reply, and a producer waiting in
+  `Duration.sleep` or on a command holds no thread. Open streams are
+  not capped.
 
 ### Fixed
 

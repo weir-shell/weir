@@ -9173,13 +9173,37 @@ and private serveScope
             ]
         )
 
+    let asString v =
+        match v with
+        | VStr s -> s
+        | other -> formatValue other
+
+    // one stream element as its (id, data). An id is one line
+    // [D:serve-event-id] — a break would forge a field, a NUL makes a
+    // browser drop it
+    let eventOf (events: bool) (v: Value) : string * string =
+        if not events then
+            "", asString v
+        else
+            match v with
+            | VRecord(_, ef) ->
+                let id = asString (recGet "id" ef)
+
+                if id.IndexOfAny [| '\r'; '\n'; '\u0000' |] >= 0 then
+                    failwith $"an event id is one line, got \"{quoteData id}\""
+
+                id, asString (recGet "data" ef)
+            | v -> unreachable $"the checker rejects an event of {formatValue v}"
+
     // the handler's HttpServerResponse Value -> response
-    // primitives. A Stream body stays a lazy seq<Value> mapped
-    // to strings, pulled by Serve.writeResponse
-    // element-by-element (the incremental rule)
-    let responseOf (v: Value) : Serve.SResp =
+    // primitives, and a Stream body apart: it stays the lazy seq<Value>
+    // the handler's flow pulls element by element (the incremental
+    // rule), with whether its elements carry ids [D:serve-stream-suspends]
+    let responseOf (v: Value) : Serve.SResp * (seq<Value> * bool) option =
         match v with
         | VRecord("HttpServerResponse", f) ->
+            let mutable stream = None
+
             let status =
                 match recGet "status" f with
                 | VInt n -> toIntArg "serve status" Amount n
@@ -9205,38 +9229,22 @@ and private serveScope
             // (the accept loop 500s it).
             Http.refuseHeaderInjection "response header" (fun m -> raise (Serve.ResponseHeaderRefused m)) headers
 
-            let asString v =
-                match v with
-                | VStr s -> s
-                | other -> formatValue other
-
             let body =
                 match recGet "body" f with
                 | VUnion("NoBody", None) -> Serve.RNoBody
                 | VUnion("Text", Some(VStr s)) -> Serve.RText s
                 | VUnion("RawJson", Some(VSeq lines)) -> Serve.RJson(lines |> Seq.map asString |> String.concat "\n")
-                // the lazy body [D:http-serve]: keep it a seq, so
-                // writeResponse pulls and flushes each element as
-                // produced — a slow producer streams incrementally
-                | VUnion("Stream", Some(VSeq lines)) -> Serve.RStream(lines |> Seq.map (fun l -> "", asString l))
+                // the lazy body [D:http-serve]: kept a seq, pulled and
+                // flushed an element at a time — a slow producer streams
+                // incrementally
+                | VUnion("Stream", Some(VSeq lines)) ->
+                    stream <- Some(lines, false)
+                    Serve.RStream Seq.empty
                 // events that carry their id [D:serve-event-id]: a client
-                // that reconnects sends the last one back as Last-Event-ID.
-                // An id is one line — a break would forge a field, a NUL
-                // makes a browser drop it
+                // that reconnects sends the last one back as Last-Event-ID
                 | VUnion("Events", Some(VSeq events)) ->
-                    Serve.RStream(
-                        events
-                        |> Seq.map (fun ev ->
-                            match ev with
-                            | VRecord(_, ef) ->
-                                let id = asString (recGet "id" ef)
-
-                                if id.IndexOfAny [| '\r'; '\n'; '\u0000' |] >= 0 then
-                                    failwith $"an event id is one line, got \"{quoteData id}\""
-
-                                id, asString (recGet "data" ef)
-                            | v -> unreachable $"the checker rejects an event of {formatValue v}")
-                    )
+                    stream <- Some(events, true)
+                    Serve.RStream Seq.empty
                 // the urlencoded write [D:http-dx] — encoded by the
                 // same shared escaper as the client send path
                 | VUnion("Form", Some(VSeq pairs)) ->
@@ -9253,7 +9261,8 @@ and private serveScope
                 Status = status
                 Headers = headers
                 Body = body
-            }
+            },
+            stream
         | bad -> unreachable $"the checker rejects a serve response of {formatValue bad}"
 
     let handle =
@@ -9317,6 +9326,67 @@ and private serveScope
 
     let internalError ctx = answerQuiet ctx 500 "internal error"
 
+    // a stream body pulled on the handler's flow [D:serve-stream-suspends]:
+    // a producer that waits — a sleep, a command's next line — holds no
+    // thread meanwhile. The pull (producer) and the write (client) are
+    // separated so their failures do not conflate [D:serve-stream]: a
+    // producer raise is the script's own error (truncate + report); a
+    // client gone ends the stream quietly [D:serve-stream-cut]
+    let pullStream
+        (flow: Flow)
+        (out: Serve.StreamOut)
+        (items: seq<Value>)
+        (events: bool)
+        : System.Threading.Tasks.Task<bool> =
+        Microsoft.FSharp.Core.CompilerServices.StateMachineHelpers.__runtimeAsyncReturn (
+            let e = items.GetEnumerator()
+
+            let pull =
+                match e with
+                | :? ISuspPull as p -> p
+                | _ -> null
+
+            let mutable go = true
+            let mutable failed: string = null
+
+            try
+                while go do
+                    if out.Gone() then
+                        go <- false
+                    else
+                        let mutable more = false
+                        let mutable id = ""
+                        let mutable data = ""
+
+                        try
+                            if isNull pull then
+                                more <- e.MoveNext()
+                            elif pull.TryNext() then
+                                more <- true
+                            else
+                                let waited = awaitFrame flow (pull.NextAsync flow)
+                                more <- waited
+
+                            if more then
+                                let i, d = eventOf events e.Current
+                                id <- i
+                                data <- d
+                        with ex ->
+                            more <- false
+
+                            if not (out.Gone()) then
+                                failed <- ex.Message
+
+                        // client gone or scope closed: end enumeration
+                        if not more || not (out.Write id data) || out.Gone() then
+                            go <- false
+            finally
+                e.Dispose()
+
+            if isNull failed then out.End() else out.Fail failed
+            true
+        )
+
     // one request as a flow of its own. Past the drain a handler still
     // running is cut at its next effect boundary [D:serve-cut]: the
     // scope's flow token (the pfirst loser's mechanism) and the
@@ -9328,6 +9398,7 @@ and private serveScope
         : System.Threading.Tasks.Task<bool> =
         Microsoft.FSharp.Core.CompilerServices.StateMachineHelpers.__runtimeAsyncReturn (
             let mutable seen = None
+            let mutable slotHeld = true
             let flow = Flow()
             RunPos.Current <- null
             RunPos.Exact <- false
@@ -9354,24 +9425,36 @@ and private serveScope
                         answer ctx 400 "malformed request method"
                     else
                         let hv = awaitFrame flow (applyAsync flow handler (requestValue req))
-                        let resp = responseOf hv
+                        let resp, stream = responseOf hv
 
                         // a stream whose client has left is cut where it
                         // waits [D:serve-stream-cut]: the write loop only
                         // sees a gone client when it writes, and a
                         // producer with nothing to say never writes
                         use _gone =
-                            match resp.Body with
-                            | Serve.RStream _ ->
+                            match stream with
+                            | Some _ ->
                                 Serve.onClientGone ctx (fun () ->
                                     Session.cutNode node 1 Session.CutReason.ServeCut true)
-                            | _ -> null
+                            | None -> null
 
                         // a Stream producer raising mid-body
                         // goes through the designated
                         // channel [D:serve-stream]: record
                         // it on the handle, do not raise
-                        Serve.writeResponse ctx resp (Serve.recordStreamError handle)
+                        match stream with
+                        | None -> Serve.writeResponse ctx resp (Serve.recordStreamError handle)
+                        | Some(items, events) ->
+                            match Serve.beginResponse ctx resp (Serve.recordStreamError handle) with
+                            | None -> ()
+                            | Some out ->
+                                // an open stream is not a request in
+                                // flight [D:serve-stream-slot]: its slot
+                                // goes back once the handler has answered
+                                gate.Release() |> ignore
+                                slotHeld <- false
+                                let _ended = awaitFrame flow (pullStream flow out items events)
+                                ()
                 with
                 | Serve.BodyReadTimeout ->
                     // the client dribbled its body past the
@@ -9432,7 +9515,10 @@ and private serveScope
             finally
                 Serve.finish ctx
                 Session.exitWorker ()
-                gate.Release() |> ignore
+
+                if slotHeld then
+                    gate.Release() |> ignore
+
                 inflight.TryRemove node |> ignore
                 Session.setCurrentNode null
                 Session.closeNode node

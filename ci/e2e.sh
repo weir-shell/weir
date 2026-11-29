@@ -4909,7 +4909,7 @@ $(diff <(echo "$got") "$exp" | head -20)"
     echo "e2e ok: $asyncn async-flow fixtures observe what the blocking evaluator did"
 fi
 if [ "$(uname -s)" = Linux ]; then
-    for mode in sleep complete lazy chain fed retry serve race; do
+    for mode in sleep complete lazy chain fed retry serve stream race; do
         "$BIN" "$(dirname "$0")/../tests/async/threads.weir" "$mode" > "$r6dir/th.out" 2>&1 &
         thpid=$!
         thpeak=0
@@ -17086,29 +17086,28 @@ t1=$(date +%s)
 [ $((t1 - t0)) -le 5 ] || fail "a serve scope inside a cleanup waited out its handler ($((t1 - t0))s)"
 echo "e2e ok: within serve inside an always cleanup cuts its own late handler"
 
-# (H3 lows) a queued request whose client already left is never started,
-# and a Stream whose client aborts frees its slot [D:serve-drain]
+# (H3 lows) a queued request whose client already left is never started
+# [D:serve-drain]. The holders are handlers still computing: an open
+# stream holds no slot [D:serve-stream-slot]
 svport14=8484
 rm -f "$svdir/starts.txt"
 cat > "$svdir/lows.weir" <<WEOF
-let streamer = fun req ->
+let slow = fun req ->
     File.append "$svdir/starts.txt" ["start"]
-    let elems = [1..30] |> Seq.map (fun i ->
-        Duration.sleep 100ms
-        \$"chunk-{i}")
-    HttpServerResponse { status = 200; headers = []; body = Stream elems }
+    Duration.sleep 1200ms
+    HttpServerResponse { status = 200; headers = []; body = Text "slow" }
 
 let handler = fun req ->
     match req.path with
     | "/fast" -> HttpServerResponse { status = 200; headers = []; body = Text "fast" }
-    | _ -> streamer req
+    | _ -> slow req
 
 within serve srv = { port = Some $svport14; maxConcurrent = 2; handler = handler }
     poll timeout=8s interval=50ms
         Net.portOpen $svport14
     // two clients hold both slots; four more queue behind them and leave
     // long before the holders do, so they are gone when a slot frees
-    let _gone = sh -c "for i in 1 2; do curl -s -o /dev/null --max-time 1.5 http://127.0.0.1:$svport14/ & done; sleep 0.3; for i in 1 2 3 4; do curl -s -o /dev/null --max-time 0.3 http://127.0.0.1:$svport14/ & done; wait" | complete
+    let _gone = sh -c "for i in 1 2; do curl -s -o /dev/null --max-time 5 http://127.0.0.1:$svport14/ & done; sleep 0.3; for i in 1 2 3 4; do curl -s -o /dev/null --max-time 0.3 http://127.0.0.1:$svport14/ & done; wait" | complete
     let t0 = Instant.now ()
     let f = curl -s --max-time 10 http://127.0.0.1:$svport14/fast | complete
     let took = Instant.now () - t0
@@ -17116,9 +17115,9 @@ within serve srv = { port = Some $svport14; maxConcurrent = 2; handler = handler
     print \$"starts={File.read "$svdir/starts.txt" |> Seq.length}"
 WEOF
 out=$($BIN "$svdir/lows.weir" 2>&1) || fail "serve lows run failed: $out"
-echo "$out" | grep -qF "fast=fast quick=true" || fail "lows: an aborted Stream must free its slot: $out"
+echo "$out" | grep -qF "fast=fast quick=true" || fail "lows: the slots must be free once the holders answered: $out"
 echo "$out" | grep -qF "starts=2" || fail "lows: queued requests whose clients left must never start (2 slots held, 4 queued clients gone): $out"
-echo "e2e ok: within serve — lows: a gone client's queued request never starts; an aborted Stream frees its slot"
+echo "e2e ok: within serve — lows: a gone client's queued request never starts"
 
 # (shutdown) SIGINT and SIGTERM inside `within serve` with a request in
 # flight: the exit code is the signal's, `always` runs, the port is free

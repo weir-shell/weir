@@ -233,7 +233,9 @@ It does not cover:
   16 MiB) bounds one request body, `bodyTimeout` (30s) bounds how long
   it may take to arrive, and `maxQueued` bounds requests waiting or
   still sending a body; past it the answer is 503. The number of open
-  connections is not capped.
+  connections is not capped, and neither is the number of open streams:
+  a stream stops counting against `maxConcurrent` once its handler has
+  returned.
 
 ### Editor and REPL
 

@@ -405,10 +405,15 @@ truncated body (curl exits 18) and the error goes to
 `Server.streamErrors`.
 
 When the client disconnects, the stream is cut where it is waiting: a
-producer that sleeps or runs a command between elements stops there,
-and its handler slot is freed. Nothing is recorded as an error. While
-a stream is open it holds one handler slot and one thread, so size
-`maxConcurrent` for the subscribers you expect.
+producer that sleeps or runs a command between elements stops there.
+Nothing is recorded as an error.
+
+An open stream doesn't count against `maxConcurrent`: the handler's
+slot is free again once it has returned the reply, so subscribers never
+keep other requests waiting. A producer that is waiting (a
+`Duration.sleep`, a command's next line, an `Http.send`) holds no
+thread either, so a server can keep many idle streams open. The number
+of open streams isn't capped.
 
 `Events` is a stream whose events carry an id
 (`type ServerEvent = { id: string; data: string }`):

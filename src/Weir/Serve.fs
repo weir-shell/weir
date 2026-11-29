@@ -752,6 +752,16 @@ let refuseUnsendableResponseHeaders (headers: (string * string) list) : unit =
         | Some reason -> raise (ResponseHeaderRefused(Http.headerUnsendableMessage "response header" k reason))
         | None -> ()
 
+// a stream body under way [D:serve-stream]: the response is started and
+// the caller drives it — `Write` is false once the client is gone, `Fail`
+// ends it truncated and reports, `End` ends it whole
+type StreamOut = {
+    Gone: unit -> bool
+    Write: string -> string -> bool
+    Fail: string -> unit
+    End: unit -> unit
+}
+
 /// write a response to a parked request. A Stream body is written chunked
 /// and flushed per element (the incremental law); every other body is a
 /// single write. The response is completed (or the connection aborted)
@@ -766,7 +776,7 @@ let refuseUnsendableResponseHeaders (headers: (string * string) list) : unit =
 /// serve scope surfaces it to the script (a Server member, Proc.wait's
 /// shape). A client disconnect is not a producer failure: it ends
 /// enumeration (the slot frees) and is unreported.
-let writeResponse (ctx: SCtx) (resp: SResp) (onStreamFailure: string -> unit) : unit =
+let beginResponse (ctx: SCtx) (resp: SResp) (onStreamFailure: string -> unit) : StreamOut option =
     // every header and the status are checked before the response is
     // touched [D:http-header-unsendable], so a refusal leaves a clean
     // response for the accept loop's 500
@@ -853,7 +863,9 @@ let writeResponse (ctx: SCtx) (resp: SResp) (onStreamFailure: string -> unit) : 
 
                     await (out.CompleteAsync()))
                 |> ignore
-            | RStream lines, _ ->
+
+                None
+            | RStream _, _ ->
                 // SSE-shaped chunked stream [D:http-serve], buffering off and
                 // a flush per element, so the client sees each before the seq
                 // ends. On HTTP/1.1 weir frames the chunks itself
@@ -875,109 +887,89 @@ let writeResponse (ctx: SCtx) (resp: SResp) (onStreamFailure: string -> unit) : 
                     await (out.StartAsync()))
                 |> ignore
 
-                // the pull (producer) and the write (client) are separated
-                // so their failures do not conflate [D:serve-stream]: a
-                // producer raise on MoveNext is the script's own error
-                // (abort + report); a client gone ends the stream quietly
-                use e = lines.GetEnumerator()
-                let mutable go = true
-                let mutable producerError = None
+                Some {
+                    Gone = fun () -> http.RequestAborted.IsCancellationRequested
+                    Write =
+                        fun (id: string) (data: string) ->
+                            // one `data:` line per line of the element: SSE
+                            // ends a field at CR, LF or CRLF, so an embedded
+                            // newline would otherwise forge a new field or event
 
-                while go do
-                    let hasNext =
-                        if http.RequestAborted.IsCancellationRequested then
-                            Some false
-                        else
-                            try
-                                Some(e.MoveNext())
-                            with ex ->
-                                // a producer cut because its client left
-                                // ends quietly [D:serve-stream-cut];
-                                // otherwise it raised mid-body — the
-                                // designated channel, not a raise out of
-                                // the handler
-                                if http.RequestAborted.IsCancellationRequested then
-                                    Some false
+                            let fields =
+                                data.Replace("\r\n", "\n").Replace('\r', '\n').Split('\n')
+                                |> Array.map (fun l -> $"data: {l}\n")
+                                |> String.concat ""
+
+                            // the id is one line by the time it is here: the
+                            // producer side refused a break or a NUL
+                            // [D:serve-event-id]
+                            let idField = if id = "" then "" else $"id: {id}\n"
+
+                            let event = Encoding.UTF8.GetBytes(idField + fields + "\n")
+
+                            let frame =
+                                if framed then
+                                    Array.concat [
+                                        Encoding.ASCII.GetBytes $"{event.Length:x}\r\n"
+                                        event
+                                        Encoding.ASCII.GetBytes "\r\n"
+                                    ]
                                 else
-                                    producerError <- Some ex.Message
-                                    None
-
-                    match hasNext with
-                    | None
-                    | Some false -> go <- false
-                    | Some true ->
-                        // one `data:` line per line of the element: SSE
-                        // ends a field at CR, LF or CRLF, so an embedded
-                        // newline would otherwise forge a new field or event
-                        let (id: string), (data: string) = e.Current
-
-                        let fields =
-                            data.Replace("\r\n", "\n").Replace('\r', '\n').Split('\n')
-                            |> Array.map (fun l -> $"data: {l}\n")
-                            |> String.concat ""
-
-                        // the id is one line by the time it is here: the
-                        // producer side refused a break or a NUL
-                        // [D:serve-event-id]
-                        let idField = if id = "" then "" else $"id: {id}\n"
-
-                        let event = Encoding.UTF8.GetBytes(idField + fields + "\n")
-
-                        let frame =
-                            if framed then
-                                Array.concat [
-                                    Encoding.ASCII.GetBytes $"{event.Length:x}\r\n"
                                     event
-                                    Encoding.ASCII.GetBytes "\r\n"
-                                ]
-                            else
-                                event
 
-                        let wrote =
+                            let wrote =
+                                try
+                                    guarded (fun () ->
+                                        write frame
+                                        await (out.Body.FlushAsync()))
+                                with _ ->
+                                    false
+
+                            wrote
+                    Fail =
+                        fun (msg: string) ->
+                            // no terminating chunk [D:serve-stream-truncate]: the
+                            // connection closes (gracefully) mid-body, so the
+                            // client's HTTP layer can tell the stream died
+                            let closed =
+                                try
+                                    framed
+                                    && (match
+                                            http.Features.Get<
+                                                Microsoft.AspNetCore.Connections.Features.IConnectionLifetimeNotificationFeature
+                                             >()
+                                        with
+                                        | null -> false
+                                        | f ->
+                                            f.RequestClose()
+                                            guarded (fun () -> await (out.CompleteAsync())))
+                                with _ ->
+                                    false
+
+                            if not closed then
+                                try
+                                    http.Abort()
+                                with _ ->
+                                    ()
+
+                            // surface the failure to the script through the
+                            // designated channel — Proc.wait's shape, not a raise
+                            onStreamFailure msg
+                    End =
+                        fun () ->
                             try
                                 guarded (fun () ->
-                                    write frame
-                                    await (out.Body.FlushAsync()))
+                                    if framed then
+                                        write (Encoding.ASCII.GetBytes "0\r\n\r\n")
+
+                                    await (out.CompleteAsync()))
+                                |> ignore
                             with _ ->
-                                false
-
-                        // client gone or scope closed: end enumeration
-                        if not wrote || http.RequestAborted.IsCancellationRequested then
-                            go <- false
-
-                match producerError with
-                | Some msg ->
-                    // no terminating chunk [D:serve-stream-truncate]: the
-                    // connection closes (gracefully) mid-body, so the
-                    // client's HTTP layer can tell the stream died
-                    let closed =
-                        framed
-                        && (match
-                                http.Features.Get<
-                                    Microsoft.AspNetCore.Connections.Features.IConnectionLifetimeNotificationFeature
-                                 >()
-                            with
-                            | null -> false
-                            | f ->
-                                f.RequestClose()
-                                guarded (fun () -> await (out.CompleteAsync())))
-
-                    if not closed then
-                        try
-                            http.Abort()
-                        with _ ->
-                            ()
-
-                    // surface the failure to the script through the
-                    // designated channel — Proc.wait's shape, not a raise
-                    onStreamFailure msg
-                | None ->
-                    guarded (fun () ->
-                        if framed then
-                            write (Encoding.ASCII.GetBytes "0\r\n\r\n")
-
-                        await (out.CompleteAsync()))
-                    |> ignore
+                                try
+                                    http.Abort()
+                                with _ ->
+                                    ()
+                }
             | _, Some bytes ->
                 guarded (fun () ->
                     typeOf ()
@@ -988,7 +980,9 @@ let writeResponse (ctx: SCtx) (resp: SResp) (onStreamFailure: string -> unit) : 
 
                     await (out.CompleteAsync()))
                 |> ignore
-            | _, None -> ()
+
+                None
+            | _, None -> None
         with
         | ResponseHeaderRefused _ -> reraise ()
         | _ ->
@@ -998,3 +992,53 @@ let writeResponse (ctx: SCtx) (resp: SResp) (onStreamFailure: string -> unit) : 
                 http.Abort()
             with _ ->
                 ()
+
+            None
+    else
+        None
+
+/// Write a response whole, a stream body pulled on the calling thread
+let writeResponse (ctx: SCtx) (resp: SResp) (onStreamFailure: string -> unit) : unit =
+    match beginResponse ctx resp onStreamFailure, resp.Body with
+    | Some out, RStream lines ->
+        // the pull (producer) and the write (client) are separated
+        // so their failures do not conflate [D:serve-stream]: a
+        // producer raise on MoveNext is the script's own error
+        // (abort + report); a client gone ends the stream quietly
+        use e = lines.GetEnumerator()
+        let mutable go = true
+        let mutable producerError = None
+
+        while go do
+            let hasNext =
+                if out.Gone() then
+                    Some false
+                else
+                    try
+                        Some(e.MoveNext())
+                    with ex ->
+                        // a producer cut because its client left
+                        // ends quietly [D:serve-stream-cut];
+                        // otherwise it raised mid-body — the
+                        // designated channel, not a raise out of
+                        // the handler
+                        if out.Gone() then
+                            Some false
+                        else
+                            producerError <- Some ex.Message
+                            None
+
+            match hasNext with
+            | None
+            | Some false -> go <- false
+            | Some true ->
+                let (id: string), (data: string) = e.Current
+
+                // client gone or scope closed: end enumeration
+                if not (out.Write id data) || out.Gone() then
+                    go <- false
+
+        match producerError with
+        | Some msg -> out.Fail msg
+        | None -> out.End()
+    | _ -> ()
