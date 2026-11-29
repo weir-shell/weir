@@ -2171,26 +2171,11 @@ let private binderPat, private binderPatRef =
 // duplicate params reject in both sugar positions [D:fun-sugar];
 // explicit nested lambdas may still shadow.
 let private rejectDupParams (ps: Pattern list) =
-    let named =
-        ps
-        |> List.choose (fun p ->
-            match p.PKind with
-            | PVar n -> Some(n, p)
-            | _ -> None)
-
-    let dup =
-        named
-        |> List.groupBy fst
-        |> List.tryPick (fun (n, g) ->
-            if List.length g > 1 then
-                Some(n, snd (List.item 1 g))
-            else
-                None)
-
-    match dup with
+    // a name inside a parameter's pattern counts too [D:pattern-binds-once]
+    match duplicateBinder ps with
     // anchor on the second binder, not the '=' that closed the params
     // [D:anchor-before-read]
-    | Some(n, p2) -> failFatallyAtCol p2.PSpan.Start.Col $"duplicate parameter '{n}'"
+    | Some(n, span) -> failFatallyAtCol span.Start.Col $"duplicate parameter '{n}'"
     | None -> preturn ()
 
 let private curryParams = Desugar.curryParams
@@ -4753,10 +4738,12 @@ let private tildeExpr = Desugar.tildeExpr
 let private verbatimArgTeach: Parser<Expr, unit> =
     getPosition
     >>= fun at ->
+        // remembered for the line [D:reifier-stage-teach]: inside a let the
+        // refusal is a backtrack, and a later route's error would win
         anyChar
-        >>. failFatallyAt
-                at
+        >>. failChain
                 "a verbatim string `@\"…\"` is not an argv word — `@` is meaningful argv text (curl's `@file`). For a literal `@` argument quote the whole word (`\"@my file\"`, `$\"@{path}\"`); for a verbatim string bind it first (`let p = @\"C:\\x\"`) and splice `$p`"
+                (spanAt at)
 
 let private cmdArgStops (stopAtIn: bool) (stopAtThen: bool) (stopAtElse: bool) =
     let stopWord (w: string) =
@@ -5329,7 +5316,26 @@ let private reifierStageGuard: Parser<Seg, unit> =
             else
                 preturn (at, name)
     )
-    >>= fun (at, name) -> failFatallyAt at (reifierHereMsg name)
+    >>= fun (at, name) ->
+        // what follows the word decides the teaching [D:reifier-stage-teach]
+        lookAhead (manySatisfy (fun c -> c <> '\n' && c <> sibSep))
+        >>= fun rest ->
+            let rest = rest.Trim()
+
+            let ends =
+                rest = "" || rest.StartsWith "|" || rest.StartsWith ")" || rest.StartsWith ";"
+
+            let msg =
+                if name = "into" && ends then
+                    "'into' needs the file to write — `<command> | into \"out.txt\"` replaces it, `| into append \"out.txt\"` adds to it"
+                elif name = "into" then
+                    "'into' takes its path as one expression — a quoted string (`| into \"/dev/null\"`), a name (`| into path`) or a parenthesised expression (`| into (Path.combine dir \"out.txt\")`); a bare path is not one"
+                elif not ends then
+                    $"'{name}' takes nothing after it — it turns the command before it into a value; put arguments on the command, before the '|'"
+                else
+                    reifierHereMsg name
+
+            failFatallyAt at msg
 
 // '||' in a command chain is the bash prior (PLAN-dx-review D2): the
 // first '|' reads as the pipe, so the second lands at a stage position

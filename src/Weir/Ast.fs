@@ -41,6 +41,27 @@ and PatternKind =
     | PCons of head: Pattern * tail: Pattern
     | PSeqList of elems: Pattern list
 
+/// the names a pattern binds, in source order, each with its own span
+let rec patternBinders (p: Pattern) : (string * Span) list =
+    match p.PKind with
+    | PVar n -> [ n, p.PSpan ]
+    | PTuple ps
+    | PSeqList ps -> List.collect patternBinders ps
+    | PRecord fs -> fs |> List.collect (fun (_, sub) -> patternBinders sub)
+    | PCase(_, Some arg, _) -> patternBinders arg
+    | PRegex(_, _, _, binder) -> patternBinders binder
+    | PCons(h, t) -> patternBinders h @ patternBinders t
+    | _ -> []
+
+/// the second occurrence of a name a set of patterns binds twice
+/// [D:pattern-binds-once]
+let duplicateBinder (ps: Pattern list) : (string * Span) option =
+    let seen = System.Collections.Generic.HashSet<string>()
+
+    ps
+    |> List.collect patternBinders
+    |> List.tryFind (fun (n, _) -> not (seen.Add n))
+
 type InterpPart<'e> =
     | IStr of string
     | IExpr of 'e

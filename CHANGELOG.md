@@ -46,6 +46,24 @@
   longer leaves stale rows behind, and searching from a multi-line
   buffer no longer paints over it.
 
+- **`weir check` no longer hangs on a type that contains itself at
+  a larger type each level** (`type N<'a> = … | Deep of N<Option<'a>>`).
+  Such a type is refused where it is declared.
+- **`5s * n` and `10MiB * n` work when `n` is not yet known.** It is
+  inferred as an int, in either order, and as the divisor of `/`.
+  Before, the result depended on what was written first.
+- **A type named like a built-in scalar gets a clear error.**
+  `type int = …` (and `float`, `string`, `bool`, `unit`, `seq`) is
+  refused. `type Duration = …` or `type Size = …` still works through
+  its cases and fields, but using that name as a field's type now says
+  it means the built-in; it used to fail later with "expected
+  Duration, got Duration".
+- **A name used twice in one pattern is an error** (`let f (a, a) = …`,
+  `| (Some a, a) -> …`). The second used to win silently.
+- **Clearer errors for a misplaced `| into`, and for anything written
+  after `| text` and the other reifiers.** A verbatim string used as a
+  command argument inside a `let` is reported where it is.
+
 - **A one-line `if` ending a multi-line lambda no longer breaks the
   pipe after it.** `(fun i ->` / `if i > 1 then a else b)` followed by
   a `|>` line was refused as "this arm sits left of its match".

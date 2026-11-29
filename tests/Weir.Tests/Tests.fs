@@ -275,6 +275,7 @@ let allTests =
         armBlockTests
         holeGenericTests
         pendingMonoTests
+        checkerHuntRestTests
         tildeLiteralTests
         tildeTests
         aliasCompleteTests

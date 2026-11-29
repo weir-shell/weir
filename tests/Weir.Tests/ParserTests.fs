@@ -5025,6 +5025,29 @@ let agentFindingsTests =
             | Error msg -> Expect.stringContains msg "duplicate parameter" ""
             | Ok _ -> failtest "expected rejection (the probe caught let-sugar accepting dups)"
         }
+        test "a parameter list refuses a name repeated inside its patterns [D:pattern-binds-once]" {
+            for src in
+                [
+                    "let f (a, a) = a in f (1, 2)"
+                    "let f (a, b) (a, c) = a in f (1, 2) (3, 4)"
+                    "fun (a, a) -> a"
+                    "let f a (b, a) = a in f 1 (2, 3)"
+                ] do
+                match Weir.Parser.parseExpr src with
+                | Ok s -> failtest $"{src} must refuse, parsed {s}"
+                | Error msg -> Expect.stringContains msg "duplicate parameter 'a'" src
+        }
+        test "a reifier word that does not fit says why [D:reifier-stage-teach]" {
+            let says (src: string) (needle: string) =
+                let got = errorMsgsIn "rs.weir" [ src ]
+                Expect.exists got (fun (m: string) -> m.Contains needle) $"{src}: got {got}"
+
+            says "echo z | into /dev/null" "takes its path as one expression"
+            says "echo z | into" "needs the file to write"
+            says "echo z | text extra" "'text' takes nothing after it"
+            says "let x = printf @\"a\\n\" | text" "is not an argv word"
+            says "printf @\"a\\n\" | text" "is not an argv word"
+        }
         test "fun-sugar: casing law applies per param" {
             let terr = checkErr "(fun a B -> a) 1 2"
             Expect.stringContains terr.Message "binding names start lowercase" ""
@@ -9339,7 +9362,7 @@ let cmdChainTests =
             // `extra` is legal there
             for name in Weir.Ast.reifierNames |> List.filter (fun n -> n <> "orFail" && n <> "into") do
                 match Weir.Parser.parseLine realResolver $"git status | {name} extra" with
-                | Error e -> Expect.stringContains e $"'{name}' is a reifier" name
+                | Error e -> Expect.stringContains e $"'{name}' takes nothing after it" name
                 | Ok other -> failtest $"{name}: expected the teaching, got {other}"
         }
         test "the reifier table names desugar variables that exist [D:reifier-term]" {

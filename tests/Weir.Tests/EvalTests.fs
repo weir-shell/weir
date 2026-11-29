@@ -394,7 +394,7 @@ let warningTests =
             let terr =
                 checkErr "match \"a b\" with | Regex @\"(\\w+) (\\w+)\" (a, a) -> a | _ -> \"?\""
 
-            Expect.stringContains terr.Message "duplicate binder 'a'" ""
+            Expect.stringContains terr.Message "'a' is bound twice" ""
         }
         test "Regex pattern: groups are plain strings (Eq works, no class surprises)" {
             expectValue "match \"v9\" with | Regex @\"v(\\d+)\" n -> n == \"9\" | _ -> false" (VBool true)
@@ -6728,6 +6728,108 @@ let holeGenericTests =
     ]
 
 // `e |> try` / `e |> try result` [D:try-form] — a failure as a value
+let checkerHuntRestTests =
+    let msgs = errorMsgsIn "ch.weir"
+
+    let says (lines: string list) (needle: string) (label: string) =
+        Expect.exists (msgs lines) (fun (m: string) -> m.Contains needle) $"{label}: got {msgs lines}"
+
+    testList "the checker hunt's remainder" [
+        test "a type that holds itself at a growing instance is refused at its declaration [D:regular-recursion]" {
+            says
+                [ "type N<'a> = Leaf of 'a | Deep of N<Option<'a>>"; "print \"x\"" ]
+                "'N' holds itself as N<Option<'a>>"
+                "a union"
+
+            says
+                [ "type T<'a> = { a: Option<T<'a * 'a>>; v: 'a }"; "print \"x\"" ]
+                "'T' holds itself as T<'a * 'a>"
+                "a record, through Option"
+
+            Expect.isEmpty
+                (msgs [
+                    "type P<'a, 'b> = Stop | Flip of P<'b, 'a>"
+                    "type L<'a> = Nil | Cons of 'a * L<'a>"
+                    "type M<'a> = E | K of M<int> * 'a"
+                    "type Tree = Node of Tree * Tree | Tip"
+                    "print $\"{Flip Stop} {Cons (1, Nil) == Cons (1, Nil)} {K (E, 1)} {Node (Tip, Tip)}\""
+                ])
+                "its own parameters in any order, a closed argument and ordinary recursion stand"
+        }
+        test "a unit scaled by an unknown makes it an int [D:unit-scale-infer]" {
+            expectValue "let f n = (5s * n, n + 1) in f 2" (VTuple [ VDur 10000L; VInt 3L ])
+            expectValue "let f n = (n + 1, 5s * n) in f 2" (VTuple [ VInt 3L; VDur 10000L ])
+            expectValue "let f n = n * 5s in f 3" (VDur 15000L)
+            expectValue "let f n = 1m / n in f 2" (VDur 30000L)
+            expectValue "let f n = 10MiB * n in f 2" (VSize(20L * 1024L * 1024L))
+
+            Expect.stringContains
+                (checkErr "let f n = n / 5s in f 10s").Message
+                "has no unit"
+                "a ratio of durations is still refused"
+        }
+        test
+            "a scalar's name: the lowercase ones are refused, a capitalized one cannot be named in a type position [D:scalar-names-reserved]" {
+            for name in [ "int"; "float"; "string"; "bool"; "unit"; "seq" ] do
+                says [ $"type {name} = A"; "print \"x\"" ] $"'{name}' is a built-in type" name
+
+            Expect.isEmpty
+                (msgs [ "type Size = Big | Small"; "let s = Big"; "print $\"{s} {Small}\"" ])
+                "a script's own Size, used through its cases"
+
+            says
+                [ "type Duration = { ms: int }"; "type H = { t: Duration }"; "print \"x\"" ]
+                "'Duration' in a type position is the built-in Duration"
+                "naming it as a field's type"
+
+            says
+                [ "type Size = Big | Small"; "type Box = Box of seq<Size>"; "print \"x\"" ]
+                "'Size' in a type position is the built-in Size"
+                "inside a seq"
+
+            Expect.isEmpty
+                (msgs [ "type H = { t: Duration; s: Size }"; "print $\"{ { t = 1s; s = 1KiB } }\"" ])
+                "the built-ins, undisturbed"
+        }
+        test "a name binds once in a pattern [D:pattern-binds-once]" {
+            says
+                [
+                    "let g x = match x with | (Some a, a) -> a | _ -> 0"
+                    "print (show (g (Some 1, 2)))"
+                ]
+                "'a' is bound twice"
+                "a match arm"
+
+            says [ "let (p, p) = (1, 2)"; "print (show p)" ] "'p' is bound twice" "a destructuring let"
+            says [ "for (k, k) in [(1, 2)] do print (show k)" ] "'k' is bound twice" "a for binder"
+
+            says
+                [
+                    "let g x = match x with | { a = v; b = v } -> v"
+                    "print (show (g {| a = 1; b = 2 |}))"
+                ]
+                "'v' is bound twice"
+                "a record pattern"
+
+            says
+                [
+                    "let g xs = match xs with | a :: a :: _ -> a | _ -> 0"
+                    "print (show (g [1; 2]))"
+                ]
+                "'a' is bound twice"
+                "a cons chain"
+
+            Expect.isEmpty
+                (msgs [
+                    "let g x = match x with | (_, _) -> 1"
+                    "let h (a, _) (b, _) = a + b + 0"
+                    "let (q, _) = (1, 2)"
+                    "print (show (g (1, 2) + h (1, 2) (3, 4) + q))"
+                ])
+                "_ is no name and repeats"
+        }
+    ]
+
 let pendingMonoTests =
     // what a nested let, a destructuring binder and `until r` may not
     // generalize away [D:pending-stays-mono]
