@@ -16,6 +16,12 @@
   "last-event-id"` replaces filtering `req.headers` by hand. They take
   anything with a `headers` field; responses work as before.
 
+### Fixed
+
+- **Editors: a record field named like a builtin hovers as the
+  field.** A field called `id` showed the documentation of the `id`
+  function under its type; so did a variable of your own named `id`.
+
 ## v0.0.103
 
 ### Added

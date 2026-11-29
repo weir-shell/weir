@@ -971,6 +971,43 @@ let withinKindsTests =
 
             Expect.equal (Weir.Lsp.hoverType [ "match 1 with | _ -> 0" ] 1 3) None "an ordinary keyword stays silent"
         }
+        test
+            "a word is a builtin's only where it can be the builtin: a field named id is its type [D:hover-word-is-builtin]" {
+            let src = [
+                "type User = {"
+                "    id: int"
+                "}"
+                "let u = { id = 1 }"
+                "print $\"{u.id}\""
+                "let anon = {| id = \"7\" |}"
+                "print anon.id"
+                "let f r = r.id"
+                "print $\"{f u}\""
+                "let xs = [Some 1] |> Seq.choose id"
+                "print $\"{xs |> Seq.length}\""
+            ]
+
+            let hover l c = Weir.Lsp.hoverType src l c
+
+            let plain (h: string option) =
+                h |> Option.exists (fun t -> not (t.Contains "identity function"))
+
+            Expect.isTrue (plain (hover 2 6)) "the declared field"
+            Expect.equal (hover 4 12) (Some "int") "a literal's label"
+            Expect.equal (hover 5 13) (Some "int") "a field read"
+            Expect.isTrue (plain (hover 6 16)) "an anonymous record's label"
+            Expect.equal (hover 7 13) (Some "string") "its read"
+            Expect.isTrue (plain (hover 8 14)) "a row-typed read"
+
+            Expect.isTrue
+                (hover 10 34 |> Option.exists (fun t -> t.Contains "identity function"))
+                "the builtin itself still says what it is"
+
+            Expect.equal
+                (Weir.Lsp.hoverType [ "let id = 5"; "print (show id)" ] 2 14)
+                (Some "id : int")
+                "a script's own id is not the builtin it shadows"
+        }
         test "the BINDER hovers its resource type, even UNUSED — the wrong-answer class the session closes" {
             let t = [ "within tmp ghost"; "    print \"x\""; "print \"done\"" ]
             Expect.equal (Weir.Lsp.hoverType t 1 13) (Some "string") "the binder is the dir path, not unit"
