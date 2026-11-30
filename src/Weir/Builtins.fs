@@ -6985,6 +6985,7 @@ let private planMembers: (string * Ty * Value) list =
 let private diffValues (expected: Value) (actual: Value) : string list =
     let out = ResizeArray<string>()
     let cap = 200
+    let diffDepth = 100
     let mutable dropped = 0
 
     let line (sign: string) (path: string) (text: string) =
@@ -6998,26 +6999,34 @@ let private diffValues (expected: Value) (actual: Value) : string list =
         else
             dropped <- dropped + 1
 
-    let rec go (path: string) (a: Value) (b: Value) =
+    // past this nesting the two sides are compared whole [D:eq-depth]:
+    // equality is a heap work-list and the renderer bounds itself, so a
+    // value of any depth costs no stack here
+    let rec go (depth: int) (path: string) (a: Value) (b: Value) =
         match a, b with
+        | _ when depth >= diffDepth ->
+            if not (a.Equals b) then
+                line "-" path (formatValue a)
+                line "+" path (formatValue b)
         | VRecord(_, fa), VRecord(_, fb) ->
             for k, va in fa do
                 match fb |> List.tryFind (fun (kb, _) -> kb = k) with
-                | Some(_, vb) -> go $"{path}.{k}" va vb
+                | Some(_, vb) -> go (depth + 1) $"{path}.{k}" va vb
                 | None -> line "-" $"{path}.{k}" (formatValue va)
 
             for k, vb in fb do
                 if not (fa |> List.exists (fun (ka, _) -> ka = k)) then
                     line "+" $"{path}.{k}" (formatValue vb)
-        | VUnion(ca, Some pa), VUnion(cb, Some pb) when ca = cb -> go path pa pb
-        | VTuple xs, VTuple ys when xs.Length = ys.Length -> List.iteri2 (fun i x y -> go $"{path}.{i}" x y) xs ys
+        | VUnion(ca, Some pa), VUnion(cb, Some pb) when ca = cb -> go (depth + 1) path pa pb
+        | VTuple xs, VTuple ys when xs.Length = ys.Length ->
+            List.iteri2 (fun i x y -> go (depth + 1) $"{path}.{i}" x y) xs ys
         | VSeq xs, VSeq ys ->
             let xs = Seq.toArray xs
             let ys = Seq.toArray ys
 
             for i in 0 .. max xs.Length ys.Length - 1 do
                 if i < xs.Length && i < ys.Length then
-                    go $"{path}[{i}]" xs[i] ys[i]
+                    go (depth + 1) $"{path}[{i}]" xs[i] ys[i]
                 elif i < xs.Length then
                     line "-" $"{path}[{i}]" (formatValue xs[i])
                 else
@@ -7025,7 +7034,7 @@ let private diffValues (expected: Value) (actual: Value) : string list =
         | VMap ma, VMap mb ->
             for KeyValue(k, va) in ma do
                 match Map.tryFind k mb with
-                | Some vb -> go $"{path}[{formatValue k}]" va vb
+                | Some vb -> go (depth + 1) $"{path}[{formatValue k}]" va vb
                 | None -> line "-" $"{path}[{formatValue k}]" (formatValue va)
 
             for KeyValue(k, vb) in mb do
@@ -7056,7 +7065,7 @@ let private diffValues (expected: Value) (actual: Value) : string list =
                 line "-" path (formatValue a)
                 line "+" path (formatValue b)
 
-    go "" expected actual
+    go 0 "" expected actual
 
     if dropped > 0 then
         out.Add $"… {dropped} more line(s)"

@@ -7093,6 +7093,26 @@ let tryTests =
 
             Expect.equal (lines "Seq.initInfinite id |> Seq.take 3 |> Diff.of [0; 1; 2]") "" "a lazy seq is read"
         }
+        test "Diff.of on a value far deeper than the stack is a diff, never a crash [D:eq-depth]" {
+            withTempDir "weir-diff-deep" (fun dir ->
+                let entry = Path.Combine(dir, "deep.weir")
+
+                File.WriteAllLines(
+                    entry,
+                    [
+                        "type L = Nil | Cons of int * L"
+                        "let deep last = [1..200000] |> Seq.fold (fun acc n -> Cons (n, acc)) (Cons (last, Nil))"
+                        "let same = Diff.of (deep 0) (deep 0) |> Seq.length"
+                        "let differ = Diff.of (deep 0) (deep 7) |> Seq.length"
+                        "if same <> 0 || differ <> 2 then fail $\"same={same} differ={differ}\""
+                    ]
+                )
+
+                Expect.equal
+                    (Weir.Script.run entry [])
+                    0
+                    "equal all the way down is no lines; a difference at the bottom is one pair")
+        }
         test "the whole pipeline to the left is captured" {
             Expect.equal
                 (run "[\"a = 1\"; \"a = 2\"] |> from toml {| a: int |} |> try")
