@@ -271,6 +271,19 @@ let loopHead (k: LoopKind) =
     | LoopPoll -> "poll"
     | LoopRepeat -> "repeat"
 
+// what `|> try` yields [D:try-form]: an Option, a Result carrying the
+// message, or a Result carrying where it was raised [D:try-located]
+type TryMode =
+    | TryOption
+    | TryResult
+    | TryLocated
+
+let tryWords (m: TryMode) : string =
+    match m with
+    | TryOption -> "try"
+    | TryResult -> "try result"
+    | TryLocated -> "try located"
+
 type Expr = { Kind: ExprKind; Span: Span }
 
 and ExprKind =
@@ -320,9 +333,9 @@ and ExprKind =
     | ETo of format: string * streamOf: bool
     // `e |> try` / `e |> try result` [D:try-form]: e evaluated inside a
     // capture; the parser folds the form and its left side into this node
-    | ETry of body: Expr * asResult: bool
+    | ETry of body: Expr * mode: TryMode
     // the bare form before `|>` folds it; anywhere else it is a check error
-    | ETryForm of asResult: bool
+    | ETryForm of mode: TryMode
     // `e |> orFail [msg]` [D:orfail-form]: try's inverse — a failed
     // Result/Option back into a raise at `site` (the form's own span)
     | EOrFail of body: Expr * message: Expr option * site: Span
@@ -1111,8 +1124,8 @@ let rec sexpr (e: Expr) : string =
     | EIf(c, t, None) -> $"(if {sexpr c} {sexpr t})"
     | EIf(c, t, Some e) -> $"(if {sexpr c} {sexpr t} {sexpr e})"
     | ESeq(a, b) -> $"(seq {sexpr a} {sexpr b})"
-    | ETry(b, r) -> (if r then "(try result " else "(try ") + sexpr b + ")"
-    | ETryForm r -> if r then "(try result)" else "(try)"
+    | ETry(b, m) -> "(" + tryWords m + " " + sexpr b + ")"
+    | ETryForm m -> "(" + tryWords m + ")"
     | EOrFail(b, None, _) -> $"(orFail {sexpr b})"
     | EOrFail(b, Some m, _) -> $"(orFail {sexpr b} {sexpr m})"
     | EOrFailForm None -> "(orFail)"

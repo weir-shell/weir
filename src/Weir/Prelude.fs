@@ -47,6 +47,10 @@ let source = [
     // the offset to pass next time, so a poll is one call
     // one line of a File.readFrom chunk and the offset just past it
     // [D:readfrom-line-ends]
+    // what `try located` carries [D:try-located]: the message, where it
+    // was raised and the calls that led there, innermost first
+    "type RaisedAt = { file: string; line: int; col: int }"
+    "type Raised = { message: string; at: RaisedAt; callers: seq<RaisedAt> }"
     "type FileLine = { line: string; end: Size }"
     "type FileChunk = { lines: seq<FileLine>; next: Size }"
     // the shared body union [D:http] [D:http-serve]: NoBody/Json/Text
