@@ -9016,7 +9016,7 @@ let builtinDocs: Lazy<Map<string, BuiltinDoc>> =
              |> named [ "s" ])
             "Str.urlDecode",
             (bd
-                "Decode percent escapes (%20) back to text. Raises on a % that is not followed by two hex digits, and when the decoded bytes are not valid UTF-8. A + stays a plus. A within serve request's path arrives as sent, so decode the segment you take from it."
+                "Decode percent escapes (%20) back to text. Raises on a % that is not followed by two hex digits, and when the decoded bytes are not valid UTF-8. A + stays a plus. A within serve request's path already arrives decoded; its query is the raw string, so decode the parts you take from that."
                 (Some "Str.urlDecode \"a%20b%2Fc\"")
                 None
              |> named [ "s" ])

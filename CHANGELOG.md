@@ -12,8 +12,9 @@
 - **`Str.urlEncode` and `Str.urlDecode`.** `Str.urlEncode` percent-encodes
   one value for a URL path segment or query part, so a space, a slash
   or a `?` in it cannot change the URL. `Str.urlDecode` reads it back
-  and raises on a malformed escape; a `within serve` request's path
-  arrives as sent, so decode the segment you take from it.
+  and raises on a malformed escape. A `within serve` request's `path`
+  already arrives decoded; its `query` is the raw string, so decode
+  the parts you take from that.
 
 ### Changed
 

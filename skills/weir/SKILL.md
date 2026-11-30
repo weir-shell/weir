@@ -472,8 +472,8 @@ print $"""tok {s}"""
   that name SHA-1 — git ids, legacy checksums — never for security
   [D:sha1]),
   `Str.urlEncode` (ONE path segment or query value, percent-encoded;
-  `Str.urlDecode` raises on a malformed escape — a serve request's path
-  arrives undecoded) [D:str-url-encode],
+  `Str.urlDecode` raises on a malformed escape — a serve request's
+  `query` is raw, its `path` already decoded) [D:str-url-encode],
   `Str.toBase64` (one unwrapped line), `Str.fromBase64` /
   `Str.tryFromBase64` (raise/None on malformed AND on non-text bytes —
   NUL included: a NUL-bearing decode is binary, and binary's home is
