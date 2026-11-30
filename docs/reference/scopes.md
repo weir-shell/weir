@@ -470,7 +470,8 @@ until stopped
 - `path`: percent-decoded (`/caf%C3%A9` arrives as `/café`), except
   that a `%2F` stays, so a slash inside a segment never splits it; dot
   segments are normalised. A malformed escape (`%zz`, a lone `%`) gets
-  400 before any handler.
+  400 before any handler, and so does a path that decodes to a control
+  character (`%0d%0a`).
 - `query`: the raw string, no leading `?`
 - `headers`: one pair per value, in arrival order. Repeated headers
   stay whole. Compare names case-insensitively.

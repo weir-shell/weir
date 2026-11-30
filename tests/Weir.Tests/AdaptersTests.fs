@@ -7703,6 +7703,18 @@ let serveTests =
                     Expect.equal (statusLines reply) [ "HTTP/1.1 400 Bad Request" ] $"{raw} is refused"
                     Expect.stringContains reply "malformed percent-escape in request path" "and says why"
 
+                // a path that decodes to a control character would forge a
+                // line wherever the handler writes it
+                for raw in [ "/x%0d%0aforged"; "/x%0Ay"; "/x%1b[2J"; "/x%7f"; "/x%09y" ] do
+                    let reply =
+                        serving (16L * 1024L * 1024L) answer (fun port ->
+                            use c = new System.Net.Sockets.TcpClient("127.0.0.1", port)
+                            send c (get "GET" raw)
+                            readUntil 10000 (fun s -> s.Contains "request path") c)
+
+                    Expect.equal (statusLines reply) [ "HTTP/1.1 400 Bad Request" ] $"{raw} is refused"
+                    Expect.stringContains reply "control character in request path" "and says why"
+
                 Expect.equal called 0 "no handler ran"
             }
         ]

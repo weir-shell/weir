@@ -851,8 +851,9 @@ print $"exit {r.exitCode} timed={r.elapsed >= 0ms}"
   `Regex` pattern is a search. `HttpServerRequest` carries `method`
   (an `HttpMethod`; a verb the union does not name reads as `Other of
   string`)/`path` (percent-DECODED — a `%2F` stays, so a slash inside
-  a segment never splits it; a malformed escape such as `%zz` is 400
-  before any handler [D:serve-path-decoded])/`query` (the raw string,
+  a segment never splits it; a malformed escape such as `%zz`, or a
+  decoded control character (`%0a`), is 400 before any handler
+  [D:serve-path-decoded])/`query` (the raw string,
   no leading `?` —
   `Str.trySplitOnce "=" req.query`)/`headers` (pairs, one per value;
   compare names case-insensitively, or `req |> Http.header "name"`)/

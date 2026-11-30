@@ -70,7 +70,8 @@
   what a browser sends. A `%2F` stays as written, so a slash inside a
   segment never splits it; `rq.query` is still the raw string. A
   malformed escape (`/%zz`, a lone `%`) is answered 400 before any
-  handler runs.
+  handler runs, and so is a path that decodes to a control character
+  (`%0d%0a`), which could otherwise forge a line in a log.
 
 ### Fixed
 

@@ -9352,7 +9352,7 @@ and private serveScope
     let recordHandlerError (req: Serve.SReq option) (msg: string) =
         let where =
             match req with
-            | Some r -> $" on {r.Method} {r.Path}"
+            | Some r -> $" on {r.Method} {quoteData r.Path}"
             | None -> ""
 
         Serve.recordStreamError handle $"serve handler{where} failed: {msg}"

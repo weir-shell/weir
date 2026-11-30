@@ -224,15 +224,25 @@ let private decodePath (p: string) : string =
 let private badEscape =
     RegularExpressions.Regex("%(?![0-9A-Fa-f]{2})", RegularExpressions.RegexOptions.Compiled)
 
+let private badPathByte =
+    RegularExpressions.Regex("[\u0000-\u001F\u007F]", RegularExpressions.RegexOptions.Compiled)
+
 /// a `%` not followed by two hex digits is no escape [D:serve-path-decoded]:
-/// refused with 400 before any handler, never re-escaped or passed through
-let private pathEscapesOk (raw: string) : bool =
+/// refused with 400 before any handler, never re-escaped or passed through;
+/// so is a path that decodes to a control character — a `%0d%0a` would
+/// forge a line wherever the handler writes its path
+let private pathFault (raw: string) : string option =
     let path =
         match raw.IndexOf '?' with
         | -1 -> raw
         | i -> raw.Substring(0, i)
 
-    not (badEscape.IsMatch path)
+    if badEscape.IsMatch path then
+        Some "malformed percent-escape in request path"
+    elif badPathByte.IsMatch(decodePath path) then
+        Some "control character in request path"
+    else
+        None
 
 /// the request body's text encoding: the Content-Type charset, UTF-8 when
 /// none is declared; a charset the runtime does not know is the Error,
@@ -347,9 +357,9 @@ let private onRequest (h: Handle) (lim: Limits) (features: IFeatureCollection) :
             http.Response.ContentType <- "text/plain; charset=utf-8"
             http.Response.ContentLength <- Nullable 12L
             do! http.Response.WriteAsync "unknown host"
-        elif not (pathEscapesOk raw) then
+        elif (pathFault raw).IsSome then
             // the body is left unread, so the connection closes after
-            let msg = "malformed percent-escape in request path"
+            let msg = (pathFault raw).Value
             http.Response.StatusCode <- 400
             http.Response.Headers.Connection <- "close"
             http.Response.ContentType <- "text/plain; charset=utf-8"
