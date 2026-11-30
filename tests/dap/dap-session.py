@@ -298,6 +298,24 @@ check(frames[0]["line"] == 3, f"the early breakpoint stops the script: {stop} {f
 s.request("disconnect")
 s.p.wait(timeout=10)
 
+# a request that would ask the script something is answered at once when
+# the script has already exited, never held to the ask's full wait
+gone = os.path.join(d, "gone.weir")
+with open(gone, "w") as f:
+    f.write("print \"done\"\n")
+s = Session(d)
+s.request("initialize", {"adapterID": "weir"})
+s.request("launch", {"program": gone, "cwd": d})
+s.wait_event("initialized")
+s.request("configurationDone")
+s.wait_event("exited")
+import time
+t0 = time.time()
+r = s.request("setBreakpoints", {"source": {"path": gone}, "breakpoints": [{"line": 1}]})
+check(r["success"] and time.time() - t0 < 2.0, f"a breakpoint asked of an exited script answers at once ({time.time() - t0:.1f}s): {r}")
+s.request("disconnect")
+s.p.wait(timeout=10)
+
 # a script that fails its check never reaches a breakpoint: its error is
 # output, and the session ends with its exit code
 bad = os.path.join(d, "bad.weir")

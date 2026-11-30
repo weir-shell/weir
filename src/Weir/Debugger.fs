@@ -567,7 +567,17 @@ type private Adapter() =
                 ()
 
             if toChild build then
-                if replies.TryTake(&text, 5000) then
+                // a script that has exited answers nothing: the wait ends
+                // with it, never held to the full five seconds
+                let waited = Diagnostics.Stopwatch.StartNew()
+                let mutable got = replies.TryTake(&text, 50)
+
+                while not got
+                      && waited.ElapsedMilliseconds < 5000L
+                      && not (not (isNull child) && child.HasExited) do
+                    got <- replies.TryTake(&text, 50)
+
+                if got || replies.TryTake(&text) then
                     Some(JsonDocument.Parse text)
                 else
                     None

@@ -76,6 +76,22 @@
 
 ### Fixed
 
+- **A read error no longer quotes a value when the type holds a
+  `Secret`.** `from json`, `from yaml` and `from toml` already withheld
+  the document excerpt for such a type, but a field with a wire
+  attribute (`[<EpochMs>]`) or a validated type still printed the value
+  it refused, so a document with its fields mixed up could print the
+  secret. Those errors now name the field or line and withhold the
+  rest.
+- **A type mismatch between two copies of a vendored module says so.**
+  "expected Hook, got Webhook.Hook" now names the two files the types
+  come from.
+- **The debug adapter answers at once when the script has exited.** A
+  breakpoint request sent after the script ended waited five seconds
+  for an answer that could not come.
+- **The `within serve` reference no longer contradicts itself** about
+  the defaults of `port` and `maxConcurrent`, or about listening on
+  this machine only.
 - **`Seq.sum` and `Seq.average` of floats, durations or sizes work
   under `|> try`.** `[1s; 2s] |> Seq.sum |> try result` stopped the
   script with an internal "unreachable" error that `try` did not
