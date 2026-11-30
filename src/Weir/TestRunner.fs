@@ -110,12 +110,17 @@ let discover (paths: string list) : Result<string list, string> =
 
         walk root (IO.Path.GetFileName(IO.Path.GetFullPath root) = "tests")
 
+        // one spelling on every platform: Windows takes `/`, and the
+        // report, `--list` and a case's own place then read the same
         found
         |> Seq.map (fun f ->
-            if f.StartsWith "./" || f.StartsWith ".\\" then
-                f.Substring 2
-            else
-                f)
+            let f =
+                if IO.Path.DirectorySeparatorChar = '\\' then
+                    f.Replace('\\', '/')
+                else
+                    f
+
+            if f.StartsWith "./" then f.Substring 2 else f)
         |> List.ofSeq
 
     let rec collect (acc: string list) (rest: string list) =
