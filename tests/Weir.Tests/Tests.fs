@@ -291,6 +291,7 @@ let allTests =
         portOverlayTests
         hunt4Tests
         hunt5Tests
+        weirTestTests
         hunt5CheckerTests
         framingTests
         jsonBuilderTests

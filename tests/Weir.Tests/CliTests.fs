@@ -2266,6 +2266,205 @@ let hunt4Tests =
         }
     ]
 
+// the test runner's parts [D:weir-test]: what it finds, what it reads
+// from a file's report, what it counts and what it prints
+let weirTestTests =
+    let run (cases: Weir.TestRunner.Case list) (exit: int) : Weir.TestRunner.FileRun = {
+        File = "tests/a.weir"
+        ExitCode = exit
+        TimedOut = false
+        Output = "said this\n"
+        Cases = cases
+        Unread = 0
+        Ms = 12L
+    }
+
+    let case (name: string) (ok: bool) : Weir.TestRunner.Case = {
+        Name = name
+        Ok = ok
+        Message = (if ok then "" else "not equal:\n- 1\n+ 2")
+        File = (if ok then "" else "tests/a.weir")
+        Line = 3
+        Col = 5
+        Ms = 2L
+    }
+
+    let opts =
+        match Weir.TestRunner.parseArgs [] with
+        | Ok o -> o
+        | Error e -> failtest e
+
+    testList "weir test [D:weir-test]" [
+        test "the options: paths, values, and the refusals" {
+            match
+                Weir.TestRunner.parseArgs [
+                    "tests"
+                    "--jobs"
+                    "2"
+                    "--timeout"
+                    "5s"
+                    "--only"
+                    "bump"
+                    "--json"
+                    "x.weir"
+                ]
+            with
+            | Ok o ->
+                Expect.equal
+                    (o.Paths, o.Jobs, o.TimeoutMs, o.Only, o.Json)
+                    ([ "tests"; "x.weir" ], 2, 5000L, Some "bump", true)
+                    "read"
+            | Error e -> failtest e
+
+            for bad, needle in
+                [
+                    [ "--bogus" ], "unknown option '--bogus'"
+                    [ "--jobs"; "0" ], "--jobs takes a whole number from 1"
+                    [ "--timeout"; "soon" ], "--timeout takes a duration"
+                    [ "--only" ], "--only takes a value"
+                ] do
+                match Weir.TestRunner.parseArgs bad with
+                | Error e -> Expect.stringContains e needle "refused"
+                | Ok _ -> failtest $"{bad} must be refused"
+        }
+        test "discovery: *.test.weir anywhere, *.weir under tests/, never a dot-directory" {
+            withTempDir "weir-test-find" (fun dir ->
+                let put (rel: string) =
+                    let p = Path.Combine(dir, rel)
+                    Directory.CreateDirectory(Path.GetDirectoryName p) |> ignore
+                    File.WriteAllText(p, "print \"x\"\n")
+
+                for rel in
+                    [
+                        "tests/b.weir"
+                        "tests/deep/a.weir"
+                        "tests/notes.txt"
+                        "src/x.test.weir"
+                        "src/x.weir"
+                        ".weir/modules/tests/vendored.weir"
+                        "node_modules/p/tests/n.weir"
+                    ] do
+                    put rel
+
+                let rel (paths: string list) =
+                    match Weir.TestRunner.discover paths with
+                    | Ok fs -> fs |> List.map (fun f -> Path.GetRelativePath(dir, f).Replace('\\', '/'))
+                    | Error e -> failtest e
+
+                Expect.equal
+                    (rel [ dir ])
+                    [ "src/x.test.weir"; "tests/b.weir"; "tests/deep/a.weir" ]
+                    "under a directory"
+
+                Expect.equal (rel [ Path.Combine(dir, "src", "x.weir") ]) [ "src/x.weir" ] "a named file runs as it is"
+
+                Expect.equal
+                    (rel [ Path.Combine(dir, "tests") ])
+                    [ "tests/b.weir"; "tests/deep/a.weir" ]
+                    "a tests directory itself"
+
+                match Weir.TestRunner.discover [ Path.Combine(dir, "nope") ] with
+                | Error e -> Expect.stringContains e "no file or directory" "a missing path is an error"
+                | Ok _ -> failtest "a missing path must be refused")
+        }
+        test "a report line is a case, or counted as unread" {
+            let cases, unread =
+                Weir.TestRunner.readCases [
+                    "{\"name\": \"a\", \"ok\": true, \"ms\": 4}"
+                    ""
+                    "{\"name\": \"b\", \"ok\": false, \"message\": \"m\", \"file\": \"t.weir\", \"line\": 7, \"col\": 2}"
+                    "not json"
+                    "{\"name\": \"no verdict\"}"
+                    "[1]"
+                ]
+
+            Expect.equal
+                (cases
+                 |> List.map (fun c -> c.Name, c.Ok, c.Message, c.File, c.Line, c.Col, c.Ms))
+                [ "a", true, "", "", 0, 0, 4L; "b", false, "m", "t.weir", 7, 2, -1L ]
+                "the two cases"
+
+            Expect.equal unread 3 "three lines that are not a case"
+        }
+        test "the count: each case; a file with none is one; a file's own failure is one more" {
+            Expect.equal (Weir.TestRunner.tally (run [] 0)) (1, 0) "a plain passing file"
+            Expect.equal (Weir.TestRunner.tally (run [] 3)) (0, 1) "a plain failing file"
+            Expect.equal (Weir.TestRunner.tally (run [ case "a" true; case "b" false ] 0)) (1, 1) "its cases"
+            Expect.equal (Weir.TestRunner.tally (run [ case "a" true ] 2)) (1, 1) "cases passed, the file did not"
+
+            Expect.equal
+                (Weir.TestRunner.tally {
+                    run [ case "a" true ] 0 with
+                        Unread = 1
+                })
+                (1, 1)
+                "an unread line fails the file"
+        }
+        test "the report: plain without colour, coloured with it, output only on failure" {
+            let plain =
+                Weir.TestRunner.render opts false id 60000L (run [ case "adds" true; case "bumps" false ] 0)
+
+            Expect.equal
+                plain
+                [
+                    "ok    tests/a.weir  adds  2ms"
+                    "FAIL  tests/a.weir  bumps  2ms"
+                    "      tests/a.weir:3:5"
+                    "        not equal:"
+                    "        - 1"
+                    "        + 2"
+                    "      output:"
+                    "        said this"
+                ]
+                "plain"
+
+            Expect.equal
+                (Weir.TestRunner.render opts false id 60000L (run [] 0))
+                [ "ok    tests/a.weir  12ms" ]
+                "a passing file keeps its output to itself"
+
+            Expect.equal
+                (Weir.TestRunner.render { opts with ShowOutput = true } false id 60000L (run [] 0))
+                [ "ok    tests/a.weir  12ms"; "      output:"; "        said this" ]
+                "--show-output"
+
+            Expect.equal
+                (Weir.TestRunner.render opts false id 2000L { run [] -1 with TimedOut = true })
+                [
+                    "FAIL  tests/a.weir  (timed out after 2.00s)  12ms"
+                    "      output:"
+                    "        said this"
+                ]
+                "a timeout names the bound"
+
+            let coloured =
+                Weir.TestRunner.render opts true id 60000L (run [ case "adds" true; case "bumps" false ] 0)
+
+            Expect.equal
+                coloured[0]
+                "\u001b[32mok   \u001b[0m tests/a.weir  adds  \u001b[2m2ms\u001b[0m"
+                "ok is green, the time dim"
+
+            Expect.stringContains coloured[1] "\u001b[1m\u001b[31mFAIL \u001b[0m\u001b[0m" "FAIL is bold red"
+            Expect.equal coloured[2] "      \u001b[36mtests/a.weir:3:5\u001b[0m" "the place is cyan"
+            Expect.equal coloured[4] "        \u001b[31m- 1\u001b[0m" "a diff's first side is red"
+            Expect.equal coloured[5] "        \u001b[32m+ 2\u001b[0m" "its second side green"
+        }
+        test "--json: a line per case, or one for the file" {
+            Expect.equal
+                (Weir.TestRunner.renderJson (run [ case "adds" true ] 0))
+                [ "{\"file\":\"tests/a.weir\",\"name\":\"adds\",\"ok\":true,\"ms\":2}" ]
+                "a case"
+
+            Expect.equal
+                (Weir.TestRunner.renderJson (run [] 3))
+                [
+                    "{\"file\":\"tests/a.weir\",\"ok\":false,\"message\":\"exited 3\",\"ms\":12,\"output\":\"said this\\n\"}"
+                ]
+                "a failing file with its output"
+        }
+    ]
+
 // the JSON builder writes what the writer calls it stands for write
 // [D:json-builder]
 let hunt5Tests =

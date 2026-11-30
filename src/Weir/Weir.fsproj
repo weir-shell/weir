@@ -183,6 +183,7 @@
     <Compile Include="Fmt.fs" />
     <Compile Include="Lsp.fs" />
     <Compile Include="Repl.fs" />
+    <Compile Include="TestRunner.fs" />
     <Compile Include="Program.fs" />
   </ItemGroup>
 

@@ -12,6 +12,15 @@
   returns a `-`/`+` pair of lines per difference, each with its path
   (`.tags[1]`), and nothing when the values are the same. It compares
   sequences too, which `==` refuses.
+- **`weir test` runs your test files.** It finds every `*.test.weir`
+  and every `*.weir` under a `tests/` directory, runs each as its own
+  process in parallel, and prints a coloured report: what passed, what
+  failed and where, the output of the files that failed, and a
+  summary. A hang is cut by `--timeout`, an `exit` in one file can't
+  stop the others, and `--json` gives the same results to a machine. A
+  test file is an ordinary script that exits 0; it can also report
+  named cases by appending JSON lines to the file `WEIR_TEST_REPORT`
+  names.
 - **`Result.bind` and `Result.mapError`.** `r |> Result.bind f` runs a
   step that returns a `Result` itself and stops at the first `Error`,
   so two fallible steps need one `match`, not two nested ones.

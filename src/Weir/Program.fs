@@ -374,6 +374,9 @@ let main argv =
         // check's flags in any order, one script [D:can-report]: --can
         // implies the check; --strict (with --can) exits 2 on any opaque
         // site (CI's choice, not a default); --json for either report
+        // the test runner [D:weir-test]: a file named `test` still runs
+        // as `weir ./test`
+        | "test" :: rest -> TestRunner.run rest
         | "check" :: rest ->
             let flags, paths = rest |> List.partition (fun a -> a.StartsWith "--")
             let known = set [ "--json"; "--can"; "--strict" ]
@@ -962,6 +965,7 @@ let main argv =
                 "gen"
                 "restore"
                 "verify"
+                "test"
             ]
 
             Console.Error.WriteLine
@@ -977,6 +981,7 @@ let main argv =
                 + "       weir check [--json] <script>            diagnostics only (no evaluation)\n"
                 + "       weir check --can [--strict] [--json] <script>  the static capability report\n"
                 + "       weir fmt [--check] <script>             canonical formatter\n"
+                + "       weir test [paths...]                    run the test files (*.test.weir, tests/**/*.weir), one process each\n"
                 + "       weir lsp                                language server (stdio)\n"
                 + "       weir dap                                debug adapter (stdio), for an editor's debugger\n"
                 + "       weir add sig [--global] <tool>          generate a command signature from the installed binary\n"

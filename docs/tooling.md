@@ -20,6 +20,7 @@ usage: weir                                    the REPL
        weir check [--json] <script>            diagnostics only (no evaluation)
        weir check --can [--strict] [--json] <script>  the static capability report
        weir fmt [--check] <script>             canonical formatter
+       weir test [paths...]                    run the test files (*.test.weir, tests/**/*.weir), one process each
        weir lsp                                language server (stdio)
        weir dap                                debug adapter (stdio), for an editor's debugger
        weir add sig [--global] <tool>          generate a command signature from the installed binary
@@ -147,6 +148,71 @@ These maintain the [`.weir/` tree](#project-layout-weir):
   commonly pass, like `--stdio`, are accepted ([editors](editors.md)).
 - `weir --version` prints `<tag>+<hash>`, identifying the exact
   build.
+
+## Running tests: `weir test`
+
+`weir test` finds test files, runs each one as its own weir process and
+reports. A test file is an ordinary script: it passes when it exits 0.
+
+```text
+$ weir test
+ok    tests/semver.weir  parses a release  1ms
+FAIL  tests/semver.weir  bump keeps tags
+      tests/semver.weir:10:9
+        not equal:
+        - .tags[1]: "b"
+        + .tags[1]: "c"
+      output:
+        parsing 1.2.3
+FAIL  tools/deploy.test.weir  (exited 3)  12ms
+ok    tests/paths.weir  16ms
+2 failed, 2 passed in 3 files (0.04s)
+```
+
+**Which files.** Under each path you give (the working directory when
+you give none): every `*.test.weir`, and every `*.weir` below a
+directory named `tests`. A path that is a file is run as it is.
+Directories whose name starts with a dot are skipped, so vendored
+modules under `.weir/` are never run. `--list` prints the files and
+runs nothing.
+
+**One process per file.** An `exit`, a crash or a hang in one file
+can't affect another. Files run in parallel (`--jobs <n>`, default the
+number of processors, at most 8) and are reported in a fixed order. A
+file that runs longer than `--timeout <duration>` (default `60s`) is
+killed with its children and reported as timed out. Its stdin is
+closed, and its commands write to a pipe, not the terminal, so a tool
+that colours its output only at a terminal won't.
+
+**Output.** What a file prints is shown only when it fails;
+`--show-output` shows it always. The report is coloured at a terminal;
+`--color` forces colour (for a CI log that renders it), `--no-color`
+and `NO_COLOR` turn it off. `--json` prints one JSON object per result
+and a final `{"summary": …}` line instead.
+
+**Exit code.** 0 when everything passed, 1 when something failed, 2 for
+a usage error or when there were no test files.
+
+### Reporting cases from a file
+
+A file can report more than its exit code. `weir test` sets
+`WEIR_TEST_REPORT` to a file path; each line the test appends there is
+one case:
+
+```text
+{"name": "bump keeps tags", "ok": false, "file": "tests/semver.weir", "line": 10, "col": 9, "message": "not equal: …", "ms": 3}
+```
+
+`name` and `ok` are required; `message`, `file`/`line`/`col` (where it
+failed) and `ms` are optional. A file that reports cases is shown case
+by case; it still fails as a whole if it exits non-zero. A test library
+writes these lines for you: catch each case with
+[`try located`](reference/errors.md#try) and append its result.
+
+`--only <text>` is passed to the files as `WEIR_TEST_ONLY`, for a test
+library to run only the cases whose name contains it. `weir test` does
+not filter by itself, because it doesn't know a file's cases before the
+file runs.
 
 ## Command signatures
 
