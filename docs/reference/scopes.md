@@ -343,8 +343,9 @@ until stopped
 The handler is a plain function, `HttpServerRequest ->
 HttpServerResponse`, called once per request. Route with `match`.
 When the block exits, however it exits, the socket closes and the port
-is free. There is no `stop`. The listener accepts connections from
-this machine only.
+is free. There is no `stop`. By default the listener accepts
+connections from this machine only; `bind` changes that (see
+[Where it listens](#where-it-listens)).
 
 The head takes the server's name, then options as `key=value` pairs.
 Each pair replaces one field of `Server.defaults`:
@@ -418,11 +419,15 @@ server's threads, outside the capture.
 | field | type | default | |
 |---|---|---|---|
 | `bind` | `ServerBind` | `Server.loopback` | where to listen: `Server.loopback`, `Server.any`, or `ServerBind.create` of an IP address |
-| `port` | `Option<int>` | required | `None` picks a free port |
-| `maxConcurrent` | `int` | required | handlers at once; the rest queue |
+| `port` | `Option<int>` | `None` | `None` picks a free port |
+| `maxConcurrent` | `int` | the number of processors, at least 8 | handlers at once; the rest queue |
 | `maxQueued` | `int` | 16 × the default `maxConcurrent` | requests waiting for a handler; past it, 503 with `Retry-After: 1` |
 | `bodyTimeout` | `Duration` | 30s | slower uploads get 408 |
 | `maxBody` | `Size` | 16MiB | larger bodies get 413, unbuffered |
+
+These are the defaults of `Server.defaults`, which `key=value` options
+and `{ Server.defaults with … }` start from. A record literal written
+out in full must name `port` and `maxConcurrent` itself.
 
 The body is read before a handler slot is taken, so a slow upload
 doesn't hold one. Pipelined requests are answered in order.

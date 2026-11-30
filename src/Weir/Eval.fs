@@ -4792,7 +4792,60 @@ let private lineText (who: string) (l: Value) : string =
     | VStr s -> s
     | v -> unreachable $"the checker rejects '{who}' on non-string elements: {formatValue v}"
 
-let private fromAdapter
+// a read error under a Secret-holding type [D:from-secret-excerpt]: what
+// follows the adapter and the place it names may quote the document — a
+// codec's `got '…'`, a validator's own message — so it is withheld,
+// unless the message already says so
+let private withholdDetail (msg: string) : string =
+    if msg.Contains secretExcerpt || msg.Contains "detail withheld" then
+        msg
+    else
+        match msg.Split(": ", 3) with
+        | [| who; place; _ |] -> $"{who}: {place}: the value does not read as its declared type, {secretExcerpt}"
+        | _ -> msg
+
+// the same for every element of a read that yields lazily
+let private withholding (v: Value) : Value =
+    let guard (f: unit -> 'a) : 'a =
+        try
+            f ()
+        with Failure msg ->
+            failwith (withholdDetail msg)
+
+    match v with
+    | VBuiltin read ->
+        VBuiltin(fun arg ->
+            match guard (fun () -> read arg) with
+            | VSeq items ->
+                VSeq(
+                    seq {
+                        use e = items.GetEnumerator()
+                        let mutable go = true
+
+                        while go do
+                            if guard (fun () -> e.MoveNext()) then
+                                yield e.Current
+                            else
+                                go <- false
+                    }
+                )
+            | read -> read)
+    | v -> v
+
+let rec private fromAdapter
+    (fmt: string)
+    (seqOf: bool)
+    (mapOf: bool)
+    (top: JsonTop)
+    (defs: Map<string, RecordDef>)
+    (udefs: Map<string, UnionDef>)
+    : Value =
+    if jsonTopHoldsSecret top defs udefs then
+        withholding (fromAdapterRaw fmt seqOf mapOf top defs udefs)
+    else
+        fromAdapterRaw fmt seqOf mapOf top defs udefs
+
+and private fromAdapterRaw
     (fmt: string)
     (seqOf: bool)
     (mapOf: bool)
@@ -5199,7 +5252,25 @@ let rec private yamlConvertWith (localDate: int -> string -> bool) (shape: Yaml.
 
 let private yamlConvert = yamlConvertWith (fun _ _ -> false)
 
-let private yamlFromImpl (shape: Yaml.Shape) (stream: bool) : Value =
+/// does a yaml/toml shape hold a Secret anywhere [D:from-secret-excerpt]
+let rec private shapeHoldsSecret (shape: Yaml.Shape) : bool =
+    match shape with
+    | Yaml.SSecret -> true
+    | Yaml.SOpt s
+    | Yaml.SSeq s
+    | Yaml.SPairs s -> shapeHoldsSecret s
+    | Yaml.SRec(_, fields) -> fields |> List.exists (fun (_, _, s) -> shapeHoldsSecret s)
+    | Yaml.SUnion(_, _, cases, _) -> cases |> List.exists (fun (_, _, p) -> Option.exists shapeHoldsSecret p)
+    | Yaml.SValid(_, _, s) -> shapeHoldsSecret s
+    | _ -> false
+
+let rec private yamlFromImpl (shape: Yaml.Shape) (stream: bool) : Value =
+    if shapeHoldsSecret shape then
+        withholding (yamlFromRaw shape stream)
+    else
+        yamlFromRaw shape stream
+
+and private yamlFromRaw (shape: Yaml.Shape) (stream: bool) : Value =
     VBuiltin(fun v ->
         match v with
         | VSeq lines ->
@@ -5236,21 +5307,15 @@ let private yamlFromImpl (shape: Yaml.Shape) (stream: bool) : Value =
                     $"from yaml: reads one document; this input has {List.length docs} documents — read a stream with 'from yaml stream T'"
         | v -> unreachable $"the checker rejects 'from yaml' on {formatValue v}")
 
-/// does a yaml/toml shape hold a Secret anywhere [D:from-secret-excerpt]
-let rec private shapeHoldsSecret (shape: Yaml.Shape) : bool =
-    match shape with
-    | Yaml.SSecret -> true
-    | Yaml.SOpt s
-    | Yaml.SSeq s
-    | Yaml.SPairs s -> shapeHoldsSecret s
-    | Yaml.SRec(_, fields) -> fields |> List.exists (fun (_, _, s) -> shapeHoldsSecret s)
-    | Yaml.SUnion(_, _, cases, _) -> cases |> List.exists (fun (_, _, p) -> Option.exists shapeHoldsSecret p)
-    | Yaml.SValid(_, _, s) -> shapeHoldsSecret s
-    | _ -> false
-
 // from toml T [D:from-toml]: the toml parser builds the yaml node tree and
 // the yaml binder converts it — the binder's messages are relabelled
-let private tomlFromImpl (shape: Yaml.Shape) : Value =
+let rec private tomlFromImpl (shape: Yaml.Shape) : Value =
+    if shapeHoldsSecret shape then
+        withholding (tomlFromRaw shape)
+    else
+        tomlFromRaw shape
+
+and private tomlFromRaw (shape: Yaml.Shape) : Value =
     VBuiltin(fun v ->
         match v with
         | VSeq lines ->

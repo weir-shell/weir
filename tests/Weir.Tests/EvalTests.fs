@@ -8420,7 +8420,13 @@ let parallelImportTests =
                 write mods "webhook.weir" (hook @ [ "let extra : int"; "let extra = 1" ])
                 |> ignore
 
-                Expect.exists (check ()) (fun m -> m.Contains "expected Hook") "different content, different module"
+                Expect.exists
+                    (check ())
+                    (fun m ->
+                        m.Contains "expected Hook"
+                        && m.Contains "two types named Hook: one declared in"
+                        && m.Contains(Path.Combine("slack", "webhook.weir")))
+                    "different content, different module — and the message names both files"
 
                 Expect.equal
                     (Weir.ModuleLoader.vendoredSplits (Path.Combine(dir, ".weir")))

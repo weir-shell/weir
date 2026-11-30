@@ -3608,6 +3608,45 @@ let secretTests =
                 "in: {\"token\": \"S3CRET\", \"ttl\": \"3600\"}"
                 "no Secret, the excerpt stays"
 
+            // a codec's and a validator's own message quote the value they
+            // refuse: json and yaml withhold those too
+            let script = [
+                "type Mail = Mail of string"
+                "    validate s = if not (Str.contains \"@\" s) then fail $\"not an email: {s}\""
+                "type T = {"
+                "    [<EpochMs>]"
+                "    at: Instant"
+                "    n: int"
+                "    mail: Mail"
+                "    tok: Secret"
+                "}"
+                "type P = {"
+                "    [<EpochMs>]"
+                "    at: Instant"
+                "}"
+                "let withheld place = $\"{place}: the value does not read as its declared type, <excerpt withheld: the type holds a Secret>\""
+                "let want what expected got ="
+                "    match got with"
+                "    | Error m when m == expected -> ()"
+                "    | other -> fail $\"{what}: {other}\""
+                "let j at mail = [$\"{{\\\"at\\\": {at}, \\\"n\\\": 1, \\\"mail\\\": \\\"{mail}\\\", \\\"tok\\\": \\\"x\\\"}}\"]"
+                "j \"\\\"S3CRET\\\"\" \"a@b\" |> from json T |> try result |> want \"json codec\" (withheld \"from json: field 'at'\")"
+                "j \"1\" \"S3CRET\" |> from json T |> try result |> want \"json validator\" (withheld \"from json: mail\")"
+                "[\"at: S3CRET\"; \"n: 1\"; \"mail: a@b\"; \"tok: x\"] |> from yaml T |> try result |> want \"yaml codec\" (withheld \"from yaml: line 1\")"
+                "[\"at: 1\"; \"n: S3CRET\"; \"mail: a@b\"; \"tok: x\"] |> from yaml T |> try result |> want \"yaml scalar\" (withheld \"from yaml: line 2\")"
+                "[\"at: 1\"; \"n: 1\"; \"mail: S3CRET\"; \"tok: x\"] |> from yaml T |> try result |> want \"yaml validator\" (withheld \"from yaml: line 3\")"
+                // without a Secret in the type the detail is cited as before
+                "match [\"at: nope\"] |> from yaml P |> try result with"
+                "| Error m when Str.contains \"got 'nope'\" m -> ()"
+                "| other -> fail $\"plain: {other}\""
+            ]
+
+            withTempDir "weir-secret-read" (fun td ->
+                let path = Path.Combine(td, "s.weir")
+                File.WriteAllLines(path, script)
+                Expect.isEmpty (errorMsgsIn path script) "checks clean"
+                Expect.equal (Weir.Script.run path []) 0 "the self-checking script runs clean")
+
             // a toml parse detail quotes the document; the line survives
             let t = errOf "[\"token = S3CRET\"] |> from toml {| token: Secret |}"
 

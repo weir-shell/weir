@@ -1759,6 +1759,30 @@ let rec private checkStatementCore
 // registers its purity into the env the next statement threads:
 // transitivity through earlier bindings is one forward pass (no
 // `let rec` exists).
+// a mismatch between two types of one name from two files
+// [D:vendored-identity]: the same module vendored at two contents is two
+// modules, and "expected Hook, got Webhook.Hook" alone does not say so
+let private twinTypeNote (tenv: TypeEnv) (message: string) : string =
+    let m =
+        System.Text.RegularExpressions.Regex.Match(message, @"^expected ([A-Za-z_][\w.]*), got ([A-Za-z_][\w.]*)$")
+
+    let origin (name: string) =
+        Map.tryFind name tenv.TypeOrigins
+        |> Option.bind (fun o ->
+            match o.IndexOf '@' with
+            | -1 -> None
+            | i ->
+                let qualified = o.Substring(0, i)
+                Some(qualified.Substring(qualified.LastIndexOf '.' + 1), o.Substring(i + 1)))
+
+    if not m.Success then
+        ""
+    else
+        match origin m.Groups[1].Value, origin m.Groups[2].Value with
+        | Some(a, fileA), Some(b, fileB) when a = b && fileA <> fileB ->
+            $" — two types named {a}: one declared in {quoteData fileA}, the other in {quoteData fileB}; two copies of a module that differ are two modules"
+        | _ -> ""
+
 let checkStatement
     (gateExprs: bool)
     (sigCtx: SigContext option)
@@ -1771,7 +1795,7 @@ let checkStatement
     // no checker var reaches the author [D:user-language-messages]
     |> Result.mapError (fun d -> {
         d with
-            Message = Types.normalizeDiagVars d.Message
+            Message = Types.normalizeDiagVars d.Message + twinTypeNote tenv d.Message
     })
     |> Result.bind (fun st ->
         let teTag =
