@@ -19,4 +19,4 @@ languages = ["Weir"]
 # this rev — at release and on the weekly schedule.
 [grammars.weir]
 repository = "https://github.com/weir-shell/tree-sitter-weir"
-rev = "810798dbfb20658e3560700c15a7a48aa789b455"
+rev = "2cf34d1eabcdbae55b3e6de72b03ff9386e28c45"
