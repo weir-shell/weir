@@ -623,6 +623,21 @@ weir add module github.com/weir-shell/ports//starship/starship.weir@main --as st
 A module without imports is a single file, `.weir/modules/<name>.weir`,
 as before.
 
+A file can end up vendored twice: once inside one module's directory
+and once on its own, or inside two modules that both import it. While
+the copies are the same, weir treats them as one module, so a value
+built through one copy is accepted by the other. "The same" means the
+file's bytes and everything it imports. When the copies differ (one was
+re-added at a newer commit), each is its own module, their types don't
+mix, and `add` says so:
+
+```text
+note: webhook.weir is vendored 2 times with different content (modules/slack/webhook.weir, modules/webhook.weir) — …
+```
+
+Re-add the modules from the same commit to bring them back together.
+There is no version resolution: weir never picks a copy for you.
+
 Inside a vendored file, `add` refuses three kinds of import, each
 reported with the file and line:
 

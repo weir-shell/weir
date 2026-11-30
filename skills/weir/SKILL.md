@@ -24,7 +24,9 @@ stops being true fails the build.
   convention`/`abbreviations`/`negatable`/`dashWords`/`stopAtOperand`/
   `unchecked`/`dynamic`) is in docs/tooling.md.
 - Vendoring: `weir add module <src>//<file>@<ref> --as <name>` (then
-  `import "weir:<name>" as M`; any other host: `weir add module <root
+  `import "weir:<name>" as M`; a file vendored twice is ONE module
+  while its copies match, two when they differ [D:vendored-identity];
+  any other host: `weir add module <root
   url> --path <file> --as <name>`; an official library module by bare
   name: `weir add module semver`, `semver@v0.1.0` pins one — `--as`
   optional), `weir restore` re-materializes the lock's files, `weir

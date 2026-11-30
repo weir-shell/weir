@@ -8342,6 +8342,95 @@ let parallelImportTests =
                     "the missing file, at the import line")
         }
 
+        test "a module vendored twice with the same content is one module [D:vendored-identity]" {
+            withTempDir "weir-vendored-twin" (fun dir ->
+                let hook = [
+                    "module Webhook"
+                    "type Hook = { url: string }"
+                    "let hook : string -> Hook"
+                    "let hook url = { url = url }"
+                    "let describe : Hook -> string"
+                    "let describe h = h.url"
+                ]
+
+                let mods = Path.Combine(dir, ".weir", "modules")
+                Directory.CreateDirectory(Path.Combine(mods, "slack")) |> ignore
+                write mods "webhook.weir" hook |> ignore
+                write (Path.Combine(mods, "slack")) "webhook.weir" hook |> ignore
+
+                write (Path.Combine(mods, "slack")) "slack.weir" [
+                    "module Slack"
+                    "import \"./webhook.weir\" as Webhook"
+                    "let hook : string -> Webhook.Hook"
+                    "let hook team = Webhook.hook team"
+                ]
+                |> ignore
+
+                let entry =
+                    write dir "use.weir" [
+                        "import \"./.weir/modules/slack/slack.weir\" as Slack"
+                        "import \"./.weir/modules/webhook.weir\" as Webhook"
+                        "print (Webhook.describe (Slack.hook \"t\"))"
+                    ]
+
+                let check () =
+                    let ds, _, _, _, _ =
+                        Weir.Analyze.analyzeLines entry (File.ReadAllLines entry |> List.ofArray)
+
+                    ds |> List.map (fun d -> d.Message)
+
+                Expect.isEmpty (check ()) "the two copies are one module, so the Hook is one type"
+
+                // a copy that differs is its own module again
+                write mods "webhook.weir" (hook @ [ "let extra : int"; "let extra = 1" ])
+                |> ignore
+
+                Expect.exists (check ()) (fun m -> m.Contains "expected Hook") "different content, different module"
+
+                Expect.equal
+                    (Weir.ModuleLoader.vendoredSplits (Path.Combine(dir, ".weir")))
+                    [ "webhook.weir", [ "modules/slack/webhook.weir"; "modules/webhook.weir" ] ]
+                    "the split is named for `weir add module`'s note")
+        }
+
+        test "a vendored copy whose import differs is not the same module [D:vendored-identity]" {
+            withTempDir "weir-vendored-deps" (fun dir ->
+                let mods = Path.Combine(dir, ".weir", "modules")
+
+                for home, word in [ "a", "one"; "b", "two" ] do
+                    Directory.CreateDirectory(Path.Combine(mods, home)) |> ignore
+
+                    write (Path.Combine(mods, home)) "util.weir" [
+                        "module Util"
+                        "let word : string"
+                        $"let word = \"{word}\""
+                    ]
+                    |> ignore
+
+                    write (Path.Combine(mods, home)) "top.weir" [
+                        "module Top"
+                        "import \"./util.weir\" as Util"
+                        "type T = T of string"
+                        "let make : unit -> T"
+                        "let make () = T Util.word"
+                        "let read : T -> string"
+                        "let read (T s) = s"
+                    ]
+                    |> ignore
+
+                let entry =
+                    write dir "use.weir" [
+                        "import \"./.weir/modules/a/top.weir\" as A"
+                        "import \"./.weir/modules/b/top.weir\" as B"
+                        "print (B.read (A.make ()))"
+                    ]
+
+                let ds, _, _, _, _ =
+                    Weir.Analyze.analyzeLines entry (File.ReadAllLines entry |> List.ofArray)
+
+                Expect.isNonEmpty ds "the same bytes over different imports are two modules")
+        }
+
         test "a diamond checks once: both importers share one module body" {
             withTempDir "weir-par-diamond" (fun dir ->
                 write dir "core.weir" [ "module Core"; "let one : int"; "let one = 1" ]
