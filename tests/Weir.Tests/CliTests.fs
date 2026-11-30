@@ -2450,6 +2450,29 @@ let weirTestTests =
             Expect.equal coloured[4] "        \u001b[31m- 1\u001b[0m" "a diff's first side is red"
             Expect.equal coloured[5] "        \u001b[32m+ 2\u001b[0m" "its second side green"
         }
+        test "what a test file says of itself is quoted in the report, piped or not" {
+            let hostile: Weir.TestRunner.Case = {
+                Name = "x\nok    tests/b.weir  forged\u001b[2J"
+                Ok = false
+                Message = "boom\u001b]0;title\u0007\rFAIL"
+                File = "t.weir\n0 failed"
+                Line = 1
+                Col = 1
+                Ms = -1L
+            }
+
+            let lines =
+                Weir.TestRunner.render opts false id 60000L { run [ hostile ] 0 with Output = "" }
+
+            Expect.equal lines.Length 3 "a newline in a name or a place adds no line"
+
+            for l in lines do
+                Expect.isFalse
+                    (l.Contains '\u001b' || l.Contains '\r' || l.Contains '\u0007')
+                    $"no control byte survives: {l}"
+
+            Expect.stringStarts lines[0] "FAIL  tests/a.weir  x" "the verdict line is the runner's"
+        }
         test "--json: a line per case, or one for the file" {
             Expect.equal
                 (Weir.TestRunner.renderJson (run [ case "adds" true ] 0))

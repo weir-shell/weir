@@ -293,8 +293,11 @@ let private duration (ms: int64) : string =
         (float ms / 1000.0).ToString("0.00", Globalization.CultureInfo.InvariantCulture)
         + "s"
 
-/// the lines printed for one file; `clean` makes a child's text safe for
-/// the terminal
+/// the lines printed for one file. What a test file says of itself — a
+/// case's name, message and place — is quoted as data wherever the report
+/// goes, so it can neither forge a report line nor carry an escape; its
+/// captured output keeps its bytes behind the indent, and `clean` quotes
+/// that for a terminal
 let render (o: Options) (color: bool) (clean: string -> string) (timeoutMs: int64) (r: FileRun) : string list =
     let green (s: string) =
         if color then $"\x1b[32m{s}\x1b[0m" else s
@@ -302,7 +305,7 @@ let render (o: Options) (color: bool) (clean: string -> string) (timeoutMs: int6
     let red (s: string) = Color.red color s
     let ok = green "ok   "
     let failMark = Color.bold color (red "FAIL ")
-    let file = clean r.File
+    let file = quoteData r.File
 
     let timing (ms: int64) =
         match duration ms with
@@ -311,7 +314,7 @@ let render (o: Options) (color: bool) (clean: string -> string) (timeoutMs: int6
 
     // a diff's own lines keep their sides apart
     let messageLine (l: string) =
-        let l = clean l
+        let l = quoteData l
 
         if l.StartsWith "- " then red l
         elif l.StartsWith "+ " then green l
@@ -324,12 +327,12 @@ let render (o: Options) (color: bool) (clean: string -> string) (timeoutMs: int6
 
     let caseLines (c: Case) =
         if c.Ok then
-            [ $"{ok} {file}  {clean c.Name}{timing c.Ms}" ]
+            [ $"{ok} {file}  {quoteData c.Name}{timing c.Ms}" ]
         else
             [
-                $"{failMark} {file}  {clean c.Name}{timing c.Ms}"
+                $"{failMark} {file}  {quoteData c.Name}{timing c.Ms}"
                 if c.File <> "" then
-                    "      " + Color.cyan color $"{clean c.File}:{c.Line}:{c.Col}"
+                    "      " + Color.cyan color $"{quoteData c.File}:{c.Line}:{c.Col}"
                 if c.Message <> "" then
                     yield! indented "        " c.Message
             ]
@@ -416,6 +419,11 @@ let renderJson (r: FileRun) : string list =
 
     (r.Cases |> List.map caseLine) @ fileLine
 
+// a path or a line of captured output: quoted for a terminal, its bytes
+// kept for a pipe
+let private forTerminal (s: string) : string =
+    if Console.IsOutputRedirected then s else quoteData s
+
 /// the whole command: 0 all passed, 1 a failure, 2 usage or nothing to run
 let run (args: string list) : int =
     if args |> List.exists (fun a -> a = "--help" || a = "-h") then
@@ -438,7 +446,7 @@ let run (args: string list) : int =
 
                 2
             | Ok files when o.List ->
-                files |> List.iter Console.WriteLine
+                files |> List.iter (forTerminal >> Console.WriteLine)
                 0
             | Ok files ->
                 let color =
@@ -446,10 +454,6 @@ let run (args: string list) : int =
                     && (match o.Color with
                         | Some c -> c
                         | None -> Color.onStdout.Value)
-
-                // a child's text is data: its escapes never reach a terminal
-                let clean (s: string) =
-                    if Console.IsOutputRedirected then s else quoteData s
 
                 let weir =
                     match Environment.ProcessPath with
@@ -496,7 +500,7 @@ let run (args: string list) : int =
                         if o.Json then
                             renderJson r
                         else
-                            render o color clean o.TimeoutMs r
+                            render o color forTerminal o.TimeoutMs r
 
                     lines |> List.iter Console.WriteLine
 
