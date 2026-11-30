@@ -15,6 +15,12 @@ stops being true fails the build.
 - `weir fmt file.weir` canonicalizes indentation (4 per block depth);
   `--check` for CI. `weir lsp` is the language server (stdio), `weir
   dap` the debug adapter an editor's debugger starts [D:step-debugger].
+- `weir test [paths]` runs every `*.test.weir` and every `*.weir` under
+  a `tests/` directory, each as its OWN process (exit 0 = pass; output
+  shown on failure; `--timeout`, `--jobs`, `--json`). A file may append
+  one JSON line per case (`name`, `ok`, optional `message`/`file`/
+  `line`/`col`/`ms`) to the file `WEIR_TEST_REPORT` names
+  [D:weir-test]. See docs/tooling.md.
 - Command signatures: `weir add sig <tool>` probes the installed
   binary and writes `.weir/sigs/<tool>.weir` (+ lock entry); a script
   opts in with a `#sig <tool>` line at its top, and `weir check` then

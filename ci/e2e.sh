@@ -14746,6 +14746,53 @@ diff "$cliusage/page.txt" "$cliusage/help.txt" \
     || fail "docs/tooling.md's usage block differs from 'weir --help' — update the page (or the binary's usage string) so they agree"
 echo "e2e ok: docs/cli.md usage block == weir --help"
 
+# ---- weir test: a process per file, a coloured report [D:weir-test] -------
+wtdir=$(mkweirtmp)
+mkdir -p "$wtdir/tests" "$wtdir/src" "$wtdir/.weir/modules/tests"
+cat > "$wtdir/tests/plain.weir" <<'WEOF'
+print "plain says hello"
+if 1 + 1 <> 2 then fail "arithmetic"
+WEOF
+cat > "$wtdir/tests/cases.weir" <<'WEOF'
+let report = Env.need "WEIR_TEST_REPORT"
+print "noise from the cases file"
+["{\"name\": \"adds\", \"ok\": true}"] |> File.append report
+["{\"name\": \"bumps\", \"ok\": false, \"file\": \"tests/cases.weir\", \"line\": 4, \"col\": 1, \"message\": \"not equal:\\n- 1\\n+ 2\"}"] |> File.append report
+WEOF
+cat > "$wtdir/src/boom.test.weir" <<'WEOF'
+print "about to exit"
+exit 3
+WEOF
+cat > "$wtdir/src/hang.test.weir" <<'WEOF'
+Duration.sleep 60s
+WEOF
+printf 'fail "a script that is not a test must not run"\n' > "$wtdir/src/helper.weir"
+printf 'fail "a vendored file must not run"\n' > "$wtdir/.weir/modules/tests/vendored.weir"
+wtlist=$(cd "$wtdir" && "$BIN" test --list | tr '\n' ' ')
+[ "$wtlist" = "src/boom.test.weir src/hang.test.weir tests/cases.weir tests/plain.weir " ] || fail "weir test --list: got '$wtlist'"
+wtcode=0
+wtout=$(cd "$wtdir" && "$BIN" test --timeout 2s 2>&1) || wtcode=$?
+[ "$wtcode" = "1" ] || fail "weir test exits 1 when something failed (got $wtcode): $wtout"
+for needle in "FAIL  src/boom.test.weir  (exited 3)" "        about to exit" "FAIL  src/hang.test.weir  (timed out after 2.00s)" \
+    "ok    tests/cases.weir  adds" "FAIL  tests/cases.weir  bumps" "      tests/cases.weir:4:1" "        - 1" "        + 2" \
+    "        noise from the cases file" "ok    tests/plain.weir" "3 failed, 2 passed in 4 files"; do
+    echo "$wtout" | grep -qF -- "$needle" || fail "weir test's report lacks '$needle': $wtout"
+done
+echo "$wtout" | grep -qF "plain says hello" && fail "a passing file's output is not shown: $wtout"
+if echo "$wtout" | grep -q "$(printf '\033')"; then fail "weir test colours a pipe: $wtout"; fi
+(cd "$wtdir" && "$BIN" test --color tests/plain.weir) | grep -qF "$(printf '\033[32mok   \033[0m')" || fail "weir test --color paints ok green"
+wtok=$(cd "$wtdir" && "$BIN" test tests/plain.weir) || fail "weir test exits 0 when everything passed: $wtok"
+echo "$wtok" | grep -qF "0 failed, 1 passed in 1 file" || fail "weir test's summary for one passing file: $wtok"
+(cd "$wtdir" && "$BIN" test --json tests/plain.weir) | grep -qF '{"summary":{"passed":1,"failed":0,"files":1,' || fail "weir test --json ends with the summary"
+wtcode=0
+mkdir -p "$wtdir/empty"
+(cd "$wtdir/empty" && "$BIN" test > /dev/null 2>&1) || wtcode=$?
+[ "$wtcode" = "2" ] || fail "weir test with nothing to run exits 2 (got $wtcode)"
+wtcode=0
+(cd "$wtdir" && "$BIN" test --bogus > /dev/null 2>&1) || wtcode=$?
+[ "$wtcode" = "2" ] || fail "weir test with an unknown option exits 2 (got $wtcode)"
+echo "e2e ok: weir test finds the test files, runs each as its own process, cuts a hang, reports cases, output on failure, colour on request [D:weir-test]"
+
 # ---- the lexical keyword table renders the gated manifest -----------------
 # docs/reference/lexical.md's keyword region is generated from
 # editors/grammar-manifest.json; a keyword added to weir must appear on

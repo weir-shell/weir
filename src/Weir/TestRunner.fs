@@ -1,0 +1,539 @@
+/// `weir test` [D:weir-test]: find the test files, run each as its own
+/// weir process, and report. A process per file is the isolation — an
+/// `exit`, a crash or a hang ends that file's run and nothing else — and
+/// a file may say more than its exit code by appending one JSON line per
+/// case to the file WEIR_TEST_REPORT names.
+module Weir.TestRunner
+
+open System
+open System.Text.Json
+open Weir.Types
+
+type Case = {
+    Name: string
+    Ok: bool
+    Message: string
+    // where it failed, as the case reported it: an empty file is unknown
+    File: string
+    Line: int
+    Col: int
+    // -1: not reported
+    Ms: int64
+}
+
+type FileRun = {
+    File: string
+    ExitCode: int
+    TimedOut: bool
+    Output: string
+    Cases: Case list
+    // report lines that were not a case
+    Unread: int
+    Ms: int64
+}
+
+type Options = {
+    Paths: string list
+    Jobs: int
+    TimeoutMs: int64
+    Only: string option
+    ShowOutput: bool
+    Json: bool
+    List: bool
+    // None: colour when stdout is a terminal
+    Color: bool option
+}
+
+let usage =
+    "usage: weir test [paths...] [--only <text>] [--jobs <n>] [--timeout <duration>] [--show-output] [--list] [--json] [--color | --no-color]\n"
+    + "       runs every test file under the paths (default: the working directory): *.test.weir, and *.weir under a tests/ directory;\n"
+    + "       each file is its own weir process; exit 0 when all pass, 1 when one fails, 2 on a usage error or when there is nothing to run"
+
+/// the options, or the usage error's message
+let parseArgs (args: string list) : Result<Options, string> =
+    let rec go (o: Options) (rest: string list) =
+        match rest with
+        | [] -> Ok { o with Paths = List.rev o.Paths }
+        | "--show-output" :: tl -> go { o with ShowOutput = true } tl
+        | "--json" :: tl -> go { o with Json = true } tl
+        | "--list" :: tl -> go { o with List = true } tl
+        | "--color" :: tl -> go { o with Color = Some true } tl
+        | "--no-color" :: tl -> go { o with Color = Some false } tl
+        | "--only" :: v :: tl when not (v.StartsWith "--") -> go { o with Only = Some v } tl
+        | "--jobs" :: v :: tl ->
+            match Int32.TryParse v with
+            | true, n when n >= 1 -> go { o with Jobs = n } tl
+            | _ -> Error $"--jobs takes a whole number from 1, got '{quoteData v}'"
+        | "--timeout" :: v :: tl ->
+            match parseDurationMs v with
+            | Ok ms when ms > 0L -> go { o with TimeoutMs = ms } tl
+            | _ -> Error $"--timeout takes a duration such as 30s or 2m, got '{quoteData v}'"
+        | ("--only" | "--jobs" | "--timeout" as f) :: _ -> Error $"{f} takes a value"
+        | f :: _ when f.StartsWith "--" -> Error $"unknown option '{quoteData f}'"
+        | p :: tl -> go { o with Paths = p :: o.Paths } tl
+
+    go
+        {
+            Paths = []
+            Jobs = min 8 (max 1 Environment.ProcessorCount)
+            TimeoutMs = 60000L
+            Only = None
+            ShowOutput = false
+            Json = false
+            List = false
+            Color = None
+        }
+        args
+
+/// the test files under the paths, as written, in ordinal order: a path
+/// that is a file is taken as it is; under a directory, `*.test.weir`
+/// anywhere and `*.weir` below a `tests` directory. Dot-directories
+/// (`.weir`'s vendored modules, `.git`) are never entered
+let discover (paths: string list) : Result<string list, string> =
+    let roots = if List.isEmpty paths then [ "." ] else paths
+
+    let underDir (root: string) : string list =
+        let found = ResizeArray<string>()
+
+        let rec walk (dir: string) (inTests: bool) =
+            for f in IO.Directory.EnumerateFiles dir do
+                let name = IO.Path.GetFileName f
+
+                if name.EndsWith ".weir" && (name.EndsWith ".test.weir" || inTests) then
+                    found.Add f
+
+            for d in IO.Directory.EnumerateDirectories dir do
+                let name = IO.Path.GetFileName d
+
+                if not (name.StartsWith ".") && name <> "node_modules" then
+                    walk d (inTests || name = "tests")
+
+        walk root (IO.Path.GetFileName(IO.Path.GetFullPath root) = "tests")
+
+        found
+        |> Seq.map (fun f ->
+            if f.StartsWith "./" || f.StartsWith ".\\" then
+                f.Substring 2
+            else
+                f)
+        |> List.ofSeq
+
+    let rec collect (acc: string list) (rest: string list) =
+        match rest with
+        | [] -> Ok(acc |> List.distinct |> List.sortWith (fun a b -> String.CompareOrdinal(a, b)))
+        | p :: tl ->
+            if IO.File.Exists p then
+                collect (p :: acc) tl
+            elif IO.Directory.Exists p then
+                collect (underDir p @ acc) tl
+            else
+                Error $"no file or directory at '{quoteData p}'"
+
+    try
+        collect [] roots
+    with
+    | :? UnauthorizedAccessException
+    | :? IO.IOException as ex -> Error ex.Message
+
+/// one case per line of the report file: `{"name": …, "ok": …}` with an
+/// optional `message`, `file`, `line`, `col` and `ms`. A line that is
+/// not one is counted, never guessed at
+let readCases (lines: string seq) : Case list * int =
+    let cases = ResizeArray<Case>()
+    let mutable unread = 0
+
+    for raw in lines do
+        if not (String.IsNullOrWhiteSpace raw) then
+            try
+                use doc = JsonDocument.Parse raw
+                let root = doc.RootElement
+
+                let text (key: string) =
+                    match root.TryGetProperty key with
+                    | true, v when v.ValueKind = JsonValueKind.String -> v.GetString()
+                    | _ -> ""
+
+                let number (key: string) (missing: int64) =
+                    match root.TryGetProperty key with
+                    | true, v when v.ValueKind = JsonValueKind.Number ->
+                        match v.TryGetInt64() with
+                        | true, n -> n
+                        | _ -> missing
+                    | _ -> missing
+
+                if root.ValueKind <> JsonValueKind.Object then
+                    unread <- unread + 1
+                else
+
+                    match root.TryGetProperty "name", root.TryGetProperty "ok" with
+                    | (true, name), (true, ok) when
+                        name.ValueKind = JsonValueKind.String
+                        && (ok.ValueKind = JsonValueKind.True || ok.ValueKind = JsonValueKind.False)
+                        ->
+                        cases.Add {
+                            Name = name.GetString()
+                            Ok = ok.GetBoolean()
+                            Message = text "message"
+                            File = text "file"
+                            Line = int (number "line" 0L)
+                            Col = int (number "col" 0L)
+                            Ms = number "ms" -1L
+                        }
+                    | _ -> unread <- unread + 1
+            with :? JsonException ->
+                unread <- unread + 1
+
+    List.ofSeq cases, unread
+
+/// run one file under this same binary: its output captured whole, its
+/// stdin closed, killed with its children past the timeout
+let runFile (weir: string) (o: Options) (file: string) : FileRun =
+    let report =
+        IO.Path.Combine(IO.Path.GetTempPath(), $"weir-test-{Guid.NewGuid():N}.jsonl")
+
+    let psi = Diagnostics.ProcessStartInfo(weir)
+    psi.ArgumentList.Add file
+    psi.RedirectStandardOutput <- true
+    psi.RedirectStandardError <- true
+    psi.RedirectStandardInput <- true
+    psi.UseShellExecute <- false
+    psi.Environment["WEIR_TEST_REPORT"] <- report
+
+    match o.Only with
+    | Some only -> psi.Environment["WEIR_TEST_ONLY"] <- only
+    | None -> psi.Environment.Remove "WEIR_TEST_ONLY" |> ignore
+
+    let output = Text.StringBuilder()
+
+    let keep (line: string) =
+        if not (isNull line) then
+            lock output (fun () -> output.AppendLine line |> ignore)
+
+    let clock = Diagnostics.Stopwatch.StartNew()
+
+    try
+        try
+            use p = new Diagnostics.Process(StartInfo = psi)
+            p.OutputDataReceived.Add(fun e -> keep e.Data)
+            p.ErrorDataReceived.Add(fun e -> keep e.Data)
+            p.Start() |> ignore
+            p.StandardInput.Close()
+            p.BeginOutputReadLine()
+            p.BeginErrorReadLine()
+
+            let timedOut = not (p.WaitForExit(int (min o.TimeoutMs (int64 Int32.MaxValue))))
+
+            if timedOut then
+                try
+                    p.Kill true
+                with _ ->
+                    ()
+
+            // the pumps finish with the pipes
+            p.WaitForExit()
+
+            let cases, unread =
+                if IO.File.Exists report then
+                    readCases (IO.File.ReadAllLines report)
+                else
+                    [], 0
+
+            {
+                File = file
+                ExitCode = (if timedOut then -1 else p.ExitCode)
+                TimedOut = timedOut
+                Output = lock output (fun () -> output.ToString())
+                Cases = cases
+                Unread = unread
+                Ms = clock.ElapsedMilliseconds
+            }
+        with ex -> {
+            File = file
+            ExitCode = -1
+            TimedOut = false
+            Output = $"weir test: could not run the file: {ex.Message}"
+            Cases = []
+            Unread = 0
+            Ms = clock.ElapsedMilliseconds
+        }
+    finally
+        try
+            IO.File.Delete report
+        with _ ->
+            ()
+
+/// did the file's run fail as a whole, apart from its cases
+let private fileFault (r: FileRun) : string option =
+    if r.TimedOut then
+        Some "timed out"
+    elif r.ExitCode <> 0 then
+        Some $"exited {r.ExitCode}"
+    elif r.Unread > 0 then
+        Some $"{r.Unread} report line(s) that are not a case"
+    else
+        None
+
+/// (passed, failed) as the summary counts them: each case, and one more
+/// for a file that failed apart from its cases or reported none
+let tally (r: FileRun) : int * int =
+    let passed = r.Cases |> List.filter _.Ok |> List.length
+    let failed = r.Cases.Length - passed
+
+    match fileFault r, r.Cases with
+    | Some _, _ -> passed, failed + 1
+    | None, [] -> 1, 0
+    | None, _ -> passed, failed
+
+let private duration (ms: int64) : string =
+    if ms < 0L then
+        ""
+    elif ms < 1000L then
+        $"{ms}ms"
+    else
+        (float ms / 1000.0).ToString("0.00", Globalization.CultureInfo.InvariantCulture)
+        + "s"
+
+/// the lines printed for one file. What a test file says of itself — a
+/// case's name, message and place — is quoted as data wherever the report
+/// goes, so it can neither forge a report line nor carry an escape; its
+/// captured output keeps its bytes behind the indent, and `clean` quotes
+/// that for a terminal
+let render (o: Options) (color: bool) (clean: string -> string) (timeoutMs: int64) (r: FileRun) : string list =
+    let green (s: string) =
+        if color then $"\x1b[32m{s}\x1b[0m" else s
+
+    let red (s: string) = Color.red color s
+    let ok = green "ok   "
+    let failMark = Color.bold color (red "FAIL ")
+    let file = quoteData r.File
+
+    let timing (ms: int64) =
+        match duration ms with
+        | "" -> ""
+        | t -> "  " + Color.dim color t
+
+    // a diff's own lines keep their sides apart
+    let messageLine (l: string) =
+        let l = quoteData l
+
+        if l.StartsWith "- " then red l
+        elif l.StartsWith "+ " then green l
+        else l
+
+    let indented (pad: string) (text: string) =
+        text.Replace("\r\n", "\n").TrimEnd('\n').Split '\n'
+        |> Array.map (fun l -> pad + messageLine l)
+        |> List.ofArray
+
+    let caseLines (c: Case) =
+        if c.Ok then
+            [ $"{ok} {file}  {quoteData c.Name}{timing c.Ms}" ]
+        else
+            [
+                $"{failMark} {file}  {quoteData c.Name}{timing c.Ms}"
+                if c.File <> "" then
+                    "      " + Color.cyan color $"{quoteData c.File}:{c.Line}:{c.Col}"
+                if c.Message <> "" then
+                    yield! indented "        " c.Message
+            ]
+
+    let fault = fileFault r
+
+    let fileLine =
+        match fault, r.Cases with
+        | Some why, _ ->
+            let why =
+                if r.TimedOut then
+                    $"timed out after {duration timeoutMs}"
+                else
+                    why
+
+            [ $"{failMark} {file}  " + red $"({why})" + timing r.Ms ]
+        | None, [] -> [ $"{ok} {file}{timing r.Ms}" ]
+        | None, _ -> []
+
+    let failed = fault.IsSome || r.Cases |> List.exists (fun c -> not c.Ok)
+
+    let outputLines =
+        if (failed || o.ShowOutput) && not (String.IsNullOrWhiteSpace r.Output) then
+            ("      " + Color.dim color "output:")
+            :: (r.Output.Replace("\r\n", "\n").TrimEnd('\n').Split '\n'
+                |> Array.map (fun l -> "        " + clean l)
+                |> List.ofArray)
+        else
+            []
+
+    (r.Cases |> List.collect caseLines) @ fileLine @ outputLines
+
+/// one JSON line per case, and one for a file that failed apart from
+/// its cases or reported none
+let renderJson (r: FileRun) : string list =
+    let line (write: Utf8JsonWriter -> unit) =
+        use buf = new IO.MemoryStream()
+
+        (use w = new Utf8JsonWriter(buf)
+         w.WriteStartObject()
+         w.WriteString("file", r.File)
+         write w
+         w.WriteEndObject())
+
+        Text.Encoding.UTF8.GetString(buf.ToArray())
+
+    let caseLine (c: Case) =
+        line (fun w ->
+            w.WriteString("name", c.Name)
+            w.WriteBoolean("ok", c.Ok)
+
+            if c.Message <> "" then
+                w.WriteString("message", c.Message)
+
+            if c.File <> "" then
+                w.WriteStartObject "at"
+                w.WriteString("file", c.File)
+                w.WriteNumber("line", c.Line)
+                w.WriteNumber("col", c.Col)
+                w.WriteEndObject()
+
+            if c.Ms >= 0L then
+                w.WriteNumber("ms", c.Ms)
+
+            if not c.Ok && r.Output <> "" then
+                w.WriteString("output", r.Output))
+
+    let fileLine =
+        match fileFault r, r.Cases with
+        | None, _ :: _ -> []
+        | fault, _ -> [
+            line (fun w ->
+                w.WriteBoolean("ok", fault.IsNone)
+
+                match fault with
+                | Some why -> w.WriteString("message", why)
+                | None -> ()
+
+                w.WriteNumber("ms", r.Ms)
+
+                if fault.IsSome && r.Output <> "" then
+                    w.WriteString("output", r.Output))
+          ]
+
+    (r.Cases |> List.map caseLine) @ fileLine
+
+// a path or a line of captured output: quoted for a terminal, its bytes
+// kept for a pipe
+let private forTerminal (s: string) : string =
+    if Console.IsOutputRedirected then s else quoteData s
+
+/// the whole command: 0 all passed, 1 a failure, 2 usage or nothing to run
+let run (args: string list) : int =
+    if args |> List.exists (fun a -> a = "--help" || a = "-h") then
+        Console.WriteLine usage
+        0
+    else
+
+        match parseArgs args with
+        | Error e ->
+            Console.Error.WriteLine $"weir test: {e}\n{usage}"
+            2
+        | Ok o ->
+            match discover o.Paths with
+            | Error e ->
+                Console.Error.WriteLine $"weir test: {e}"
+                2
+            | Ok [] ->
+                Console.Error.WriteLine
+                    "weir test: no test files — a test is a *.test.weir file, or a *.weir file under a tests/ directory"
+
+                2
+            | Ok files when o.List ->
+                files |> List.iter (forTerminal >> Console.WriteLine)
+                0
+            | Ok files ->
+                let color =
+                    not o.Json
+                    && (match o.Color with
+                        | Some c -> c
+                        | None -> Color.onStdout.Value)
+
+                let weir =
+                    match Environment.ProcessPath with
+                    | null -> "weir"
+                    | p -> p
+
+                let results: FileRun[] = Array.zeroCreate files.Length
+
+                let ready =
+                    files
+                    |> List.map (fun _ -> new Threading.ManualResetEventSlim(false))
+                    |> Array.ofList
+
+                let next = ref -1
+                let clock = Diagnostics.Stopwatch.StartNew()
+
+                let worker () =
+                    let mutable i = Threading.Interlocked.Increment next
+
+                    while i < files.Length do
+                        results[i] <- runFile weir o files[i]
+                        ready[i].Set()
+                        i <- Threading.Interlocked.Increment next
+
+                let workers = [
+                    for _ in 1 .. min o.Jobs files.Length ->
+                        let t = Threading.Thread(worker, IsBackground = true)
+                        t.Start()
+                        t
+                ]
+
+                // each file's lines as soon as every file before it is done
+                let mutable passed = 0
+                let mutable failed = 0
+
+                for i in 0 .. files.Length - 1 do
+                    ready[i].Wait()
+                    let r = results[i]
+                    let p, f = tally r
+                    passed <- passed + p
+                    failed <- failed + f
+
+                    let lines =
+                        if o.Json then
+                            renderJson r
+                        else
+                            render o color forTerminal o.TimeoutMs r
+
+                    lines |> List.iter Console.WriteLine
+
+                workers |> List.iter (fun t -> t.Join())
+
+                let files' =
+                    if files.Length = 1 then
+                        "1 file"
+                    else
+                        $"{files.Length} files"
+
+                if o.Json then
+                    Console.WriteLine
+                        $"{{\"summary\":{{\"passed\":{passed},\"failed\":{failed},\"files\":{files.Length},\"ms\":{clock.ElapsedMilliseconds}}}}}"
+                else
+                    let green (s: string) =
+                        if color then $"\x1b[32m{s}\x1b[0m" else s
+
+                    let failedText =
+                        if failed > 0 then
+                            Color.bold color (Color.red color $"{failed} failed")
+                        else
+                            $"{failed} failed"
+
+                    let passedText =
+                        if failed = 0 then
+                            green $"{passed} passed"
+                        else
+                            $"{passed} passed"
+
+                    Console.WriteLine(
+                        $"{failedText}, {passedText} in {files'} "
+                        + Color.dim color $"({duration clock.ElapsedMilliseconds})"
+                    )
+
+                if failed > 0 then 1 else 0
