@@ -262,8 +262,12 @@ let rec private walkExpr
             elif networkMembers.Contains qual then
                 // an `Http.get "lit"`-shaped request names its url
                 add (Network(qual, pathArg |> Option.bind requestUrlLit)) span
+            elif procMembers.Contains qual then
+                add (ProcCtl qual) span
             elif envOneVar.Contains qual then
                 add (EnvRead $"a named variable ({qual})") span
+            elif qual = "Env.vars" then
+                add (EnvRead "the entire environment (Env.vars)") span
 
     // the file sink's destination [D:into-file]: the (append, path) pair
     // the desugar carries ahead of the program; a literal path names the
@@ -377,7 +381,8 @@ let rec private walkExpr
 
          skipChildren <- true
      // the path piped in (`path |> File.readFrom 0B`): the pipe's left
-     // side fills the member's last slot
+     // side fills the member's last slot — a request's url too, in the
+     // piped idiom (`Http.get u |> Http.expect`) [D:fetch-retired]
      | TEPipe(lhs, rhs) when memberOf rhs <> "" && pathSlotOf (memberOf rhs) = List.length (argsOf rhs) ->
          classifyMember (memberOf rhs) (Some lhs) te.Span
          walkExpr binds site acc lhs
@@ -385,13 +390,6 @@ let rec private walkExpr
          for a in argsOf rhs do
              walkExpr binds site acc a
 
-         skipChildren <- true
-     // the piped idiom (`Http.get u |> Http.expect`) [D:fetch-retired]:
-     // upgrade the bare network fact with the request's literal url; the
-     // member var is fully handled, so walk only the request side
-     | TEPipe(reqArg, { Kind = TEVar q }) when networkMembers.Contains q ->
-         add (Network(q, requestUrlLit reqArg)) te.Span
-         walkExpr binds site acc reqArg
          skipChildren <- true
      // the bare builtins that touch the directory [D:purity-ambient]:
      // `cd` moves the process, `ls` reads where it stands

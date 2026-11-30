@@ -269,6 +269,35 @@ check(exited["body"]["exitCode"] == 0 and "2" in s.output("stdout"), f"the scrip
 s.request("disconnect")
 s.p.wait(timeout=10)
 
+# a breakpoint asked for before the script could be asked is answered
+# unverified with an id, and a `breakpoint` event says where it landed
+early = os.path.join(d, "early.weir")
+with open(early, "w") as f:
+    f.write("let a = 1\n// a note\nlet b = a + 1\nprint $\"{b}\"\n")
+s = Session(d)
+s.request("initialize", {"adapterID": "weir"})
+s.request("launch", {"program": early, "cwd": d})
+r = s.request("setBreakpoints", {"source": {"path": early}, "breakpoints": [{"line": 2}, {"line": 4}]})
+asked = r["body"]["breakpoints"]
+s.wait_event("initialized")
+if all(b["verified"] for b in asked):
+    landed = sorted(b["line"] for b in asked)
+else:
+    check(all((not b["verified"]) and "id" in b and b.get("message") for b in asked), f"an early breakpoint is pending, with an id: {asked}")
+    changed = {}
+    for i in range(len(asked)):
+        e = s.wait_event("breakpoint", i)
+        changed[e["body"]["breakpoint"]["id"]] = e["body"]["breakpoint"]
+    check(sorted(changed) == sorted(b["id"] for b in asked) and all(b["verified"] for b in changed.values()), f"each early breakpoint is resolved by an event: {changed}")
+    landed = sorted(b["line"] for b in changed.values())
+check(landed == [3, 4], f"an early breakpoint lands where a later one would: {landed}")
+s.request("configurationDone")
+stop = s.wait_event("stopped")
+frames = s.request("stackTrace", {"threadId": 1})["body"]["stackFrames"]
+check(frames[0]["line"] == 3, f"the early breakpoint stops the script: {stop} {frames}")
+s.request("disconnect")
+s.p.wait(timeout=10)
+
 # a script that fails its check never reaches a breakpoint: its error is
 # output, and the session ends with its exit code
 bad = os.path.join(d, "bad.weir")

@@ -2295,6 +2295,27 @@ let hunt5Tests =
                 ] do
                 Expect.stringContains out needle "the sink is a write"
         }
+        test "--can keeps a member's fact when it is piped or applied [D:can-report]" {
+            let out =
+                caps [
+                    "within proc srv = sleep 5"
+                    "    srv |> Proc.stop"
+                    "within proc w = sleep 5"
+                    "    let _c = Proc.wait w"
+                    "    ()"
+                    "let _all = Env.vars"
+                    "let _body = Http.get \"https://example.test/x\" |> Http.expect"
+                ]
+
+            for needle in
+                [
+                    "Proc.stop  hunt5.weir:2:"
+                    "Proc.wait  hunt5.weir:4:"
+                    "the entire environment (Env.vars)"
+                    "https://example.test/x"
+                ] do
+                Expect.stringContains out needle "the member is reported"
+        }
         test "--can reads a reader's path from its own slot [D:file-reader-order]" {
             let out =
                 caps [

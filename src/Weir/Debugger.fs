@@ -499,6 +499,8 @@ type private Adapter() =
     let mutable listener: Net.Sockets.TcpListener = null
     let mutable stopOnEntry = false
     let pending = ResizeArray<string * int list>()
+    // the ids of breakpoints answered before the script could be asked
+    let earlyIds = Collections.Generic.Dictionary<string * int, int>()
     let mutable finished = false
     // set when the script's check is done: breakpoints verify from here
     let ready = new Threading.ManualResetEventSlim(false)
@@ -551,17 +553,26 @@ type private Adapter() =
             with _ ->
                 false
 
-    // ask the stopped script something and wait for its one-line answer
+    // ask the stopped script something and wait for its one-line answer.
+    // One question at a time — the request loop and the hand-over thread
+    // both ask, and the answers carry no name — and an answer that came
+    // after its question gave up is dropped, never read as the next one's
+    let askGate = obj ()
+
     let ask (build: Utf8JsonWriter -> unit) : JsonDocument option =
-        if toChild build then
+        lock askGate (fun () ->
             let mutable text = null
 
-            if replies.TryTake(&text, 5000) then
-                Some(JsonDocument.Parse text)
+            while replies.TryTake(&text) do
+                ()
+
+            if toChild build then
+                if replies.TryTake(&text, 5000) then
+                    Some(JsonDocument.Parse text)
+                else
+                    None
             else
-                None
-        else
-            None
+                None)
 
     // a file's breakpoints, handed to the script and answered: each
     // (requested line, verified, the line it landed on, the reason it did
@@ -739,8 +750,31 @@ type private Adapter() =
                         while not (ready.Wait 20) && not child.HasExited do
                             ()
 
+                        // an early breakpoint was answered unverified: say
+                        // where each landed, or why it did not
                         for file, lines in lock pending (fun () -> List.ofSeq pending) do
-                            askBreakpoints file lines |> ignore
+                            match askBreakpoints file lines with
+                            | Some resolved ->
+                                for line, verified, at, message in resolved do
+                                    match lock earlyIds (fun () -> earlyIds.TryGetValue((file, line))) with
+                                    | true, id ->
+                                        event
+                                            "breakpoint"
+                                            (jfields {
+                                                "reason", "changed"
+
+                                                "breakpoint",
+                                                jobj {
+                                                    "id", id
+                                                    "verified", verified
+                                                    "line", (if verified then at else line)
+
+                                                    if not verified then
+                                                        "message", message
+                                                }
+                                            })
+                                    | _ -> ()
+                            | None -> ()
 
                     // a script that died at its check never linked: the
                     // session still opens, and its exit follows
@@ -822,9 +856,20 @@ type private Adapter() =
                   ]
                 | None -> [
                     for l in lines ->
+                        let id =
+                            lock earlyIds (fun () ->
+                                match earlyIds.TryGetValue((file, l)) with
+                                | true, id -> id
+                                | _ ->
+                                    let id = earlyIds.Count + 1
+                                    earlyIds[(file, l)] <- id
+                                    id)
+
                         jobj {
-                            "verified", true
+                            "id", id
+                            "verified", false
                             "line", l
+                            "message", "pending: checked against the script once it has loaded"
                         }
                   ]
 

@@ -109,6 +109,15 @@ if text.count("break> ") != 4 or "1 : int" not in text or "2 : int" not in text:
 if "\n30\n" not in text.replace("\r", "") or code != 0:
     failures.append(f"both arms go on and the script finishes: exit {code}, {text[-300:]!r}")
 
+# #quit at one arm's prompt ends the script: the arms that were waiting
+# for the prompt never open their own
+text, code = session(
+    ["#quit"],
+    script='let work n =\n    Debug.break ()\n    n * 10\nlet rs = [1; 2; 3] |> Seq.pmap work |> Seq.sum\nprint $"{rs}"\n',
+)
+if text.count("break> ") != 1 or code != 1:
+    failures.append(f"#quit in one arm ends every arm's break: exit {code}, {text.count('break> ')} prompt(s) in {text[-600:]!r}")
+
 # a child weir under `| complete` inherits the terminal's stdin but its
 # stderr is the parent's capture: the break is skipped, not opened with
 # its banner captured [D:debug-break-terminals]

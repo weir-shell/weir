@@ -4661,6 +4661,9 @@ let private csvRows
                 | Some(id, pty), _, _ ->
                     match runCreate id (scalar pty s) with
                     | Ok v -> v
+                    // a validator's message may quote the cell
+                    // [D:from-secret-excerpt]
+                    | Error _ when holdsSecret -> failwith $"{at}: the cell is refused by its type, {secretExcerpt}"
                     | Error msg -> failwith $"{at}: {msg}"
                 | _, _, Some c ->
                     let num =
@@ -4668,7 +4671,15 @@ let private csvRows
                         | true, n -> Some n
                         | _ -> None
 
-                    decodeCoded at c (Some s) num
+                    // the codec's message quotes the cell
+                    // [D:from-secret-excerpt]
+                    if holdsSecret then
+                        try
+                            decodeCoded at c (Some s) num
+                        with Failure _ ->
+                            failwith $"{at}: [<{codecName c}>] does not read this cell, {secretExcerpt}"
+                    else
+                        decodeCoded at c (Some s) num
                 | _, TStr, _ -> VStr s
                 // the cell wraps on the way in [D:secret-read]
                 | _, TSecret, _ -> VSecret s

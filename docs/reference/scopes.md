@@ -471,7 +471,9 @@ until stopped
   that a `%2F` stays, so a slash inside a segment never splits it; dot
   segments are normalised. A malformed escape (`%zz`, a lone `%`) gets
   400 before any handler, and so does a path that decodes to a control
-  character (`%0d%0a`).
+  character (`%0d%0a`). One limit: `%2F` and `%252F` both arrive as
+  the text `%2F`, so a handler can't tell an encoded slash from those
+  three literal characters.
 - `query`: the raw string, no leading `?`
 - `headers`: one pair per value, in arrival order. Repeated headers
   stay whole. Compare names case-insensitively.

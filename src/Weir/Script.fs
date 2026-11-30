@@ -55,6 +55,9 @@ let bindStatement (venv: Eval.Env) (kind: CheckedKind) : StatementBinds = bindCh
 // one prompt at a time [D:debug-aids]: parallel arms reaching a break
 // share the one terminal, so each waits for the prompt before it to close
 let private promptGate = obj ()
+// `#quit` at one arm's prompt ends the script: an arm that was waiting for
+// the prompt leaves with it, never opening its own
+let mutable private promptQuit = false
 
 // the prompt `Debug.break ()` opens [D:debug-aids]: one line an entry,
 // checked against the scope the break stands in and run over its values;
@@ -72,6 +75,10 @@ let breakPrompt (at: string) (tenv0: TypeEnv) (venv0: Eval.Env) : unit =
     | None ->
 
         lock promptGate (fun () ->
+            if promptQuit then
+                raise (Eval.ExitRequest 1)
+
+            Session.checkCancels ()
             let savedNode = Eval.RunPos.Current
             let savedExact = Eval.RunPos.Exact
             Console.Out.Flush()
@@ -101,7 +108,9 @@ let breakPrompt (at: string) (tenv0: TypeEnv) (venv0: Eval.Env) : unit =
                     match line.Trim() with
                     | ""
                     | "#continue" -> go <- false
-                    | "#quit" -> raise (Eval.ExitRequest 1)
+                    | "#quit" ->
+                        promptQuit <- true
+                        raise (Eval.ExitRequest 1)
                     | "#vars" ->
                         for KeyValue(n, _) in venv do
                             if not (n.StartsWith "Self.") then
@@ -134,14 +143,11 @@ let breakPrompt (at: string) (tenv0: TypeEnv) (venv0: Eval.Env) : unit =
 
                                         // binary refuses the terminal here as at every echo
                                         // [D:binary-echo]
-                                        if
-                                            not Console.IsErrorRedirected && Eval.echoBinary Eval.echoPipedCap shown
-                                        then
+                                        if Eval.echoBinary Eval.echoPipedCap shown then
                                             Console.Error.WriteLine
                                                 $": {formatEchoTy te.Ty} (binary output — the echo refuses a terminal; print it deliberately)"
                                         else
-                                            let struct (rendered, tail) =
-                                                Eval.echoShown Console.IsErrorRedirected Eval.echoPipedCap shown
+                                            let struct (rendered, tail) = Eval.echoShown false Eval.echoPipedCap shown
 
                                             Console.Error.WriteLine $"{rendered} : {formatEchoTy te.Ty}{tail}"
                                 | Declares -> Console.Error.WriteLine "error: a module line belongs in a file"

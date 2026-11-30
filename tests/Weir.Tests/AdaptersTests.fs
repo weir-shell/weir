@@ -9241,6 +9241,25 @@ let csvTests =
                     "'CGen' is generic — name the instance the rows hold, e.g. from csv CGen<int>"
                     "a bare generic name"
             }
+            test "a wide line of quoted cells costs its length, not its square [D:csv-hunt5]" {
+                let cells = 60000
+                let header = System.String.Join(",", Seq.init cells (fun i -> $"c{i}"))
+                let row = System.String.Join(",", Seq.init cells (fun i -> $"\"v{i}\""))
+                let sw = System.Diagnostics.Stopwatch.StartNew()
+
+                match Weir.Csv.records [ 1, header; 2, row; 3, row ] with
+                | Ok rows ->
+                    Expect.equal (rows |> List.map (snd >> List.length)) [ cells; cells; cells ] "every cell read"
+                | Error e -> failtest e
+
+                Expect.isLessThan sw.Elapsed.TotalSeconds 3.0 "linear in the line"
+
+                Expect.equal
+                    (Weir.Csv.records [ 1, "a,b"; 2, "\u00e9,\"open" ])
+                    (Error
+                        "line 2, col 3: a quoted cell is never closed — the cell that opens here runs to the end of the input")
+                    "the open quote is still named by its column, in code points"
+            }
             test "validated types and Secret are cells: validate runs, a Secret wraps and is never echoed [D:csv-hunt5]" {
                 let script = [
                     "type Email = Email of string"
@@ -9262,6 +9281,19 @@ let csvTests =
                     "if Secret.reveal r.tok <> \"hunter2\" || show r.tok <> \"***\" then fail \"secret\""
                     "match [\"user,n,tok\"; \"ada,xx,hunter2\"] |> from csv R |> Seq.freeze |> try result with"
                     "| Error m when m == \"from csv: line 2: column 'n': expected int, got <excerpt withheld: the type holds a Secret>\" -> ()"
+                    "| other -> fail (show other)"
+                    // a codec's and a validator's message quote the cell: withheld too
+                    "type T = {"
+                    "    [<EpochMs>]"
+                    "    at: Instant"
+                    "    mail: Email"
+                    "    tok: Secret"
+                    "}"
+                    "match [\"at,mail,tok\"; \"hunter2,a@b,1\"] |> from csv T |> Seq.freeze |> try result with"
+                    "| Error m when m == \"from csv: line 2: column 'at': [<EpochMs>] does not read this cell, <excerpt withheld: the type holds a Secret>\" -> ()"
+                    "| other -> fail (show other)"
+                    "match [\"at,mail,tok\"; \"1,hunter2,x\"] |> from csv T |> Seq.freeze |> try result with"
+                    "| Error m when m == \"from csv: line 2: column 'mail': the cell is refused by its type, <excerpt withheld: the type holds a Secret>\" -> ()"
                     "| other -> fail (show other)"
                 ]
 

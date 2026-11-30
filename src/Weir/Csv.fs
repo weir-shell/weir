@@ -20,8 +20,10 @@ let records (lines: (int * string) list) : Result<(int * string list) list, stri
     // where the record under way began; 0 between records
     let mutable start = 0
     let mutable quoted = false
-    // where the open quote sits, for the never-closed error
-    let mutable openedAt = (0, 0)
+    // where the open quote sits, for the never-closed error: its line's
+    // number and text and the index in it — the column is counted only
+    // when the error is raised
+    let mutable openedAt = (0, "", 0)
     // the cell was closed by its quote: only a comma or the line's end may follow
     let mutable closed = false
     let mutable error = None
@@ -81,7 +83,7 @@ let records (lines: (int * string) list) : Result<(int * string list) list, stri
                     elif c = '"' then
                         if cell.Length = 0 then
                             quoted <- true
-                            openedAt <- (n, col ())
+                            openedAt <- (n, line, i)
                         else
                             error <-
                                 Some
@@ -100,7 +102,8 @@ let records (lines: (int * string) list) : Result<(int * string list) list, stri
     match error with
     | Some e -> Error e
     | None when quoted ->
-        let l, c = openedAt
+        let l, text, at = openedAt
+        let c = Types.CodePoints.length (text.Substring(0, at)) + 1
 
         Error
             $"line {l}, col {c}: a quoted cell is never closed — the cell that opens here runs to the end of the input"
