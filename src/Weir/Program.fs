@@ -981,7 +981,7 @@ let main argv =
                 + "       weir check [--json] <script>            diagnostics only (no evaluation)\n"
                 + "       weir check --can [--strict] [--json] <script>  the static capability report\n"
                 + "       weir fmt [--check] <script>             canonical formatter\n"
-                + "       weir test [paths...]                    run the test files (*.test.weir, tests/**/*.weir), one process each\n"
+                + "       weir test [paths...]                    run the *.test.weir files, one process each\n"
                 + "       weir lsp                                language server (stdio)\n"
                 + "       weir dap                                debug adapter (stdio), for an editor's debugger\n"
                 + "       weir add sig [--global] <tool>          generate a command signature from the installed binary\n"

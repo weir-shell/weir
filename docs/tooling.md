@@ -20,7 +20,7 @@ usage: weir                                    the REPL
        weir check [--json] <script>            diagnostics only (no evaluation)
        weir check --can [--strict] [--json] <script>  the static capability report
        weir fmt [--check] <script>             canonical formatter
-       weir test [paths...]                    run the test files (*.test.weir, tests/**/*.weir), one process each
+       weir test [paths...]                    run the *.test.weir files, one process each
        weir lsp                                language server (stdio)
        weir dap                                debug adapter (stdio), for an editor's debugger
        weir add sig [--global] <tool>          generate a command signature from the installed binary
@@ -170,8 +170,10 @@ ok    tests/paths.weir  16ms
 ```
 
 **Which files.** Under each path you give (the working directory when
-you give none): every `*.test.weir`, and every `*.weir` below a
-directory named `tests`. A path that is a file is run as it is.
+you give none): every file named `*.test.weir`. The name is the opt-in:
+a fixture or a helper script is never run just because it sits in a
+`tests` directory. A path that is a file is run as it is, whatever it
+is called.
 Directories whose name starts with a dot are skipped, so vendored
 modules under `.weir/` are never run. `--list` prints the files and
 runs nothing.

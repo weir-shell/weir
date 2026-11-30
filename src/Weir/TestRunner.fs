@@ -46,7 +46,7 @@ type Options = {
 
 let usage =
     "usage: weir test [paths...] [--only <text>] [--jobs <n>] [--timeout <duration>] [--show-output] [--list] [--json] [--color | --no-color]\n"
-    + "       runs every test file under the paths (default: the working directory): *.test.weir, and *.weir under a tests/ directory;\n"
+    + "       runs every test file under the paths (default: the working directory): the *.test.weir files (a named file runs whatever it is called);\n"
     + "       each file is its own weir process; exit 0 when all pass, 1 when one fails, 2 on a usage error or when there is nothing to run"
 
 /// the options, or the usage error's message
@@ -86,8 +86,9 @@ let parseArgs (args: string list) : Result<Options, string> =
         args
 
 /// the test files under the paths, as written, in ordinal order: a path
-/// that is a file is taken as it is; under a directory, `*.test.weir`
-/// anywhere and `*.weir` below a `tests` directory. Dot-directories
+/// that is a file is taken as it is; under a directory, the files named
+/// `*.test.weir` — the name is the opt-in, so a fixture or a script that
+/// merely sits under a `tests` directory is never run. Dot-directories
 /// (`.weir`'s vendored modules, `.git`) are never entered
 let discover (paths: string list) : Result<string list, string> =
     let roots = if List.isEmpty paths then [ "." ] else paths
@@ -95,20 +96,18 @@ let discover (paths: string list) : Result<string list, string> =
     let underDir (root: string) : string list =
         let found = ResizeArray<string>()
 
-        let rec walk (dir: string) (inTests: bool) =
+        let rec walk (dir: string) =
             for f in IO.Directory.EnumerateFiles dir do
-                let name = IO.Path.GetFileName f
-
-                if name.EndsWith ".weir" && (name.EndsWith ".test.weir" || inTests) then
+                if (IO.Path.GetFileName f).EndsWith ".test.weir" then
                     found.Add f
 
             for d in IO.Directory.EnumerateDirectories dir do
                 let name = IO.Path.GetFileName d
 
                 if not (name.StartsWith ".") && name <> "node_modules" then
-                    walk d (inTests || name = "tests")
+                    walk d
 
-        walk root (IO.Path.GetFileName(IO.Path.GetFullPath root) = "tests")
+        walk root
 
         // one spelling on every platform: Windows takes `/`, and the
         // report, `--list` and a case's own place then read the same
@@ -447,7 +446,7 @@ let run (args: string list) : int =
                 2
             | Ok [] ->
                 Console.Error.WriteLine
-                    "weir test: no test files — a test is a *.test.weir file, or a *.weir file under a tests/ directory"
+                    "weir test: no test files — a test is a file named *.test.weir (name another file to run it as one: weir test <file>)"
 
                 2
             | Ok files when o.List ->

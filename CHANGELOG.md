@@ -1,5 +1,15 @@
 # Changelog
 
+## v0.0.105
+
+### Changed
+
+- **`weir test` runs only files named `*.test.weir`.** It also ran
+  every `.weir` file under a `tests/` directory, which executed
+  fixtures, helper scripts and modules that were never tests. The name
+  is now the only opt-in. Rename a test to `<name>.test.weir`, or pass
+  the file: `weir test tests/semver.weir` still runs it.
+
 ## v0.0.104
 
 ### Added
