@@ -581,6 +581,31 @@ let run (path: string) (scriptArgs: string list) : int =
                             | true, (file, _, l, c) -> Some(shownFile file, l, (if exact then c else firstCol file l))
                             | _ -> None
 
+                    // the same origin as data, for `try located`
+                    // [D:try-located]: full paths, so a caller can tell
+                    // its own file from a helper's
+                    Eval.raiseOrigin <-
+                        System.Func<exn, struct ((string * int * int) * (string * int * int) list)>(fun ex ->
+                            let dataPos (exact: bool) (n: obj) =
+                                if isNull n then
+                                    None
+                                else
+                                    match runPositions.TryGetValue n with
+                                    | true, (file, _, l, c) ->
+                                        Some(IO.Path.GetFullPath file, l, (if exact then c else firstCol file l))
+                                    | _ -> None
+
+                            let origin, frames =
+                                match Eval.blameOf ex with
+                                | Some b ->
+                                    dataPos b.Exact b.Node, b.Frames |> Seq.choose (dataPos false) |> List.ofSeq
+                                | None -> dataPos Eval.RunPos.Exact Eval.RunPos.Current, []
+
+                            match origin, frames with
+                            | Some o, fs -> struct (o, fs)
+                            | None, f :: fs -> struct (f, fs)
+                            | None, [] -> struct (("", 0, 0), []))
+
                     let runtimeErrorAt (lineNo: int) (ex: exn) : string =
                         let origin, frames =
                             match Eval.blameOf ex with

@@ -6978,6 +6978,106 @@ let private planMembers: (string * Ty * Value) list =
     ]
 
 
+// ---- Diff [D:diff-of]: where two values of one type differ -----------
+// Structural, sequences included (`==` refuses those): one `-`/`+` pair
+// of lines per difference, each naming the path to it; no lines when
+// the two are the same
+let private diffValues (expected: Value) (actual: Value) : string list =
+    let out = ResizeArray<string>()
+    let cap = 200
+    let diffDepth = 100
+    let mutable dropped = 0
+
+    let line (sign: string) (path: string) (text: string) =
+        if out.Count < cap then
+            out.Add(
+                if path = "" then
+                    $"{sign} {text}"
+                else
+                    $"{sign} {path}: {text}"
+            )
+        else
+            dropped <- dropped + 1
+
+    // past this nesting the two sides are compared whole [D:eq-depth]:
+    // equality is a heap work-list and the renderer bounds itself, so a
+    // value of any depth costs no stack here
+    let rec go (depth: int) (path: string) (a: Value) (b: Value) =
+        match a, b with
+        | _ when depth >= diffDepth ->
+            if not (a.Equals b) then
+                line "-" path (formatValue a)
+                line "+" path (formatValue b)
+        | VRecord(_, fa), VRecord(_, fb) ->
+            for k, va in fa do
+                match fb |> List.tryFind (fun (kb, _) -> kb = k) with
+                | Some(_, vb) -> go (depth + 1) $"{path}.{k}" va vb
+                | None -> line "-" $"{path}.{k}" (formatValue va)
+
+            for k, vb in fb do
+                if not (fa |> List.exists (fun (ka, _) -> ka = k)) then
+                    line "+" $"{path}.{k}" (formatValue vb)
+        | VUnion(ca, Some pa), VUnion(cb, Some pb) when ca = cb -> go (depth + 1) path pa pb
+        | VTuple xs, VTuple ys when xs.Length = ys.Length ->
+            List.iteri2 (fun i x y -> go (depth + 1) $"{path}.{i}" x y) xs ys
+        | VSeq xs, VSeq ys ->
+            let xs = Seq.toArray xs
+            let ys = Seq.toArray ys
+
+            for i in 0 .. max xs.Length ys.Length - 1 do
+                if i < xs.Length && i < ys.Length then
+                    go (depth + 1) $"{path}[{i}]" xs[i] ys[i]
+                elif i < xs.Length then
+                    line "-" $"{path}[{i}]" (formatValue xs[i])
+                else
+                    line "+" $"{path}[{i}]" (formatValue ys[i])
+        | VMap ma, VMap mb ->
+            for KeyValue(k, va) in ma do
+                match Map.tryFind k mb with
+                | Some vb -> go (depth + 1) $"{path}[{formatValue k}]" va vb
+                | None -> line "-" $"{path}[{formatValue k}]" (formatValue va)
+
+            for KeyValue(k, vb) in mb do
+                if not (Map.containsKey k ma) then
+                    line "+" $"{path}[{formatValue k}]" (formatValue vb)
+        // a text of several lines differs by its lines
+        | VStr x, VStr y when x <> y && (x.Contains '\n' || y.Contains '\n') ->
+            let xs = x.Split '\n'
+            let ys = y.Split '\n'
+
+            for i in 0 .. max xs.Length ys.Length - 1 do
+                let at =
+                    if path = "" then
+                        $"line {i + 1}"
+                    else
+                        $"{path} line {i + 1}"
+
+                if i < xs.Length && i < ys.Length then
+                    if xs[i] <> ys[i] then
+                        line "-" at (formatValue (VStr xs[i]))
+                        line "+" at (formatValue (VStr ys[i]))
+                elif i < xs.Length then
+                    line "-" at (formatValue (VStr xs[i]))
+                else
+                    line "+" at (formatValue (VStr ys[i]))
+        | _ ->
+            if not (a.Equals b) then
+                line "-" path (formatValue a)
+                line "+" path (formatValue b)
+
+    go 0 "" expected actual
+
+    if dropped > 0 then
+        out.Add $"… {dropped} more line(s)"
+
+    List.ofSeq out
+
+let private diffMembers: (string * Ty * Value) list = [
+    "of",
+    TFun(tA, TFun(tA, TSeq TStr)),
+    VBuiltin(fun expected -> VBuiltin(fun actual -> VSeq(diffValues expected actual |> List.map VStr |> Seq.ofList)))
+]
+
 // ---- Map<K, V> [D:map-keys]: any equatable key ---------------------
 // The key var 'k carries Eq (the Map module's scheme override); the
 // order is Value's CompareTo. The wire takes string keys only
@@ -7980,6 +8080,7 @@ let private moduleTable: (string * (string * Ty * Value) list) list = [
     // ops/preview/apply/isEmpty (the `plan` scope itself is a keyword
     // head, not a member)
     "Plan", planMembers
+    "Diff", diffMembers
     "Float", floatMembers
 ]
 
@@ -9564,6 +9665,12 @@ let builtinDocs: Lazy<Map<string, BuiltinDoc>> =
                 None
                 None
              |> named [ "plan" ])
+            "Diff.of",
+            (bd
+                "Where two values of one type differ: a `-` line (the first value) and a `+` line (the second) per difference, each naming the path to it (.field, [index], line N of a multi-line string). No lines when they are the same. It compares structurally, sequences included, which == refuses; both sides are read whole, so an endless sequence never finishes. A Secret that differs is shown as ***."
+                (Some "Diff.of {| name = \"ada\"; tags = [\"a\"; \"b\"] |} {| name = \"ada\"; tags = [\"a\"; \"c\"] |}")
+                None
+             |> named [ "expected"; "actual" ])
             "Plan.isEmpty",
             (bd "True when the plan recorded no operations, for example because the script only read things." None None
              |> named [ "plan" ])
@@ -9952,6 +10059,16 @@ let builtinDocs: Lazy<Map<string, BuiltinDoc>> =
                 None
                 None
             "EnvVar", bd "A name/value environment pair. From `Env.vars` / `pair` / `ofPairs` / `fromFile`." None None
+            "Raised",
+            bd
+                "What `e |> try located` carries when e raised: message, the error text; at, where it was raised; callers, the calls that led there, innermost first. A helper that reports failures picks the first position outside its own file."
+                None
+                None
+            "RaisedAt",
+            bd
+                "A place in a script: file (the full path), line and col. In a session with no script file (weir -e, the REPL) the file is empty and the numbers are 0."
+                None
+                None
             "FileLine",
             bd
                 "One line of a File.readFrom chunk: line, its text, and end, the byte offset just past it. An end is a valid offset for File.readFrom, so a reader can resume after any line."

@@ -61,6 +61,7 @@ let rows: ModuleRow list = [
     row "Option" "presence and absence: map, bind, defaults" (NoEffect)
     row "Path" "path text and discovery: join, confine, glob, temp dirs" (NoEffect)
     row "Plan" "plan/apply: preview a plan's ops before applying" (NoEffect)
+    row "Diff" "where two values of one type differ, sequences included" (NoEffect)
     row "Poll" "poll's options record: defaults" (NoEffect)
     row "Proc" "scoped process handles: pid, running, tail, wait, stop" (Writes "touches a process")
     row "Reply" "a handler's responses: empty, text, html, json, rawJson, stream, redirect" (NoEffect)

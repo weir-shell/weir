@@ -98,6 +98,13 @@ The expression twin of `| complete`:
   `Error message`. `Result` has `map`, `bind`, `mapError`,
   `defaultValue`, `toOption` and `isOk`. `Result.bind` chains a step
   that returns a `Result` itself; there is no bind operator.
+- `e |> try located` is `Result<'T, Raised>`: the message with where it
+  was raised. `Raised` is `{ message: string; at: RaisedAt; callers:
+  seq<RaisedAt> }` and `RaisedAt` is `{ file: string; line: int; col:
+  int }`: `at` is the failing line, `callers` the calls that led to it,
+  innermost first, with full paths. A test helper uses it to report the
+  caller's line instead of its own. With no script file (`-e`, the
+  REPL) the file is empty and the numbers are 0.
 - It captures everything to its left (`|>` groups left to right) and
   evaluates it fully, sequences included, so no failure surfaces after
   `try` returns. An infinite sequence on the left never finishes.

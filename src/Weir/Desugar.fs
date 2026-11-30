@@ -177,7 +177,7 @@ let binOp op l r = {
 let pipeOp l r =
     let kind =
         match r.Kind with
-        | ETryForm asResult -> ETry(l, asResult)
+        | ETryForm mode -> ETry(l, mode)
         // and its inverse [D:orfail-form]: the form's own span is the raise site
         | EOrFailForm msg -> EOrFail(l, msg, r.Span)
         | _ -> EPipe(l, r)

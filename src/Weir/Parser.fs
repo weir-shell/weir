@@ -2785,15 +2785,22 @@ let private fromExpr =
             Span = span
         }
 
-// the `try` form [D:try-form]: `try` or `try result`, only meaningful after
-// `|>` (pipeOp folds it); `result` is a modifier word here, no keyword
+// the `try` form [D:try-form]: `try`, `try result` or `try located`
+// [D:try-located], only meaningful after `|>` (pipeOp folds it); `result`
+// and `located` are modifier words here, no keywords
 let private tryForm =
     spanned (
         keyword "try"
-        >>. opt (attempt (pstring "result" .>> notFollowedBy (satisfy isIdentCont) .>> ws))
+        >>. opt (
+            attempt (
+                (pstring "result" >>% TryResult <|> (pstring "located" >>% TryLocated))
+                .>> notFollowedBy (satisfy isIdentCont)
+                .>> ws
+            )
+        )
     )
     |>> fun (r, span) -> {
-        Kind = ETryForm r.IsSome
+        Kind = ETryForm(defaultArg r TryOption)
         Span = span
     }
 

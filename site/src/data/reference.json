@@ -196,6 +196,18 @@
       ]
     },
     {
+      "name": "Diff",
+      "members": [
+        {
+          "name": "of",
+          "signature": "Diff.of (expected: \u0027a) (actual: \u0027a) : seq\u003Cstring\u003E",
+          "summary": "Where two values of one type differ: a \u0060-\u0060 line (the first value) and a \u0060\u002B\u0060 line (the second) per difference, each naming the path to it (.field, [index], line N of a multi-line string). No lines when they are the same. It compares structurally, sequences included, which == refuses; both sides are read whole, so an endless sequence never finishes. A Secret that differs is shown as ***.",
+          "example": "Diff.of {| name = \u0022ada\u0022; tags = [\u0022a\u0022; \u0022b\u0022] |} {| name = \u0022ada\u0022; tags = [\u0022a\u0022; \u0022c\u0022] |}",
+          "pointer": null
+        }
+      ]
+    },
+    {
       "name": "Dir",
       "members": [
         {
@@ -3170,6 +3182,48 @@
         {
           "name": "duration",
           "type": "Duration"
+        }
+      ]
+    },
+    {
+      "name": "Raised",
+      "summary": "What \u0060e |\u003E try located\u0060 carries when e raised: message, the error text; at, where it was raised; callers, the calls that led there, innermost first. A helper that reports failures picks the first position outside its own file.",
+      "example": null,
+      "pointer": null,
+      "kind": "record",
+      "fields": [
+        {
+          "name": "message",
+          "type": "string"
+        },
+        {
+          "name": "at",
+          "type": "RaisedAt"
+        },
+        {
+          "name": "callers",
+          "type": "seq\u003CRaisedAt\u003E"
+        }
+      ]
+    },
+    {
+      "name": "RaisedAt",
+      "summary": "A place in a script: file (the full path), line and col. In a session with no script file (weir -e, the REPL) the file is empty and the numbers are 0.",
+      "example": null,
+      "pointer": null,
+      "kind": "record",
+      "fields": [
+        {
+          "name": "file",
+          "type": "string"
+        },
+        {
+          "name": "line",
+          "type": "int"
+        },
+        {
+          "name": "col",
+          "type": "int"
         }
       ]
     },

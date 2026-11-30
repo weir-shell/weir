@@ -7421,30 +7421,54 @@ let inline private armInterp
 // a failure as a value [D:try-form]: the body runs inside the capture
 // and its value is forced there — a lazy seq would otherwise raise
 // after `try` returned. exit and weir's own internal errors pass through
+/// where a raise came from, for `try located` [D:try-located]: the run
+/// that knows the files sets it; null in a session with no positions
+let mutable raiseOrigin: System.Func<exn, struct ((string * int * int) * (string * int * int) list)> =
+    null
+
+let private raisedValue (ex: exn) : Value =
+    let at (file: string, line: int, col: int) =
+        VRecord("RaisedAt", [ "file", VStr file; "line", VInt(int64 line); "col", VInt(int64 col) ])
+
+    let struct (origin, callers) =
+        if isNull raiseOrigin then
+            struct (("", 0, 0), [])
+        else
+            raiseOrigin.Invoke ex
+
+    VRecord(
+        "Raised",
+        [
+            "message", VStr ex.Message
+            "at", at origin
+            "callers", VSeq(callers |> List.map at |> Seq.ofList)
+        ]
+    )
+
 let inline private armTry
     ([<InlineIfLambda>] ev: Scope -> TypedExpr -> Value)
     ([<InlineIfLambda>] force: Value -> Value)
     (env: Scope)
     (body: TypedExpr)
-    (asResult: bool)
+    (mode: TryMode)
     : Value =
     try
         let r = ev env body
         let v = force r
 
-        if asResult then
-            VUnion("Ok", Some v)
-        else
-            VUnion("Some", Some v)
+        match mode with
+        | TryOption -> VUnion("Some", Some v)
+        | TryResult
+        | TryLocated -> VUnion("Ok", Some v)
     with
     | ExitRequest _ -> reraise ()
     | :? System.OperationCanceledException -> reraise ()
     | Failure m when m.StartsWith "unreachable:" -> reraise ()
     | ex ->
-        if asResult then
-            VUnion("Error", Some(VStr ex.Message))
-        else
-            VUnion("None", None)
+        match mode with
+        | TryOption -> VUnion("None", None)
+        | TryResult -> VUnion("Error", Some(VStr ex.Message))
+        | TryLocated -> VUnion("Error", Some(raisedValue ex))
 
 let inline private armMatch
     ([<InlineIfLambda>] ev: Scope -> TypedExpr -> Value)
@@ -7844,7 +7868,7 @@ and private evalNode (env: Scope) (te: TypedExpr) : Value =
     enterNode env te
 
     match te.Kind with
-    | TETry(body, asResult) -> armTry (fun e t -> evalIn e t) (fun v -> forceValue v) env body asResult
+    | TETry(body, mode) -> armTry (fun e t -> evalIn e t) (fun v -> forceValue v) env body mode
     // the inverse of try [D:orfail-form]: the raise points at the form;
     // an Error's text is data spliced into the message [D:error-data-escape]
     | TEOrFail(body, msg, site) -> orFailValue env msg site (evalIn env body)
@@ -10069,15 +10093,10 @@ and [<System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices
                             (fun v -> interpPiece v)
                             env
                             parts
-                    | TETry(body, asResult) ->
+                    | TETry(body, mode) ->
                         enterNode env te
 
-                        armTry
-                            (fun e t -> awaitFrame flow (evalAsync flow e t))
-                            (fun v -> forceValue v)
-                            env
-                            body
-                            asResult
+                        armTry (fun e t -> awaitFrame flow (evalAsync flow e t)) (fun v -> forceValue v) env body mode
                     | TEOrFail(body, msg, site) ->
                         enterNode env te
                         let r = awaitFrame flow (evalAsync flow env body)

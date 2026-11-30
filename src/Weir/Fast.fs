@@ -2945,10 +2945,13 @@ and private tryForm (st: St) : Expr =
     let s = st.I
     keyword st "try" |> ignore
 
-    let asResult = keyword st "result"
+    let mode =
+        if keyword st "result" then TryResult
+        elif keyword st "located" then TryLocated
+        else TryOption
 
     {
-        Kind = ETryForm asResult
+        Kind = ETryForm mode
         Span = { Start = at s; End = here st }
     }
 

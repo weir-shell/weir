@@ -7015,6 +7015,104 @@ let tryTests =
 
             Expect.equal (run "3 |> try result") (VUnion("Ok", Some(VInt 3L))) "Ok"
         }
+        test "try located carries the message, the origin and the callers [D:try-located]" {
+            Expect.equal (formatTy (checkOk "3 |> try located").Ty) "Result<int, Raised>" "the type"
+            Expect.equal (run "3 |> try located |> Result.isOk") (VBool true) "Ok as try result"
+
+            Expect.equal
+                (run "(if 1 == 1 then fail \"boom\" else 3) |> try located |> Result.mapError (fun e -> e.message)")
+                (VUnion("Error", Some(VStr "boom")))
+                "the message"
+
+            // positions come from a run over files: an assertion in a module
+            // is found at its own line, its caller as the first frame
+            withTempDir "weir-try-located" (fun dir ->
+                File.WriteAllLines(
+                    Path.Combine(dir, "asserts.weir"),
+                    [
+                        "module Asserts"
+                        "let equal : int -> int -> unit"
+                        "let equal want got ="
+                        "    if want <> got then fail $\"expected {want}, got {got}\""
+                    ]
+                )
+
+                let entry = Path.Combine(dir, "t.weir")
+
+                File.WriteAllLines(
+                    entry,
+                    [
+                        "import \"asserts.weir\" as A"
+                        "let deep n ="
+                        "    A.equal 1 n"
+                        "match deep 2 |> try located with"
+                        "| Ok () -> fail \"no raise\""
+                        "| Error e ->"
+                        "    let first = e.callers |> Seq.head"
+                        "    let where = $\"{e.message}|{e.at.file |> Path.fileName}:{e.at.line}|{first.file |> Path.fileName}:{first.line}:{first.col}|{e.at.file == Path.combine (Self.scriptPath |> Path.dir) \"asserts.weir\"}\""
+                        "    if where <> \"expected 1, got 2|asserts.weir:4|t.weir:3:5|true\" then fail where"
+                    ]
+                )
+
+                Expect.equal (Weir.Script.run entry []) 0 "the self-checking script runs clean")
+        }
+        test "Diff.of names each difference by its path; equal values give no lines [D:diff-of]" {
+            let lines src =
+                match run $"{src} |> Str.join \"|\"" with
+                | VStr s -> s
+                | v -> failtest (formatValue v)
+
+            Expect.equal (lines "Diff.of [1; 2; 3] [1; 2; 3]") "" "equal seqs"
+            Expect.equal (lines "Diff.of 4 3") "- 4|+ 3" "a scalar"
+            Expect.equal (lines "Diff.of [1; 2] [1; 5; 6]") "- [1]: 2|+ [1]: 5|+ [2]: 6" "by index; the extra element"
+
+            Expect.equal
+                (lines
+                    "Diff.of {| name = \"a\"; tags = [\"x\"]; n = Some 1 |} {| name = \"a\"; tags = [\"y\"]; n = Some 2 |}")
+                "- .tags[0]: \"x\"|+ .tags[0]: \"y\"|- .n: 1|+ .n: 2"
+                "a record by field, a seq inside it, a payload under the same case"
+
+            Expect.equal (lines "Diff.of (Some 1) None") "- Some 1|+ None" "a case that changed is one difference"
+
+            Expect.equal (lines "Diff.of (1, \"x\") (1, \"y\")") "- .1: \"x\"|+ .1: \"y\"" "a tuple by position"
+
+            Expect.equal
+                (lines "Diff.of (Map.ofPairs [(\"k\", 1)]) (Map.ofPairs [(\"k\", 2); (\"j\", 3)])")
+                "- [\"k\"]: 1|+ [\"k\"]: 2|+ [\"j\"]: 3"
+                "a Map by key"
+
+            Expect.equal
+                (lines "Diff.of \"one\\ntwo\" \"one\\n2\\nthree\"")
+                "- line 2: \"two\"|+ line 2: \"2\"|+ line 3: \"three\""
+                "a text of several lines by line"
+
+            Expect.equal
+                (lines "Diff.of (Secret.of \"s1\") (Secret.of \"s2\")")
+                "- ***|+ ***"
+                "a Secret differs without being shown"
+
+            Expect.equal (lines "Seq.initInfinite id |> Seq.take 3 |> Diff.of [0; 1; 2]") "" "a lazy seq is read"
+        }
+        test "Diff.of on a value far deeper than the stack is a diff, never a crash [D:eq-depth]" {
+            withTempDir "weir-diff-deep" (fun dir ->
+                let entry = Path.Combine(dir, "deep.weir")
+
+                File.WriteAllLines(
+                    entry,
+                    [
+                        "type L = Nil | Cons of int * L"
+                        "let deep last = [1..200000] |> Seq.fold (fun acc n -> Cons (n, acc)) (Cons (last, Nil))"
+                        "let same = Diff.of (deep 0) (deep 0) |> Seq.length"
+                        "let differ = Diff.of (deep 0) (deep 7) |> Seq.length"
+                        "if same <> 0 || differ <> 2 then fail $\"same={same} differ={differ}\""
+                    ]
+                )
+
+                Expect.equal
+                    (Weir.Script.run entry [])
+                    0
+                    "equal all the way down is no lines; a difference at the bottom is one pair")
+        }
         test "the whole pipeline to the left is captured" {
             Expect.equal
                 (run "[\"a = 1\"; \"a = 2\"] |> from toml {| a: int |} |> try")

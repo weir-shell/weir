@@ -192,7 +192,7 @@ and TypedKind =
     // from toml T [D:from-toml]: the yaml shape, read through the toml parser
     | TEFromToml of tyName: string * shape: Yaml.Shape
     // `e |> try [result]` [D:try-form]: e evaluated inside a capture
-    | TETry of body: TypedExpr * asResult: bool
+    | TETry of body: TypedExpr * mode: TryMode
     // `e |> orFail [msg]` [D:orfail-form]: `site` is a unit node at the
     // form, so a raise there has a mapped position
     | TEOrFail of body: TypedExpr * message: TypedExpr option * site: TypedExpr
@@ -4488,18 +4488,19 @@ let rec private infer (ctx: Ctx) (env: TypeEnv) (expr: Expr) : Result<TypedExpr,
                 }
             | _ -> t)
     // a failure as a value [D:try-form]: Option, or Result carrying the message
-    | ETry(body, asResult) ->
+    | ETry(body, mode) ->
         result {
             let! tb = infer ctx env body
 
             let ty =
-                if asResult then
-                    TNamed("Result", [ tb.Ty; TStr ])
-                else
-                    TNamed("Option", [ tb.Ty ])
+                match mode with
+                | TryOption -> TNamed("Option", [ tb.Ty ])
+                | TryResult -> TNamed("Result", [ tb.Ty; TStr ])
+                // the message with where it was raised [D:try-located]
+                | TryLocated -> TNamed("Result", [ tb.Ty; TNamed("Raised", []) ])
 
             return {
-                Kind = TETry(tb, asResult)
+                Kind = TETry(tb, mode)
                 Ty = ty
                 Span = expr.Span
             }
@@ -4513,7 +4514,7 @@ let rec private infer (ctx: Ctx) (env: TypeEnv) (expr: Expr) : Result<TypedExpr,
     | ETryForm _ ->
         err
             expr.Span
-            "'try' goes after a pipeline: `<expr> |> try` gives an Option (None if it failed), `<expr> |> try result` a Result with the error message"
+            "'try' goes after a pipeline: `<expr> |> try` gives an Option (None if it failed), `<expr> |> try result` a Result with the error message, `<expr> |> try located` one that also says where it was raised"
     // the inverse of try [D:orfail-form]: Ok v / Some v unwrap to v; Error
     // and None raise at the form
     | EOrFail(body, msg, site) ->

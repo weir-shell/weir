@@ -4,6 +4,14 @@
 
 ### Added
 
+- **`try located`: a failure with where it was raised.** `e |> try
+  located` gives `Error` a record of the message, the file, line and
+  column of the raise, and the calls that led to it. A test helper
+  written in weir can now report the failing line of the caller.
+- **`Diff.of`: where two values differ.** `Diff.of expected actual`
+  returns a `-`/`+` pair of lines per difference, each with its path
+  (`.tags[1]`), and nothing when the values are the same. It compares
+  sequences too, which `==` refuses.
 - **`Result.bind` and `Result.mapError`.** `r |> Result.bind f` runs a
   step that returns a `Result` itself and stops at the first `Error`,
   so two fallible steps need one `match`, not two nested ones.

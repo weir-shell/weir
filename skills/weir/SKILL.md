@@ -2835,7 +2835,9 @@ print $"exit={r.exitCode}"
   anything. See docs/GUIDE.md, "What a script can do, before it runs".
 - A failure as a VALUE, for expressions [D:try-form]: `e |> try` is
   `Option<'T>` (None if evaluating `e` raised), `e |> try result` is
-  `Result<'T, string>` (`Ok v` / `Error msg`). A FORM after `|>`, not a
+  `Result<'T, string>` (`Ok v` / `Error msg`), `e |> try located` is
+  `Result<'T, Raised>` — the message, `at` (file/line/col of the raise)
+  and `callers`, innermost first [D:try-located]. A FORM after `|>`, not a
   function: it captures EVERYTHING to its left (`|>` groups left to
   right) and forces the value inside (lazy seqs included, so an infinite
   one never finishes). `exit` passes through; earlier effects are not
@@ -2981,6 +2983,7 @@ and in `#help Module.member`; this list is the completeness contract,
 not the teaching.
 
 - `Args`: `flag` `load` `value`
+- `Diff`: `of` — `Diff.of expected actual`: one `-`/`+` pair of lines per difference with its path, none when equal; compares seqs, which `==` refuses [D:diff-of]
 - `Dir`: `copy` `create` `delete` `deleteAll` `exists` `list` `move` `stat`
 - `Duration`: `h` `m` `measure` `ms` `parse` `s` `sleep` `toMillis` `toSeconds` `tryParse`
 - `Env`: `fromFile` `get` `getOr` `load` `need` `ofPairs` `pair` `vars`
@@ -3026,6 +3029,8 @@ the checker's own environment [D:surface-gate] — same contract as above:
 - type `Completed`: { `ok` `exitCode` `stdout` `stderr` `elapsed` }
 - type `EnvVar`: { `name` `value` }
 - type `FileKind`: `Regular` `Directory` `Symlink`
+- type `Raised`: { `message` `at` `callers` }
+- type `RaisedAt`: { `file` `line` `col` }
 - type `FileChunk`: { `lines` `next` }
 - type `FileLine`: { `line` `end` }
 - type `FileRow`: { `name` `kind` `target` `bytes` `modified` `hidden` `path` }
