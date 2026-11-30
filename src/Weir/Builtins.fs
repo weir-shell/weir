@@ -1592,6 +1592,47 @@ let private globImpl: Value =
             VSeq(Seq.delay (fun () -> globWalk (rootOf ()) pat |> Seq.map VStr))
         | _ -> unreachable "the checker rejects 'glob' on this argument")
 
+// strict, unlike Uri.UnescapeDataString, which passes a malformed escape
+// through [D:str-url-encode]: `%` needs two hex digits and the bytes
+// must be UTF-8. `+` is a plus — the form rule is not a URL's
+let private urlDecodeText (s: string) : string =
+    let bytes = ResizeArray<byte>()
+    let mutable i = 0
+
+    let hex (c: char) =
+        if c >= '0' && c <= '9' then int c - int '0'
+        elif c >= 'a' && c <= 'f' then int c - int 'a' + 10
+        elif c >= 'A' && c <= 'F' then int c - int 'A' + 10
+        else -1
+
+    while i < s.Length do
+        if s[i] = '%' then
+            let hi = if i + 1 < s.Length then hex s[i + 1] else -1
+            let lo = if i + 2 < s.Length then hex s[i + 2] else -1
+
+            if hi < 0 || lo < 0 then
+                let shown = s.Substring(i, min 3 (s.Length - i))
+
+                failwith
+                    $"Str.urlDecode: \"{quoteData shown}\" at index {i} is not a percent escape (%% and two hex digits)"
+
+            bytes.Add(byte (hi * 16 + lo))
+            i <- i + 3
+        else
+            let n =
+                if System.Char.IsHighSurrogate s[i] && i + 1 < s.Length then
+                    2
+                else
+                    1
+
+            bytes.AddRange(System.Text.Encoding.UTF8.GetBytes(s.Substring(i, n)))
+            i <- i + n
+
+    try
+        System.Text.UTF8Encoding(false, true).GetString(bytes.ToArray())
+    with :? System.Text.DecoderFallbackException ->
+        failwith "Str.urlDecode: the decoded bytes are not valid UTF-8"
+
 let private str1 (name: string) (f: string -> string) : Value =
     VBuiltin(fun v ->
         match v with
@@ -4128,6 +4169,11 @@ let private strMembers: (string * Ty * Value) list = [
             | Ok t -> VUnion("Some", Some(VStr t))
             | Error _ -> VUnion("None", None)
         | v -> unreachable $"the checker rejects 'tryFromBase64' on {formatValue v}")
+    // one value for a URL path segment or a query part [D:str-url-encode]:
+    // withQuery's escaper, so everything but RFC 3986's unreserved set is
+    // percent-encoded as UTF-8
+    "urlEncode", TFun(TStr, TStr), str1 "urlEncode" (fun s -> System.Uri.EscapeDataString s)
+    "urlDecode", TFun(TStr, TStr), str1 "urlDecode" urlDecodeText
     "toUtf8",
     TFun(TStr, TBytes),
     VBuiltin(fun v ->
@@ -8939,6 +8985,18 @@ let builtinDocs: Lazy<Map<string, BuiltinDoc>> =
             (bd
                 "Like fromBase64, but returns an Option: None both for malformed base64 and for valid base64 that does not decode to text."
                 (Some "Str.tryFromBase64 \"!!!\"")
+                None
+             |> named [ "s" ])
+            "Str.urlEncode",
+            (bd
+                "Percent-encode one value for a URL: a path segment or a query part. Everything except letters, digits and - . _ ~ is encoded as UTF-8, so a slash, a space or a ? in the value cannot change the URL's shape. Encode each segment, not a whole URL. Http.withQuery already does this for a query string."
+                (Some "$\"/topic/{Str.urlEncode \"a b/c\"}\"")
+                None
+             |> named [ "s" ])
+            "Str.urlDecode",
+            (bd
+                "Decode percent escapes (%20) back to text. Raises on a % that is not followed by two hex digits, and when the decoded bytes are not valid UTF-8. A + stays a plus. A within serve request's path arrives as sent, so decode the segment you take from it."
+                (Some "Str.urlDecode \"a%20b%2Fc\"")
                 None
              |> named [ "s" ])
             "Str.toUtf8",

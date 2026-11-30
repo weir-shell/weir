@@ -9,6 +9,12 @@
   so two fallible steps need one `match`, not two nested ones.
   `Result.mapError` rewrites the error.
 
+- **`Str.urlEncode` and `Str.urlDecode`.** `Str.urlEncode` percent-encodes
+  one value for a URL path segment or query part, so a space, a slash
+  or a `?` in it cannot change the URL. `Str.urlDecode` reads it back
+  and raises on a malformed escape; a `within serve` request's path
+  arrives as sent, so decode the segment you take from it.
+
 ### Changed
 
 - **A module vendored twice is one module while the copies match.**

@@ -2103,8 +2103,9 @@ decide that yourself. (Almost no servers support QUERY yet, so expect
 
 For query strings, `base |> Http.withQuery [("q", term)]`
 percent-encodes each key and value, so a space or `&` can't break the
-URL; the query goes before any `#fragment`. You still have to build the path part of the URL carefully
-yourself.
+URL; the query goes before any `#fragment`. For the path, encode each
+value you put into it: `$"{base}/topic/{Str.urlEncode name}"`.
+`Str.urlDecode` reads one back, and raises on a malformed escape.
 
 TLS certificates are verified by default.
 `Http.send { … with insecure = true }` turns that off for one

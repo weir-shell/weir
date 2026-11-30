@@ -205,8 +205,9 @@ It does not cover:
   taken from its arguments is a server-side request forgery risk
   wherever it runs with privileges.
 - **You build the URL.** `Http.withQuery` percent-encodes the query
-  string. Nothing encodes the path: `$"{base}/{input}"` can escape with
-  `../`.
+  string. Nothing encodes the path for you: `$"{base}/{input}"` can
+  escape with `../`. `Str.urlEncode input` encodes one segment, slashes
+  included; a segment that is exactly `..` is still `..`.
 - **`insecure = true` turns off TLS verification for that one request.**
   Verification is on by default. The switch is a field on the request,
   visible at the call site and in `show`. There is no global switch.
