@@ -2327,7 +2327,7 @@ let weirTestTests =
                 | Error e -> Expect.stringContains e needle "refused"
                 | Ok _ -> failtest $"{bad} must be refused"
         }
-        test "discovery: *.test.weir anywhere, *.weir under tests/, never a dot-directory" {
+        test "discovery: the files named *.test.weir, nothing else under a tests directory, never a dot-directory" {
             withTempDir "weir-test-find" (fun dir ->
                 let put (rel: string) =
                     let p = Path.Combine(dir, rel)
@@ -2338,6 +2338,7 @@ let weirTestTests =
                     [
                         "tests/b.weir"
                         "tests/deep/a.weir"
+                        "tests/deep/c.test.weir"
                         "tests/notes.txt"
                         "src/x.test.weir"
                         "src/x.weir"
@@ -2351,17 +2352,14 @@ let weirTestTests =
                     | Ok fs -> fs |> List.map (fun f -> Path.GetRelativePath(dir, f).Replace('\\', '/'))
                     | Error e -> failtest e
 
-                Expect.equal
-                    (rel [ dir ])
-                    [ "src/x.test.weir"; "tests/b.weir"; "tests/deep/a.weir" ]
-                    "under a directory"
+                Expect.equal (rel [ dir ]) [ "src/x.test.weir"; "tests/deep/c.test.weir" ] "the name is the opt-in"
 
                 Expect.equal (rel [ Path.Combine(dir, "src", "x.weir") ]) [ "src/x.weir" ] "a named file runs as it is"
 
                 Expect.equal
                     (rel [ Path.Combine(dir, "tests") ])
-                    [ "tests/b.weir"; "tests/deep/a.weir" ]
-                    "a tests directory itself"
+                    [ "tests/deep/c.test.weir" ]
+                    "a tests directory holds fixtures too"
 
                 match Weir.TestRunner.discover [ Path.Combine(dir, "nope") ] with
                 | Error e -> Expect.stringContains e "no file or directory" "a missing path is an error"
