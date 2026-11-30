@@ -202,8 +202,8 @@ let private rawTarget (http: HttpContext) : string =
     | f -> f.RawTarget
 
 // the request target as a Uri: origin-form joins a fixed authority, so the
-// path keeps its percent-escapes and loses its dot segments the way the
-// handler has always seen it; absolute-form is its own Uri
+// path loses its dot segments (a `%2e` among them) and keeps its other
+// escapes for decodePath; absolute-form is its own Uri
 let private targetUri (raw: string) : Uri option =
     let ok, u =
         if raw.StartsWith "/" then
@@ -212,6 +212,37 @@ let private targetUri (raw: string) : Uri option =
             Uri.TryCreate(raw, UriKind.Absolute)
 
     if ok then Some u else None
+
+// the path a handler sees [D:serve-path-decoded]: percent-decoded, except
+// `%2F` — a slash inside a segment must not split it — which stays, spelled
+// `%2F`; the dot segments are already normalised by the Uri (a `%2e` is one)
+let private decodePath (p: string) : string =
+    RegularExpressions.Regex.Split(p, "%2[Ff]")
+    |> Array.map Uri.UnescapeDataString
+    |> String.concat "%2F"
+
+let private badEscape =
+    RegularExpressions.Regex("%(?![0-9A-Fa-f]{2})", RegularExpressions.RegexOptions.Compiled)
+
+let private badPathByte =
+    RegularExpressions.Regex("[\u0000-\u001F\u007F]", RegularExpressions.RegexOptions.Compiled)
+
+/// a `%` not followed by two hex digits is no escape [D:serve-path-decoded]:
+/// refused with 400 before any handler, never re-escaped or passed through;
+/// so is a path that decodes to a control character — a `%0d%0a` would
+/// forge a line wherever the handler writes its path
+let private pathFault (raw: string) : string option =
+    let path =
+        match raw.IndexOf '?' with
+        | -1 -> raw
+        | i -> raw.Substring(0, i)
+
+    if badEscape.IsMatch path then
+        Some "malformed percent-escape in request path"
+    elif badPathByte.IsMatch(decodePath path) then
+        Some "control character in request path"
+    else
+        None
 
 /// the request body's text encoding: the Content-Type charset, UTF-8 when
 /// none is declared; a charset the runtime does not know is the Error,
@@ -326,6 +357,14 @@ let private onRequest (h: Handle) (lim: Limits) (features: IFeatureCollection) :
             http.Response.ContentType <- "text/plain; charset=utf-8"
             http.Response.ContentLength <- Nullable 12L
             do! http.Response.WriteAsync "unknown host"
+        elif (pathFault raw).IsSome then
+            // the body is left unread, so the connection closes after
+            let msg = (pathFault raw).Value
+            http.Response.StatusCode <- 400
+            http.Response.Headers.Connection <- "close"
+            http.Response.ContentType <- "text/plain; charset=utf-8"
+            http.Response.ContentLength <- Nullable(int64 msg.Length)
+            do! http.Response.WriteAsync msg
         elif Volatile.Read(&h.Waiting) + Interlocked.Increment(&h.Reading) > lim.MaxQueued then
             // full before the body is read: refuse without buffering it
             Interlocked.Decrement(&h.Reading) |> ignore
@@ -710,7 +749,7 @@ let readRequest (ctx: SCtx) : SReq =
 
     let path, query =
         match targetUri (rawTarget ctx.Http) with
-        | Some u -> u.AbsolutePath, (if isNull u.Query then "" else u.Query).TrimStart('?')
+        | Some u -> decodePath u.AbsolutePath, (if isNull u.Query then "" else u.Query).TrimStart('?')
         | None -> req.Path.Value, req.QueryString.Value.TrimStart('?')
 
     {

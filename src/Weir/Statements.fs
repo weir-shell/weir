@@ -1559,6 +1559,19 @@ let rec private checkStatementCore
                             ("this statement computes a Completed record and discards it — bind it "
                              + "(let r = ... | complete) or read a field (.exitCode, .stdout)")
                     )
+                // `cd dir` as a statement moves and says nothing: the
+                // directory it returns is a value for the REPL's echo,
+                // never a script's stdout [D:cd-silent-statement]
+                | _ when
+                    (match te.Kind with
+                     | Check.TEApp({ Kind = Check.TEVar "cd" }, _) -> true
+                     | _ -> false)
+                    ->
+                    Ok {
+                        Kind = KExpr te
+                        Env = tenv
+                        Warnings = warningsOf te
+                    }
                 | _ ->
                     Ok {
                         Kind = KCmd te

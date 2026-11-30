@@ -4560,20 +4560,45 @@ let private tableRows (who: string) (def: RecordDef) (lines: string list) : Valu
 /// read comma-separated records under the declared row record
 /// [D:csv-adapter]: the first record is the header; each field reads the
 /// column named for it ([<Wire "…">] verbatim, otherwise the normalized
-/// names match, as a table's do). A column no field names is ignored; a
-/// field with no column is None when it is an Option and an error
-/// otherwise. An empty cell is None for an Option, "" for a string, and
-/// an error for any other type
-let private csvRows (who: string) (def: RecordDef) (lines: string list) : Value =
+/// names match, as a table's do). A column no field names is ignored,
+/// whatever its name [D:csv-hunt5]; a field with no column is None when
+/// it is an Option and an error otherwise. An empty cell is None for an
+/// Option, "" for a string, and an error for any other type
+let private csvRows
+    (who: string)
+    (def: RecordDef)
+    (udefs: Map<string, UnionDef>)
+    (holdsSecret: bool)
+    (lines: string list)
+    : Value =
     // an element holding line breaks is several lines, as the other
     // adapters read it
     let lines = lines |> List.collect (fun l -> l.Split '\n' |> List.ofArray)
 
+    // a bad cell is excerpted [D:excerpt], or withheld when the row
+    // type holds a Secret [D:from-secret-excerpt]
+    let cite (s: string) =
+        if holdsSecret then secretExcerpt else $"'{excerpt s}'"
+
     match Csv.parse (lines |> List.mapi (fun i l -> i + 1, l)) with
     | Error e -> failwith $"{who}: {e}"
-    | Ok(header, rows) ->
+    | Ok(hline, header, rows) ->
         let headers = List.toArray header
         let seen = header |> String.concat ", "
+
+        let twice (h: string) =
+            failwith $"{who}: line {hline}: the header names '{excerpt h}' twice — columns are matched by name"
+
+        let where (pick: string -> bool) =
+            headers |> Array.indexed |> Array.filter (snd >> pick) |> Array.map fst
+
+        // the one column the name picks; two of one name refuse only
+        // when a field reads them [D:csv-hunt5]
+        let one (idx: int array) =
+            match idx with
+            | [||] -> None
+            | [| i |] -> Some i
+            | _ -> twice headers[idx[0]]
 
         let fieldCols =
             def.Fields
@@ -4586,23 +4611,23 @@ let private csvRows (who: string) (def: RecordDef) (lines: string list) : Value 
 
                 let hit =
                     if hasWire then
-                        headers |> Array.tryFindIndex (fun h -> h = wire)
+                        one (where ((=) wire))
                     else
-                        headers
-                        |> Array.tryFindIndex (fun h -> h = fname)
+                        one (where ((=) fname))
                         |> Option.orElseWith (fun () ->
-                            match
-                                headers
-                                |> Array.indexed
-                                |> Array.filter (fun (_, h) -> Table.matchKey h = Table.matchKey fname)
-                            with
-                            | [||] -> None
-                            | [| (i, _) |] -> Some i
-                            | hits ->
-                                let a, b = snd hits[0], snd hits[1]
+                            let key = Table.matchKey fname
 
-                                failwith
-                                    $"{who}: columns '{excerpt a}' and '{excerpt b}' both match the field '{fname}' — spell one exactly as the field, or name the column with [<Wire \"…\">]")
+                            match where (fun h -> Table.matchKey h = key) with
+                            | [||] -> None
+                            | [| i |] -> Some i
+                            | hits ->
+                                let a, b = headers[hits[0]], headers[hits[1]]
+
+                                if a = b then
+                                    twice a
+                                else
+                                    failwith
+                                        $"{who}: columns '{excerpt a}' and '{excerpt b}' both match the field '{fname}' — spell one exactly as the field, or name the column with [<Wire \"…\">]")
 
                 match hit, fty with
                 | None, TNamed("Option", _) -> fname, fty, -1
@@ -4613,38 +4638,70 @@ let private csvRows (who: string) (def: RecordDef) (lines: string list) : Value 
                         $"{who}: missing column {want} for field '{fname}' — the header has: {quoteData seen} (declare the field Option to read a file without it)"
                 | Some i, _ -> fname, fty, i)
 
+        // a validated type's cell is its payload's [D:csv-hunt5]
+        let validated (t: Ty) =
+            match t with
+            | TNamed(n, []) when udefs.ContainsKey n && udefs[n].Validated.IsSome ->
+                match udefs[n].Cases with
+                | [ (_, Some pty) ] -> Some(udefs[n].Validated.Value, pty)
+                | _ -> unreachable "checkDecl admits validate on one case with a payload"
+            | _ -> None
+
+        let rec payloadTy (t: Ty) =
+            match validated t with
+            | Some(_, pty) -> payloadTy pty
+            | None -> t
+
         let cellValue (line: int) (fname: string) (col: int) (ty: Ty) (raw: string) : Value =
             // the header is the file's own text [D:tty-diag-sanitize]
             let at = $"{who}: line {line}: column '{excerpt headers[col]}'"
 
-            let scalar (t: Ty) (s: string) =
-                match t, Types.fieldCodec def fname with
-                | _, Some c ->
+            let rec scalar (t: Ty) (s: string) =
+                match validated t, t, Types.fieldCodec def fname with
+                | Some(id, pty), _, _ ->
+                    match runCreate id (scalar pty s) with
+                    | Ok v -> v
+                    // a validator's message may quote the cell
+                    // [D:from-secret-excerpt]
+                    | Error _ when holdsSecret -> failwith $"{at}: the cell is refused by its type, {secretExcerpt}"
+                    | Error msg -> failwith $"{at}: {msg}"
+                | _, _, Some c ->
                     let num =
                         match System.Int64.TryParse s with
                         | true, n -> Some n
                         | _ -> None
 
-                    decodeCoded at c (Some s) num
-                | TStr, _ -> VStr s
-                | TInt, _ ->
+                    // the codec's message quotes the cell
+                    // [D:from-secret-excerpt]
+                    if holdsSecret then
+                        try
+                            decodeCoded at c (Some s) num
+                        with Failure _ ->
+                            failwith $"{at}: [<{codecName c}>] does not read this cell, {secretExcerpt}"
+                    else
+                        decodeCoded at c (Some s) num
+                | _, TStr, _ -> VStr s
+                // the cell wraps on the way in [D:secret-read]
+                | _, TSecret, _ -> VSecret s
+                | _, TInt, _ ->
                     match System.Int64.TryParse s with
                     | true, n -> VInt n
-                    | _ -> failwith $"{at}: expected int, got '{quoteData s}'"
-                | TFloat, _ ->
+                    | _ -> failwith $"{at}: expected int, got {cite s}"
+                | _, TFloat, _ ->
                     match parseFloat s with
                     | Ok f -> VFloat f
-                    | Error _ -> failwith $"{at}: expected float, got '{quoteData s}'"
-                | TBool, _ ->
+                    | Error _ -> failwith $"{at}: expected float, got {cite s}"
+                | _, TBool, _ ->
                     match s with
                     | "true" -> VBool true
                     | "false" -> VBool false
-                    | _ -> failwith $"{at}: expected bool (exactly true/false), got '{quoteData s}'"
-                | TUuid, _ ->
+                    | _ -> failwith $"{at}: expected bool (exactly true/false), got {cite s}"
+                | _, TUuid, _ ->
                     match parseUuid s with
                     | Ok g -> VUuid g
+                    | Error _ when holdsSecret -> failwith $"{at}: expected uuid, got {cite s}"
                     | Error e -> failwith $"{at}: {e}"
-                | t, _ -> unreachable $"the checker restricts CSV cells to scalars: {formatTy t}"
+                | _, t, _ -> unreachable $"the checker restricts CSV cells to scalars: {formatTy t}"
 
             match ty with
             | TNamed("Option", [ inner ]) ->
@@ -4652,7 +4709,11 @@ let private csvRows (who: string) (def: RecordDef) (lines: string list) : Value 
                     VUnion("None", None)
                 else
                     VUnion("Some", Some(scalar inner raw))
-            | TStr when (Types.fieldCodec def fname).IsNone -> VStr raw
+            | t when
+                (payloadTy t = TStr || payloadTy t = TSecret)
+                && (Types.fieldCodec def fname).IsNone
+                ->
+                scalar t raw
             | t when raw = "" -> failwith $"{at}: an empty cell — declare Option<{formatTy t}> to read it as None"
             | t -> scalar t raw
 
@@ -4674,23 +4735,29 @@ let private csvRows (who: string) (def: RecordDef) (lines: string list) : Value 
         )
 
 /// write records as CSV [D:csv-adapter]: the header, then a record per
-/// element, columns in the declared field order the node carries. A
-/// header is the field's wire name; None is an empty cell
+/// element, columns in the declared field order the node carries. The
+/// header is the node's too, so an empty seq still writes it
+/// [D:csv-hunt5]; a validated cell is its payload; None is an empty cell
 let private csvLines
     (renames: Map<string, Map<string, string>>)
     (codecs: Map<string, Map<string, Codec>>)
+    (unions: Map<string, WireCase>)
     (rows: seq<Value>)
     : seq<Value> =
-    let order =
-        Map.tryFind "|csv-order" renames
+    let column (key: string) =
+        Map.tryFind key renames
         |> Option.defaultValue Map.empty
         |> Map.toList
         |> List.map snd
+
+    let order = column "|csv-order"
+    let header = column "|csv-header"
 
     let rec cell (where: string) (codec: Codec option) (v: Value) : string =
         match codec, v with
         | _, VUnion("None", None) -> ""
         | _, VUnion("Some", Some inner) -> cell where codec inner
+        | _, VUnion(c, Some payload) when Map.tryFind c unions = Some WireValidated -> cell where codec payload
         | Some c, v ->
             match encodeCoded where c v with
             | VStr s -> s
@@ -4704,22 +4771,11 @@ let private csvLines
         | None, other -> unreachable $"the checker restricts CSV cells to scalars: {formatValue other}"
 
     seq {
-        let mutable headed = false
+        yield VStr(Csv.line header)
 
         for row in rows do
             match row with
             | VRecord(rname, fields) ->
-                if not headed then
-                    headed <- true
-                    let wires = Map.tryFind rname renames |> Option.defaultValue Map.empty
-
-                    yield
-                        VStr(
-                            order
-                            |> List.map (fun f -> Map.tryFind f wires |> Option.defaultValue f)
-                            |> Csv.line
-                        )
-
                 let cods = Map.tryFind rname codecs |> Option.defaultValue Map.empty
 
                 yield
@@ -4821,7 +4877,7 @@ let private fromAdapter
                 let strs = lines |> Seq.map (lineText "from") |> List.ofSeq
 
                 match top with
-                | TopRec def -> csvRows "from csv" def strs
+                | TopRec def -> csvRows "from csv" def udefs holdsSecret strs
                 | TopUnion _
                 | TopValue _ -> unreachable "the checker admits only records at the CSV boundary"
             | v -> unreachable $"the checker rejects 'from' on {formatValue v}")
@@ -7697,7 +7753,10 @@ and evalIn (env: Scope) (te: TypedExpr) : Value =
 and private evalInCore (env: Scope) (te: TypedExpr) : Value =
 #endif
     // a literal and a plain variable read neither raise nor wait: no
-    // position to record, no boundary to cross
+    // position to record, no boundary to cross. A debugger watching is
+    // the exception for a name: a bare name on its own line (a function's
+    // result) is then a line the walk enters, so a breakpoint there stops
+    // [D:step-debugger]
     match te.Kind with
     | TEInt n -> VInt(int64 n)
     | TEStr s -> VStr s
@@ -7708,6 +7767,7 @@ and private evalInCore (env: Scope) (te: TypedExpr) : Value =
 
         if
             obj.ReferenceEquals(v, null)
+            || Session.debugging
             || ((ambientNameLengths >>> name.Length) &&& 1L <> 0L && isAmbientOriginal v)
         then
             evalNode env te
@@ -8004,11 +8064,11 @@ and private evalNode (env: Scope) (te: TypedExpr) : Value =
             match v with
             | VSeq items -> VSeq(items |> Seq.map (encodeTree "jsonl" codecs >> jsonLine renames unions >> VStr))
             | v -> unreachable $"the checker rejects 'to jsonl' on {formatValue v}")
-    | TETo("csv", renames, codecs, _, _, _) ->
+    | TETo("csv", renames, codecs, unions, _, _) ->
         // a header and a record per element [D:csv-adapter], lazily
         VBuiltin(fun v ->
             match v with
-            | VSeq rows -> VSeq(csvLines renames codecs rows)
+            | VSeq rows -> VSeq(csvLines renames codecs unions rows)
             | v -> unreachable $"the checker rejects 'to csv' on {formatValue v}")
     | TETo(fmt, renames, codecs, unions, _, _) ->
         // one document [D:to-jsonl] — the whole value through the same
@@ -9303,7 +9363,7 @@ and private serveScope
     let recordHandlerError (req: Serve.SReq option) (msg: string) =
         let where =
             match req with
-            | Some r -> $" on {r.Method} {r.Path}"
+            | Some r -> $" on {r.Method} {quoteData r.Path}"
             | None -> ""
 
         Serve.recordStreamError handle $"serve handler{where} failed: {msg}"
@@ -9371,7 +9431,14 @@ and private serveScope
                                 let i, d = eventOf events e.Current
                                 id <- i
                                 data <- d
-                        with ex ->
+                        with
+                        // the handler's own cut [D:serve-cut]: a signal, the
+                        // scope's close or the client leaving — no producer
+                        // failure to record; the connection is abandoned where
+                        // the handler's cut is
+                        | :? Session.Cancelled
+                        | :? Session.Interrupted -> reraise ()
+                        | ex ->
                             more <- false
 
                             if not (out.Gone()) then
@@ -9490,8 +9557,10 @@ and private serveScope
                 | Serve.ResponseStatusRefused n ->
                     recordHandlerError seen $"status {n} is not an HTTP status (100 to 999)"
                     internalError ctx
-                // cut past the scope: detached, nothing to answer
-                | :? Session.Cancelled -> ()
+                // cut by a signal or the scope's close [D:serve-cut]: the
+                // connection closes unanswered — never Kestrel's default 200
+                // for a delegate that returns with nothing written
+                | :? Session.Cancelled -> Serve.abandon ctx
                 // `exit n` in a handler stops the scope [D:serve-handler-exit]:
                 // no new request, the other handlers and the body cut
                 // (their children killed, their cleanups whole), the

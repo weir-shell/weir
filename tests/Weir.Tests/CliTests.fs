@@ -2268,6 +2268,79 @@ let hunt4Tests =
 
 // the JSON builder writes what the writer calls it stands for write
 // [D:json-builder]
+let hunt5Tests =
+    let caps (lines: string list) : string =
+        let _, pairs, _, _, _ = Weir.Analyze.analyzeLines "hunt5.weir" lines
+
+        Weir.Can.collect "hunt5.weir" (Weir.Can.ofChecked pairs)
+        |> Weir.Can.renderHuman "hunt5.weir"
+
+    testList "hunt 5 findings" [
+        test "--can reports the file | into writes [D:can-report] [D:into-file]" {
+            let out =
+                caps [
+                    "printf \"x\" | into \"/x/out.txt\""
+                    "printf \"y\" | into append \"/x/log.txt\""
+                    "printf \"z\" | tr a b | into \"/x/chain.txt\""
+                    "let p = \"/x/q\""
+                    "printf \"w\" | into p"
+                ]
+
+            for needle in
+                [
+                    "| into /x/out.txt  hunt5.weir:1:14"
+                    "| into append /x/log.txt  hunt5.weir:2:14"
+                    "| into /x/chain.txt"
+                    "| into (path not statically known)  hunt5.weir:5:14"
+                ] do
+                Expect.stringContains out needle "the sink is a write"
+        }
+        test "--can keeps a member's fact when it is piped or applied [D:can-report]" {
+            let out =
+                caps [
+                    "within proc srv = sleep 5"
+                    "    srv |> Proc.stop"
+                    "within proc w = sleep 5"
+                    "    let _c = Proc.wait w"
+                    "    ()"
+                    "let _all = Env.vars"
+                    "let _body = Http.get \"https://example.test/x\" |> Http.expect"
+                ]
+
+            for needle in
+                [
+                    "Proc.stop  hunt5.weir:2:"
+                    "Proc.wait  hunt5.weir:4:"
+                    "the entire environment (Env.vars)"
+                    "https://example.test/x"
+                ] do
+                Expect.stringContains out needle "the member is reported"
+        }
+        test "--can reads a reader's path from its own slot [D:file-reader-order]" {
+            let out =
+                caps [
+                    "let a = File.readBytesAt 0B 1B \"/x/a\""
+                    "let b = File.readFrom 0B \"/x/b\""
+                    "let c = \"/x/c\" |> File.readFrom 0B"
+                    "let d = [\"/x/d\"] |> Seq.map (File.readBytesAt 0B 1B)"
+                    "print $\"{Bytes.length a} {b.next} {c.next} {Seq.length d}\""
+                ]
+
+            for needle in
+                [
+                    "File.readBytesAt /x/a"
+                    "File.readFrom /x/b"
+                    "File.readFrom /x/c"
+                    "File.readBytesAt (path not statically known)"
+                ] do
+                Expect.stringContains out needle "the path is read where the member takes it"
+
+            Expect.isFalse
+                (out.Contains "File.readFrom (path not statically known)")
+                "a literal in the path slot is named"
+        }
+    ]
+
 let jsonBuilderTests =
     let render (n: Weir.Json.Node) : string =
         use ms = new System.IO.MemoryStream()
@@ -2359,5 +2432,72 @@ let jsonBuilderTests =
             Expect.equal (Weir.Json.strListOr [ "z" ] "s" r) [ "z" ] ""
             Expect.isSome (Weir.Json.tryProp "bad" r) ""
             Expect.isNone (Weir.Json.tryProp "absent" r) ""
+        }
+    ]
+
+let hunt5CheckerTests =
+    testList "hunt 5 findings (checker and eval)" [
+        test "the into hints never show `| into` with no path (H5-A4)" {
+            mustSayIn
+                "a4.weir"
+                [ "let xs = [\"a\"]"; "xs | into \"f\"" ]
+                "a weir value goes to a file"
+                "a value head names the value's own way to a file"
+
+            mustSayIn
+                "a4b.weir"
+                [ "let p = \"o.txt\""; "if 1 == 1 then"; "    printf \"x\" | into $p" ]
+                "takes its path as one expression"
+                "the block-level splice gets the path teaching"
+        }
+        test "a compound loop-head value is told to parenthesize (H5-B2)" {
+            mustSayIn
+                "b2.weir"
+                [
+                    "let n = repeat interval=10ms from count = 1 + 1"
+                    "    count + 1"
+                    "until c"
+                    "    c >= 3"
+                    "print $\"{n}\""
+                ]
+                "the state's first value is an atom — parenthesize the compound"
+                "from"
+
+            mustSayIn
+                "b2b.weir"
+                [ "retry attempts=3 delay=1ms * 2"; "    true" ]
+                "'delay='s value is an atom — parenthesize the compound"
+                "a key value"
+        }
+        test "an argv word starting with `in` parses in a block let (H5-E2) [D:block-let-cmd]" {
+            errorsCleanIn
+                "e2.weir"
+                [ "within cd \"/tmp\""; "    let _y = echo in-scope | line"; "    print \"x\"" ]
+                "in-scope is argv, not the let-in keyword"
+
+            errorsCleanIn
+                "e2b.weir"
+                [ "if 1 == 1 then"; "    let _z = echo in.txt | line"; "    print \"y\"" ]
+                "in.txt too"
+        }
+        test "a bare cd statement is an expression, never a streamed command (H5-X1) [D:cd-silent-statement]" {
+            let _, stmts, _, _, _ =
+                Weir.Analyze.analyzeLines "x1.weir" [ "cd /tmp"; "print \"after\"" ]
+
+            match stmts with
+            | (_, first) :: _ ->
+                match first.Kind with
+                | Weir.Statements.KExpr _ -> ()
+                | other -> failtest $"cd classified as {other.GetType().Name}, not KExpr"
+            | [] -> failtest "no statements"
+        }
+        test "File.readFrom reads a /proc file whose size is 0 (H5-A3) [D:file-readbytesat]" {
+            if System.IO.File.Exists "/proc/self/status" then
+                match run "File.readFrom 0B \"/proc/self/status\"" with
+                | VRecord(_, fields) ->
+                    match fields |> List.tryFind (fun (k, _) -> k = "lines") with
+                    | Some(_, VSeq lines) -> Expect.isNonEmpty (List.ofSeq lines) "the lines are there"
+                    | other -> failtest $"no lines field: {other}"
+                | v -> failtest $"not a record: {v}"
         }
     ]

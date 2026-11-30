@@ -7520,6 +7520,204 @@ let serveTests =
                 ])
                 "a sendable header passes; a framing header is dropped by design, not refused"
         }
+        // the serve scope under test runs in-process as `weir script` would,
+        // on a thread of its own; the test is its client and its signal
+        testSequenced
+        <| testList "hunt 5 findings" [
+            let runScript (lines: string list) : System.Threading.Tasks.Task<int> =
+                let path = tempPath "weir-h5serve" + ".weir"
+                File.WriteAllLines(path, lines)
+
+                System.Threading.Tasks.Task.Factory.StartNew(
+                    (fun () ->
+                        try
+                            Weir.Script.run path []
+                        finally
+                            File.Delete path),
+                    System.Threading.Tasks.TaskCreationOptions.LongRunning
+                )
+
+            let rec findNode (n: Weir.Session.Node) (kind: Weir.Session.NodeKind) : Weir.Session.Node option =
+                let kids = lock n (fun () -> if isNull n.Kids then [] else List.ofSeq n.Kids)
+
+                match kids |> List.tryFind (fun k -> k.Kind = kind) with
+                | Some k -> Some k
+                | None -> kids |> List.tryPick (fun k -> findNode k kind)
+
+            let awaitNode (kind: Weir.Session.NodeKind) : Weir.Session.Node =
+                let deadline = System.Diagnostics.Stopwatch.StartNew()
+                let mutable found = None
+
+                while found.IsNone && deadline.ElapsedMilliseconds < 10000L do
+                    found <- findNode (Weir.Session.currentNode ()) kind
+
+                    if found.IsNone then
+                        System.Threading.Thread.Sleep 20
+
+                match found with
+                | Some n -> n
+                | None -> failtest $"no {kind} node appeared"
+
+            let connect (port: int) : System.Net.Sockets.TcpClient =
+                let deadline = System.Diagnostics.Stopwatch.StartNew()
+                let mutable c = null
+
+                while isNull c && deadline.ElapsedMilliseconds < 10000L do
+                    try
+                        c <- new System.Net.Sockets.TcpClient("127.0.0.1", port)
+                    with _ ->
+                        System.Threading.Thread.Sleep 50
+
+                if isNull c then
+                    failtest "the server never listened"
+
+                c
+
+            // the peer closed or reset within `ms`, with nothing received
+            let closedUnanswered (ms: int) (c: System.Net.Sockets.TcpClient) : bool =
+                c.Client.Poll(ms * 1000, System.Net.Sockets.SelectMode.SelectRead)
+                && (try
+                        c.Client.Receive(Array.zeroCreate<byte> 1) = 0
+                    with _ ->
+                        true)
+
+            test "a handler cut by a signal closes its connection unanswered, never a 200 [D:serve-cut]" {
+                let port = freePort ()
+
+                let t =
+                    runScript [
+                        "let route = fun rq ->"
+                        "    Duration.sleep 10s"
+                        "    Reply.text 200 \"late\""
+                        $"within serve srv port={port} handler=route"
+                        "    Duration.sleep 3s"
+                    ]
+
+                use c = connect port
+                send c (get "GET" "/x")
+                let handler = awaitNode Weir.Session.NodeKind.Handler
+                // what the teardown of a SIGINT/SIGTERM does to the handler's node
+                Weir.Session.cutNode handler 1 Weir.Session.CutReason.Teardown true
+                Expect.isTrue (closedUnanswered 5000 c) "the connection closes with no bytes: no synthetic status"
+                Expect.isTrue (t.Wait 20000) "the scope closes once its block ends"
+                Expect.equal t.Result 0 "and the script ends 0"
+            }
+
+            test
+                "the close drains: a handler done within 2s answers, one past it is reset [D:serve-cut] [D:serve-drain]" {
+                let port = freePort ()
+
+                let t =
+                    runScript [
+                        "let route = fun rq ->"
+                        "    match rq.path with"
+                        "    | \"/fast\" ->"
+                        "        Duration.sleep 300ms"
+                        "        Reply.text 200 \"fast\""
+                        "    | _ ->"
+                        "        Duration.sleep 8s"
+                        "        Reply.text 200 \"slow\""
+                        $"within serve srv port={port} handler=route"
+                        "    Duration.sleep 1s"
+                    ]
+
+                use fast = connect port
+                use slow = connect port
+                send slow (get "GET" "/slow")
+                send fast (get "GET" "/fast")
+                let reply = readUntil 10000 (fun s -> s.Contains "fast") fast
+                Expect.equal (statusLines reply) [ "HTTP/1.1 200 OK" ] "the fast handler is answered"
+                Expect.isTrue (closedUnanswered 8000 slow) "the slow one is reset past the drain, not answered"
+                Expect.isTrue (t.Wait 20000) "the scope closes"
+                Expect.equal t.Result 0 "and the script ends 0"
+            }
+
+            test
+                "Seq.initInfinite with a waiting generator offers the suspending pull [D:serve-stream-suspends] [D:async-seq]" {
+                let pullOf (src: string) =
+                    match run src with
+                    | VSeq items -> (items.GetEnumerator() :? Weir.Eval.ISuspPull)
+                    | v -> failtest $"not a seq: {v}"
+
+                Expect.isTrue
+                    (pullOf "Seq.initInfinite (fun i -> Duration.sleep 1ms; i)")
+                    "a sleeping generator suspends"
+
+                Expect.isFalse (pullOf "Seq.initInfinite (fun i -> i * i)") "a pure one is the plain map"
+
+                expectValue
+                    "Seq.initInfinite (fun i -> Duration.sleep 1ms; i * 2) |> Seq.take 3 |> Seq.freeze"
+                    (VSeq [ VInt 0L; VInt 2L; VInt 4L ])
+            }
+
+            test "the path arrives percent-decoded, a %2F kept, the query raw [D:serve-path-decoded]" {
+                let seen = System.Collections.Concurrent.ConcurrentQueue<string * string>()
+
+                let answer (r: Weir.Serve.SReq) : Weir.Serve.SResp =
+                    seen.Enqueue((r.Path, r.Query))
+
+                    {
+                        Status = 200
+                        Headers = []
+                        Body = Weir.Serve.RText "ok"
+                    }
+
+                let paths = [ "/caf%C3%A9"; "/a%20b"; "/a%2Fb"; "/a%2fb"; "/%2e%2e/x"; "/a%25b?q=a%20b%2F" ]
+                let replies = wireWith (16L * 1024L * 1024L) answer (paths |> List.map (get "GET"))
+
+                for r in replies do
+                    Expect.equal (statusLines r) [ "HTTP/1.1 200 OK" ] "answered"
+
+                Expect.equal
+                    (List.ofSeq seen)
+                    [
+                        "/café", ""
+                        "/a b", ""
+                        "/a%2Fb", ""
+                        "/a%2Fb", ""
+                        "/x", ""
+                        "/a%b", "q=a%20b%2F"
+                    ]
+                    "decoded except %2F (spelled %2F); dot segments normalised; the query raw"
+            }
+
+            test "a malformed percent-escape in the path is 400 before any handler [D:serve-path-decoded]" {
+                let mutable called = 0
+
+                let answer (_: Weir.Serve.SReq) : Weir.Serve.SResp =
+                    called <- called + 1
+
+                    {
+                        Status = 200
+                        Headers = []
+                        Body = Weir.Serve.RText "ok"
+                    }
+
+                for raw in [ "/%zz"; "/%"; "/a%2"; "/%2e%2e/%zz" ] do
+                    let reply =
+                        serving (16L * 1024L * 1024L) answer (fun port ->
+                            use c = new System.Net.Sockets.TcpClient("127.0.0.1", port)
+                            send c (get "GET" raw)
+                            readUntil 10000 (fun s -> s.Contains "request path") c)
+
+                    Expect.equal (statusLines reply) [ "HTTP/1.1 400 Bad Request" ] $"{raw} is refused"
+                    Expect.stringContains reply "malformed percent-escape in request path" "and says why"
+
+                // a path that decodes to a control character would forge a
+                // line wherever the handler writes it
+                for raw in [ "/x%0d%0aforged"; "/x%0Ay"; "/x%1b[2J"; "/x%7f"; "/x%09y" ] do
+                    let reply =
+                        serving (16L * 1024L * 1024L) answer (fun port ->
+                            use c = new System.Net.Sockets.TcpClient("127.0.0.1", port)
+                            send c (get "GET" raw)
+                            readUntil 10000 (fun s -> s.Contains "request path") c)
+
+                    Expect.equal (statusLines reply) [ "HTTP/1.1 400 Bad Request" ] $"{raw} is refused"
+                    Expect.stringContains reply "control character in request path" "and says why"
+
+                Expect.equal called 0 "no handler ran"
+            }
+        ]
     ]
 
 // validated types [D:validated-types]: a single-case union's `validate`
@@ -8642,6 +8840,7 @@ let csvTests =
         |> declare "type CGen<'a> = { v: 'a }"
         |> declare "type COne = { n: Option<int> }"
         |> declare "type COneS = { sole: string }"
+        |> declare "type CKey = { k: int }"
 
     let checkOkC input =
         match typecheck tenv (parse input) with
@@ -8696,7 +8895,11 @@ let csvTests =
 
             Expect.stringContains (err [ "a,b\"c" ]) "line 1, col 4: a quote inside an unquoted cell" "a stray quote"
             Expect.stringContains (err [ "\"a\"b" ]) "line 1, col 4: text after a closing quote" "text after the quote"
-            Expect.stringContains (err [ "x"; "\"open"; "more" ]) "line 2: a quoted cell is never closed" "unclosed"
+
+            Expect.stringContains
+                (err [ "x"; "\"open"; "more" ])
+                "line 2, col 1: a quoted cell is never closed"
+                "unclosed"
         }
         test "a cell is quoted exactly when it must be" {
             Expect.equal (Weir.Csv.line [ "a"; "b c"; "" ]) "a,b c," "plain cells stay bare"
@@ -8809,11 +9012,14 @@ let csvTests =
             clean "a cell error's column name" cell
             Expect.stringContains cell "expected int, got 'x'" "the message is still the cell's"
 
-            let dup = raises [ $"\"{hostile}\",\"{hostile}\""; "1,2" ] "src |> from csv CText"
+            let dup =
+                raises [ $"\"{hostile}\",\"{hostile}\",customer,qty,price"; "1,2,c,3,4.0" ] "src |> from csv COrder"
+
             clean "a repeated header" dup
             Expect.stringContains dup "twice" "the refusal is the duplicate's"
 
-            let long = String.replicate 5000 "h"
+            // normalizes to `a`, so the field reads both
+            let long = "a" + String.replicate 5000 "-"
             let dupLong = raises [ $"{long},{long}"; "1,2" ] "src |> from csv CText"
             Expect.isLessThan dupLong.Length 400 "a huge header cell is excerpted, not reproduced"
 
@@ -8869,8 +9075,8 @@ let csvTests =
             Expect.equal
                 (runC [] "[{ a = \"1\"; b = \"2\" }] |> Seq.where (fun r -> r.a == \"zz\") |> to csv"
                  |> texts)
-                []
-                "no rows, no header"
+                [ "a,b" ]
+                "no rows: the header alone [D:csv-hunt5]"
         }
         test "coded cells: Uuid, an Instant, a Duration and a Size cross by their attributes" {
             let src = [
@@ -8942,9 +9148,211 @@ let csvTests =
                 [ "6" ]
                 "the exact spelling decides"
         }
+        testList "hunt 5 findings" [
+            test "to csv of an empty seq writes the header; the round trip is zero rows [D:csv-hunt5]" {
+                Expect.equal
+                    (runC [] "[{ id = 1; ok = true; extra = None }] |> Seq.where (fun r -> r.id > 5) |> to csv"
+                     |> texts)
+                    [ "Order ID,ok,extra" ]
+                    "the header carries the wire names"
+
+                Expect.equal
+                    (runC
+                        []
+                        "[{ a = \"1\"; b = \"2\" }] |> Seq.where (fun r -> r.a == \"zz\") |> to csv |> from csv CText |> Seq.length")
+                    (VInt 0L)
+                    "zero rows back, no 'empty input'"
+            }
+            test "a line of whitespace is a record; only an empty line is skipped [D:csv-hunt5]" {
+                Expect.equal
+                    (runC [ "sole"; "   "; "x"; "\t"; ""; " "; "" ] "src |> from csv COneS |> Seq.map (fun r -> r.sole)"
+                     |> texts)
+                    [ "   "; "x"; "\t"; " " ]
+                    "spaces and a tab are cells"
+
+                Expect.equal
+                    (Weir.Csv.records [ 1, "a"; 2, ""; 3, "\r"; 4, " \r" ])
+                    (Ok [ 1, [ "a" ]; 4, [ " " ] ])
+                    "an empty line and a lone CR skip; a space before the CR is a cell"
+            }
+            test "an empty header cell is ignored when no field reads it [D:csv-hunt5]" {
+                Expect.equal
+                    (runC [ ",a,b"; "0,1,x"; "1,2,y" ] "src |> from csv CText |> Seq.map (fun r -> r.a + r.b)"
+                     |> texts)
+                    [ "1x"; "2y" ]
+                    "a pandas index column"
+
+                Expect.equal
+                    (runC [ "a,b,"; "1,2," ] "src |> from csv CText |> Seq.map (fun r -> r.a + r.b)"
+                     |> texts)
+                    [ "12" ]
+                    "a trailing comma in the header"
+
+                match Weir.Infer.infer Weir.Parser.keywords Set.empty Weir.Infer.Csv "Row" [ ",a,a"; "0,1,x" ] with
+                | Ok(decls, notes) ->
+                    Expect.equal decls [ "type Row = {\n    a: int\n}" ] "#infer drafts the readable columns"
+
+                    Expect.equal
+                        (notes |> List.filter (fun n -> n.Contains "skipped"))
+                        [
+                            "column 1 has no name — skipped: no field can read it"
+                            "column 3 repeats 'a' — skipped: a field reads the first"
+                        ]
+                        "and says what it skipped"
+                | Error e -> failtest $"expected a draft, got {e}"
+            }
+            test "a duplicated header is ignored when no field reads it, refused when one does [D:csv-hunt5]" {
+                Expect.equal
+                    (runC [ "k,x,x"; "1,2,3" ] "src |> from csv CKey |> Seq.map (fun r -> show r.k)"
+                     |> texts)
+                    [ "1" ]
+                    "the unread duplicate is no one's"
+
+                Expect.stringContains
+                    (raises [ "k,k"; "1,2" ] "src |> from csv CKey")
+                    "line 1: the header names 'k' twice — columns are matched by name"
+                    "the exact name twice"
+
+                Expect.stringContains
+                    (raises [ "ORDERID,ORDERID,customer,qty,price"; "1,2,c,3,4.0" ] "src |> from csv COrder")
+                    "the header names 'ORDERID' twice"
+                    "the loose name twice"
+            }
+            test "a generic record's instance reads and writes as json's does [D:csv-hunt5]" {
+                Expect.equal
+                    (checkOkC "src |> from csv CGen<string>").Ty
+                    (TSeq(TNamed("CGen", [ TStr ])))
+                    "the instance is the row type"
+
+                Expect.equal
+                    (runC [ "v"; "x" ] "src |> from csv CGen<string> |> Seq.map (fun r -> r.v)"
+                     |> texts)
+                    [ "x" ]
+                    "reads"
+
+                Expect.equal
+                    (runC [ "v"; "2" ] "src |> from csv CGen<int> |> Seq.map (fun r -> { v = r.v + 1 }) |> to csv"
+                     |> texts)
+                    [ "v"; "3" ]
+                    "and writes"
+
+                Expect.stringContains
+                    (checkErrC "src |> from csv CGen").Message
+                    "'CGen' is generic — name the instance the rows hold, e.g. from csv CGen<int>"
+                    "a bare generic name"
+            }
+            test "a wide line of quoted cells costs its length, not its square [D:csv-hunt5]" {
+                let cells = 60000
+                let header = System.String.Join(",", Seq.init cells (fun i -> $"c{i}"))
+                let row = System.String.Join(",", Seq.init cells (fun i -> $"\"v{i}\""))
+                let sw = System.Diagnostics.Stopwatch.StartNew()
+
+                match Weir.Csv.records [ 1, header; 2, row; 3, row ] with
+                | Ok rows ->
+                    Expect.equal (rows |> List.map (snd >> List.length)) [ cells; cells; cells ] "every cell read"
+                | Error e -> failtest e
+
+                Expect.isLessThan sw.Elapsed.TotalSeconds 3.0 "linear in the line"
+
+                Expect.equal
+                    (Weir.Csv.records [ 1, "a,b"; 2, "\u00e9,\"open" ])
+                    (Error
+                        "line 2, col 3: a quoted cell is never closed — the cell that opens here runs to the end of the input")
+                    "the open quote is still named by its column, in code points"
+            }
+            test "validated types and Secret are cells: validate runs, a Secret wraps and is never echoed [D:csv-hunt5]" {
+                let script = [
+                    "type Email = Email of string"
+                    "    validate s = if not (Str.contains \"@\" s) then fail $\"not an email: {s}\""
+                    "type Small = Small of int"
+                    "    validate n = if n > 9 then fail \"too big\""
+                    "type U = { name: string; email: Email; n: Option<Small> }"
+                    "let ok = [\"name,email,n\"; \"ada,a@b,3\"] |> from csv U |> Seq.freeze"
+                    "if show (Seq.head ok).email <> \"Email \\\"a@b\\\"\" then fail (show (Seq.head ok))"
+                    "if (ok |> to csv |> Str.join \"/\") <> \"name,email,n/ada,a@b,3\" then fail \"write\""
+                    "match [\"name,email,n\"; \"ada,a@b,1\"; \"b,x,2\"] |> from csv U |> Seq.freeze |> try result with"
+                    "| Error m when m == \"from csv: line 3: column 'email': not an email: x\" -> ()"
+                    "| other -> fail (show other)"
+                    "match [\"name,email,n\"; \"ada,a@b,12\"] |> from csv U |> Seq.freeze |> try result with"
+                    "| Error m when m == \"from csv: line 2: column 'n': too big\" -> ()"
+                    "| other -> fail (show other)"
+                    "type R = { user: string; n: int; tok: Secret }"
+                    "let r = [\"user,n,tok\"; \"ada,1,hunter2\"] |> from csv R |> Seq.head"
+                    "if Secret.reveal r.tok <> \"hunter2\" || show r.tok <> \"***\" then fail \"secret\""
+                    "match [\"user,n,tok\"; \"ada,xx,hunter2\"] |> from csv R |> Seq.freeze |> try result with"
+                    "| Error m when m == \"from csv: line 2: column 'n': expected int, got <excerpt withheld: the type holds a Secret>\" -> ()"
+                    "| other -> fail (show other)"
+                    // a codec's and a validator's message quote the cell: withheld too
+                    "type T = {"
+                    "    [<EpochMs>]"
+                    "    at: Instant"
+                    "    mail: Email"
+                    "    tok: Secret"
+                    "}"
+                    "match [\"at,mail,tok\"; \"hunter2,a@b,1\"] |> from csv T |> Seq.freeze |> try result with"
+                    "| Error m when m == \"from csv: line 2: column 'at': [<EpochMs>] does not read this cell, <excerpt withheld: the type holds a Secret>\" -> ()"
+                    "| other -> fail (show other)"
+                    "match [\"at,mail,tok\"; \"1,hunter2,x\"] |> from csv T |> Seq.freeze |> try result with"
+                    "| Error m when m == \"from csv: line 2: column 'mail': the cell is refused by its type, <excerpt withheld: the type holds a Secret>\" -> ()"
+                    "| other -> fail (show other)"
+                ]
+
+                withTempDir "weir-csv-h5" (fun td ->
+                    let path = Path.Combine(td, "v.weir")
+                    File.WriteAllLines(path, script)
+                    Expect.isEmpty (errorMsgsIn path script) "checks clean"
+                    Expect.equal (Weir.Script.run path []) 0 "the self-checking script runs clean")
+
+                Expect.exists
+                    (errorMsgsIn "w.weir" [
+                        "type R = { user: string; tok: Secret }"
+                        "[{ user = \"a\"; tok = Secret.of \"x\" }] |> to csv |> Seq.iter print"
+                    ])
+                    (fun m -> m.Contains "field 'tok': a Secret must not cross to CSV — Secret.reveal it")
+                    "to csv of a Secret refuses at check"
+
+                Expect.stringContains
+                    (checkErrC "src |> from csv CBadSeq").Message
+                    "a CSV cell is string, int, float, bool, Uuid or Secret, an Instant, Duration or Size carrying its wire attribute, a validated type over one of those, or Option of one of those"
+                    "the admitted set names them"
+            }
+            test "a bad cell is excerpted in the error [D:csv-hunt5] [D:excerpt]" {
+                let m = raises [ "k"; String.replicate 100000 "x" ] "src |> from csv CKey"
+                Expect.isLessThan m.Length 300 "capped"
+                Expect.stringContains m "expected int, got 'xxxx" "the head"
+                Expect.stringContains m "… (100000 chars)'" "and the length"
+            }
+            test "columns count code points; a short row, an unclosed quote and a Map wrap teach [D:csv-hunt5]" {
+                Expect.stringContains
+                    (raises [ "a,b"; "😀😀,x\"y" ] "src |> from csv CText")
+                    "line 2, col 5: a quote inside an unquoted cell"
+                    "an emoji is one column"
+
+                Expect.stringContains
+                    (raises [ "a,b"; "1" ] "src |> from csv CText")
+                    "line 2: 1 cell(s), the header has 2 — the record is short; every column needs a cell, an empty one included"
+                    "too few cells"
+
+                Expect.stringContains
+                    (raises [ "a,b"; "1,2,3" ] "src |> from csv CText")
+                    "line 2: 3 cell(s), the header has 2 — a comma or a quote inside a cell needs the cell quoted"
+                    "too many cells"
+
+                Expect.stringContains
+                    (raises [ "a,b"; "1,\"abc"; "2,x" ] "src |> from csv CText")
+                    "line 2, col 3: a quoted cell is never closed — the cell that opens here runs to the end of the input"
+                    "the quote's own position"
+
+                Expect.stringContains
+                    (checkErrC "src |> from csv Map<string, int>").Message
+                    "a CSV file reads rows, not a keyed object — write from csv Row (it yields seq<Row>)"
+                    "a Map wrap names a row, not the value type"
+            }
+        ]
     ]
 
 let fromTableTests =
+
     // the aligned-table boundary [D:from-table]: fixtures build by
     // padded widths so header offsets and cell offsets agree by
     // construction — the tabwriter reality both kubectl and docker emit

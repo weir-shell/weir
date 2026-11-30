@@ -191,6 +191,113 @@ check(exited["body"]["exitCode"] == 0 and "5" in s.output("stdout"), f"the paral
 s.request("disconnect")
 s.p.wait(timeout=10)
 
+# a function whose last line is a bare name [D:step-debugger]: the result
+# line is a line the walk enters, so a breakpoint there stops, with the
+# name bound
+bare = os.path.join(d, "bare.weir")
+with open(bare, "w") as f:
+    f.write("let twice n =\n    let t = n * 2\n    t\nlet r = twice 21\nprint $\"{r}\"\n")
+s = Session(d)
+s.request("initialize", {"adapterID": "weir"})
+s.request("launch", {"program": bare, "cwd": d})
+s.wait_event("initialized")
+r = s.request("setBreakpoints", {"source": {"path": bare}, "breakpoints": [{"line": 3}]})
+check(r["success"] and [(b["verified"], b["line"]) for b in r["body"]["breakpoints"]] == [(True, 3)], f"the bare-name line verifies: {r}")
+s.request("configurationDone")
+stop = s.wait_event("stopped")
+frames = s.request("stackTrace", {"threadId": 1})["body"]["stackFrames"]
+scopes = s.request("scopes", {"frameId": frames[0]["id"]})["body"]["scopes"]
+got = {v["name"]: v["value"] for v in s.request("variables", {"variablesReference": scopes[0]["variablesReference"]})["body"]["variables"]}
+check(stop["body"]["reason"] == "breakpoint" and frames[0]["line"] == 3 and got.get("t") == "42", f"a bare name's line stops with the name bound: {frames} {got}")
+s.request("continue", {"threadId": 1})
+exited = s.wait_event("exited")
+check(exited["body"]["exitCode"] == 0 and "42" in s.output("stdout"), f"the script finishes: {exited} {s.output('stdout')!r}")
+s.request("disconnect")
+s.p.wait(timeout=10)
+
+# a breakpoint lands on the next line the walk enters [D:step-debugger]:
+# a comment, a blank line and a line inside a multi-line statement move
+# down and the answer says where; line 0 and a line past the end are
+# refused with a reason, and a line that never moves is as given
+moved = os.path.join(d, "moved.weir")
+with open(moved, "w") as f:
+    f.write("// a comment\nlet total =\n    [1; 2; 3]\n    |> Seq.map (fun n -> n * 2)\n    |> Seq.sum\n\nlet twice n =\n    let t = n * 2\n    t\nlet r = twice total\nprint $\"{r}\"\n")
+s = Session(d)
+s.request("initialize", {"adapterID": "weir"})
+s.request("launch", {"program": moved, "cwd": d})
+s.wait_event("initialized")
+r = s.request("setBreakpoints", {"source": {"path": moved}, "breakpoints": [{"line": l} for l in [0, 1, 4, 6, 99]]})
+got = [(b["verified"], b["line"], b.get("message")) for b in r["body"]["breakpoints"]]
+check(got[0] == (False, 0, "lines start at 1"), f"line 0 is refused: {got}")
+check(got[1] == (True, 3, None), f"a comment line moves to the first line the walk enters: {got}")
+check(got[2] == (True, 4, None), f"a line inside a multi-line statement that the walk enters stays: {got}")
+check(got[3] == (True, 7, None), f"a blank line moves to the next statement: {got}")
+check(got[4] == (False, 99, "no statement at or after line 99"), f"a line past the end is refused: {got}")
+s.request("configurationDone")
+lines = []
+while True:
+    m = s.take()
+    if m["type"] == "event" and m["event"] == "stopped":
+        lines.append(s.request("stackTrace", {"threadId": 1})["body"]["stackFrames"][0]["line"])
+        s.request("continue", {"threadId": 1})
+    elif m["type"] == "event" and m["event"] == "exited":
+        break
+check(lines[0] == 3 and 4 in lines and 7 in lines and set(lines) <= {3, 4, 7}, f"the moved breakpoints stop where they landed: {lines}")
+s.request("disconnect")
+s.p.wait(timeout=10)
+
+# a breakpoint set while the script runs takes effect at the next line
+# the walk reaches [D:step-debugger]
+late = os.path.join(d, "late.weir")
+with open(late, "w") as f:
+    f.write("let a = 1\nsleep 2\nlet b = a + 1\nprint $\"{b}\"\n")
+s = Session(d)
+s.request("initialize", {"adapterID": "weir"})
+s.request("launch", {"program": late, "cwd": d})
+s.wait_event("initialized")
+s.request("configurationDone")
+import time
+time.sleep(0.5)
+r = s.request("setBreakpoints", {"source": {"path": late}, "breakpoints": [{"line": 3}]})
+check([(b["verified"], b["line"]) for b in r["body"]["breakpoints"]] == [(True, 3)], f"a late breakpoint verifies: {r}")
+stop = s.wait_event("stopped")
+frames = s.request("stackTrace", {"threadId": 1})["body"]["stackFrames"]
+check(stop["body"]["reason"] == "breakpoint" and frames[0]["line"] == 3, f"a breakpoint set while running stops: {stop} {frames}")
+s.request("continue", {"threadId": 1})
+exited = s.wait_event("exited")
+check(exited["body"]["exitCode"] == 0 and "2" in s.output("stdout"), f"the script finishes: {exited} {s.output('stdout')!r}")
+s.request("disconnect")
+s.p.wait(timeout=10)
+
+# a breakpoint asked for before the script could be asked is answered
+# unverified with an id, and a `breakpoint` event says where it landed
+early = os.path.join(d, "early.weir")
+with open(early, "w") as f:
+    f.write("let a = 1\n// a note\nlet b = a + 1\nprint $\"{b}\"\n")
+s = Session(d)
+s.request("initialize", {"adapterID": "weir"})
+s.request("launch", {"program": early, "cwd": d})
+r = s.request("setBreakpoints", {"source": {"path": early}, "breakpoints": [{"line": 2}, {"line": 4}]})
+asked = r["body"]["breakpoints"]
+s.wait_event("initialized")
+if all(b["verified"] for b in asked):
+    landed = sorted(b["line"] for b in asked)
+else:
+    check(all((not b["verified"]) and "id" in b and b.get("message") for b in asked), f"an early breakpoint is pending, with an id: {asked}")
+    changed = {}
+    for i in range(len(asked)):
+        e = s.wait_event("breakpoint", i)
+        changed[e["body"]["breakpoint"]["id"]] = e["body"]["breakpoint"]
+    check(sorted(changed) == sorted(b["id"] for b in asked) and all(b["verified"] for b in changed.values()), f"each early breakpoint is resolved by an event: {changed}")
+    landed = sorted(b["line"] for b in changed.values())
+check(landed == [3, 4], f"an early breakpoint lands where a later one would: {landed}")
+s.request("configurationDone")
+stop = s.wait_event("stopped")
+frames = s.request("stackTrace", {"threadId": 1})["body"]["stackFrames"]
+check(frames[0]["line"] == 3, f"the early breakpoint stops the script: {stop} {frames}")
+s.request("disconnect")
+s.p.wait(timeout=10)
+
 # a script that fails its check never reaches a breakpoint: its error is
 # output, and the session ends with its exit code
 bad = os.path.join(d, "bad.weir")

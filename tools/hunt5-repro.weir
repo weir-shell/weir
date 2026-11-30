@@ -1,0 +1,378 @@
+#!/usr/bin/env weir
+// Acceptance instrument for dev/plans/PLAN-hunt5-fixes.md: one probe per
+// high or medium finding of hunt 5 (H5-*) a script can prove. Each probe
+// prints `<id> OK` when its item is fixed and `<id> REPRODUCES (...)`
+// otherwise, naming every sub-case still failing, so one script is both
+// the bug report and the gate.
+//
+//     weir tools/hunt5-repro.weir --bin ./path/to/weir [--only H5-C1]
+//
+// A probe is a fixture script the binary under test checks or runs. A run
+// fixture exits 0 when the behaviour is the fixed one and a small number
+// naming the failing step otherwise, so a probe that fails to run counts as
+// reproducing, never as a pass. Not here: the debugger items (E3 a
+// breakpoint on a comment line, E4 on a bare-name result line, E5 one set
+// while running) need a DAP client — tests/dap; the break-prompt items (E6
+// prompts in arms, E7 a child under | complete) need a terminal —
+// tests/pty. Those are run by e2e.
+//
+// Controls (`control-*`) pin the neighbouring behaviour each fix must keep;
+// a failed control counts toward the exit code, as a SKIP does.
+
+type Cli = {
+    /// the weir binary under test
+    [<Default "weir">]
+    bin: string
+    /// run only the probes and controls whose label starts with this text
+    only: Option<string>
+}
+
+let cli = Args.load Cli
+
+let toolsReady = sh -c "command -v timeout && command -v sh && command -v kill" | succeeds
+
+// ---- runners ---------------------------------------------------------------
+
+let put dir name lines =
+    let p = $"{dir}/{name}"
+    lines |> File.write p
+    p
+
+let weirIn dir args =
+    within cd dir
+        let r = timeout -k 2 90 $cli.bin $@args | complete
+        r
+
+let textOf { stdout = so; stderr = se } = (so |> Str.join "\n") + "\n" + (se |> Str.join "\n")
+let firstErr { stderr = se } = se |> Seq.tryHead |> Option.defaultValue ""
+
+// the fixture exits 0 when fixed; `extra` rides as Self.args
+let runs0With dir name extra lines =
+    let r = weirIn dir (Seq.append [put dir name lines] extra)
+    if r.exitCode == 0 then [] else [$"{name}: exit {r.exitCode} {firstErr r}"]
+
+let runs0 dir name lines = runs0With dir name [] lines
+
+// `weir check` refuses, saying `needle`
+let checkSays dir name needle lines =
+    let r = weirIn dir ["check"; put dir name lines]
+    if r.exitCode <> 0 && (textOf r |> Str.contains needle) then [] else [$"{name}: check exit {r.exitCode}, no '{needle}'"]
+
+// `weir check` refuses, and its text does NOT contain `needle`
+let checkLacks dir name needle lines =
+    let r = weirIn dir ["check"; put dir name lines]
+    if r.exitCode <> 0 && not (textOf r |> Str.contains needle) then [] else [$"{name}: check exit {r.exitCode}, says '{needle}'"]
+
+// `weir check` reports no error
+let checkClean dir name lines =
+    let r = weirIn dir ["check"; put dir name lines]
+    if r.exitCode == 0 && not (textOf r |> Str.contains "error") then [] else [$"{name}: check exit {r.exitCode} {r.stdout |> Seq.tryHead |> Option.defaultValue ""}"]
+
+// `weir check --can` lists every needle
+let canSays dir name needles lines =
+    let r = weirIn dir ["check"; "--can"; put dir name lines]
+    let out = textOf r
+    needles |> Seq.where (fun n -> not (out |> Str.contains n)) |> Seq.map (fun n -> $"{name}: the report lacks '{n}'") |> Seq.freeze
+
+// `weir --trace` shows `needle` on stderr and exits 0
+let traceSays dir name needle lines =
+    let r = weirIn dir ["--trace"; put dir name lines]
+    let traced = r.stderr |> Seq.exists (fun l -> (l |> Str.startsWith "+ ") && (l |> Str.contains needle))
+    if r.exitCode == 0 && traced then [] else [$"{name}: exit {r.exitCode}, no traced '{needle}'"]
+
+// the run's stdout is exactly `expected`
+let stdoutIs dir name expected lines =
+    let r = weirIn dir [put dir name lines]
+    if r.exitCode == 0 && Seq.equal r.stdout expected then [] else [$"{name}: exit {r.exitCode}, stdout {r.stdout |> Str.join "|"}"]
+
+// ---- fixtures ---------------------------------------------------------------
+
+let b1SumTry = <<<
+    let a = [1s; 2s] |> Seq.sum |> try result
+    if a <> Ok 3s then exit 3
+    let b = [1.5; 2.5] |> Seq.sum |> try
+    if $"{b}" <> "Some (4.0)" then exit 4
+    let c = [1KiB] |> Seq.average |> try
+    if c <> Some 1KiB then exit 5
+    let d = Some ([1.5] |> Seq.sum) |> orFail
+    if $"{d}" <> "1.5" then exit 6
+    let e = [9223372036854775807; 1] |> Seq.sum |> try result
+    match e with
+    | Error m when m |> Str.contains "overflow" -> ()
+    | _ -> exit 7
+
+let a1IntoCan = <<<
+    printf "x" | into "/x/into-a.bin"
+    printf "x" | into append "/x/into-b.bin"
+
+let a2PathLast = <<<
+    let h = File.readBytesAt 0B 1B "/etc/hostname"
+    let c = File.readFrom 0B "/etc/hostname"
+    print $"{Bytes.length h} {c.next}"
+
+let a3ProcRead = <<<
+    if File.exists "/proc/self/status" then
+        let c = File.readFrom 0B "/proc/self/status"
+        if Seq.isEmpty c.lines then exit 3
+        if c.next == 0B then exit 4
+
+let a4IntoValueHead = <<<
+    let xs = ["a"]
+    xs | into "out.txt"
+
+let a4IntoBlockSplice = <<<
+    let p = "out.txt"
+    if 1 == 1 then
+        printf "x" | into $p
+
+let b2LoopCompound = <<<
+    let n = repeat interval=10ms from count = 1 + 1
+        count + 1
+    until c
+        c >= 3
+    print $"{n}"
+
+let c1EmptyHeader = <<<
+    type R = { a: int; b: string }
+    let out = [{ a = 1; b = "x" }] |> Seq.where (fun r -> r.a > 5) |> to csv |> Seq.freeze
+    if (out |> Seq.length) <> 1 then exit 3
+    if (out |> Seq.head) <> "a,b" then exit 4
+    if (out |> from csv R |> Seq.length) <> 0 then exit 5
+
+let c2WhitespaceRows = <<<
+    type S = { s: string }
+    let rows = ["s"; "   "; "x"; "\t"; " "] |> from csv S |> Seq.freeze
+    if (rows |> Seq.length) <> 4 then exit 3
+    if (rows |> Seq.head).s <> "   " then exit 4
+
+let c3EmptyHeaderCell = <<<
+    type R = { a: int; b: string }
+    let rows = [",a,b"; "0,1,x"] |> from csv R |> Seq.freeze
+    if (rows |> Seq.length) <> 1 then exit 3
+    if (rows |> Seq.head).b <> "x" then exit 4
+    let trailing = ["a,b,"; "1,x,"] |> from csv R |> Seq.freeze
+    if (trailing |> Seq.length) <> 1 then exit 5
+
+let c4DupUnread = <<<
+    let rows = ["a,x,x"; "1,2,3"] |> from csv {| a: int |} |> Seq.freeze
+    if (rows |> Seq.length) <> 1 then exit 3
+    if (rows |> Seq.head).a <> 1 then exit 4
+
+let c5GenericInstance = <<<
+    type Row<'a> = { id: int; v: 'a }
+    let rows = ["id,v"; "1,x"] |> from csv Row<string> |> Seq.freeze
+    if (rows |> Seq.head).v <> "x" then exit 3
+    if (rows |> to csv |> Seq.length) <> 2 then exit 4
+
+let c6ValidatedSecret = <<<
+    type Email = Email of string
+        validate s = if not (Str.contains "@" s) then fail $"not an email: {s}"
+    type U = { name: string; email: Email }
+    let ok = ["name,email"; "a,a@b"] |> from csv U |> Seq.freeze
+    let (Email e) = (ok |> Seq.head).email
+    if e <> "a@b" then exit 3
+    let bad = ["name,email"; "b,x"] |> from csv U |> Seq.freeze |> try result
+    match bad with
+    | Error m when m |> Str.contains "not an email: x" -> ()
+    | _ -> exit 4
+    type T = { tok: Secret }
+    let t = ["tok"; "s3cret"] |> from csv T |> Seq.head
+    if Secret.reveal t.tok <> "s3cret" then exit 5
+
+let c7CappedCell = <<<
+    type P = { a: int }
+    let big = Str.replicate 1048576 "x"
+    let r = ["a"; big] |> from csv P |> Seq.freeze |> try result
+    match r with
+    | Error m -> if Str.length m > 4096 then exit 3
+    | Ok _ -> exit 4
+
+let d1Server = <<<
+    let route = fun rq ->
+        Duration.sleep 10s
+        Reply.text 200 $"slow {rq.path}"
+    within serve srv port=8571 maxConcurrent=1 handler=route
+        Duration.sleep 30s
+
+// the client's request is in flight when the server takes SIGINT: a
+// transport failure is the documented outcome, a 200 the synthetic one
+let d1CutHandler = <<<
+    let bin = Self.args |> Seq.head
+    within proc srv = ^$bin d1srv.weir
+        poll timeout=10s interval=100ms watch=srv
+            Net.portOpen 8571
+        let pid = Proc.pid srv
+        let results =
+            [1; 2]
+            |> Seq.pmap (fun i ->
+                if i == 1 then
+                    Http.send { Http.get "http://127.0.0.1:8571/a" with timeout = 20s } |> try result
+                else
+                    Duration.sleep 1500ms
+                    kill -INT $pid
+                    Error "sent INT")
+        match results[0] with
+        | Ok r -> exit (if r.status == 200 then 3 else 4)
+        | Error _ -> ()
+
+let d3Server = <<<
+    let route = fun rq -> Seq.initInfinite (fun i -> Duration.sleep 1h; show i) |> Reply.stream 200
+    within serve srv port=8572 maxConcurrent=2 handler=route
+        Duration.sleep 60s
+
+let d3Clients = <<<
+    [1..100]
+    |> Seq.pmapWith 100 (fun _ -> Http.send { Http.get "http://127.0.0.1:8572/s" with timeout = 10m } |> try)
+    |> Seq.length
+    |> show
+    |> print
+
+// 100 idle streams: the server's thread count must stay near its baseline
+let d3StreamThreads = <<<
+    let bin = Self.args |> Seq.head
+    within proc srv = ^$bin d3srv.weir
+        poll timeout=10s interval=100ms watch=srv
+            Net.portOpen 8572
+        let pid = Proc.pid srv
+        let threadsOf () =
+            File.read $"/proc/{pid}/status"
+            |> Seq.choose (function | Regex @"^Threads:\s+(\d+)" n -> Some (Str.toInt n) | _ -> None)
+            |> Seq.exactlyOne
+        let before = threadsOf ()
+        within proc cli = ^$bin d3cli.weir
+            Duration.sleep 4s
+            let after = threadsOf ()
+            printerr $"threads {before} -> {after}"
+            if after - before > 30 then exit 3
+
+let d4PathDecoded = <<<
+    let route = fun rq -> Reply.text 200 rq.path
+    within serve srv handler=route
+        let base = $"http://127.0.0.1:{Server.port srv}"
+        let seen p = Http.get $"{base}{p}" |> Http.expect |> Seq.exactlyOne
+        if seen "/caf%C3%A9" <> "/café" then exit 3
+        if seen "/a%20b" <> "/a b" then exit 4
+        if seen "/a%2Fb" <> "/a%2Fb" then exit 5
+        if seen "/%2e%2e/x" <> "/x" then exit 6
+        if seen "/plain" <> "/plain" then exit 7
+
+let e1TraceExec = <<<
+    echo before
+    echo after-exec arg1 | exec
+
+let e2InWord = <<<
+    within cd "/tmp"
+        let _y = echo in-scope | line
+        print "x"
+    if 1 == 1 then
+        let _z = echo in.txt | line
+        print "y"
+
+let x1BareCd = <<<
+    cd /tmp
+    print "after"
+
+// ---- controls ---------------------------------------------------------------
+
+let ctlSumPlain = <<<
+    if ([1s; 2s] |> Seq.sum) <> 3s then exit 3
+    if ([1; 2] |> Seq.sum |> try result) <> Ok 3 then exit 4
+
+let ctlCsvDupRead = <<<
+    let r = ["a,a"; "1,2"] |> from csv {| a: int |} |> Seq.freeze |> try result
+    match r with
+    | Error _ -> ()
+    | Ok _ -> exit 3
+    let blank = ["s"; ""; "x"] |> from csv {| s: string |} |> Seq.freeze
+    if (blank |> Seq.length) <> 1 then exit 4
+
+let ctlIntoNoPath = <<<
+    echo hi | into
+
+let ctlServeAnswers = <<<
+    let route = fun rq -> Reply.text 200 "ok"
+    within serve srv handler=route
+        let body = Http.get $"http://127.0.0.1:{Server.port srv}/x" |> Http.expect |> Seq.exactlyOne
+        if body <> "ok" then exit 3
+
+// ---- the table ---------------------------------------------------------------
+
+type Item = { id: string; what: string; run: string -> seq<string> }
+
+let controls = [
+    { id = "control-sum-plain"; what = "a typed sum outside try, and an int sum inside, still work (H5-B1)"; run = fun d -> runs0 d "c1.weir" ctlSumPlain }
+    { id = "control-csv-strict"; what = "a duplicate header a field reads still refuses; an empty line is still skipped (H5-C2/C4)"; run = fun d -> runs0 d "c2.weir" ctlCsvDupRead }
+    { id = "control-into-no-path"; what = "a bare | into still names the missing file (H5-A4)"; run = fun d -> checkSays d "c3.weir" "needs the file" ctlIntoNoPath }
+    { id = "control-serve-answers"; what = "an uncut handler still answers (H5-D1)"; run = fun d -> runs0 d "c4.weir" ctlServeAnswers }
+]
+
+let probes = [
+    { id = "H5-B1"; what = "a typed Seq.sum/average under try or orFail keeps its implementation"; run = fun d -> runs0 d "b1.weir" b1SumTry }
+    { id = "H5-D1"; what = "a handler cut by a signal leaves its client unanswered, never a synthetic 200"; run = fun d ->
+        let _srv = put d "d1srv.weir" d1Server
+        runs0With d "d1.weir" [cli.bin] d1CutHandler }
+    { id = "H5-A1"; what = "--can reports the file | into writes"; run = fun d -> canSays d "a1.weir" ["/x/into-a.bin"; "/x/into-b.bin"] a1IntoCan }
+    { id = "H5-A2"; what = "--can names the literal path of readBytesAt and readFrom"; run = fun d -> canSays d "a2.weir" ["File.readBytesAt /etc/hostname"; "File.readFrom /etc/hostname"] a2PathLast }
+    { id = "H5-A3"; what = "File.readFrom reads a /proc file"; run = fun d -> runs0 d "a3.weir" a3ProcRead }
+    { id = "H5-A4"; what = "the | into hints never show `| into` with no path"; run = fun d -> Seq.append (checkLacks d "a4.weir" "| into`" a4IntoValueHead) (checkSays d "a4b.weir" "path" a4IntoBlockSplice) }
+    { id = "H5-B2"; what = "a compound loop-head value is told to parenthesize"; run = fun d -> checkSays d "b2.weir" "parenthes" b2LoopCompound }
+    { id = "H5-C1"; what = "to csv of an empty seq writes the header"; run = fun d -> runs0 d "c1p.weir" c1EmptyHeader }
+    { id = "H5-C2"; what = "a whitespace-only line is a record"; run = fun d -> runs0 d "c2p.weir" c2WhitespaceRows }
+    { id = "H5-C3"; what = "an empty header cell no field reads is ignored"; run = fun d -> runs0 d "c3p.weir" c3EmptyHeaderCell }
+    { id = "H5-C4"; what = "a duplicate header no field reads is ignored"; run = fun d -> runs0 d "c4p.weir" c4DupUnread }
+    { id = "H5-C5"; what = "from csv takes a generic record instance"; run = fun d -> runs0 d "c5p.weir" c5GenericInstance }
+    { id = "H5-C6"; what = "validated types and Secret cross the csv boundary"; run = fun d -> runs0 d "c6p.weir" c6ValidatedSecret }
+    { id = "H5-C7"; what = "a bad cell is excerpted in the error"; run = fun d -> runs0 d "c7p.weir" c7CappedCell }
+    { id = "H5-D3"; what = "an idle stream holds no thread"; run = fun d ->
+        let _srv = put d "d3srv.weir" d3Server
+        let _cli = put d "d3cli.weir" d3Clients
+        runs0With d "d3.weir" [cli.bin] d3StreamThreads }
+    { id = "H5-D4"; what = "rq.path arrives percent-decoded, %2F kept"; run = fun d -> runs0 d "d4.weir" d4PathDecoded }
+    { id = "H5-E1"; what = "--trace shows the exec'd command"; run = fun d -> traceSays d "e1.weir" "after-exec" e1TraceExec }
+    { id = "H5-E2"; what = "an argv word starting with `in` parses in a block let"; run = fun d -> checkClean d "e2.weir" e2InWord }
+    { id = "H5-X1"; what = "a bare cd statement writes nothing to stdout"; run = fun d -> stdoutIs d "x1.weir" ["after"] x1BareCd }
+]
+
+// a label selects by its start; an id ending in a digit never selects a
+// longer number (H5-C1 does not select H5-C10)
+let selected { id = id } =
+    match cli.only with
+    | None -> true
+    | Some o -> id == o || (Str.startsWith o id && not (Str.isMatch @"\d$" o))
+
+let judge okWord badWord { id = id; what = what; run = run } =
+    let failing =
+        within tmp d
+            let f = run d |> Seq.freeze |> try result
+            f
+
+    match failing with
+    | Ok [] -> $"{id} {okWord} — {what}"
+    | Ok fs -> $"{id} {badWord} ({fs |> Str.join "; "}) — {what}"
+    | Error e -> $"{id} {badWord} (the probe failed to run: {e}) — {what}"
+
+let verdicts =
+    if toolsReady then
+        Seq.append
+            (controls |> Seq.where selected |> Seq.map (judge "control ok" "CONTROL FAILED"))
+            (probes |> Seq.where selected |> Seq.map (judge "OK" "REPRODUCES"))
+        |> Seq.freeze
+    else
+        ["instruments SKIP (timeout/sh/kill missing) — every item stays OPEN"]
+
+verdicts |> Seq.iter print
+
+let open =
+    verdicts
+    |> Seq.where (fun l -> (l |> Str.contains " REPRODUCES") || (l |> Str.contains " CONTROL FAILED") || (l |> Str.contains " SKIP"))
+    |> Seq.freeze
+
+let ok = verdicts |> Seq.where (fun l -> (l |> Str.startsWith "H5-") && (l |> Str.contains " OK")) |> Seq.length
+print ""
+print $"summary: {ok} probe(s) OK, {open |> Seq.length} line(s) keep the gate shut"
+
+if open |> Seq.isEmpty then
+    print (if cli.only == None then "ALL ITEMS FIXED" else "ALL SELECTED ITEMS FIXED (--only)")
+else
+    let n = open |> Seq.length
+    exit (if n > 255 then 255 else n)

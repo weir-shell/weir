@@ -322,10 +322,10 @@ type T = { [<Shrot "c">] A: int } // unknown attribute: did you mean 'Short'?
   is PURE (the `pure` rules; `fail` is fine, `exit` refuses), may not
   call its own `create`, and belongs to single-case unions with a
   payload only. Every boundary runs it: `from
-  json`/`jsonl`/`yaml`/`toml` (the error names the path: `from json:
+  json`/`jsonl`/`yaml`/`toml`/`csv` (the error names the path: `from json:
   users[0].email: not an email: x`), `Args.load`/`Env.load` (a usage
-  error, exit 2; `--help` shows `--to <Email>`); `to json`/`to yaml`
-  write the payload. `show`, interpolation and `==` see an ordinary
+  error, exit 2; `--help` shows `--to <Email>`); `to json`/`to yaml`/
+  `to csv` write the payload. `show`, interpolation and `==` see an ordinary
   single-case union. See docs/reference/types.md#validated-types.
 
 ```weir
@@ -472,8 +472,8 @@ print $"""tok {s}"""
   that name SHA-1 — git ids, legacy checksums — never for security
   [D:sha1]),
   `Str.urlEncode` (ONE path segment or query value, percent-encoded;
-  `Str.urlDecode` raises on a malformed escape — a serve request's path
-  arrives undecoded) [D:str-url-encode],
+  `Str.urlDecode` raises on a malformed escape — a serve request's
+  `query` is raw, its `path` already decoded) [D:str-url-encode],
   `Str.toBase64` (one unwrapped line), `Str.fromBase64` /
   `Str.tryFromBase64` (raise/None on malformed AND on non-text bytes —
   NUL included: a NUL-bearing decode is binary, and binary's home is
@@ -850,7 +850,11 @@ print $"exit {r.exitCode} timed={r.elapsed >= 0ms}"
   …`). Anchor it with `^…$` so the regex matches the WHOLE path: the
   `Regex` pattern is a search. `HttpServerRequest` carries `method`
   (an `HttpMethod`; a verb the union does not name reads as `Other of
-  string`)/`path`/`query` (the raw string, no leading `?` —
+  string`)/`path` (percent-DECODED — a `%2F` stays, so a slash inside
+  a segment never splits it; a malformed escape such as `%zz`, or a
+  decoded control character (`%0a`), is 400 before any handler
+  [D:serve-path-decoded])/`query` (the raw string,
+  no leading `?` —
   `Str.trySplitOnce "=" req.query`)/`headers` (pairs, one per value;
   compare names case-insensitively, or `req |> Http.header "name"`)/
   `body` (request text). The response `body` is an `HttpBody` — the
@@ -2157,18 +2161,24 @@ refs |> Seq.iter (fun r -> print r.Include)
   that only match it loosely refuse. An element holding line breaks is
   several lines. A cell may be QUOTED: inside, a comma is data, `""` is one
   quote, and a line break belongs to the cell (a record can span
-  lines). Cells are `string`/`int`/`float`/`bool`/`Uuid`, or `Option`
-  of one; an `Instant`/`Duration`/`Size` field needs the wire attribute
-  it needs for json (`[<Iso8601>]`, `[<Millis>]`, `[<ByteCount>]`…);
+  lines). Cells are `string`/`int`/`float`/`bool`/`Uuid`/`Secret`, or
+  `Option` of one; an `Instant`/`Duration`/`Size` field needs the wire
+  attribute it needs for json (`[<Iso8601>]`, `[<Millis>]`,
+  `[<ByteCount>]`…); a validated type over one of those is its
+  payload's cell (`validate` runs; the error names line and column);
   records, seqs and unions are refused at CHECK. An EMPTY cell is None
-  for an Option, `""` for a string, an error elsewhere. A column no
-  field names is ignored; a field with no column must be an Option.
-  Nothing is guessed: a wrong cell count, an unparseable cell, a stray
-  or unclosed quote raises naming line and column. `to csv` writes the
-  header then a record per element, columns in the type's DECLARED
-  field order (an anonymous record's: alphabetical), quoting a cell
-  that needs it; None is an empty cell. No `seq`/`stream`/`Map` around
-  the type. `#infer <src> |> from csv as Row` drafts the record.
+  for an Option, `""` for a string, an error elsewhere. An EMPTY LINE
+  is skipped; a line of spaces is a record. A column no field names is
+  ignored (an empty or repeated header too); a field with no column
+  must be an Option. Nothing is guessed: a wrong cell count, an
+  unparseable cell, a stray or unclosed quote raises naming line and
+  column. `to csv` writes the header (an empty seq: the header alone)
+  then a record per element, columns in the type's DECLARED field
+  order (an anonymous record's: alphabetical), quoting a cell that
+  needs it; None is an empty cell; a `Secret` field is refused at
+  CHECK. No `seq`/`stream`/`Map` around the type; a generic record's
+  instance (`from csv Row<string>`) is fine. `#infer <src> |> from csv
+  as Row` drafts the record.
 
 ```weir
 type Order = { orderId: int; customer: string; qty: int; note: Option<string> }
@@ -2815,7 +2825,8 @@ print $"exit={r.exitCode}"
   `if x == "" then fail "usage"` then the result line at same indent.
 - `weir check --can script.weir` reports what a script CAN do before
   anything runs [D:can-report] — capability, not behaviour (an untaken
-  branch still counts): commands, filesystem reads/writes, network
+  branch still counts): commands, filesystem reads/writes (`| into
+  path` included), network
   members, environment reads/writes, Secret loads (and any Secret
   reaching a command's argv), scoped processes. `sh -c` and the other
   interpreters are OPAQUE sites — the header says "incomplete: N
@@ -2916,7 +2927,8 @@ print port
   `file:line` and hands it on unchanged. `Debug.break ()` stops there
   and opens a prompt over the names in scope (an empty line or
   `#continue` goes on, `#vars` lists the names, `#quit` ends the
-  script; skipped without a terminal). Write it APPLIED — `Debug.break`
+  script; skipped without a terminal on stdin AND stderr). Write it
+  APPLIED — `Debug.break`
   passed as a value does nothing. `weir check` WARNS at each aid: they
   are not meant to stay. See docs/GUIDE.md, "Debugging".
 - `Log.trace/debug/info/warn "msg"` — levelled diagnostics, ALWAYS to
@@ -2990,7 +3002,7 @@ not the teaching.
 - `Reply`: `empty` `events` `header` `html` `json` `rawJson` `redirect` `stream` `text` — `evs |> Reply.events 200` is `stream` with an id on each event; a handler's responses: `Reply.text 200 "ok"`, `Reply.json 200 {| ok = true |}` (the value, as `Json` takes it; rendered lines are `Reply.rawJson 200 lines`), `Reply.html 200 page`, `Reply.redirect 302 "/login"`, `events |> Reply.stream 200`; `resp |> Reply.header "k" "v"` adds a header; each an ordinary `HttpServerResponse`
 - `Result`: `bind` `defaultValue` `isOk` `map` `mapError` `toOption` — what `e |> try result` gives (`Ok v` / `Error msg`)
 - `Option`: `bind` `defaultValue` `defaultWith` `flatten` `iter` `map` `orElse` `orElseWith`
-- `Path`: `cacheHome` `combine` `configHome` `dir` `extension` `fileName` `glob` `home` `isName` `newTempDir` `normalize` `stateHome` `stem` `tempRoot` `toName` `under` `which` — `which name : Option<string>` is the full path of the program a command head would run, found as the spawn finds it (a `within env` PATH overlay included) [D:path-which]; `home`/`configHome`/`stateHome`/`cacheHome` (each `unit -> string`) are home in an EXPRESSION (`File.read $"{Path.home ()}/.bashrc"`); in a COMMAND LINE an unquoted word-leading `~`/`~/…` expands to home at run time [D:tilde] (`cat ~/.bashrc`, `~/bin/tool`) — quoted `"~/x"`, `$"…"` and spliced values stay literal, `~user` too. The working directory is `pwd`, a `string` read where it is used [D:pwd-string]; `cd dir` returns the absolute directory it moved to
+- `Path`: `cacheHome` `combine` `configHome` `dir` `extension` `fileName` `glob` `home` `isName` `newTempDir` `normalize` `stateHome` `stem` `tempRoot` `toName` `under` `which` — `which name : Option<string>` is the full path of the program a command head would run, found as the spawn finds it (a `within env` PATH overlay included) [D:path-which]; `home`/`configHome`/`stateHome`/`cacheHome` (each `unit -> string`) are home in an EXPRESSION (`File.read $"{Path.home ()}/.bashrc"`); in a COMMAND LINE an unquoted word-leading `~`/`~/…` expands to home at run time [D:tilde] (`cat ~/.bashrc`, `~/bin/tool`) — quoted `"~/x"`, `$"…"` and spliced values stay literal, `~user` too. The working directory is `pwd`, a `string` read where it is used [D:pwd-string]; `cd dir` returns the absolute directory it moved to (a bare `cd` statement in a script prints nothing [D:cd-silent-statement])
 - `Poll`: `defaults`
 - `Plan`: `apply` `isEmpty` `ops` `preview`
 - `Proc`: `pid` `running` `stop` `tail` `wait`

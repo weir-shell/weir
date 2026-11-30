@@ -3218,17 +3218,25 @@ break> #continue
 ```
 
 Expressions echo their value and type, a `let` lasts until you
-continue, and commands run. The prompt needs a terminal: when stdin is
-a pipe or a file the break is skipped with a note, so a forgotten one
-cannot hang a CI job. `weir check` warns at every `Debug.peek` and
-`Debug.break`, since neither is meant to stay.
+continue, and commands run. The prompt needs a terminal on stdin and on
+stderr: when either is a pipe or a file — a CI job, a script another
+script runs with `| complete` — the break is skipped with a note naming
+the stream, so a forgotten one cannot hang. Inside `pmap`, `pfor` or
+`pfirst` arms the prompts open one at a time, and the banner names the
+arm: `break at deploy.weir:21 (arm 2 of 5)`; each arm goes on at its own
+empty line. `weir check` warns at every `Debug.peek` and `Debug.break`,
+since neither is meant to stay.
 
 **Step through it in the editor.** `weir dap` is a debug adapter: an
 editor that speaks the Debug Adapter Protocol starts it and gets
 breakpoints, step in, step over, step out, the call stack, and the
 names in scope at each frame. The VS Code extension wires it up: open
 a script, set a breakpoint in the gutter, press F5. The script's own
-output appears in the debug console.
+output appears in the debug console. A breakpoint on a comment, a
+blank line or the inside of a multi-line statement moves down to the
+next line the script can stop at, and the editor shows it there; one
+past the last statement is refused. A breakpoint added while the
+script runs takes effect at the next line it reaches.
 
 [`examples/debug-tour.weir`](https://github.com/weir-shell/weir/blob/main/examples/debug-tour.weir) is a script
 made for trying it: its comments mark five breakpoints and say what

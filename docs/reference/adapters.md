@@ -422,31 +422,45 @@ Reading:
 - A cell may be quoted. Inside the quotes a comma is data, a quote is
   written `""`, and a line break is part of the cell, so one record
   can span several lines.
-- Cells are `string`, `int`, `float`, `bool` or `Uuid`, or `Option` of
-  one. An `Instant`, `Duration` or `Size` field needs the same wire
-  attribute it needs for JSON (`[<Iso8601>]`, `[<Millis>]`,
-  `[<ByteCount>]`, …), which says how it is spelled. Records, seqs and
-  unions have no CSV form and are refused when the script is checked.
+- Cells are `string`, `int`, `float`, `bool`, `Uuid` or `Secret`, or
+  `Option` of one. An `Instant`, `Duration` or `Size` field needs the
+  same wire attribute it needs for JSON (`[<Iso8601>]`, `[<Millis>]`,
+  `[<ByteCount>]`, …), which says how it is spelled. A
+  [validated type](types.md#validated-types) over one of those is its
+  payload's cell: the cell parses as the payload, then `validate`
+  runs, and a refusal is the read's error naming the line and the
+  column. A `Secret` field wraps its cell on the way in, and an error
+  in a row type that holds a `Secret` withholds the bad cell. Records,
+  seqs and unions have no CSV form and are refused when the script is
+  checked. A generic record's instance (`from csv Row<string>`) reads
+  as it does from JSON.
 - An empty cell is `None` for an `Option` field and `""` for a
   `string`. In any other field it is an error suggesting `Option`.
-- A column no field names is ignored. A field with no column must be
-  an `Option` (it reads as `None`); otherwise the read fails, listing
-  the header.
+- A column no field names is ignored, whatever its name: an empty
+  header cell (a pandas index column) or a repeated one is no one's.
+  Two columns of one name refuse when a field reads them. A field
+  with no column must be an `Option` (it reads as `None`); otherwise
+  the read fails, listing the header.
 - Nothing is skipped or guessed: a record with the wrong number of
   cells, a cell that does not parse, a quote inside an unquoted cell
   or a quote that is never closed raises, naming the line and the
-  column. Blank lines between records are skipped, a byte-order mark
-  and CRLF line ends are accepted.
+  column (the column counts code points). Empty lines between records
+  are skipped — a line of spaces is a record holding them — and a
+  byte-order mark and CRLF line ends are accepted.
 
 Writing:
 
 - `to csv` takes a seq of records and yields lines lazily: the header,
-  then a record per element.
+  then a record per element. An empty seq writes the header alone, so
+  what `to csv` wrote always reads back (as zero rows).
 - Columns follow the order the type declares its fields (an anonymous
   record has none, so its columns are alphabetical). A header is the
   field's name, or its `[<Wire>]` name.
 - A cell is quoted when it holds a comma, a quote, a line break or
-  space at either end. `None` is an empty cell.
+  space at either end. `None` is an empty cell; a validated field
+  writes its payload. A `Secret` field is refused when the script is
+  checked — `Secret.reveal` it into a string first if you mean to
+  write it.
 
 `#infer <src> |> from csv as Order` drafts the row record from a
 sample file: a field per column, typed from its cells, `Option` where
@@ -564,7 +578,8 @@ field path.
 This holds for record fields, seq elements, `Option` fields, `Map`
 values, anonymous shapes and the whole document (`from json Email`,
 `from json seq<Email>`), in `json`, `jsonl`, `yaml` (which also names
-the line) and `toml`. `to json`/`to yaml` write the payload.
+the line), `toml` and `csv` (a cell, naming the line and the column).
+`to json`/`to yaml`/`to csv` write the payload.
 
 ```weir
 type Email = Email of string

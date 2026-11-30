@@ -2200,7 +2200,7 @@
         {
           "name": "urlDecode",
           "signature": "Str.urlDecode (s: string) : string",
-          "summary": "Decode percent escapes (%20) back to text. Raises on a % that is not followed by two hex digits, and when the decoded bytes are not valid UTF-8. A \u002B stays a plus. A within serve request\u0027s path arrives as sent, so decode the segment you take from it.",
+          "summary": "Decode percent escapes (%20) back to text. Raises on a % that is not followed by two hex digits, and when the decoded bytes are not valid UTF-8. A \u002B stays a plus. A within serve request\u0027s path already arrives decoded; its query is the raw string, so decode the parts you take from that.",
           "example": "Str.urlDecode \u0022a%20b%2Fc\u0022",
           "pointer": null
         },

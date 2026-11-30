@@ -941,6 +941,14 @@ let exec (s: Spec) : unit =
 
     importRefusal s.Prog
 
+    // a run that traces is told the replacing command too [D:command-trace]
+    match Session.currentRunHooks () with
+    | null -> ()
+    | hooks ->
+        match hooks.OnSpawn with
+        | null -> ()
+        | told -> told.Invoke(s.Prog, s.Args)
+
     // the runtime backstop of the check's refusal [D:exec-scope-transitive]:
     // a helper reached through a value or an import execs while a scope's
     // teardown or a sibling arm is still owed

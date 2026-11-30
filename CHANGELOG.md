@@ -12,8 +12,9 @@
 - **`Str.urlEncode` and `Str.urlDecode`.** `Str.urlEncode` percent-encodes
   one value for a URL path segment or query part, so a space, a slash
   or a `?` in it cannot change the URL. `Str.urlDecode` reads it back
-  and raises on a malformed escape; a `within serve` request's path
-  arrives as sent, so decode the segment you take from it.
+  and raises on a malformed escape. A `within serve` request's `path`
+  already arrives decoded; its `query` is the raw string, so decode
+  the parts you take from that.
 
 ### Changed
 
@@ -39,6 +40,23 @@
   too.** In a `within serve` handler, `req |> Http.header
   "last-event-id"` replaces filtering `req.headers` by hand. They take
   anything with a `headers` field; responses work as before.
+- **CSV: a line of spaces is a record, and a header no field reads
+  may be empty or repeated.** `from csv` skipped every whitespace-only
+  line as blank, so a one-column file lost rows silently; now only an
+  empty line is skipped, as RFC 4180 reads it. An empty header cell
+  (what pandas writes for its index column) or a repeated header name
+  refused the whole file; both are ignored unless a field reads that
+  column, and then the read still refuses, naming the duplicate.
+  `#infer … |> from csv` skips such a column and says so.
+
+- **CSV cells can be validated types and `Secret`.** A field typed
+  `Email` (a validated type over a string) parses the cell as the
+  payload and runs `validate`; a refusal is
+  `from csv: line 3: column 'email': not an email: x`. A `Secret`
+  field wraps its cell, and an error in a row type holding a `Secret`
+  withholds the bad cell. `to csv` of a `Secret` field is a check
+  error that names `Secret.reveal`.
+
 - **An open stream no longer blocks other requests or holds a
   thread.** A `Reply.stream` or `Reply.events` subscription kept one of
   the server's `maxConcurrent` slots for as long as it was open, so a
@@ -48,7 +66,103 @@
   `Duration.sleep` or on a command holds no thread. Open streams are
   not capped.
 
+- **A handler's `rq.path` is percent-decoded.** `/caf%C3%A9` arrives
+  as `/café` and `/a%20b` as `/a b`, so a `| Get, "/café"` arm matches
+  what a browser sends. A `%2F` stays as written, so a slash inside a
+  segment never splits it; `rq.query` is still the raw string. A
+  malformed escape (`/%zz`, a lone `%`) is answered 400 before any
+  handler runs, and so is a path that decodes to a control character
+  (`%0d%0a`), which could otherwise forge a line in a log.
+
 ### Fixed
+
+- **`Seq.sum` and `Seq.average` of floats, durations or sizes work
+  under `|> try`.** `[1s; 2s] |> Seq.sum |> try result` stopped the
+  script with an internal "unreachable" error that `try` did not
+  catch; it is `Ok (3s)` now, and `|> orFail` bodies are covered too.
+- **`File.readFrom` reads a `/proc` file.** It returned no lines and
+  `next = 0 B` for a file the kernel reports as empty; it now reads the
+  bytes that are there, as `File.readBytesAt` already did.
+- **The `| into` messages always show a path.** A value piped straight
+  into `into` (`xs | into "f"`) was told to write `let r = <command> |
+  into`; it now says a command's output goes to a file with `| into
+  "out.txt"` and a weir value with `|> File.write`. A spliced path
+  (`| into $p`) inside a block gets the same teaching it gets at the
+  top level.
+- **A compound value in a loop head says to parenthesize.** `repeat
+  interval=10ms from n = 1 + 1` and `retry delay=1ms * 2` were refused
+  with "needs a body"; the error now names the value and the fix,
+  `(1 + 1)`.
+- **`--trace` shows the command `| exec` replaces weir with.** It was
+  the one command a trace never showed.
+- **`let x = echo in-place.txt | line` parses inside a block.** A word
+  starting with `in` followed by `-` or `.` was read as the `let … in`
+  keyword there; it is an argument, as at the top level.
+- **A bare `cd dir` statement prints nothing in a script.** It wrote
+  the directory it moved to on stdout, the data channel; the REPL still
+  echoes it.
+- **A handler cut by a signal no longer answers `200 OK`.** Ctrl+C or
+  SIGTERM during a `within serve` block (or the second Ctrl+C under
+  `until stopped`) cut the running handler and then sent its client an
+  empty `200`. The connection now closes unanswered, as the drain
+  already did; a handler that finishes within the drain still answers.
+- **A stream built with `Seq.initInfinite` holds no thread while it
+  waits.** A producer written as `Seq.initInfinite (fun i ->
+  Duration.sleep 1s; …)` parked a thread per open stream (100 idle
+  streams, 100 threads) although the same wait under `Seq.map` did not.
+  The generator now suspends like a `map` stage, so the claim above
+  holds for it too.
+- **`Debug.break ()` no longer hangs a script run from another script.**
+  The prompt opened whenever stdin was a terminal, so a child started
+  with `| complete` from a terminal inherited the tty, opened the
+  prompt and had its banner captured with its stderr: a silent hang.
+  The break now needs a terminal on stdin and on stderr, and the skip
+  note names the stream that is not one. `weir -e` with a
+  `Debug.break ()` and no terminal prints the note too; it printed
+  nothing.
+- **`Debug.break ()` in parallel arms opens one prompt at a time.** Two
+  `pmap` arms reaching a break opened two prompts over one terminal,
+  with typed lines going to whichever arm read first and one empty
+  line resuming both. The prompts now take turns, and the banner names
+  the arm: `break at f.weir:3 (arm 2 of 5)`.
+- **`weir check --can` reports the file `| into` writes.** `cmd | into
+  "out.txt"` showed only the command; the report now lists the sink
+  under writes, `| into out.txt` (or `| into append …`), and a
+  computed path as not statically known.
+- **`weir check --can` names the literal path of `File.readBytesAt`
+  and `File.readFrom`.** Since the path moved last in v0.0.101 the
+  report read the first argument and called every such path "not
+  statically known"; it now reads each member's own path slot, piped
+  in or applied.
+- **Debugger: a breakpoint on a comment or blank line moves to the
+  next statement; one past the end is refused.** Every breakpoint was
+  answered "verified" and those on a comment, a blank line, line 0 or
+  a line past the end never stopped. The editor now shows where a
+  breakpoint landed, and one with nowhere to land is marked unverified
+  with the reason.
+- **Debugger: a breakpoint added while the script runs stops.** It was
+  answered "verified" and ignored until the next stop; it now takes
+  effect at the next line the script reaches.
+- **Debugger: a breakpoint on a line that is just a name stops.** A
+  function ending in a bare `t` never stopped there while `t + 0` did;
+  a name read on its own line is now a line the debugger enters.
+- **`to csv` of an empty seq writes the header.** It wrote nothing, so
+  `rows |> Seq.where … |> to csv |> File.write p` could leave a 0-byte
+  file that `from csv` then refused as empty input. The header is the
+  type's, so it is always written; the round trip reads zero rows.
+
+- **`from csv Row<string>` reads a generic record's instance,** as
+  `from json Row<string>` does; a bare `from csv Row` says to name
+  the instance.
+
+- **A huge bad CSV cell is excerpted in the error,** not echoed whole:
+  `expected int, got 'xxx… (1048576 chars)'`.
+
+- **CSV error positions and hints.** The column counts code points (an
+  emoji is one column); an unclosed quote names the line and the
+  column where it opened; a short record says so instead of
+  suggesting quoting; `from csv Map<string, int>` says to write a row
+  record.
 
 - **Editors: a record field named like a builtin hovers as the
   field.** A field called `id` showed the documentation of the `id`

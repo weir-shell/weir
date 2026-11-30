@@ -640,7 +640,15 @@ let private sumImpl: Value =
 // F#'s Seq.initInfinite [D:init-infinite]: f 0, f 1, … lazily, the one
 // infinite-sequence spelling; an int64 index, so no int32 ceiling
 let private initInfiniteImpl: Value =
-    VBuiltin(fun f -> VSeq(Seq.unfold (fun i -> Some(VInt i, i + 1L)) 0L |> Seq.map (apply f)))
+    VBuiltin(fun f ->
+        let indices = Seq.unfold (fun i -> Some(VInt i, i + 1L)) 0L
+        // a generator that waits is a stage that suspends [D:async-seq]: a
+        // stream's producer sleeping between elements holds no thread
+        // [D:serve-stream-suspends]
+        if maySuspend f then
+            stagedCalling f indices (fun _ r -> Emit r)
+        else
+            VSeq(indices |> Seq.map (apply f)))
 
 let private notImpl: Value =
     VBuiltin(fun v ->
@@ -2430,6 +2438,7 @@ let private runParallelWith (degree: int) (f: Value) (items: seq<Value>) : Value
 
                 while i < arr.Length do
                     Session.enterWorker parentCwd
+                    Session.setArmPosition (i + 1) arr.Length
                     RunPos.Current <- callNode
 
                     try
@@ -2551,6 +2560,7 @@ let private runRaceWith (degree: int) (f: Value) (items: seq<Value>) : Value =
                   && not (Session.stopTakingArms ())
                   && not (Session.interruptRequested ()) do
                 Session.enterWorker parentCwd
+                Session.setArmPosition (i + 1) arr.Length
                 // null once the race was won meanwhile: the arm never starts
                 let armNode = Session.tryOpenArm raceNode
 
@@ -3854,9 +3864,20 @@ type private WindowStream(inner: Stream, start: int64, len: int64) =
 // last one's '\n'. File.read's decoding and line split over that window;
 // a UTF-8 BOM is skipped only at offset 0.
 let private readLinesFrom (op: string) (r: string) (off: int64) : string[] * int64[] * int64 =
-    withReadStream r (fun s ->
-        if not s.CanSeek then
+    withReadStream r (fun s0 ->
+        if not s0.CanSeek then
             failwith $"{op}: {quoteData r} is not a regular file (a FIFO or device cannot seek to an offset)"
+
+        // a /proc file seeks but reports no length [D:file-readbytesat]:
+        // its bytes are read whole, so the snapshot has a size to scan
+        let s: Stream =
+            if s0.Length = 0L then
+                let ms = new MemoryStream()
+                s0.CopyTo ms
+                ms.Position <- 0L
+                ms
+            else
+                s0
 
         let size = s.Length
 
@@ -8995,7 +9016,7 @@ let builtinDocs: Lazy<Map<string, BuiltinDoc>> =
              |> named [ "s" ])
             "Str.urlDecode",
             (bd
-                "Decode percent escapes (%20) back to text. Raises on a % that is not followed by two hex digits, and when the decoded bytes are not valid UTF-8. A + stays a plus. A within serve request's path arrives as sent, so decode the segment you take from it."
+                "Decode percent escapes (%20) back to text. Raises on a % that is not followed by two hex digits, and when the decoded bytes are not valid UTF-8. A + stays a plus. A within serve request's path already arrives decoded; its query is the raw string, so decode the parts you take from that."
                 (Some "Str.urlDecode \"a%20b%2Fc\"")
                 None
              |> named [ "s" ])

@@ -507,19 +507,21 @@ let private hasInlineIn (piece: string) : bool =
             // a keyword stands alone: glued to a member dot, a type-var
             // tick or any other token character it is part of a word
             // (`-in`/`--in` is a flag, `a.in` a member, `'in` a type var)
-            let bounded =
-                s = 0
-                || (let p = piece[s - 1]
+            let boundary (p: char) =
+                System.Char.IsWhiteSpace p
+                || p = '('
+                || p = ')'
+                || p = '['
+                || p = ']'
+                || p = '{'
+                || p = '}'
+                || p = ';'
+                || p = ','
 
-                    System.Char.IsWhiteSpace p
-                    || p = '('
-                    || p = ')'
-                    || p = '['
-                    || p = ']'
-                    || p = '{'
-                    || p = '}'
-                    || p = ';'
-                    || p = ',')
+            // both sides: `in-place.txt` and `in.txt` are argv words, not
+            // the keyword [D:block-let-cmd]
+            let bounded =
+                (s = 0 || boundary piece[s - 1]) && (i >= piece.Length || boundary piece[i])
 
             lastWasIn <- false
 
