@@ -4258,6 +4258,36 @@ let private absoluteShaped (p: string) : bool =
     || p.StartsWith "\\"
     || (p.Length >= 2 && System.Char.IsLetter p[0] && p[1] = ':')
 
+// Path.relativeTo base path [D:path-relative-to]: the path as read from
+// base when it is at or below it, otherwise the path as given — it never
+// climbs with `..`. Text only: both sides resolve against the session cwd
+// and normalise, no disk and no symlink is consulted
+let private pathRelativeToImpl: Value =
+    VBuiltin(fun a ->
+        VBuiltin(fun b ->
+            match a, b with
+            | VStr basePath, VStr path ->
+                let root = Path.TrimEndingDirectorySeparator(Session.resolve basePath)
+                let full = Path.TrimEndingDirectorySeparator(Session.resolve path)
+                let sep = string Path.DirectorySeparatorChar
+                let prefix = if root.EndsWith sep then root else root + sep
+
+                // Windows names fold case; elsewhere a name is its bytes
+                let how =
+                    if Path.DirectorySeparatorChar = '\\' then
+                        System.StringComparison.OrdinalIgnoreCase
+                    else
+                        System.StringComparison.Ordinal
+
+                if System.String.Equals(full, root, how) then
+                    VStr "."
+                elif full.StartsWith(prefix, how) then
+                    // one spelling on every platform, as `weir test` prints
+                    VStr(full.Substring(prefix.Length).Replace('\\', '/'))
+                else
+                    VStr path
+            | a, b -> unreachable $"the checker rejects 'Path.relativeTo' on {formatValue a} and {formatValue b}"))
+
 let private pathUnderImpl: Value =
     VBuiltin(fun a ->
         VBuiltin(fun b ->
@@ -4519,6 +4549,7 @@ let private pathMembers: (string * Ty * Value) list = [
         | v -> unreachable $"the checker rejects 'isName' on {formatValue v}")
     "toName", TFun(TStr, TStr), str1 "toName" pathToName
     "under", TFun(TStr, TFun(TStr, TStr)), pathUnderImpl
+    "relativeTo", TFun(TStr, TFun(TStr, TStr)), pathRelativeToImpl
     "glob", TFun(TStr, TSeq TStr), globImpl
     // the program a command head would run [D:path-which]: the spawn's
     // own lookup, on the PATH the command runs with (the `within env`
@@ -9207,6 +9238,12 @@ let builtinDocs: Lazy<Map<string, BuiltinDoc>> =
                 (Some "Path.under (Path.tempRoot ()) \"a/b\"")
                 None
              |> named [ "base"; "name" ])
+            "Path.relativeTo",
+            (bd
+                "A path as read from base: the part below base when the path is at or under it, '.' when it is base itself, and the path as given when it is anywhere else. It never climbs with '..'. Both sides resolve against the working directory and normalize first; it works on the text only and never touches the disk or follows symlinks. The base comes first so a path pipes in: file |> Path.relativeTo pwd."
+                (Some "Path.relativeTo \"/srv/app\" \"/srv/app/logs/today.log\"")
+                None
+             |> named [ "base"; "path" ])
             "Path.normalize",
             (bd
                 "Resolve '.' and '..' segments in the text of a path, without touching the filesystem, using the current directory, or following symlinks. combine leaves '..' in place and under rejects paths that leave the base; use normalize when going up out of a directory is intended. A relative path keeps its leading '..' segments; at the root of an absolute path, '..' is dropped (on Windows a drive root such as C:/ counts as a root)."

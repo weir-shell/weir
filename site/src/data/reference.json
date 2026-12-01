@@ -1086,6 +1086,13 @@
           "pointer": null
         },
         {
+          "name": "relativeTo",
+          "signature": "Path.relativeTo (base: string) (path: string) : string",
+          "summary": "A path as read from base: the part below base when the path is at or under it, \u0027.\u0027 when it is base itself, and the path as given when it is anywhere else. It never climbs with \u0027..\u0027. Both sides resolve against the working directory and normalize first; it works on the text only and never touches the disk or follows symlinks. The base comes first so a path pipes in: file |\u003E Path.relativeTo pwd.",
+          "example": "Path.relativeTo \u0022/srv/app\u0022 \u0022/srv/app/logs/today.log\u0022",
+          "pointer": null
+        },
+        {
           "name": "stateHome",
           "signature": "Path.stateHome () : string",
           "summary": "The base directory for user state: \u0060$XDG_STATE_HOME\u0060 (or \u0060~/.local/state\u0060) on POSIX, \u0060%LOCALAPPDATA%\u0060 on Windows. Where the REPL keeps its history.",
