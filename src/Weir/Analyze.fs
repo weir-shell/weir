@@ -229,27 +229,32 @@ let private recoverStatement (tenv: TypeEnv) (holeScheme: Scheme) (stmt: Stmt) :
 let directiveMisuses (rawLines: string list) : (int * string) list =
     let body, bodyOffset, _ = scriptBody rawLines
 
-    body
-    |> List.mapi (fun i l -> i, l.TrimEnd())
-    |> List.filter (fun (_, l) -> l.StartsWith "#")
-    |> List.map (fun (i, l) ->
-        let word = l.Split([| ' '; '\t' |], StringSplitOptions.RemoveEmptyEntries).[0]
+    // a file made for a newer weir says so first [D:weir-header]: the
+    // errors below it would be the newer feature's, not the cause
+    (weirHeaderFault Weir.Version.current rawLines |> Option.toList)
+    @ (body
+       |> List.mapi (fun i l -> i, l.TrimEnd())
+       |> List.filter (fun (_, l) -> l.StartsWith "#")
+       |> List.map (fun (i, l) ->
+           let word = l.Split([| ' '; '\t' |], StringSplitOptions.RemoveEmptyEntries).[0]
 
-        let msg =
-            if word = "#init" then
-                "an init file is not runnable — the REPL loads it; author it anywhere with #init on the first line and symlink it to the config dir (weir/init.weir)"
-            elif word = "#session" then
-                "#session lives in the REPL init file (config dir, weir/init.weir) — a script takes its settings from flags and env"
-            elif word = "#alias" then
-                "#alias lives in the REPL init file (config dir, weir/init.weir) and at the REPL prompt — a script names its programs directly"
-            elif word = "#sig" then
-                "misplaced directive: #sig — #sig lines belong at the file head, before any code, comment or blank line"
-            elif word.StartsWith "#!" then
-                "a shebang (#!) is only the first line of the file"
-            else
-                $"unknown directive: {word} — a script's only directive is #sig (the REPL init file takes #init, #session and #alias)"
+           let msg =
+               if word = "#init" then
+                   "an init file is not runnable — the REPL loads it; author it anywhere with #init on the first line and symlink it to the config dir (weir/init.weir)"
+               elif word = "#session" then
+                   "#session lives in the REPL init file (config dir, weir/init.weir) — a script takes its settings from flags and env"
+               elif word = "#alias" then
+                   "#alias lives in the REPL init file (config dir, weir/init.weir) and at the REPL prompt — a script names its programs directly"
+               elif word = "#sig" then
+                   "misplaced directive: #sig — #sig lines belong at the file head, before any code, comment or blank line"
+               elif word = "#weir" then
+                   "misplaced directive: #weir — the #weir line belongs at the file head, before any code, comment or blank line"
+               elif word.StartsWith "#!" then
+                   "a shebang (#!) is only the first line of the file"
+               else
+                   $"unknown directive: {word} — a script's directives are #sig and #weir (the REPL init file takes #init, #session and #alias)"
 
-        bodyOffset + i + 1, msg)
+           bodyOffset + i + 1, msg))
 
 /// analyzeLines, with `asInit` forcing the init-file reading (the LSP's
 /// canonical init path, marked or not [D:init-marker]). The fifth

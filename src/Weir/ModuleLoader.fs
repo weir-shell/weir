@@ -849,10 +849,19 @@ let rec loadModuleCachedWith
             | ISource rawLines ->
                 let numbered, assembled = prepared.Body.Value
 
-                match assembled with
-                | Error msg -> stmt (assemblyErrorLocated absPath numbered msg)
-                | Ok [] -> notAModule
-                | Ok(first :: rest) ->
+                match weirHeaderFault Weir.Version.current rawLines, assembled with
+                // a module made for a newer weir [D:weir-header]: said
+                // before the newer feature's own error can be
+                | Some(line, msg), _ ->
+                    Error {
+                        File = Some absPath
+                        Line = line
+                        Col = 1
+                        Message = msg
+                    }
+                | None, Error msg -> stmt (assemblyErrorLocated absPath numbered msg)
+                | None, Ok [] -> notAModule
+                | None, Ok(first :: rest) ->
                     let baseTenv = moduleBaseTypeEnv absPath
 
                     match Parser.parseLineFull (mkR baseTenv) first.Text with

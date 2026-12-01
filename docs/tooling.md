@@ -97,6 +97,32 @@ what you want in CI.
 - A heredoc line indented less than the block's first line, a comment
   included, is refused with its line and column.
 
+### Requiring a weir version: `#weir`
+
+A file can say which weir it needs. `#weir <version>` in the head of a
+script or a module names the oldest release the file runs on:
+
+```text
+#!/usr/bin/env weir
+#weir 0.0.106
+```
+
+A weir older than that refuses the file at the line, before the newer
+feature's own error can confuse things:
+
+```text
+deploy.weir:2:1: error: this file needs weir v0.0.110 or newer, and this is v0.0.104 — update weir (https://weir.sh), or take a version of the file made for v0.0.104
+```
+
+`weir check`, running the file and importing it as a module all apply
+it. The line sits in the head block with the `#sig` lines, after a
+shebang and before any code, comment or blank line; the version is
+`major.minor.patch`, with or without a leading `v`. A build from
+source carries no release number and accepts every file.
+
+Releases before v0.0.106 don't know the line and report it as an
+unknown directive, so the lowest version worth writing is `0.0.106`.
+
 ### The project subcommands
 
 These maintain the [`.weir/` tree](#project-layout-weir):

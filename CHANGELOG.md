@@ -1,5 +1,16 @@
 # Changelog
 
+## v0.0.106
+
+### Added
+
+- **`#weir <version>`: a file can say which weir it needs.** A
+  `#weir 0.0.106` line in the head of a script or module names the
+  oldest release it runs on. An older weir then says "this file needs
+  weir v0.0.106 or newer" at that line, on check, run and import,
+  where before you got the newer feature's own parse or type error.
+  Releases before this one report the line as an unknown directive.
+
 ## v0.0.105
 
 ### Changed
