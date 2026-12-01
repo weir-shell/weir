@@ -11,6 +11,10 @@
   where before you got the newer feature's own parse or type error.
   Releases before this one report the line as an unknown directive.
 
+- **`Option.isSome` and `Option.isNone`.** `Env.get "CI" |> Option.isSome`
+  asks whether an Option holds a value. `== None` did that only for
+  values that compare, so it was refused for an Option of a sequence.
+
 ## v0.0.105
 
 ### Changed

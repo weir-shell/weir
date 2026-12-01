@@ -4431,7 +4431,7 @@ let helpUxTests =
                 "the defaultValue row carries its glance"
 
             let memberRows = lines |> Array.filter (fun l -> l.StartsWith "  ") |> Array.length
-            Expect.equal memberRows 8 "one row per member, exactly"
+            Expect.equal memberRows 10 "one row per member, exactly"
         }
         test "(c) bare #help is the directives alone; #help modules lists the modules with blurbs [D:help-modules]" {
             let t = Weir.Repl.helpTextForTest ""
