@@ -58,6 +58,7 @@ let effectfulQualified =
         "Http.expect"
         "Http.query"
         "Path.glob"
+        "Path.globPattern"
         // reads PATH and the filesystem [D:path-which]
         "Path.which"
         "Path.tempRoot"
@@ -114,6 +115,8 @@ let libraryDesugars: (string * string * string) list = [
     "|seqItemFromEnd", "Seq", "item"
     // Seq.sum and Seq.average at a non-int element type
     // [D:seq-sum-additive]: classified as the member, valued per type
+    // a hole of a glob pattern [D:glob-pattern-at-call]: pure text
+    "|globHole", "Str", "trim"
     "|seqSumFloat", "Seq", "sum"
     "|seqSumSize", "Seq", "sum"
     "|seqSumDuration", "Seq", "sum"
@@ -227,7 +230,8 @@ let effectClass (n: string) : EffectClass option =
         | "pwd" -> Some Ambient // reads the process's directory
         | "ls"
         | "glob"
-        | "Path.glob" -> Some Ambient // reads the filesystem
+        | "Path.glob"
+        | "Path.globPattern" -> Some Ambient // reads the filesystem
         | "Path.which" -> Some Ambient // reads PATH and the filesystem [D:path-which]
         // Path.tempRoot is a pure query (the tmp root path); Path.newTempDir
         // creates a directory — a filesystem write, external mutation

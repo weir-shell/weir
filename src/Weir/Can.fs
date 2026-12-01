@@ -96,7 +96,8 @@ let private interpreters =
 // a File/Dir member the partition calls a mutation is a write here, any
 // other is a read. The Path/Env members that touch the filesystem ride
 // the same question.
-let private fsPathReads = Set [ "Path.glob"; "Path.which"; "Env.fromFile" ]
+let private fsPathReads =
+    Set [ "Path.glob"; "Path.globPattern"; "Path.which"; "Env.fromFile" ]
 
 /// Some true = a filesystem write, Some false = a read, None = neither
 let private fsSide (qual: string) : bool option =

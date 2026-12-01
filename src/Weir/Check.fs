@@ -3253,6 +3253,13 @@ let private jsonForm (env: TypeEnv) : bool =
 let private replyModule (env: TypeEnv) : bool =
     not (Map.containsKey "Reply" env.Values) && Map.containsKey "Reply" env.Modules
 
+let private pathModule (env: TypeEnv) : bool =
+    not (Map.containsKey "Path" env.Values) && Map.containsKey "Path" env.Modules
+
+// [D:glob-pattern-at-call]
+let private globNotAtCall =
+    "Path.glob takes its pattern where it is called — `Path.glob \"*.md\"` or `Path.glob $\"{dir}/*.md\"`, where a value in a hole is matched as it is written and only the text around it is a pattern; a pattern that is itself data (read from a config file) goes through Path.globPattern"
+
 // the imported unions declaring a case — the owners ctorOwnersAll
 // leaves out (their cases are not in scope bare), consulted only where
 // a pattern types its scrutinee [D:match-scrutinee-infer]
@@ -5101,6 +5108,65 @@ let rec private infer (ctx: Ctx) (env: TypeEnv) (expr: Expr) : Result<TypedExpr,
                 Span = expr.Span
             }
         }
+    // a glob's pattern is written at the call [D:glob-pattern-at-call]:
+    // the literal text is the pattern, and a hole's value is matched as
+    // it is — the argv law for a pattern, so no value can widen a match
+    | EApp(({
+                Kind = EField({ Kind = EVar "Path" }, "glob", _)
+            } as head),
+           arg)
+    | EPipe(arg,
+            ({
+                 Kind = EField({ Kind = EVar "Path" }, "glob", _)
+             } as head)) when pathModule env ->
+        result {
+            let! targ = infer ctx env arg
+
+            let! pattern =
+                match targ.Kind with
+                | TEStr _ -> Ok targ
+                | TEInterp parts ->
+                    Ok {
+                        targ with
+                            Kind =
+                                TEInterp(
+                                    parts
+                                    |> List.map (function
+                                        | IStr s -> IStr s
+                                        | IExpr hole ->
+                                            IExpr {
+                                                Kind =
+                                                    TEApp(
+                                                        {
+                                                            Kind = TEVar "|globHole"
+                                                            Ty = TFun(hole.Ty, TStr)
+                                                            Span = hole.Span
+                                                        },
+                                                        hole
+                                                    )
+                                                Ty = TStr
+                                                Span = hole.Span
+                                            })
+                                )
+                    }
+                | _ -> err arg.Span globNotAtCall
+
+            let thead = {
+                Kind = TEVar "Path.glob"
+                Ty = TFun(TStr, TSeq TStr)
+                Span = head.Span
+            }
+
+            return {
+                Kind =
+                    (match expr.Kind with
+                     | EPipe _ -> TEPipe(pattern, thead)
+                     | _ -> TEApp(thead, pattern))
+                Ty = TSeq TStr
+                Span = expr.Span
+            }
+        }
+    | EField({ Kind = EVar "Path" }, "glob", _) when pathModule env -> err expr.Span globNotAtCall
     // Reply.json takes the value as `Json` does [D:json-value]
     | EApp({
                Kind = EApp({

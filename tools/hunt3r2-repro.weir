@@ -736,7 +736,7 @@ let ctlGlobSemantics d =
     Dir.create $"{d}/g"
     ["x"] |> File.write $"{d}/g/{longName}"
     ["x"] |> File.write $"{d}/g/.hidden-ab.txt"
-    let r = runIn $"{d}/g" "30" [put d "c.weir" ["[\"*-ab.txt\"; \"a?-*.txt\"; \"[a]b-*\"; \"[!x]b-*-ab.txt\"; \".h*\"] |> Seq.iter (fun p -> print $\"{Path.glob p |> Seq.length}\")"]]
+    let r = runIn $"{d}/g" "30" [put d "c.weir" ["[\"*-ab.txt\"; \"a?-*.txt\"; \"[a]b-*\"; \"[!x]b-*-ab.txt\"; \".h*\"] |> Seq.iter (fun p -> print $\"{Path.globPattern p |> Seq.length}\")"]]
     codeOf r == 0 && Seq.equal r.stdout ["1"; "1"; "1"; "1"; "1"]
 
 let h3r2f2 d =

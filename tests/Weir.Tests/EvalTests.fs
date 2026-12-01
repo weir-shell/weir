@@ -7302,6 +7302,49 @@ let tryTests =
 
             Expect.equal (run "Path.relativeTo \".\" \"a/b\"") (VStr "a/b") "both relative"
         }
+        test
+            "Path.glob: the pattern is written at the call, and a hole's value is matched as it is [D:glob-pattern-at-call]" {
+            withTempDir "weir-glob-holes" (fun dir ->
+                for d in [ "axb"; "a*b"; "[x]"; "x" ] do
+                    Directory.CreateDirectory(Path.Combine(dir, d, "t")) |> ignore
+                    File.WriteAllText(Path.Combine(dir, d, "t", "f.txt"), "x")
+
+                let entry = Path.Combine(dir, "g.weir")
+
+                File.WriteAllLines(
+                    entry,
+                    [
+                        "let found inject = Path.glob $\"{inject}/t/*.txt\" |> Str.join \" \""
+                        "let want what got expected = if got <> expected then fail $\"{what}: {got}\""
+                        "within cd (Self.scriptPath |> Path.dir)"
+                        "    want \"a plain name\" (found \"axb\") \"axb/t/f.txt\""
+                        "    want \"a star in the value is a star in the name\" (found \"a*b\") \"a*b/t/f.txt\""
+                        "    want \"a bracket in the value is a bracket in the name\" (found \"[x]\") \"[x]/t/f.txt\""
+                        "    want \"a value adds no wildcard\" (found \"**\") \"\""
+                        "    want \"a question mark neither\" (found \"a?b\") \"\""
+                        "    want \"the text around a hole is still a pattern\" (Path.glob $\"{\"axb\"}/*/f.*\" |> Str.join \" \") \"axb/t/f.txt\""
+                        "    want \"a literal, piped\" (\"x/t/*\" |> Path.glob |> Str.join \" \") \"x/t/f.txt\""
+                        "    let data = \"a*b/t/f.txt\""
+                        "    want \"globPattern takes a pattern as data\" (Path.globPattern data |> Seq.length) 2"
+                    ]
+                )
+
+                Expect.equal (Weir.Script.run entry []) 0 "the self-checking script runs clean")
+
+            for src in
+                [
+                    "let p = \"*\"\nPath.glob p |> Seq.iter print"
+                    "[\"*\"] |> Seq.collect Path.glob |> Seq.iter print"
+                    "Path.glob (Path.combine \"x\" \"*\") |> Seq.iter print"
+                    "let d = \"x\"\nd |> Path.glob |> Seq.iter print"
+                ] do
+                Expect.exists
+                    (errorMsgsIn "g.weir" (src.Split '\n' |> List.ofArray))
+                    (fun m ->
+                        m.Contains "Path.glob takes its pattern where it is called"
+                        && m.Contains "Path.globPattern")
+                    src
+        }
         test "Result members" {
             Expect.equal
                 (run "(if 1 == 1 then fail \"x\" else 3) |> try result |> Result.defaultValue 7")

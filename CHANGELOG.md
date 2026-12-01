@@ -21,6 +21,20 @@
   produces `..`. It compares whole path segments, so `/srv/app-evil` is
   not under `/srv/app`.
 
+### Changed
+
+- **A value in a glob is matched literally, and the pattern is written
+  at the call.** In `Path.glob $"{dir}/*.log"` only the text you wrote
+  is a pattern: a `*`, `?` or `[` inside `dir` is now that character,
+  where before it was glob syntax and a value could widen the match.
+  Two things change for existing scripts:
+  - `Path.glob p`, with the pattern in a variable or built by a
+    function, is a check error. Write the pattern at the call, or use
+    the new `Path.globPattern p` when the pattern really is data.
+  - A pattern placed in a hole (`$"{base}/{pat}"` with `pat =
+    "*.md"`) no longer expands; it now matches a file named `*.md`.
+    Write that part as text, or use `Path.globPattern`.
+
 ### Fixed
 
 - **The re-enumeration warning reaches module files.** A command-backed

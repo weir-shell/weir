@@ -670,9 +670,9 @@ let x12 d =
 let x13 d =
     ["g1.txt"; "g2.txt"] |> Seq.iter (fun n -> ["x"] |> File.write (Path.combine d n))
     let viaInterp = Path.glob $"{d}/*.txt" |> Seq.length
-    let viaCombine = Path.glob (Path.combine d "*.txt") |> Seq.length
+    let viaCombine = Path.globPattern (Path.combine d "*.txt") |> Seq.length
     let viaFwd = Path.glob $"{fwd d}/*.txt" |> Seq.length
-    let shown = Path.glob (Path.combine d "*.txt") |> Seq.freeze
+    let shown = Path.globPattern (Path.combine d "*.txt") |> Seq.freeze
     allOf [
         check (viaInterp == 2) $"glob {d}/*.txt found {viaInterp}"
         check (viaCombine == 2) $"glob (Path.combine d \"*.txt\") found {viaCombine}"
