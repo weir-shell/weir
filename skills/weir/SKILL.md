@@ -21,6 +21,9 @@ stops being true fails the build.
   one JSON line per case (`name`, `ok`, optional `message`/`file`/
   `line`/`col`/`ms`) to the file `WEIR_TEST_REPORT` names
   [D:weir-test]. See docs/tooling.md.
+- `#weir 0.0.106` in a file's head (with the `#sig` lines) names the
+  OLDEST weir release the file runs on; an older weir refuses it at
+  that line — check, run and import alike [D:weir-header].
 - Command signatures: `weir add sig <tool>` probes the installed
   binary and writes `.weir/sigs/<tool>.weir` (+ lock entry); a script
   opts in with a `#sig <tool>` line at its top, and `weir check` then

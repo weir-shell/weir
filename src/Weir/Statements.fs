@@ -15,9 +15,63 @@ type SigDecl = {
     Line: int
 }
 
-// shebang/#sig peeling — one derivation for the runner and the
-// check-side analyzeLines. The head block takes #sig lines; a #-line
-// past it stays the misplaced-directive error.
+// a head line that is the `#weir <version>` directive [D:weir-header]
+let private isWeirLine (line: string) : bool =
+    let t = line.TrimStart()
+    t = "#weir" || t.StartsWith "#weir " || t.StartsWith "#weir\t"
+
+// major.minor.patch, an optional leading `v`; a `-dev` build has no
+// number to hold a file to
+let private versionOf (text: string) : (int * int * int) option =
+    let core = (if text.StartsWith "v" then text.Substring 1 else text).Split('+').[0]
+
+    match core.Split '.' with
+    | [| a; b; c |] ->
+        match System.Int32.TryParse a, System.Int32.TryParse b, System.Int32.TryParse c with
+        | (true, a), (true, b), (true, c) when a >= 0 && b >= 0 && c >= 0 -> Some(a, b, c)
+        | _ -> None
+    | _ -> None
+
+/// the file's `#weir <version>` head line against the weir that reads it
+/// [D:weir-header]: (line, message) when this weir is older than the file
+/// needs, or the line is not a version. `current` is the build stamp; a
+/// stamp with no release number (a dev build) is held to nothing
+let weirHeaderFault (current: string) (rawLines: string list) : (int * string) option =
+    let rec head (line: int) (rest: string list) =
+        match rest with
+        | first :: tail when line = 1 && first.StartsWith "#!" -> head 2 tail
+        | first :: tail when first.TrimStart().StartsWith "#sig" -> head (line + 1) tail
+        | first :: _ when isWeirLine first -> Some(line, (stripComment first).Trim())
+        | _ -> None
+
+    match head 1 rawLines with
+    | None -> None
+    | Some(line, text) ->
+        match
+            text.Split([| ' '; '\t' |], System.StringSplitOptions.RemoveEmptyEntries)
+            |> List.ofArray
+        with
+        | [ "#weir"; wanted ] ->
+            match versionOf wanted, versionOf current with
+            | None, _ ->
+                Some(
+                    line,
+                    $"#weir takes the oldest weir release this file runs on, as major.minor.patch — `#weir 0.0.106`; got '{quoteData wanted}'"
+                )
+            | Some need, Some have when have < need ->
+                let shown (a, b, c) = $"v{a}.{b}.{c}"
+
+                Some(
+                    line,
+                    $"this file needs weir {shown need} or newer, and this is {shown have} — update weir (https://weir.sh), or take a version of the file made for {shown have}"
+                )
+            | _ -> None
+        | _ -> Some(line, "#weir takes one version — the oldest weir release this file runs on: `#weir 0.0.106`")
+
+// shebang/#sig/#weir peeling — one derivation for the runner and the
+// check-side analyzeLines. The head block takes #sig lines and the
+// `#weir` line [D:weir-header]; a #-line past it stays the
+// misplaced-directive error.
 let internal scriptBody (rawLines: string list) : string list * int * SigDecl list =
     let afterShebang, shebangOffset =
         match rawLines with
@@ -49,6 +103,9 @@ let internal scriptBody (rawLines: string list) : string list * int * SigDecl li
                 Line = off + 1
             }
 
+            rest <- tail
+            off <- off + 1
+        | first :: tail when isWeirLine first ->
             rest <- tail
             off <- off + 1
         | _ -> go <- false

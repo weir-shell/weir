@@ -3,6 +3,14 @@
 **Status: PARKED** (user, 2026-10-27) — "worth parking it for when 1.0
 happens". Reopens when a 1.0 date is set; nothing here is scheduled.
 
+**Item 2, first step: DONE** (user, 2026-12-01 — "re-open and build the
+first step") [D:weir-header]: the `#weir <version>` head line, refused
+by an older weir at check, run and import. The reopen criterion was
+met by the library itself: its `test` and `github` modules need
+v0.0.104. Still open under item 2: `weir add module <name>` picking
+the newest tag this weir can take, and the library's CI testing each
+module on its declared minimum. Items 1, 3 and 4 stay parked.
+
 ## The receipt
 
 Raised 2026-10-27 while ruling per-module library tags

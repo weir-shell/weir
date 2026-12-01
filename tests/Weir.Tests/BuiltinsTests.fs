@@ -301,11 +301,56 @@ let scriptTests =
             | Ok _ -> failtest "expected strict rejection"
         }
         test "a stray directive: check and run share one message, naming unknown vs misplaced [D:directive-diagnostic]" {
+            // the #weir head line [D:weir-header]: the oldest weir a file
+            // runs on, held against the build's own number
+            let fault current lines =
+                Weir.Statements.weirHeaderFault current lines
+
+            Expect.equal (fault "v0.0.104+abc1234" [ "#weir 0.0.104"; "print \"x\"" ]) None "the same release"
+            Expect.equal (fault "v0.0.104+abc1234" [ "#weir v0.0.99"; "print \"x\"" ]) None "an older need, a v allowed"
+            Expect.equal (fault "v0.1.0+abc1234" [ "#weir 0.0.200" ]) None "numbers compare as numbers, part by part"
+            Expect.equal (fault "0.0.0-dev+abc1234" [ "#weir 9.9.9" ]) None "a dev build is held to nothing"
+            Expect.equal (fault "v0.0.104+abc1234" [ "print \"x\"" ]) None "no line, no requirement"
+
+            Expect.equal
+                (fault "v0.0.104+abc1234" [ "#!/usr/bin/env weir"; "#sig git"; "#weir 0.0.110"; "print \"x\"" ])
+                (Some(
+                    3,
+                    "this file needs weir v0.0.110 or newer, and this is v0.0.104 — update weir (https://weir.sh), or take a version of the file made for v0.0.104"
+                ))
+                "a newer need is refused at its line, after a shebang and a #sig"
+
+            for bad in [ "#weir latest"; "#weir 1.2"; "#weir 0.0.x" ] do
+                Expect.isSome (fault "v0.0.104+abc1234" [ bad ]) $"{bad} is not a version"
+
+            Expect.stringContains
+                (fault "v0.0.104+abc1234" [ "#weir" ] |> Option.map snd |> Option.defaultValue "")
+                "#weir takes one version"
+                "a bare #weir"
+
+            // the head block peels it; past the head it is misplaced
+            Expect.isEmpty
+                (Weir.Analyze.directiveMisuses [ "#sig git"; "#weir 0.0.1"; "print \"x\"" ])
+                "in the head, met"
+
+            Expect.equal
+                (Weir.Analyze.directiveMisuses [ "print \"x\""; "#weir 0.0.1" ])
+                [
+                    2,
+                    "misplaced directive: #weir — the #weir line belongs at the file head, before any code, comment or blank line"
+                ]
+                "a late #weir is misplaced"
+
+            Expect.equal
+                (Weir.Analyze.directiveMisuses [ "#weir latest"; "print \"x\"" ] |> List.map fst)
+                [ 1 ]
+                "a line that is not a version is an error on any build"
+
             Expect.equal
                 (Weir.Analyze.directiveMisuses [ "#loose"; "print (show 1)" ])
                 [
                     1,
-                    "unknown directive: #loose — a script's only directive is #sig (the REPL init file takes #init, #session and #alias)"
+                    "unknown directive: #loose — a script's directives are #sig and #weir (the REPL init file takes #init, #session and #alias)"
                 ]
                 "a head-position unknown directive is unknown, not misplaced"
 
@@ -315,7 +360,7 @@ let scriptTests =
                     2,
                     "misplaced directive: #sig — #sig lines belong at the file head, before any code, comment or blank line"
                     3,
-                    "unknown directive: #bogus — a script's only directive is #sig (the REPL init file takes #init, #session and #alias)"
+                    "unknown directive: #bogus — a script's directives are #sig and #weir (the REPL init file takes #init, #session and #alias)"
                 ]
                 "a late #sig is misplaced"
 
