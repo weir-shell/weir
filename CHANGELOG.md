@@ -15,6 +15,13 @@
   asks whether an Option holds a value. `== None` did that only for
   values that compare, so it was refused for an Option of a sequence.
 
+### Fixed
+
+- **The re-enumeration warning reaches module files.** A command-backed
+  seq pulled twice inside a module's function warned in a script and
+  was silent under a `module` header, in `weir check` and the editor
+  alike. Modules are now checked the same way.
+
 ## v0.0.105
 
 ### Changed

@@ -6592,6 +6592,38 @@ let reenumWarningTests =
                 ]
                 "one real error beats advisory noise"
         }
+        test "MODULE: a function body's local warns as it does in a script [D:reenum-modules]" {
+            match
+                diagsOf [
+                    "module"
+                    "let go : unit -> unit"
+                    "let go () ="
+                    "    within tmp d"
+                    "        print d"
+                    "        let log = git log --oneline"
+                    "        for x in log do"
+                    "            print x"
+                    "        for y in log do"
+                    "            print y"
+                ]
+            with
+            | [ d ] ->
+                Expect.equal (d.Line, d.Col) (9, 18) "located at the second pull"
+                Expect.equal d.Severity "warning" "advisory, never a gate"
+            | ds -> failtestf "expected exactly one warning, got %A" ds
+        }
+        test "MODULE: a lazy top-level command let read once per member is silent [D:lazy-command-lets]" {
+            silent
+                [
+                    "module"
+                    "let log = git log --oneline"
+                    "let count : unit -> int"
+                    "let count () = log |> Seq.length"
+                    "let first : unit -> string"
+                    "let first () = log |> Seq.head"
+                ]
+                "one pull per call is the lazy let's point"
+        }
     ]
 
 // ---- dynamic command heads [D:dynamic-head] --------------------------
