@@ -7268,6 +7268,40 @@ let tryTests =
                 (VInt 2L)
                 "as a predicate"
         }
+        test
+            "Path.relativeTo: below base it is the rest, base itself is '.', elsewhere the path as given [D:path-relative-to]" {
+            for src, want in
+                [
+                    "Path.relativeTo \"/srv/app\" \"/srv/app/logs/today.log\"", "logs/today.log"
+                    "Path.relativeTo \"/srv/app/\" \"/srv/app/x\"", "x"
+                    "Path.relativeTo \"/srv/app\" \"/srv/app\"", "."
+                    "Path.relativeTo \"/srv/app\" \"/srv/app-evil/x\"", "/srv/app-evil/x"
+                    "Path.relativeTo \"/srv/app\" \"/etc/hosts\"", "/etc/hosts"
+                    "Path.relativeTo \"/srv/app\" \"/srv/app/a/../b\"", "b"
+                    "Path.relativeTo \"/srv/app\" \"/srv/app/../other\"", "/srv/app/../other"
+                    "\"/srv/app/t.weir\" |> Path.relativeTo \"/srv/./app\"", "t.weir"
+                ] do
+                Expect.equal (run src) (VStr want) src
+
+            // a backslash is a separator on Windows only: elsewhere it is a
+            // byte of the name, and a name can never become a climb
+            if Path.DirectorySeparatorChar = '/' then
+                for src, want in
+                    [
+                        "Path.relativeTo \"/srv/app\" @\"/srv/app/\\etc\\passwd\"", "\\etc\\passwd"
+                        "Path.relativeTo \"/srv/app\" @\"/srv/app/..\\..\\etc\\passwd\"", "..\\..\\etc\\passwd"
+                        "Path.relativeTo \"/srv/app\" @\"/srv/app/a\\b/c\"", "a\\b/c"
+                    ] do
+                    Expect.equal (run src) (VStr want) src
+
+            // a relative path and a relative base both read from the working directory
+            Expect.equal
+                (run "Path.relativeTo pwd (Path.combine pwd \"a/b\")")
+                (VStr "a/b")
+                "below the working directory"
+
+            Expect.equal (run "Path.relativeTo \".\" \"a/b\"") (VStr "a/b") "both relative"
+        }
         test "Result members" {
             Expect.equal
                 (run "(if 1 == 1 then fail \"x\" else 3) |> try result |> Result.defaultValue 7")
