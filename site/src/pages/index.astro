@@ -88,11 +88,6 @@ const heroOut = `tagged acme-api v2.4.0`;
   }
   .install-lines {
     margin: 0 0 var(--space-5);
-    padding: var(--space-3);
-    background: var(--code-bg);
-    border: 1px solid var(--border);
-    border-radius: 8px;
-    box-shadow: 0 1px 2px rgb(0 0 0 / 0.04);
     display: flex;
     flex-direction: column;
     gap: var(--space-2);
@@ -103,10 +98,11 @@ const heroOut = `tagged acme-api v2.4.0`;
     gap: 0.5rem;
   }
   .install-more { margin: 0.15rem 0 0; font-size: var(--text-sm); color: var(--muted); }
-  /* inside the bounded block the rows drop their own chrome */
+  /* plain lines of text: no code-block chrome */
   .install-line pre {
     background: transparent;
     border: none;
+    box-shadow: none;
     padding: 0.2rem 0;
   }
   .install-line .os {
@@ -121,7 +117,9 @@ const heroOut = `tagged acme-api v2.4.0`;
   @media (max-width: 520px) {
     .install-line .os { min-width: 2.9rem; }
   }
-  .install-line pre { margin: 0; flex: 1; min-width: 0; }
+  /* as wide as its command, so the copy button follows the text; it
+     still shrinks and scrolls on a narrow screen */
+  .install-line pre { margin: 0; flex: 0 1 auto; min-width: 0; }
   .copy-btn {
     border: 1px solid var(--border);
     background: var(--bg);
