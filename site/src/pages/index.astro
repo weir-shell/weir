@@ -81,18 +81,18 @@ const heroOut = `tagged acme-api v2.4.0`;
     font-weight: 600;
     color: var(--muted);
   }
-  /* one grid for both lines — command, button — so the copy buttons
-     line up after the longer command */
   .install-lines {
     margin: 0 0 var(--space-5);
-    display: grid;
-    grid-template-columns: minmax(0, max-content) max-content;
-    justify-content: start;
-    align-items: center;
-    column-gap: 0.5rem;
-    row-gap: var(--space-2);
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
   }
-  .install-line { display: contents; }
+  /* each copy button right after its own command */
+  .install-line {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+  }
   /* plain lines of text: no code-block chrome */
   .install-line pre {
     background: transparent;
@@ -100,8 +100,8 @@ const heroOut = `tagged acme-api v2.4.0`;
     box-shadow: none;
     padding: 0.2rem 0;
   }
-  /* the command column shrinks and scrolls on a narrow screen */
-  .install-line pre { margin: 0; min-width: 0; }
+  /* as wide as its command; it shrinks and scrolls on a narrow screen */
+  .install-line pre { margin: 0; flex: 0 1 auto; min-width: 0; }
   .copy-btn {
     border: none;
     background: transparent;
