@@ -106,10 +106,6 @@ import refUrl from "../data/reference.json?url";
     }
     if (proseState === "unloaded") {
       try {
-        // a built site's file, absent under `astro dev`: the URL is made
-        // at run time, so neither the dev server nor the bundler tries to
-        // resolve it (a literal, even in a const, is folded back), and the
-        // catch below reads its absence as no prose index
         const pagefindUrl = new URL("/pagefind/pagefind.js", location.origin).href;
         pagefind = await import(/* @vite-ignore */ pagefindUrl);
         pagefind.init();
