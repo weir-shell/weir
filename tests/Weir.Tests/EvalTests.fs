@@ -7304,35 +7304,39 @@ let tryTests =
         }
         test
             "Path.glob: the pattern is written at the call, and a hole's value is matched as it is [D:glob-pattern-at-call]" {
-            withTempDir "weir-glob-holes" (fun dir ->
-                for d in [ "axb"; "a*b"; "[x]"; "x"; "p]q"; "p-q"; "!a-z" ] do
-                    Directory.CreateDirectory(Path.Combine(dir, d, "t")) |> ignore
-                    File.WriteAllText(Path.Combine(dir, d, "t", "f.txt"), "x")
+            // a `*` or a `?` cannot be in a file name on Windows, so the walk
+            // over such names runs where they can exist; the refusals below
+            // are the checker's and run everywhere
+            if Path.DirectorySeparatorChar = '/' then
+                withTempDir "weir-glob-holes" (fun dir ->
+                    for d in [ "axb"; "a*b"; "[x]"; "x"; "p]q"; "p-q"; "!a-z" ] do
+                        Directory.CreateDirectory(Path.Combine(dir, d, "t")) |> ignore
+                        File.WriteAllText(Path.Combine(dir, d, "t", "f.txt"), "x")
 
-                let entry = Path.Combine(dir, "g.weir")
+                    let entry = Path.Combine(dir, "g.weir")
 
-                File.WriteAllLines(
-                    entry,
-                    [
-                        "let found inject = Path.glob $\"{inject}/t/*.txt\" |> Str.join \" \""
-                        "let want what got expected = if got <> expected then fail $\"{what}: {got}\""
-                        "within cd (Self.scriptPath |> Path.dir)"
-                        "    want \"a plain name\" (found \"axb\") \"axb/t/f.txt\""
-                        "    want \"a star in the value is a star in the name\" (found \"a*b\") \"a*b/t/f.txt\""
-                        "    want \"a bracket in the value is a bracket in the name\" (found \"[x]\") \"[x]/t/f.txt\""
-                        "    want \"a value adds no wildcard\" (found \"**\") \"\""
-                        "    want \"a question mark neither\" (found \"a?b\") \"\""
-                        "    want \"a closing bracket in the value\" (found \"p]q\") \"p]q/t/f.txt\""
-                        "    want \"a dash in the value\" (found \"p-q\") \"p-q/t/f.txt\""
-                        "    want \"a bang and a range in the value\" (found \"!a-z\") \"!a-z/t/f.txt\""
-                        "    want \"the text around a hole is still a pattern\" (Path.glob $\"{\"axb\"}/*/f.*\" |> Str.join \" \") \"axb/t/f.txt\""
-                        "    want \"a literal, piped\" (\"x/t/*\" |> Path.glob |> Str.join \" \") \"x/t/f.txt\""
-                        "    let data = \"a*b/t/f.txt\""
-                        "    want \"globPattern takes a pattern as data\" (Path.globPattern data |> Seq.length) 2"
-                    ]
-                )
+                    File.WriteAllLines(
+                        entry,
+                        [
+                            "let found inject = Path.glob $\"{inject}/t/*.txt\" |> Str.join \" \""
+                            "let want what got expected = if got <> expected then fail $\"{what}: {got}\""
+                            "within cd (Self.scriptPath |> Path.dir)"
+                            "    want \"a plain name\" (found \"axb\") \"axb/t/f.txt\""
+                            "    want \"a star in the value is a star in the name\" (found \"a*b\") \"a*b/t/f.txt\""
+                            "    want \"a bracket in the value is a bracket in the name\" (found \"[x]\") \"[x]/t/f.txt\""
+                            "    want \"a value adds no wildcard\" (found \"**\") \"\""
+                            "    want \"a question mark neither\" (found \"a?b\") \"\""
+                            "    want \"a closing bracket in the value\" (found \"p]q\") \"p]q/t/f.txt\""
+                            "    want \"a dash in the value\" (found \"p-q\") \"p-q/t/f.txt\""
+                            "    want \"a bang and a range in the value\" (found \"!a-z\") \"!a-z/t/f.txt\""
+                            "    want \"the text around a hole is still a pattern\" (Path.glob $\"{\"axb\"}/*/f.*\" |> Str.join \" \") \"axb/t/f.txt\""
+                            "    want \"a literal, piped\" (\"x/t/*\" |> Path.glob |> Str.join \" \") \"x/t/f.txt\""
+                            "    let data = \"a*b/t/f.txt\""
+                            "    want \"globPattern takes a pattern as data\" (Path.globPattern data |> Seq.length) 2"
+                        ]
+                    )
 
-                Expect.equal (Weir.Script.run entry []) 0 "the self-checking script runs clean")
+                    Expect.equal (Weir.Script.run entry []) 0 "the self-checking script runs clean")
 
             // a hole inside a class the pattern wrote can not be made
             // literal, so it is refused; `]`, `-` and `!` in a value outside
