@@ -38,8 +38,7 @@ const current = (href: string) => (path === href || path.startsWith(href) ? "pag
     <link rel="preload" href="/fonts/iosevka-aile-regular.woff2" as="font" type="font/woff2" crossorigin />
     <link rel="preload" href="/fonts/iosevka-term-ext-regular.woff2" as="font" type="font/woff2" crossorigin />
     <script is:inline>
-      // theme before first paint [D:queil-theme]: stored choice wins,
-      // else the OS setting — inline so a dark load never flashes light
+
       (() => {
         const t = localStorage.getItem("theme");
         if (t === "dark" || (!t && matchMedia("(prefers-color-scheme: dark)").matches))
@@ -389,7 +388,7 @@ const current = (href: string) => (path === href || path.startsWith(href) ? "pag
           <rect class="b1" x="20" y="34" width="56" height="12" rx="6" />
           <rect class="b2" x="36" y="57" width="56" height="12" rx="6" />
           <rect class="b3" x="52" y="80" width="56" height="12" rx="6" />
-        </svg>weir</a>
+        </svg></a>
       <nav id="site-nav">
         <a href="/docs/install/" aria-current={current("/docs/install/")}>Install</a>
         <a href="/docs/guide/" aria-current={current("/docs/guide/")}>Guide</a>
