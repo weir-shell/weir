@@ -4559,6 +4559,8 @@ let private pathMembers: (string * Ty * Value) list = [
     "under", TFun(TStr, TFun(TStr, TStr)), pathUnderImpl
     "relativeTo", TFun(TStr, TFun(TStr, TStr)), pathRelativeToImpl
     "glob", TFun(TStr, TSeq TStr), globImpl
+    // the same walk for a pattern that is data [D:glob-pattern-at-call]
+    "globPattern", TFun(TStr, TSeq TStr), globImpl
     // the program a command head would run [D:path-which]: the spawn's
     // own lookup, on the PATH the command runs with (the `within env`
     // layers [D:overlay-path]), PATHEXT on Windows
@@ -9282,9 +9284,15 @@ let builtinDocs: Lazy<Map<string, BuiltinDoc>> =
                 (Some "Path.newTempDir () |> Str.startsWith (Path.tempRoot ())")
                 None
              |> named [ "()" ])
+            "Path.globPattern",
+            bd
+                "Path.glob for a pattern that is data: the whole string is the pattern, so a * or [ anywhere in it is glob syntax. Use it for a pattern read from a config file or an argument; never build its argument from an untrusted value, which could widen the match. `**` does not follow symlinks."
+                (Some "Path.globPattern (Env.getOr \"NOTES_GLOB\" \"*.nope123\") |> Seq.freeze")
+                None
+            |> named [ "pattern" ]
             "Path.glob",
             bd
-                "The paths matching a glob pattern, lazily. `**` does not follow symlinks."
+                "The paths matching a glob pattern, lazily. The pattern is written at the call: a string literal, or an interpolated one where a value in a hole is matched exactly as it is, so a * in a value is a star in a file name and never widens the match. `**` does not follow symlinks."
                 (Some "Path.glob \"*.nope123\" |> Seq.freeze")
                 None
             |> named [ "pattern" ]
@@ -10734,6 +10742,32 @@ let commandCallable: Set<string> = Set [ "cd" ]
 // as the public members, so the sugar and the manual spelling cannot
 // diverge (pinned by reference equality). A user constructor named
 // Seq or a shadowed print no longer changes what a rewrite means.
+// a value in a hole of a glob pattern is matched as it is written
+// [D:glob-pattern-at-call]: `*`, `?` and `[` become one-character
+// classes, the glob's own spelling of a literal — `\` is no escape here
+let private globHoleImpl: Value =
+    VBuiltin(fun v ->
+        let text =
+            match v with
+            | VStr s -> s
+            | v -> formatValue v
+
+        // one pass, so a class written for one character is never read
+        // again; `]` and `-` too, which mean something only inside a class
+        // the checker never lets a hole into
+        VStr(
+            String.collect
+                (fun c ->
+                    match c with
+                    | '[' -> "[[]"
+                    | ']' -> "[]]"
+                    | '*' -> "[*]"
+                    | '?' -> "[?]"
+                    | '-' -> "[-]"
+                    | c -> string c)
+                text
+        ))
+
 let internalAliases: (string * Ty * Value) list =
     let m (modName: string) (field: string) =
         moduleTable
@@ -10749,7 +10783,9 @@ let internalAliases: (string * Ty * Value) list =
     [
         for key, modName, field in Weir.Effects.libraryDesugars do
             let ty, v =
-                if key = "|repeatDefaults" then
+                if key = "|globHole" then
+                    TFun(tA, TStr), globHoleImpl
+                elif key = "|repeatDefaults" then
                     // the base the key=value head updates; the parser demands
                     // interval=, so the 0ms never runs [D:repeat]
                     TNamed("Repeat", []), VRecord("Repeat", [ "interval", VDur 0L; "timeout", VUnion("None", None) ])

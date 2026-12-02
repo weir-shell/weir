@@ -1053,8 +1053,15 @@
         {
           "name": "glob",
           "signature": "Path.glob (pattern: string) : seq\u003Cstring\u003E",
-          "summary": "The paths matching a glob pattern, lazily. \u0060**\u0060 does not follow symlinks.",
+          "summary": "The paths matching a glob pattern, lazily. The pattern is written at the call: a string literal, or an interpolated one where a value in a hole is matched exactly as it is, so a * in a value is a star in a file name and never widens the match. \u0060**\u0060 does not follow symlinks.",
           "example": "Path.glob \u0022*.nope123\u0022 |\u003E Seq.freeze",
+          "pointer": null
+        },
+        {
+          "name": "globPattern",
+          "signature": "Path.globPattern (pattern: string) : seq\u003Cstring\u003E",
+          "summary": "Path.glob for a pattern that is data: the whole string is the pattern, so a * or [ anywhere in it is glob syntax. Use it for a pattern read from a config file or an argument; never build its argument from an untrusted value, which could widen the match. \u0060**\u0060 does not follow symlinks.",
+          "example": "Path.globPattern (Env.getOr \u0022NOTES_GLOB\u0022 \u0022*.nope123\u0022) |\u003E Seq.freeze",
           "pointer": null
         },
         {
