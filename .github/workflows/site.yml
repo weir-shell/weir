@@ -131,13 +131,23 @@ jobs:
           git diff --quiet "$tag" -- site/src/data/reference.json \
             || { echo "site/src/data/reference.json differs from $tag's — the site would document a weir nobody can install. Cut a release with the new docs first, or deploy from the tag" >&2; exit 1; }
 
+      - name: install the site's dependencies
+        run: cd site && npm ci
+
+      # the pages' TypeScript, checked before anything is built: the
+      # build itself type-checks nothing
+      - name: type-check the site
+        env:
+          ASTRO_TELEMETRY_DISABLED: "1"
+        run: cd site && npx astro check
+
       - name: build
         env:
           ASTRO_TELEMETRY_DISABLED: "1"
           # the displayed version [D:site-version] — the SAME resolved
           # tag the installer came from, never a second source
           WEIR_RELEASE_TAG: ${{ steps.rel.outputs.tag }}
-        run: cd site && npm ci && npm run build
+        run: cd site && npm run build
 
       # duplicate-anchor gate [D:ref-anchors]: two headings slugifying
       # identically make the second unreachable — caught on the BUILT
