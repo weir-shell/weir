@@ -106,7 +106,8 @@ import refUrl from "../data/reference.json?url";
     }
     if (proseState === "unloaded") {
       try {
-        pagefind = await import(/* @vite-ignore */ "/pagefind/pagefind.js");
+        const pagefindUrl = new URL("/pagefind/pagefind.js", location.origin).href;
+        pagefind = await import(/* @vite-ignore */ pagefindUrl);
         pagefind.init();
         proseState = "ready";
       } catch {
