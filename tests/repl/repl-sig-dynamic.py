@@ -57,11 +57,18 @@ open(os.path.join(proj, ".weir", "sigs", "dyproj.weir"), "w").write("module Dypr
 open(os.path.join(proj, ".weir", "sigs", "git.weir"), "w").write(
     "module Git\n"
     "let dynamic = \"git\"\n"
+    # the shape a generated signature has [D:sig-hyphenated]: `checkout`
+    # beside the one-word `checkout-index`, which is not its subcommand
+    "let hyphenated = [ \"checkout-index\" ]\n"
     "type CheckoutFlags = {\n"
     "    force: bool\n"
     "}\n"
+    "type CheckoutIndexFlags = {\n"
+    "    stdin: bool\n"
+    "}\n"
     "type Cmd =\n"
     "    | Checkout of CheckoutFlags\n"
+    "    | CheckoutIndex of CheckoutIndexFlags\n"
     "    | Commit\n")
 
 genv = dict(os.environ, GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1")
@@ -136,6 +143,9 @@ try:
     if r.wait_for(r"(?s)feature-zeta.*fix-omega.*trunk", start, timeout=10) is None:
         failures.append(f"co <TAB> lists the branches: {r.out[-300:]!r}")
     abandon()
+
+    # the hyphenated command is a word of its own at the top
+    tab("git checkout-\t", r"git checkout-index", "git checkout-<TAB> completes the one-word command")
 
     # a hung __complete: Tab returns at the bound, no child is left
     for f in (pids,):

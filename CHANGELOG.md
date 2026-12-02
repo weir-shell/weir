@@ -37,6 +37,14 @@
 
 ### Fixed
 
+- **A hyphenated subcommand is one word in a signature.** With a
+  generated git signature, `git checkout <Tab>` offered `index` and
+  `worker` and never the branches, because `checkout-index` was read as
+  `checkout` followed by `index`; `git checkout index --stdin` was also
+  checked against `checkout-index`'s flags. `weir add sig` now records
+  the hyphenated names (`let hyphenated = [ … ]`) and Tab, the checker
+  and the editor read them as typed. Run `weir add sig` again on an
+  existing signature to pick this up.
 - **The re-enumeration warning reaches module files.** A command-backed
   seq pulled twice inside a module's function warned in a script and
   was silent under a `module` header, in `weir check` and the editor

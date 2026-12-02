@@ -1811,14 +1811,7 @@ module SigGen =
                 // IssueList): PascalCase of the camel of the kebab-joined
                 // tokens — kebabFlag round-trips it to the key the
                 // checker builds from the line's own words
-                let caseName (path: string) =
-                    let camel = fieldName (path.Replace(" ", "-"))
-                    let pascal = string (System.Char.ToUpper camel[0]) + camel.Substring 1
-
-                    if pascal = "Cmd" || pascal = "Globals" then
-                        pascal + "Cmd"
-                    else
-                        pascal
+                let caseName (path: string) = sigCaseName path
 
                 line $"module {moduleName}"
 
@@ -1926,6 +1919,26 @@ module SigGen =
                     ]
                     // an alias can repeat a case or another alias
                     |> List.distinct
+
+                // a path with a hyphenated word is listed as it is typed
+                // [D:sig-hyphenated]: the case name cannot say whether
+                // `CheckoutIndex` is `checkout-index` or `checkout index`
+                let hyphenated =
+                    [
+                        for n in nodes do
+                            yield n.Path
+
+                            for a in n.Aliases do
+                                yield a
+                    ]
+                    |> List.filter (List.exists (fun (w: string) -> w.Contains '-' || w.Contains '_'))
+                    |> List.map caseKey
+                    |> List.distinct
+
+                if not hyphenated.IsEmpty then
+                    line "/// these subcommands as they are typed: a word of theirs holds a `-`"
+                    line "/// (`checkout-index` is one word, never `checkout index`)"
+                    line $"let hyphenated = [ {quoted hyphenated} ]"
 
                 if not stops.IsEmpty then
                     line "/// the first operand of these ends the tool's own options (what follows is"
