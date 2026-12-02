@@ -49,9 +49,6 @@ const heroOut = `tagged acme-api v2.4.0`;
             <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="5" y="5" width="9" height="9" rx="1.5"/><path d="M11 5V3.5A1.5 1.5 0 0 0 9.5 2h-6A1.5 1.5 0 0 0 2 3.5v6A1.5 1.5 0 0 0 3.5 11H5"/></svg>
           </button>
         </div>
-        <p class="install-more">
-          <a href="/docs/install/">More install options</a>
-        </p>
       </div>
     </div>
 
@@ -86,18 +83,18 @@ const heroOut = `tagged acme-api v2.4.0`;
     font-weight: 600;
     color: var(--muted);
   }
+  /* one grid for both lines — mark, command, button — so the copy
+     buttons line up after the longer command */
   .install-lines {
     margin: 0 0 var(--space-5);
-    display: flex;
-    flex-direction: column;
-    gap: var(--space-2);
-  }
-  .install-line {
-    display: flex;
+    display: grid;
+    grid-template-columns: max-content minmax(0, max-content) max-content;
+    justify-content: start;
     align-items: center;
-    gap: 0.5rem;
+    column-gap: 0.5rem;
+    row-gap: var(--space-2);
   }
-  .install-more { margin: 0.15rem 0 0; font-size: var(--text-sm); color: var(--muted); }
+  .install-line { display: contents; }
   /* plain lines of text: no code-block chrome */
   .install-line pre {
     background: transparent;
@@ -122,20 +119,19 @@ const heroOut = `tagged acme-api v2.4.0`;
   @media (max-width: 520px) {
     .install-line .os { min-width: 2.9rem; }
   }
-  /* as wide as its command, so the copy button follows the text; it
-     still shrinks and scrolls on a narrow screen */
-  .install-line pre { margin: 0; flex: 0 1 auto; min-width: 0; }
+  /* the command column shrinks and scrolls on a narrow screen */
+  .install-line pre { margin: 0; min-width: 0; }
   .copy-btn {
-    border: 1px solid var(--border);
-    background: var(--bg);
+    border: none;
+    background: transparent;
     color: var(--muted);
     border-radius: 6px;
     padding: 0.45rem 0.55rem;
     cursor: pointer;
     line-height: 0;
   }
-  .copy-btn:hover { color: var(--fg); border-color: var(--muted); }
-  .copy-btn.copied { color: var(--fg); border-color: var(--fg); }
+  .copy-btn:hover,
+  .copy-btn.copied { color: var(--fg); }
   /* the fold is a single stacked column [D:hero-2]: intro, then the
      code demo, then the install lines — top to bottom, a little wider
      than the reading measure so the larger code fits (no full-bleed,
