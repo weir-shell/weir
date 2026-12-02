@@ -9,3 +9,9 @@
 # the vendored toml-test suite [D:from-toml] is byte-exact data: its CRLF
 # and bare-CR documents test line-ending handling, so no conversion
 tests/toml-test/** -text
+
+# the decision index is append-only rows: two branches each adding a row
+# conflict on every rebase, and the resolution is always "keep both".
+# Union merge does that; ci/decision-keys.weir refuses the duplicate key
+# a silent merge could leave behind
+docs/DECISIONS.md merge=union

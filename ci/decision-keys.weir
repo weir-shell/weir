@@ -9,6 +9,11 @@
 // row body may cite a sibling key — the index has to be self-consistent or it
 // cannot be the thing the other files resolve against.
 //
+// A key heads ONE row: the index merges by union (.gitattributes), which
+// keeps both sides of a rebase without stopping, so a row landed twice —
+// or an older copy of an amended row — survives silently unless refused
+// here.
+//
 // Linux-only in CI: it reads `git ls-files`.
 
 let rowKeys =
@@ -18,6 +23,18 @@ let rowKeys =
         | _ -> None)
     |> Seq.where (fun k -> k <> "key")
     |> Seq.freeze
+
+let repeated =
+    rowKeys
+    |> Seq.countBy id
+    |> Seq.where (fun (_, n) -> n > 1)
+    |> Seq.freeze
+
+if not (Seq.isEmpty repeated) then
+    repeated |> Seq.iter (fun (k, n) -> printerr $"key '{k}' heads {n} rows")
+
+    fail
+        $"{repeated |> Seq.length} decision key(s) head more than one DECISIONS.md row — keep the current row, delete the others"
 
 let sources =
     git ls-files
