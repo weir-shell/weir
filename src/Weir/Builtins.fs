@@ -4282,8 +4282,16 @@ let private pathRelativeToImpl: Value =
                 if System.String.Equals(full, root, how) then
                     VStr "."
                 elif full.StartsWith(prefix, how) then
-                    // one spelling on every platform, as `weir test` prints
-                    VStr(full.Substring(prefix.Length).Replace('\\', '/'))
+                    // spelled with `/` where `\` is a separator; on POSIX a
+                    // backslash is a byte of the name and stays one
+                    let rest = full.Substring(prefix.Length)
+
+                    VStr(
+                        if Path.DirectorySeparatorChar = '\\' then
+                            rest.Replace('\\', '/')
+                        else
+                            rest
+                    )
                 else
                     VStr path
             | a, b -> unreachable $"the checker rejects 'Path.relativeTo' on {formatValue a} and {formatValue b}"))

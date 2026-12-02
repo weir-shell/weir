@@ -15,18 +15,18 @@
   asks whether an Option holds a value. `== None` did that only for
   values that compare, so it was refused for an Option of a sequence.
 
+- **`Path.relativeTo`: a path as read from a base directory.**
+  `file |> Path.relativeTo pwd` gives `tests/a.weir` for a file under
+  the working directory and leaves any other path as it is; it never
+  produces `..`. It compares whole path segments, so `/srv/app-evil` is
+  not under `/srv/app`.
+
 ### Fixed
 
 - **The re-enumeration warning reaches module files.** A command-backed
   seq pulled twice inside a module's function warned in a script and
   was silent under a `module` header, in `weir check` and the editor
   alike. Modules are now checked the same way.
-
-- **`Path.relativeTo`: a path as read from a base directory.**
-  `file |> Path.relativeTo pwd` gives `tests/a.weir` for a file under
-  the working directory and leaves any other path as it is; it never
-  produces `..`. It compares whole path segments, so `/srv/app-evil` is
-  not under `/srv/app`.
 
 ## v0.0.105
 

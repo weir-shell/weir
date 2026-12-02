@@ -7283,6 +7283,17 @@ let tryTests =
                 ] do
                 Expect.equal (run src) (VStr want) src
 
+            // a backslash is a separator on Windows only: elsewhere it is a
+            // byte of the name, and a name can never become a climb
+            if Path.DirectorySeparatorChar = '/' then
+                for src, want in
+                    [
+                        "Path.relativeTo \"/srv/app\" @\"/srv/app/\\etc\\passwd\"", "\\etc\\passwd"
+                        "Path.relativeTo \"/srv/app\" @\"/srv/app/..\\..\\etc\\passwd\"", "..\\..\\etc\\passwd"
+                        "Path.relativeTo \"/srv/app\" @\"/srv/app/a\\b/c\"", "a\\b/c"
+                    ] do
+                    Expect.equal (run src) (VStr want) src
+
             // a relative path and a relative base both read from the working directory
             Expect.equal
                 (run "Path.relativeTo pwd (Path.combine pwd \"a/b\")")
