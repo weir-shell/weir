@@ -109,11 +109,16 @@ const heroOut = `tagged acme-api v2.4.0`;
     color: var(--muted);
     display: inline-flex;
     align-items: center;
-    gap: 0.45rem;
+    gap: 0.4rem;
     min-width: 3.4rem;
     flex-shrink: 0;
   }
-  .os-ico { display: block; opacity: 0.85; }
+  /* one tone, and sizes that LOOK equal: Windows' solid square reads
+     larger than the apple, the apple larger than the detailed penguin */
+  .os-ico { display: block; }
+  .os-ico[aria-label="Linux"] { width: 18px; height: 18px; }
+  .os-ico[aria-label="macOS"] { width: 16px; height: 16px; }
+  .os-ico[aria-label="Windows"] { width: 13px; height: 13px; }
   @media (max-width: 520px) {
     .install-line .os { min-width: 2.9rem; }
   }
@@ -123,14 +128,14 @@ const heroOut = `tagged acme-api v2.4.0`;
   .copy-btn {
     border: 1px solid var(--border);
     background: var(--bg);
-    color: var(--accent);
+    color: var(--muted);
     border-radius: 6px;
     padding: 0.45rem 0.55rem;
     cursor: pointer;
     line-height: 0;
   }
-  .copy-btn:hover { color: var(--accent); border-color: var(--accent); }
-  .copy-btn.copied { color: var(--ok); border-color: var(--ok); }
+  .copy-btn:hover { color: var(--fg); border-color: var(--muted); }
+  .copy-btn.copied { color: var(--fg); border-color: var(--fg); }
   /* the fold is a single stacked column [D:hero-2]: intro, then the
      code demo, then the install lines — top to bottom, a little wider
      than the reading measure so the larger code fits (no full-bleed,
