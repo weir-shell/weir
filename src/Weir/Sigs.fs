@@ -89,7 +89,64 @@ type SigInfo = {
     // the REPL's dynamic values: "" none, "git", "cobra"
     // [D:sig-dynamic-complete]
     Dynamic: string
+    // the typed words of a case whose path holds a hyphenated word
+    // (`checkout-index`, `remote set-head`), by case key [D:sig-hyphenated];
+    // empty for a signature that does not list them
+    Words: Map<string, string list>
 }
+
+/// a case's name from its typed path [D:sig-hyphenated] — the one
+/// spelling the generator writes and the loader reads a path back to
+let sigCaseName (path: string) : string =
+    let camel =
+        path.Replace(" ", "-").Split([| '-'; '_' |])
+        |> Array.mapi (fun i part ->
+            if i = 0 || part = "" then
+                part
+            else
+                string (System.Char.ToUpper part[0]) + part.Substring 1)
+        |> String.concat ""
+
+    if camel = "" then
+        ""
+    else
+        let pascal = string (System.Char.ToUpper camel[0]) + camel.Substring 1
+
+        if pascal = "Cmd" || pascal = "Globals" then
+            pascal + "Cmd"
+        else
+            pascal
+
+/// the case key a typed path leads to
+let sigKeyOfPath (path: string) : string =
+    Weir.Argv.kebabFlag (sigCaseName (path.Trim()))
+
+/// a case key's typed words: as its signature lists them, else the key's
+/// own segments — every hyphen a word break, the reading a signature
+/// without the list has always had
+let sigPath (si: SigInfo) (key: string) : string list =
+    if key = "" then
+        []
+    else
+        match Map.tryFind key si.Words with
+        | Some ws -> ws
+        | None -> key.Split '-' |> List.ofArray
+
+/// the case the words typed after `key` name, if they name one
+let sigKeyUnder (si: SigInfo) (key: string) (words: string list) : string option =
+    if si.Words.IsEmpty then
+        let k = String.concat "-" (if key = "" then words else key :: words)
+        if Map.containsKey k si.Surfaces then Some k else None
+    else
+        let want = sigPath si key @ words
+        si.Surfaces |> Map.tryFindKey (fun k _ -> k <> "" && sigPath si k = want)
+
+// is there a case whose path goes on from these words?
+let private sigPathHasDeeper (si: SigInfo) (path: string list) : bool =
+    si.Surfaces
+    |> Map.exists (fun k _ ->
+        let p = sigPath si k
+        p.Length > path.Length && List.truncate path.Length p = path)
 
 // a value word that names a file: the field's name or a spelling has a
 // path word, or its doc's first line does [D:sig-arg-complete] —
@@ -554,10 +611,7 @@ let loadSigs (path: string) (decls: SigDecl list) : Diagnostic list * SigInfo li
                     // every older signature meant. Paths in the lists are
                     // written as typed (`image prune`); "" is the top level
                     let keysOf name =
-                        letStrs name
-                        |> Option.defaultValue []
-                        |> List.map (fun p -> p.Trim().Replace(" ", "-"))
-                        |> Set.ofList
+                        letStrs name |> Option.defaultValue [] |> List.map sigKeyOfPath |> Set.ofList
 
                     let convention = letStr "convention" |> Option.defaultValue "gnu"
 
@@ -621,6 +675,13 @@ let loadSigs (path: string) (decls: SigDecl list) : Diagnostic list * SigInfo li
                             Version = letStr "version" |> Option.defaultValue ""
                             SubRecords = subRecords
                             Dynamic = dynamic
+                            Words =
+                                letStrs "hyphenated"
+                                |> Option.defaultValue []
+                                |> List.map (fun path ->
+                                    sigKeyOfPath path,
+                                    path.Split(' ', System.StringSplitOptions.RemoveEmptyEntries) |> List.ofArray)
+                                |> Map.ofList
                         }
 
                     match lm.TypeDefs |> List.tryFind (fun (n, _) -> n = "Cmd") with
@@ -724,7 +785,11 @@ let sigSurfaceAt (si: SigInfo) (key: string) : SigSurface option =
 /// a case key with deeper cases under it — an operand there names one
 let sigHasChildren (si: SigInfo) (key: string) : bool =
     not (Map.containsKey "" si.Surfaces)
-    && (key = "" || si.Surfaces |> Map.exists (fun k _ -> k.StartsWith(key + "-")))
+    && (key = ""
+        || (if si.Words.IsEmpty then
+                si.Surfaces |> Map.exists (fun k _ -> k.StartsWith(key + "-"))
+            else
+                sigPathHasDeeper si (sigPath si key)))
 
 let private stmtRoots (chk: CheckedStatement) : Check.TypedExpr list =
     match chk.Kind with
@@ -1048,12 +1113,7 @@ let sigCmdDiagnostics
                         [ List.length run .. -1 .. 1 ]
                         |> List.tryPick (fun n ->
                             let toks = run |> List.truncate n
-                            let k = String.concat "-" (if key = "" then toks else key :: toks)
-
-                            if Map.containsKey k si.Surfaces then
-                                Some(n, k, toks)
-                            else
-                                None)
+                            sigKeyUnder si key toks |> Option.map (fun k -> n, k, toks))
 
                     // where the rest of the line lands, diagnostics aside:
                     // flags step over their known values, operands descend
@@ -1246,7 +1306,12 @@ let continuedCommands
 
             Set.contains "" si.StopAtOperand
             || [ 1 .. run.Length ]
-               |> List.exists (fun n -> Set.contains (String.concat "-" (List.truncate n run)) si.StopAtOperand)
+               |> List.exists (fun n ->
+                   let words = List.truncate n run
+
+                   match sigKeyUnder si "" words with
+                   | Some k -> Set.contains k si.StopAtOperand
+                   | None -> Set.contains (String.concat "-" words) si.StopAtOperand)
 
     // the program a continuation word names, if it does: an explicit
     // `^cmd`, or a bare word that resolves — never a flag, a quoted
@@ -1542,30 +1607,48 @@ module SigComplete =
     // the kebab key cannot tell `remote set-head` from `remote set head`,
     // and a lone nested case reads as one word
     let private subWords (si: SigInfo) (key: string) : string list =
-        let prefix = if key = "" then "" else key + "-"
+        if not si.Words.IsEmpty then
+            // the signature lists its hyphenated words [D:sig-hyphenated]:
+            // the next word of every deeper case, as it is typed
+            let here = sigPath si key
 
-        let keys =
             si.Surfaces
             |> Map.keys
-            |> Seq.filter (fun k -> k <> "" && k <> key && k.StartsWith prefix)
-            |> List.ofSeq
+            |> Seq.choose (fun k ->
+                let p = sigPath si k
 
-        keys
-        |> List.map (fun k ->
-            let segs = k.Substring(prefix.Length).Split '-'
-
-            [ 1 .. segs.Length ]
-            |> List.pick (fun n ->
-                let cand = String.concat "-" segs[.. n - 1]
-
-                let grouped =
-                    keys |> List.filter (fun o -> o.StartsWith(prefix + cand + "-")) |> List.length
-
-                if n = segs.Length || Map.containsKey (prefix + cand) si.Surfaces || grouped >= 2 then
-                    Some cand
+                if k <> "" && p.Length > here.Length && List.truncate here.Length p = here then
+                    Some p[here.Length]
                 else
-                    None))
-        |> List.distinct
+                    None)
+            |> Seq.distinct
+            |> List.ofSeq
+        else
+
+            let prefix = if key = "" then "" else key + "-"
+
+            let keys =
+                si.Surfaces
+                |> Map.keys
+                |> Seq.filter (fun k -> k <> "" && k <> key && k.StartsWith prefix)
+                |> List.ofSeq
+
+            keys
+            |> List.map (fun k ->
+                let segs = k.Substring(prefix.Length).Split '-'
+
+                [ 1 .. segs.Length ]
+                |> List.pick (fun n ->
+                    let cand = String.concat "-" segs[.. n - 1]
+
+                    let grouped =
+                        keys |> List.filter (fun o -> o.StartsWith(prefix + cand + "-")) |> List.length
+
+                    if n = segs.Length || Map.containsKey (prefix + cand) si.Surfaces || grouped >= 2 then
+                        Some cand
+                    else
+                        None))
+            |> List.distinct
 
     // where the complete words before the cursor leave the walk
     type private At =
@@ -1601,9 +1684,7 @@ module SigComplete =
 
                 let deeper =
                     [ run.Length .. -1 .. 1 ]
-                    |> List.tryPick (fun n ->
-                        let k = String.concat "-" ((if key = "" then [] else [ key ]) @ List.truncate n run)
-                        if Map.containsKey k si.Surfaces then Some(n, k) else None)
+                    |> List.tryPick (fun n -> sigKeyUnder si key (List.truncate n run) |> Option.map (fun k -> n, k))
 
                 // a group no case names (`container` of container-run):
                 // the cursor still sits among its words
@@ -1612,7 +1693,10 @@ module SigComplete =
 
                     if
                         run.Length = ws.Length
-                        && si.Surfaces |> Map.exists (fun o _ -> o.StartsWith(k + "-"))
+                        && (if si.Words.IsEmpty then
+                                si.Surfaces |> Map.exists (fun o _ -> o.StartsWith(k + "-"))
+                            else
+                                sigPathHasDeeper si (sigPath si key @ run))
                     then
                         Some k
                     else

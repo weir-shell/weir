@@ -31,7 +31,7 @@ stops being true fails the build.
   true` in the sig file makes it an error). The sig file's own surface
   (a field's type is what the flag takes; `[<Positional>]`; `let
   convention`/`abbreviations`/`negatable`/`dashWords`/`stopAtOperand`/
-  `unchecked`/`dynamic`) is in docs/tooling.md.
+  `unchecked`/`hyphenated`/`dynamic`) is in docs/tooling.md.
 - Vendoring: `weir add module <src>//<file>@<ref> --as <name>` (then
   `import "weir:<name>" as M`; a file vendored twice is ONE module
   while its copies match, two when they differ [D:vendored-identity];

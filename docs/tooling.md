@@ -497,6 +497,14 @@ value, and a multi-letter single-dash word like `-fsSL` never read.
   names the tool itself: npm takes any config key as a flag (`npm
   <command> --key=value`, its help says), so its generated signature
   checks none of its flags.
+- `let hyphenated = [ "checkout-index"; "remote set-head" ]` — the
+  subcommands whose name holds a hyphen, written as they are typed. A
+  case name can't say whether `CheckoutIndex` is the one word
+  `checkout-index` or `checkout` followed by `index`; this line does.
+  Without it every hyphen in a case's name is read as a word break, so
+  `checkout-index` would make `checkout` look like a parent with a
+  subcommand `index`. `weir add sig` writes the line; a signature
+  generated before v0.0.106 gains it when you run `add sig` again.
 
 Unknown flags get a did-you-mean when a known flag is close, short
 forms included (`--H` suggests `-H`); a distant match is never

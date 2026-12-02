@@ -5287,6 +5287,98 @@ let sigDynamicTests =
                     // no hooks (the LSP's and layer 1's path): nothing asked
                     Expect.isNone (Weir.Sigs.sigArgvCompleteWith None user Map.empty env "dyuser get " 11) "no hooks"))
         }
+        test "a hyphenated subcommand is one word when the signature lists it [D:sig-hyphenated]" {
+            withTempDir "weir-sig-hyphen" (fun root ->
+                let proj = Path.Combine(root, "proj")
+                Directory.CreateDirectory(Path.Combine(proj, ".git")) |> ignore
+                Directory.CreateDirectory(Path.Combine(proj, ".weir", "sigs")) |> ignore
+
+                let sigLines (listed: bool) = [
+                    "module Git"
+                    "let dynamic = \"git\""
+                    if listed then
+                        "let hyphenated = [ \"checkout-index\"; \"checkout--worker\"; \"remote set-head\" ]"
+                    "type CheckoutFlags = {"
+                    "    force: bool"
+                    "}"
+                    "type CheckoutIndexFlags = {"
+                    "    stdin: bool"
+                    "}"
+                    "type Cmd ="
+                    "    | Checkout of CheckoutFlags"
+                    "    | CheckoutIndex of CheckoutIndexFlags"
+                    "    | CheckoutWorker"
+                    "    | Remote"
+                    "    | RemoteAdd"
+                    "    | RemoteSetHead"
+                ]
+
+                let write listed =
+                    File.WriteAllLines(Path.Combine(proj, ".weir", "sigs", "git.weir"), sigLines listed)
+
+                inCwd proj (fun () ->
+                    let user = Path.Combine(root, "nouser")
+                    let branches = [ "main"; "feature/x" ]
+
+                    // listed: checkout has no subcommands, so Tab asks git
+                    write true
+                    let hooks, asked, _ = fakeHooks (answer branches false)
+
+                    Expect.equal
+                        (tabIn hooks user Map.empty "git checkout ")
+                        (Some branches)
+                        "checkout <TAB> asks for refs"
+
+                    Expect.equal asked.Count 1 "git was asked"
+
+                    let top = tabIn hooks user Map.empty "git checkout" |> Option.defaultValue []
+
+                    Expect.equal
+                        (top |> List.sort)
+                        [ "checkout"; "checkout--worker"; "checkout-index" ]
+                        "the three commands, each spelled as it is typed"
+
+                    Expect.equal
+                        (tabIn hooks user Map.empty "git remote " |> Option.defaultValue [] |> List.sort)
+                        [ "add"; "set-head" ]
+                        "set-head is one word under remote"
+
+                    // not listed: every hyphen is a word break, as before
+                    write false
+                    let hooks, asked, _ = fakeHooks (answer branches false)
+
+                    Expect.equal
+                        (tabIn hooks user Map.empty "git checkout "
+                         |> Option.defaultValue []
+                         |> List.sort)
+                        [ "index"; "worker" ]
+                        "without the list checkout reads as a parent"
+
+                    Expect.equal asked.Count 0 "and git is not asked")
+
+                // the checker reads the same words
+                let diags listed line =
+                    write listed
+                    let path = Path.Combine(proj, "t.weir")
+                    File.WriteAllLines(path, [ "#sig git"; line ])
+
+                    let ds, _, _, _, _ =
+                        Weir.Analyze.analyzeLines path (File.ReadAllLines path |> List.ofArray)
+
+                    ds |> List.map (fun d -> d.Message)
+
+                Expect.exists
+                    (diags true "git checkout index --stdin")
+                    (fun m -> m.Contains "unknown flag '--stdin' for git checkout")
+                    "`checkout index` is checkout with an operand, not checkout-index"
+
+                Expect.isEmpty (diags true "git checkout-index --stdin") "the one word reaches its own flags"
+
+                Expect.exists
+                    (diags true "git checkout-index --nope")
+                    (fun m -> m.Contains "unknown flag '--nope' for git checkout-index")
+                    "and is named as it is typed")
+        }
         test "Tab: git from any sig, through an alias — co <TAB> lists branches" {
             withTempDir "weir-dygit" (fun root ->
                 let proj = Path.Combine(root, "proj")
@@ -5489,6 +5581,15 @@ let sigDynamicTests =
                     Expect.contains cobra "let dynamic = \"cobra\"" "a cobra source"
                     let git = gen "gitfx"
                     Expect.contains git "let dynamic = \"git\"" "git's helper source"
+
+                    // a path with a hyphenated word is listed as typed
+                    // [D:sig-hyphenated]
+                    Expect.contains git "let hyphenated = [ \"remote set-head\" ]" "the one-word set-head under remote"
+
+                    Expect.isFalse
+                        (cobra |> List.exists (fun l -> l.StartsWith "let hyphenated"))
+                        "no hyphenated word, no line"
+
                     let fish = gen "fishfx"
                     Expect.isFalse (fish |> List.exists (fun l -> l.StartsWith "let dynamic")) "a fish source: none")
         }
