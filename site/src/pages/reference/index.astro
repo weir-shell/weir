@@ -1,12 +1,5 @@
 ---
-// THE reference is one page [D:reference]: the written language
-// sections first (rendered from docs/reference/*.md — their fences run
-// in CI), then every generated module entry behind a signature index.
-// The side nav carries both halves. Anchors are the reference's API:
-// written pages keep their heading slugs, member entries keep
-// #<module>-<member> — they must not change. Module LISTING heads are
-// #module-<name> (the written pages' own headings own the bare
-// names); ci/site-anchors.weir gates the page against duplicate ids.
+
 import Base from "../../layouts/Base.astro";
 import queilThemes from "../../lib/queil-weir.mjs";
 import { Code } from "astro:components";
@@ -15,15 +8,12 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import ref from "../../data/reference.json";
 
-// cwd-anchored (the build runs from site/) — a bundled chunk's
-// import.meta.url is not a stable base for repo-relative reads
 const weirGrammar = JSON.parse(
   readFileSync(resolve(process.cwd(), "../editors/vscode/syntaxes/weir.tmLanguage.json"), "utf8"),
 );
 
 const written = await getCollection("reference");
-// reading order, not collection order: lexical first, then the
-// statement/command/type/pattern ladder; an unlisted page appends
+
 const pageOrder = [
   "lexical",
   "statements",
@@ -49,19 +39,19 @@ for (const entry of written) {
   rendered.push({ id: entry.id, title, Content, headings });
 }
 
-const anchor = (group, name) =>
+const anchor = (group: string, name: string) =>
   `${group.toLowerCase()}-${name.toLowerCase().replaceAll(" ", "-")}`;
 // the module LISTING heads carry a module- prefix so they cannot
 // collide with the written pages' own headings (Types' `seq` vs the
 // Seq listing — the one-page anchor-stability cost, paid in the
 // generator, gated by ci/site-anchors.weir). Member anchors keep
 // their published #<module>-<member> form untouched.
-const moduleAnchor = (name) => `module-${name.toLowerCase()}`;
+const moduleAnchor = (name: string) => `module-${name.toLowerCase()}`;
 // builtinDocs summaries/pointers are plain strings injected into the
 // page (unlike the written pages, which run through markdown), so their
 // inline `code` spans rendered as literal backticks — split on the
 // backtick and wrap the odd segments in <code>.
-const inlineCode = (text) => text.split("`").map((v, i) => ({ code: i % 2 === 1, v }));
+const inlineCode = (text: string) => text.split("`").map((v, i) => ({ code: i % 2 === 1, v }));
 // the prelude types, generated from the env [D:reference]: each one
 // renders as its declaration, so every constructor and field is listed
 const typeDecl = (t) =>
