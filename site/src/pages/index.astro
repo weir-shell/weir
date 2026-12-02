@@ -87,20 +87,17 @@ const heroOut = `tagged acme-api v2.4.0`;
     flex-direction: column;
     gap: var(--space-2);
   }
-  /* each copy button right after its own command */
   .install-line {
     display: flex;
     align-items: center;
     gap: 0.5rem;
   }
-  /* plain lines of text: no code-block chrome */
   .install-line pre {
     background: transparent;
     border: none;
     box-shadow: none;
     padding: 0.2rem 0;
   }
-  /* as wide as its command; it shrinks and scrolls on a narrow screen */
   .install-line pre { margin: 0; flex: 0 1 auto; min-width: 0; }
   .copy-btn {
     border: none;
@@ -112,7 +109,6 @@ const heroOut = `tagged acme-api v2.4.0`;
     line-height: 0;
   }
   .copy-btn:hover { color: var(--fg); }
-  /* a copy shows a tick for a moment */
   .copy-btn .ico-done,
   .copy-btn.copied .ico-copy { display: none; }
   .copy-btn.copied .ico-done { display: block; }

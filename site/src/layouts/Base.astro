@@ -134,8 +134,6 @@ const current = (href: string) => (path === href || path.startsWith(href) ? "pag
         font-weight: var(--shiki-dark-font-weight);
       }
       * { box-sizing: border-box; }
-      /* a column at least as tall as the window, so a short page's footer
-         sits at the bottom of the screen, not under the content */
       body {
         margin: 0;
         min-height: 100vh;
@@ -253,8 +251,6 @@ const current = (href: string) => (path === href || path.startsWith(href) ? "pag
       }
 
       main { max-width: 68ch; margin: 0 auto; padding: 3rem 1.25rem 5rem; }
-      /* a flex item with auto side margins shrinks to its content: keep
-         the page column as wide as it was in block layout */
       body > main { width: 100%; }
       :target, [id] { scroll-margin-top: 4.5rem; }
 

@@ -47,7 +47,6 @@ import refUrl from "../data/reference.json?url";
 <script>
   import { rankSections } from "../lib/rank-sections.mjs";
 
-  // the elements this component's own markup declares above
   const byId = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
   const modal = byId<HTMLDialogElement>("search-modal");
   const input = byId<HTMLInputElement>("search-input");
@@ -58,7 +57,6 @@ import refUrl from "../data/reference.json?url";
 
   type Member = { label: string; full: string; bare: string; sig: string | null; doc: string; href: string };
   type RefMember = { name: string; signature: string | null; summary: string };
-  // the part of Pagefind's API this search uses
   type Pagefind = {
     init(): void;
     debouncedSearch(q: string): Promise<{ results: { data(): Promise<unknown> }[] } | null>;
