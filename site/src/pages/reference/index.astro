@@ -41,19 +41,11 @@ for (const entry of written) {
 
 const anchor = (group: string, name: string) =>
   `${group.toLowerCase()}-${name.toLowerCase().replaceAll(" ", "-")}`;
-// the module LISTING heads carry a module- prefix so they cannot
-// collide with the written pages' own headings (Types' `seq` vs the
-// Seq listing — the one-page anchor-stability cost, paid in the
-// generator, gated by ci/site-anchors.weir). Member anchors keep
-// their published #<module>-<member> form untouched.
+
 const moduleAnchor = (name: string) => `module-${name.toLowerCase()}`;
-// builtinDocs summaries/pointers are plain strings injected into the
-// page (unlike the written pages, which run through markdown), so their
-// inline `code` spans rendered as literal backticks — split on the
-// backtick and wrap the odd segments in <code>.
+
 const inlineCode = (text: string) => text.split("`").map((v, i) => ({ code: i % 2 === 1, v }));
-// the prelude types, generated from the env [D:reference]: each one
-// renders as its declaration, so every constructor and field is listed
+
 type PreludeType = {
   name: string;
   kind: string;
@@ -65,7 +57,7 @@ const typeDecl = (t: PreludeType) =>
   t.kind === "record"
     ? `type ${t.name} = { ${(t.fields ?? []).map((f) => `${f.name}: ${f.type}`).join("; ")} }`
     : `type ${t.name} = ${(t.cases ?? []).map((c) => (c.payload ? `${c.name} of ${c.payload}` : c.name)).join(" | ")}`;
-// one shape for every member a group lists: a module's, a form's, a type's
+
 type Member = {
   name: string;
   signature?: string | null;
@@ -81,8 +73,7 @@ const groups: { name: string; members: Member[] }[] = [
 ];
 
 const toc = [
-  // a written page is addressed by its own h1 slug — the section
-  // wrapper carries NO id, so a page cannot collide with itself
+
   ...rendered.flatMap((p) => [
     { depth: 2, slug: p.headings.find((h) => h.depth === 1)?.slug ?? p.id, text: p.title },
     ...p.headings.filter((h) => h.depth === 2).map((h) => ({ depth: 3, slug: h.slug, text: h.text })),
@@ -151,9 +142,7 @@ const toc = [
 </Base>
 
 <style is:global>
-  /* an embedded written page's h1 reads as a section heading — and
-     its OWN h2/h3 step down a size each, or "Types" and "Scalars"
-     render equal (the global h2 is already --text-xl) */
+
   .written-page h1 {
     font-size: var(--text-xl);
     margin-top: var(--space-5);
