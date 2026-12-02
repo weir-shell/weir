@@ -38,13 +38,13 @@ const heroOut = `tagged acme-api v2.4.0`;
         <div class="install-line">
           <pre><code id="install-cmd">curl -fsSL https://weir.sh/install.sh | sh</code></pre>
           <button class="copy-btn" data-copy="install-cmd" aria-label="Copy install command" title="Copy">
-            <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="5" y="5" width="9" height="9" rx="1.5"/><path d="M11 5V3.5A1.5 1.5 0 0 0 9.5 2h-6A1.5 1.5 0 0 0 2 3.5v6A1.5 1.5 0 0 0 3.5 11H5"/></svg>
+            <svg class="ico-copy" width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><rect x="5" y="5" width="9" height="9" rx="1.5"/><path d="M11 5V3.5A1.5 1.5 0 0 0 9.5 2h-6A1.5 1.5 0 0 0 2 3.5v6A1.5 1.5 0 0 0 3.5 11H5"/></svg><svg class="ico-done" width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8.5l3 3 7-7"/></svg>
           </button>
         </div>
         <div class="install-line">
           <pre><code id="install-cmd-win">irm https://weir.sh/install.ps1 | iex</code></pre>
           <button class="copy-btn" data-copy="install-cmd-win" aria-label="Copy Windows install command" title="Copy">
-            <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="5" y="5" width="9" height="9" rx="1.5"/><path d="M11 5V3.5A1.5 1.5 0 0 0 9.5 2h-6A1.5 1.5 0 0 0 2 3.5v6A1.5 1.5 0 0 0 3.5 11H5"/></svg>
+            <svg class="ico-copy" width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><rect x="5" y="5" width="9" height="9" rx="1.5"/><path d="M11 5V3.5A1.5 1.5 0 0 0 9.5 2h-6A1.5 1.5 0 0 0 2 3.5v6A1.5 1.5 0 0 0 3.5 11H5"/></svg><svg class="ico-done" width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8.5l3 3 7-7"/></svg>
           </button>
         </div>
       </div>
@@ -112,9 +112,10 @@ const heroOut = `tagged acme-api v2.4.0`;
     line-height: 0;
   }
   .copy-btn:hover { color: var(--fg); }
-  /* a copy dims the button for a moment: something happened */
-  .copy-btn { transition: opacity 0.1s; }
-  .copy-btn.copied { opacity: 0.3; }
+  /* a copy shows a tick for a moment */
+  .copy-btn .ico-done,
+  .copy-btn.copied .ico-copy { display: none; }
+  .copy-btn.copied .ico-done { display: block; }
   /* the fold is a single stacked column [D:hero-2]: intro, then the
      code demo, then the install lines — top to bottom, a little wider
      than the reading measure so the larger code fits (no full-bleed,
@@ -212,7 +213,7 @@ const heroOut = `tagged acme-api v2.4.0`;
       if (!el) return;
       await navigator.clipboard.writeText((el.textContent ?? "").trim());
       btn.classList.add("copied");
-      setTimeout(() => btn.classList.remove("copied"), 350);
+      setTimeout(() => btn.classList.remove("copied"), 1200);
     });
   }
 </script>
