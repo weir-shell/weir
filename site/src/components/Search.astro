@@ -47,15 +47,25 @@ import refUrl from "../data/reference.json?url";
 <script>
   import { rankSections } from "../lib/rank-sections.mjs";
 
-  const modal = document.getElementById("search-modal");
-  const input = document.getElementById("search-input");
-  const membersSec = document.getElementById("search-members");
-  const proseSec = document.getElementById("search-prose");
-  const note = document.getElementById("search-note");
-  const empty = document.getElementById("search-empty");
+  // the elements this component's own markup declares above
+  const byId = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
+  const modal = byId<HTMLDialogElement>("search-modal");
+  const input = byId<HTMLInputElement>("search-input");
+  const membersSec = byId<HTMLElement>("search-members");
+  const proseSec = byId<HTMLElement>("search-prose");
+  const note = byId<HTMLElement>("search-note");
+  const empty = byId<HTMLElement>("search-empty");
 
-  let members = null; // the member index — fetched on first open
-  let pagefind = null; // the Pagefind module — imported on first open
+  type Member = { label: string; full: string; bare: string; sig: string | null; doc: string; href: string };
+  type RefMember = { name: string; signature: string | null; summary: string };
+  // the part of Pagefind's API this search uses
+  type Pagefind = {
+    init(): void;
+    debouncedSearch(q: string): Promise<{ results: { data(): Promise<unknown> }[] } | null>;
+  };
+
+  let members: Member[] | null = null; // the member index — fetched on first open
+  let pagefind: Pagefind | null = null; // the Pagefind module — imported on first open
   let proseState = "unloaded"; // "ready" | "missing"
 
   const open = () => {
@@ -63,7 +73,7 @@ import refUrl from "../data/reference.json?url";
     input.select();
     ensureLoaded();
   };
-  document.getElementById("search-open").addEventListener("click", open);
+  byId("search-open").addEventListener("click", open);
   addEventListener("keydown", (e) => {
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
       e.preventDefault();
@@ -73,14 +83,14 @@ import refUrl from "../data/reference.json?url";
   // a click on the backdrop lands on the dialog element itself
   modal.addEventListener("click", (e) => {
     if (e.target === modal) modal.close();
-    else if (e.target.closest("a")) modal.close();
+    else if (e.target instanceof Element && e.target.closest("a")) modal.close();
   });
 
   async function ensureLoaded() {
     if (!members) {
       try {
-        const ref = await (await fetch(modal.dataset.refUrl)).json();
-        const anchor = (g, n) =>
+        const ref = await (await fetch(modal.dataset.refUrl ?? "")).json();
+        const anchor = (g: string, n: string) =>
           `${g.toLowerCase()}-${n.toLowerCase().replaceAll(" ", "-")}`;
         members = [
           ...ref.modules,
@@ -88,7 +98,7 @@ import refUrl from "../data/reference.json?url";
           { name: "Types", members: ref.types },
         ].flatMap(
           (g) =>
-            g.members.map((m) => {
+            g.members.map((m: RefMember) => {
               const label = g.name === "Forms" || g.name === "Types" ? m.name : `${g.name}.${m.name}`;
               return {
                 label,
@@ -107,8 +117,9 @@ import refUrl from "../data/reference.json?url";
     if (proseState === "unloaded") {
       try {
         const pagefindUrl = new URL("/pagefind/pagefind.js", location.origin).href;
-        pagefind = await import(/* @vite-ignore */ pagefindUrl);
-        pagefind.init();
+        const loaded: Pagefind = await import(/* @vite-ignore */ pagefindUrl);
+        loaded.init();
+        pagefind = loaded;
         proseState = "ready";
       } catch {
         proseState = "missing";
@@ -117,8 +128,8 @@ import refUrl from "../data/reference.json?url";
     render(input.value);
   }
 
-  const filterMembers = (q) => {
-    const hits = [];
+  const filterMembers = (q: string) => {
+    const hits: [number, Member][] = [];
     for (const m of members ?? []) {
       const rank =
         m.full.startsWith(q) || m.bare.startsWith(q)
@@ -132,13 +143,12 @@ import refUrl from "../data/reference.json?url";
     return hits.slice(0, 12).map((h) => h[1]);
   };
 
-  const fill = (section, items) => {
-    const ul = section.querySelector("ul");
-    ul.replaceChildren(...items);
+  const fill = (section: HTMLElement, items: HTMLElement[]) => {
+    section.querySelector("ul")?.replaceChildren(...items);
     section.hidden = items.length === 0;
   };
 
-  const el = (tag, cls, text) => {
+  const el = <K extends keyof HTMLElementTagNameMap>(tag: K, cls?: string, text?: string) => {
     const n = document.createElement(tag);
     if (cls) n.className = cls;
     if (text) n.textContent = text;
@@ -146,7 +156,7 @@ import refUrl from "../data/reference.json?url";
   };
 
   let seq = 0;
-  async function render(q) {
+  async function render(q: string) {
     q = q.trim();
     const my = ++seq;
     if (!q) {
@@ -168,15 +178,15 @@ import refUrl from "../data/reference.json?url";
     fill(membersSec, memberHits);
     note.hidden = !(proseState === "missing");
 
-    let proseHits = [];
-    if (proseState === "ready") {
+    let proseHits: HTMLLIElement[] = [];
+    if (pagefind && proseState === "ready") {
       const res = await pagefind.debouncedSearch(q);
       if (res === null || my !== seq) return; // superseded by newer input
       const pages = await Promise.all(
         res.results.map((r) => r.data()),
       );
       if (my !== seq) return;
-      proseHits = rankSections(pages, q, 10).map((s) => {
+      proseHits = rankSections(pages, q, 10).map((s: { url: string; page: string; title: string; excerpt: string }) => {
         const li = document.createElement("li");
         const a = el("a");
         a.href = s.url;
@@ -200,7 +210,7 @@ import refUrl from "../data/reference.json?url";
   input.addEventListener("keydown", (e) => {
     if (e.key !== "ArrowDown" && e.key !== "ArrowUp" && e.key !== "Enter")
       return;
-    const links = [...modal.querySelectorAll("section:not([hidden]) a")];
+    const links = [...modal.querySelectorAll<HTMLAnchorElement>("section:not([hidden]) a")];
     if (!links.length) return;
     const at = links.findIndex((a) => a.classList.contains("active"));
     if (e.key === "Enter") {

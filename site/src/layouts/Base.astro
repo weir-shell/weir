@@ -1,5 +1,12 @@
 ---
 import Search from "../components/Search.astro";
+
+interface Props {
+  title?: string;
+  toc?: { depth: number; slug: string; text: string; href?: string }[];
+  search?: boolean;
+}
+
 const { title, toc, search = true } = Astro.props;
 const releaseTag = process.env.WEIR_RELEASE_TAG || "";
 const path = Astro.url.pathname;

@@ -506,10 +506,11 @@ const canReport = `tools/fuzz.weir can (capability, not behaviour — an untaken
 <script>
   // the one script on the page: copy the install line. Progressive —
   // without JS the button does nothing and the text is still selectable.
-  for (const btn of document.querySelectorAll(".copy-btn")) {
+  for (const btn of document.querySelectorAll<HTMLElement>(".copy-btn")) {
     btn.addEventListener("click", async () => {
-      const el = document.getElementById(btn.dataset.copy);
-      await navigator.clipboard.writeText(el.textContent.trim());
+      const el = document.getElementById(btn.dataset.copy ?? "");
+      if (!el) return;
+      await navigator.clipboard.writeText((el.textContent ?? "").trim());
       btn.classList.add("copied");
       setTimeout(() => btn.classList.remove("copied"), 1200);
     });

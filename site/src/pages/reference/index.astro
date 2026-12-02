@@ -54,11 +54,27 @@ const moduleAnchor = (name: string) => `module-${name.toLowerCase()}`;
 const inlineCode = (text: string) => text.split("`").map((v, i) => ({ code: i % 2 === 1, v }));
 // the prelude types, generated from the env [D:reference]: each one
 // renders as its declaration, so every constructor and field is listed
-const typeDecl = (t) =>
+type PreludeType = {
+  name: string;
+  kind: string;
+  summary: string;
+  fields?: { name: string; type: string }[];
+  cases?: { name: string; payload: string | null }[];
+};
+const typeDecl = (t: PreludeType) =>
   t.kind === "record"
-    ? `type ${t.name} = { ${t.fields.map((f) => `${f.name}: ${f.type}`).join("; ")} }`
-    : `type ${t.name} = ${t.cases.map((c) => (c.payload ? `${c.name} of ${c.payload}` : c.name)).join(" | ")}`;
-const groups = [
+    ? `type ${t.name} = { ${(t.fields ?? []).map((f) => `${f.name}: ${f.type}`).join("; ")} }`
+    : `type ${t.name} = ${(t.cases ?? []).map((c) => (c.payload ? `${c.name} of ${c.payload}` : c.name)).join(" | ")}`;
+// one shape for every member a group lists: a module's, a form's, a type's
+type Member = {
+  name: string;
+  signature?: string | null;
+  summary?: string | null;
+  example?: string | null;
+  pointer?: string | null;
+  kinds?: { name: string; doc: string }[];
+};
+const groups: { name: string; members: Member[] }[] = [
   ...ref.modules.map((m) => ({ name: m.name, members: m.members })),
   { name: "Forms", members: ref.forms },
   { name: "Types", members: ref.types.map((t) => ({ name: t.name, signature: typeDecl(t), summary: t.summary })) },
