@@ -503,8 +503,7 @@ let private analyzeLinesBare
     let unusedTracker = UnusedTracker()
 
     // possible re-enumeration [D:reenum-warning]: fed per statement,
-    // flushed after the fold; modules skip (a command-running module
-    // `let` is already the module-declares-only error)
+    // flushed after the fold; modules too [D:reenum-modules]
     let reenumTracker = ReenumTracker()
 
     // the newTempDir footgun [D:newtempdir-lint]: same per-statement
@@ -688,8 +687,9 @@ let private analyzeLinesBare
 
                 unusedTracker.Feed ll chk
 
+                reenumTracker.Feed ll chk
+
                 if not isModule then
-                    reenumTracker.Feed ll chk
                     tempDirTracker.Feed ll chk
 
                 stmts.Add(ll, chk)
