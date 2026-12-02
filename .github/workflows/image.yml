@@ -1,22 +1,9 @@
-# The container image [D:container-image] — one more release artifact,
-# built AFTER the binaries exist and ON THE PUBLISH EVENT, never the tag
-# (same reasoning as the site deploy: a draft's artifacts must not become
-# a :latest anyone can pull). The image tag IS the release tag — no
-# second version story — and :latest moves only on a published
-# NON-prerelease: a :latest pointing at a prerelease is the container
-# equivalent of the tag-without-publish bug. Registry: ghcr.io — same
-# account, GITHUB_TOKEN already has the permission, the image sits
-# beside the release it came from; Docker Hub would cost a secret and an
-# org for no gain.
 name: image
 
 on:
   release:
     types: [published]
-  # rebuild an EXISTING release's image — the image is packaging around
-  # the untouched release binary, and packaging is fixable without a new
-  # release (the base-image glibc fix's route). :latest still moves only
-  # when the tag IS releases/latest.
+
   workflow_dispatch:
     inputs:
       tag:
@@ -35,8 +22,7 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
-      # the binaries come FROM THE RELEASE that fired — the SHA256SUMS
-      # ones, no rebuild (a second build would be a second version story)
+
       - name: fetch the release binaries
         env:
           GH_TOKEN: ${{ github.token }}
@@ -49,9 +35,7 @@ jobs:
           mv "weir-$tag-linux-x64"   dist/amd64/weir
           mv "weir-$tag-linux-arm64" dist/arm64/weir
           chmod 755 dist/amd64/weir dist/arm64/weir
-          # the Alpine image's [D:image-alpine] — a release from before
-          # the musl builds has none, and a rebuild of its image still
-          # builds the one it had
+
           if [ -f "weir-$tag-linux-musl-x64" ] && [ -f "weir-$tag-linux-musl-arm64" ]; then
             mv "weir-$tag-linux-musl-x64"   dist-musl/amd64/weir
             mv "weir-$tag-linux-musl-arm64" dist-musl/arm64/weir
@@ -61,9 +45,7 @@ jobs:
       - uses: docker/setup-buildx-action@v3
       - name: login ghcr
         run: echo "${{ github.token }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
-      # :latest ONLY on a non-prerelease — the negative pin the release
-      # flow already knows in another form (releases/latest excludes
-      # drafts and prereleases; so does :latest)
+
       - name: build and push (amd64 + arm64 manifest)
         id: push
         env:
@@ -72,8 +54,7 @@ jobs:
           tag="${{ github.event_name == 'release' && github.event.release.tag_name || inputs.tag }}"
           image="ghcr.io/${{ github.repository }}"
           tags="-t $image:$tag"
-          # :latest moves for a published non-prerelease, or a dispatch
-          # rebuilding whatever releases/latest currently is
+
           if [ "${{ github.event_name }}" = "release" ]; then
             [ "${{ github.event.release.prerelease }}" = "false" ] && tags="$tags -t $image:latest"
           else
@@ -89,9 +70,7 @@ jobs:
             .
           digest=$(python3 -c "import json; print(json.load(open('/tmp/meta.json'))['containerimage.digest'])")
           echo "digest=$digest" >> "$GITHUB_OUTPUT"
-          # the Alpine image [D:image-alpine]: the same tags with the
-          # variant's suffix — :<tag>-alpine always, :alpine exactly when
-          # :latest moves
+
           if [ -f dist-musl/amd64/weir ]; then
             alpine=$(printf '%s' "$tags" | sed -e "s|$image:latest|$image:alpine|" -e "s|$image:$tag|$image:$tag-alpine|")
             docker buildx build \
@@ -104,8 +83,7 @@ jobs:
             digest=$(python3 -c "import json; print(json.load(open('/tmp/meta-alpine.json'))['containerimage.digest'])")
             echo "alpine=$digest" >> "$GITHUB_OUTPUT"
           fi
-      # provenance for the image, the shape the binaries already have
-      # [D:install-checksum-scope]: the same pass, one more subject
+
       - uses: actions/attest-build-provenance@v3
         with:
           subject-name: ghcr.io/${{ github.repository }}

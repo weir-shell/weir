@@ -22,10 +22,11 @@ const source = readFileSync(resolve(process.cwd(), "../examples/showcase.weir"),
 // Banners sit at top level (never inside a heredoc/yaml district), so a
 // segment never cuts a multi-line construct.
 const bannerRe = /^\/\/ ---- (.+?) -+$/;
-const slug = (t) =>
+const slug = (t: string) =>
   t.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
-const sections = [];
-let cur = { title: null, slug: "header", lines: [] };
+type Section = { title: string | null; slug: string; lines: string[] };
+const sections: Section[] = [];
+let cur: Section = { title: null, slug: "header", lines: [] };
 for (const line of source.split("\n")) {
   const m = line.match(bannerRe);
   if (m) {
@@ -38,9 +39,7 @@ for (const line of source.split("\n")) {
 sections.push(cur);
 const bodies = sections.map((s) => ({ ...s, code: s.lines.join("\n").replace(/^\n+|\n+$/g, "") }));
 
-const toc = bodies
-  .filter((s) => s.title)
-  .map((s) => ({ depth: 2, slug: s.slug, text: s.title }));
+const toc = bodies.flatMap((s) => (s.title ? [{ depth: 2, slug: s.slug, text: s.title }] : []));
 ---
 
 <Base title="Showcase" toc={toc}>

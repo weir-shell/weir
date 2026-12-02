@@ -1,14 +1,3 @@
-# The nightly type-conformance run [D:type-monitor] — scheduled, linux-only.
-#
-# Builds weir with -p:WeirMonitor=true: that build checks every evaluated
-# node's value against the node's type, and `==`/`show` check their operands
-# belong to the class the checker promised. The unit suite, the skill
-# document's blocks and the whole e2e battery then run under it; each
-# process writes its findings under WEIR_MONITOR_OUT and
-# ci/monitor-report.weir sums and judges them. This GATES: an alarm is a
-# program the checker accepted whose value did not fit its type. A run
-# that checked nothing fails too, and the control step proves the detector
-# still fires by name. `frozen` rows are a measurement, never a failure.
 name: monitor
 
 on:

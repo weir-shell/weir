@@ -15,8 +15,8 @@ const src = readFileSync(resolve(repoRoot, "tests/fidelity/divergences.md"), "ut
 // cell split that survives what GitHub's own table parser does not:
 // a `|` inside a backtick span (the or-patterns row) or escaped `\|`
 // stays content, never a cell border
-const splitRow = (t) => {
-  const cells = [];
+const splitRow = (t: string) => {
+  const cells: string[] = [];
   let cur = "";
   let inCode = false;
   for (let i = 0; i < t.length; i++) {
@@ -38,7 +38,7 @@ const splitRow = (t) => {
   return cells;
 };
 
-const rows = [];
+const rows: { id: string; status: string; shape: string; weir: string; fsharp: string; ref: string }[] = [];
 for (const line of src.split("\n")) {
   const t = line.trim();
   if (!t.startsWith("| ") || t.startsWith("| id") || t.startsWith("|--")) continue;
@@ -52,7 +52,7 @@ if (rows.length < 10)
   throw new Error(`divergences page: only ${rows.length} rows parsed — the table shape moved`);
 
 // cells carry `code` spans; split on backticks so they render as <code>
-const spans = (cell) =>
+const spans = (cell: string) =>
   cell.split("`").map((v, i) => ({ code: i % 2 === 1, v }));
 
 const legend = {

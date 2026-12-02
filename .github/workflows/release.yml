@@ -1,16 +1,3 @@
-# Releases [D:releases] — a v* tag produces a DRAFT release carrying
-# one bare binary per platform plus SHA256SUMS. THE GATE: the full
-# battery runs first and nothing publishes if anything is red; the
-# freshness gate runs strict (WEIR_REQUIRE_CLEAN=1 — a release never
-# builds from a dirty tree) and the conflict-marker gate rides e2e.
-# Draft-then-publish: a human sees the artifact list before it is
-# public — but the human review MISSED v0.0.40's missing assets (a
-# transient 500 mid-upload + a partial manual recovery shipped 5 of 10
-# assets, immutably), so completeness is MACHINE-checked
-# [D:release-assets]: the draft is created with NO assets, uploads run
-# in a retry loop, and ci/release-assets.weir — the ONE copy of the
-# expected-asset list — fails the publish job on any incomplete draft
-# before a human can review it.
 name: release
 
 on:
@@ -25,12 +12,6 @@ env:
   DOTNET_CLI_TELEMETRY_OPTOUT: "1"
 
 jobs:
-  # THE GATE as CI's linux graph [D:e2e-shards]: `gate` publishes, runs
-  # the strict freshness gate and the tag checks, and uploads the binary;
-  # the unit suite runs beside it from t=0; the e2e shards and the other
-  # binary checks start when the binary lands. `build` waits on all four,
-  # and on main's CI for the commit (gate-ci) — a release cannot publish
-  # from red on any platform it ships for.
   gate:
     runs-on: ubuntu-latest
     steps:
@@ -50,17 +31,10 @@ jobs:
           ./publish.sh
           WEIR_REQUIRE_CLEAN=1 ./ci/check-fresh.sh
           mkdir -p "$RUNNER_TEMP/weir-bin" && cp ~/.local/bin/weir "$RUNNER_TEMP/weir-bin/"
-      # the tag-without-notes gate [D:changelog]: the release body is
-      # extracted from CHANGELOG.md's `## <tag>` section (publish job), so
-      # a tag with no section — or an empty one — must refuse HERE, before
-      # any binary is built
+
       - name: changelog section exists for this tag
         run: ~/.local/bin/weir ci/changelog-check.weir --tag "${{ github.ref_name }}"
-      # editor currency [D:grammar-currency] — release is when editor
-      # users arrive, so the release asserts the split-out grammar and
-      # the Zed pin are current. Red here is fixable BEFORE tagging:
-      # refresh the grammar, push, re-run. Settles [D:ts-split]'s
-      # deferred question with yes.
+
       - name: tree-sitter grammar is current
         run: ~/.local/bin/weir ci/grammar-currency.weir
       - name: zed rev + queries are current
@@ -89,8 +63,6 @@ jobs:
       - name: unit suite
         run: dotnet test tests/Weir.Tests/Weir.Tests.fsproj
 
-  # one runner per shard, so the battery's fixed ports and wall-clock
-  # thresholds never share a machine
   gate-e2e:
     needs: gate
     name: gate-e2e (${{ matrix.shard }})
@@ -103,7 +75,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
-      # the body's fuzz-driver cell runs dotnet test
+
       - uses: actions/setup-dotnet@v6
         if: matrix.shard == 'body'
         with:
@@ -132,7 +104,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
-      # fuzz smoke and the F# oracle build and run under dotnet
+
       - uses: actions/setup-dotnet@v6
         with:
           dotnet-version: "11.0.x"
@@ -154,10 +126,6 @@ jobs:
           ./ci/fsharp-oracle.sh
           ./ci/timing.sh
 
-  # EVERY PLATFORM'S VERDICT [D:release-needs-ci]: the gates above run
-  # Linux; macOS and Windows are tested by ci.yml on main. This job reads
-  # that run for the tagged commit — waiting while it is in progress —
-  # and refuses a red, cancelled or missing one. `build` waits on it too.
   gate-ci:
     needs: gate
     runs-on: ubuntu-latest
@@ -187,12 +155,6 @@ jobs:
             rid: linux-x64
           - os: ubuntu-24.04-arm
             rid: linux-arm64
-          # the musl builds [D:musl-builds]: AOT cannot cross libc, so
-          # these publish inside the Alpine SDK image and run on the
-          # Alpine floor — by `docker run`, never a job `container:`.
-          # The runner executes JavaScript actions in an Alpine container
-          # on x64 only (it ships no musl node for arm64 and refuses), so
-          # checkout, attestation and upload stay on the host for both
           - os: ubuntu-latest
             rid: linux-musl-x64
           - os: ubuntu-24.04-arm
@@ -204,8 +166,6 @@ jobs:
           - os: windows-11-arm
             rid: win-arm64
     runs-on: ${{ matrix.os }}
-    # attestation needs OIDC + write to the attestation store; the build
-    # job otherwise only reads the repo (publish holds contents: write)
     permissions:
       contents: read
       id-token: write
@@ -214,8 +174,6 @@ jobs:
       run:
         shell: bash
     env:
-      # where a musl build publishes, and the oldest Alpine it is run on
-      # before it ships [D:musl-builds]
       MUSL_SDK: mcr.microsoft.com/dotnet/sdk:11.0-alpine
       MUSL_FLOOR: alpine:3.20
     steps:
@@ -230,8 +188,6 @@ jobs:
       - name: publish with the release stamp
         if: ${{ !startsWith(matrix.rid, 'linux-musl') }}
         run: dotnet publish src/Weir -c Release -r ${{ matrix.rid }} -p:WeirRelease=${{ github.ref_name }}
-      # git: the stamp target reads the commit; safe.directory: the
-      # checkout is the runner's, the container is root
       - name: publish with the release stamp (musl, in the Alpine SDK image)
         if: ${{ startsWith(matrix.rid, 'linux-musl') }}
         run: |
@@ -246,8 +202,7 @@ jobs:
             win-*) BIN=src/Weir/bin/Release/net11.0/${{ matrix.rid }}/publish/Weir.exe ;;
             *)     BIN=src/Weir/bin/Release/net11.0/${{ matrix.rid }}/publish/Weir ;;
           esac
-          # a musl binary has no loader on the glibc host: it runs on the
-          # Alpine floor, with nothing added to the image [D:musl-builds]
+
           case "${{ matrix.rid }}" in
             linux-musl-*) run() { docker run --rm -v "$PWD":/src -w /src "$MUSL_FLOOR" "$@"; } ;;
             *)            run() { "$@"; } ;;
@@ -261,9 +216,7 @@ jobs:
             win-*) cp "$BIN" "weir-${{ github.ref_name }}-${{ matrix.rid }}.exe" ;;
             *)     cp "$BIN" "weir-${{ github.ref_name }}-${{ matrix.rid }}" ;;
           esac
-      # the ARTIFACT, not just the source tree, must uphold the output-hygiene
-      # guarantees — every strix retest found a fix "correct in source, still
-      # present in the shipped binary". The binary self-tests before it can ship.
+
       - name: security smoke — the packaged binary upholds the hygiene guarantees
         run: |
           case "${{ matrix.rid }}" in
@@ -275,10 +228,7 @@ jobs:
             *)            run() { "$@"; } ;;
           esac
           run "$BIN" ci/release-smoke.weir --bin "$BIN"
-      # signed build provenance [D:install-checksum-scope]: the installer's
-      # embedded checksum is the primary trust anchor; this adds an
-      # independent, OIDC-signed record that THIS repo's Actions built the
-      # binary, which `gh attestation verify` checks best-effort.
+
       - uses: actions/attest-build-provenance@v3
         with:
           subject-path: weir-${{ github.ref_name }}-*
@@ -299,13 +249,6 @@ jobs:
           merge-multiple: true
       - name: checksums — not optional
         run: cd dist && sha256sum weir-* > SHA256SUMS && cat SHA256SUMS
-      # the PINNED installers [D:install-checksum-scope]: the just-built
-      # release binary generates its own installer — gen-install.weir pins
-      # this tag and embeds the SHA256SUMS above, so the script weir.sh
-      # serves trusts checksums from a DIFFERENT origin than the binaries.
-      # The repo install.sh/.ps1 are TEMPLATES; these dist/ copies are the
-      # artifacts. weir.sh serves them from here (the site copies the
-      # release assets); the repo templates are never fetched by users.
       - name: generate the pinned installers (the release binary makes its own)
         run: |
           BIN="dist/weir-${{ github.ref_name }}-linux-x64"
@@ -313,12 +256,6 @@ jobs:
           "$BIN" ci/gen-install.weir --template install.sh  --sums dist/SHA256SUMS --tag "${{ github.ref_name }}" --out dist/install.sh
           "$BIN" ci/gen-install.weir --template install.ps1 --sums dist/SHA256SUMS --tag "${{ github.ref_name }}" --out dist/install.ps1
           sh -n dist/install.sh
-      # the release body IS the changelog section [D:changelog]: one
-      # authored source, extracted here — the body cannot drift from the
-      # repo. The gate job already proved the section exists and is
-      # non-empty; the -s check is defense in depth, and the awk matches
-      # the heading EXACTLY (the gate refuses stray whitespace for
-      # precisely this agreement).
       - name: extract the release body from CHANGELOG.md
         run: |
           awk -v tag="## ${{ github.ref_name }}" '
@@ -327,11 +264,7 @@ jobs:
             hit {print}
           ' CHANGELOG.md > notes.md
           [ -s notes.md ] || { echo "empty changelog section for ${{ github.ref_name }} — the gate should have caught this" >&2; exit 1; }
-      # create SPLIT from upload [D:release-assets]: v0.0.40's
-      # `gh release create <assets...>` hit a transient HTTP 500
-      # mid-asset-upload and the manual recovery re-created the release
-      # with 5 of 10 assets. The create now carries NO assets; the
-      # uploads below retry on their own.
+
       - name: draft release (no assets — uploads are separate, retried)
         env:
           GH_TOKEN: ${{ github.token }}
@@ -340,12 +273,7 @@ jobs:
             --draft \
             --title "weir ${{ github.ref_name }}" \
             --notes-file notes.md
-      # 3 attempts with backoff; --clobber on EVERY attempt (harmless on
-      # the first) so a 500-ghost — an asset created server-side that
-      # never finished uploading — cannot block the retry. The asset set
-      # here must match the expected list in ci/release-assets.weir (the
-      # one source); the verify step below enforces exactly that, so any
-      # drift fails loud.
+
       - name: upload assets (retry x3 with backoff, --clobber)
         env:
           GH_TOKEN: ${{ github.token }}
@@ -363,11 +291,7 @@ jobs:
           done
           echo "asset upload failed after 3 attempts" >&2
           exit 1
-      # the completeness gate [D:release-assets]: every expected asset
-      # present, state == uploaded, non-empty — the job goes RED before
-      # any human sees a reviewable-looking but incomplete draft.
-      # GH_TOKEN so the draft is visible to the API; the just-built
-      # linux-x64 binary runs the script (the gen-install pattern above).
+
       - name: verify the draft carries every expected asset
         env:
           GH_TOKEN: ${{ github.token }}

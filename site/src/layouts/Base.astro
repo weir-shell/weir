@@ -1,20 +1,17 @@
 ---
-// the skeleton layout [D:site-skeleton]: structure and navigation only —
-// the homepage/hero content is its own later work
 import Search from "../components/Search.astro";
-// search: pages opt OUT of the Pagefind prose index (the hero and 404
-// are chrome, not content); with data-pagefind-body present anywhere,
-// only pages carrying it are indexed
+
+interface Props {
+  title?: string;
+  toc?: { depth: number; slug: string; text: string; href?: string }[];
+  search?: boolean;
+}
+
 const { title, toc, search = true } = Astro.props;
-// the displayed version [D:site-version]: derived from the deploy's
-// resolved tag (WEIR_RELEASE_TAG), never hardcoded — absent on local
-// builds, so dev pages show no version rather than a wrong one
 const releaseTag = process.env.WEIR_RELEASE_TAG || "";
 const path = Astro.url.pathname;
-const current = (href) => (path === href || path.startsWith(href) ? "page" : undefined);
-// toc: optional [{ depth, slug, text }] — when present the page gets an
-// always-visible (sticky) side navigation; below 1100px it yields to
-// the one-column flow
+const current = (href: string) => (path === href || path.startsWith(href) ? "page" : undefined);
+
 ---
 
 <!doctype html>
@@ -26,9 +23,7 @@ const current = (href) => (path === href || path.startsWith(href) ? "page" : und
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png" />
     <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
-    <!-- the link-preview card [D:og-card]: og.png is a committed render
-         of the mark plus a genuine beat-1 refusal; absolute URL because
-         scrapers do not resolve relative image paths -->
+
     <meta property="og:type" content="website" />
     <meta property="og:site_name" content="weir" />
     <meta property="og:title" content={title ? `${title} · weir` : "weir — a typed shell-scripting language"} />
@@ -43,8 +38,7 @@ const current = (href) => (path === href || path.startsWith(href) ? "page" : und
     <link rel="preload" href="/fonts/iosevka-aile-regular.woff2" as="font" type="font/woff2" crossorigin />
     <link rel="preload" href="/fonts/iosevka-term-ext-regular.woff2" as="font" type="font/woff2" crossorigin />
     <script is:inline>
-      // theme before first paint [D:queil-theme]: stored choice wins,
-      // else the OS setting — inline so a dark load never flashes light
+
       (() => {
         const t = localStorage.getItem("theme");
         if (t === "dark" || (!t && matchMedia("(prefers-color-scheme: dark)").matches))
@@ -52,16 +46,7 @@ const current = (href) => (path === href || path.startsWith(href) ? "page" : und
       })();
     </script>
     <style is:global>
-      /* is:global, deliberately [D:guide-register]: Astro scopes styles
-         to template-authored elements, and the markdown content that IS
-         this site carries no scope attribute — a scoped stylesheet here
-         styles the chrome and leaves every rendered doc browser-default
-         (how the code blocks shipped unpadded: the rule existed, the
-         scoping kept it from matching). */
-      /* the prose face [D:site-style]: Iosevka Aile — the humanist
-         SANS sibling of the Term mono, so the page and its code share
-         one type family instead of a generic system stack. Subset to
-         the site's charset (~73KB/weight). */
+
       @font-face {
         font-family: "Iosevka Aile";
         src: url("/fonts/iosevka-aile-light.woff2") format("woff2");
@@ -92,11 +77,7 @@ const current = (href) => (path === href || path.startsWith(href) ? "page" : und
         font-weight: 700;
         font-display: swap;
       }
-      /* the palette is queil.net's [D:queil-theme]: monochrome page,
-         the colour lives in the code; the accent is the palette's own
-         keyword blue. Dark values are DERIVED (hue kept, lightness
-         re-tuned) — html.dark swaps every token, so no element may
-         hard-code a colour. */
+
       :root {
         --bg: #fbfaf8;
         --fg: #1a1a1a;
@@ -106,20 +87,19 @@ const current = (href) => (path === href || path.startsWith(href) ? "page" : und
         --border: #d0d0d0;
         --danger: #c81040;
         --ok: #1a7f37;
-        /* the mark's three hues [D:site-style] — favicon.svg's sets,
-           usable as page identity (headings, hovers, the hero mark) */
+
         --b1: #004396;
         --b2: #00658a;
         --b3: #007575;
-        /* code blocks sit close to the prose size: the code is the content */
+
         --text-code: 0.95rem;
-        /* the type scale — five sizes, no arbitrary values per element */
+
         --text-sm: 0.88rem;
         --text-base: 1rem;
         --text-lg: 1.125rem;
         --text-xl: 1.35rem;
         --text-2xl: 1.9rem;
-        /* the spacing scale — tighten within units, widen between them */
+
         --space-1: 0.25rem;
         --space-2: 0.5rem;
         --space-3: 1rem;
@@ -140,8 +120,7 @@ const current = (href) => (path === href || path.startsWith(href) ? "page" : und
         --b2: #4fc1e8;
         --b3: #2fc6c6;
       }
-      /* dual-theme code: Shiki emits both palettes as custom
-         properties (defaultColor off); the html class picks one */
+
       .astro-code, .astro-code span {
         color: var(--shiki-light);
         background-color: var(--shiki-light-bg);
@@ -157,9 +136,13 @@ const current = (href) => (path === href || path.startsWith(href) ? "page" : und
       * { box-sizing: border-box; }
       body {
         margin: 0;
+        min-height: 100vh;
+        min-height: 100dvh;
+        display: flex;
+        flex-direction: column;
         background: var(--bg);
         color: var(--fg);
-        /* dense technical prose: taller leading than display text wants */
+
         font: 400 16px/1.7 "Iosevka Aile", system-ui, -apple-system, "Segoe UI", sans-serif;
         -webkit-font-smoothing: antialiased;
       }
@@ -175,11 +158,9 @@ const current = (href) => (path === href || path.startsWith(href) ? "page" : und
         border-bottom: 1px solid var(--border);
         padding: 0.75rem 1.25rem;
         display: flex;
-        flex-wrap: wrap;   /* six links survive a narrow viewport */
+        flex-wrap: wrap;
         gap: 1.25rem;
-        /* center, not baseline: the brand is a flex pair (mark + word)
-           whose baseline sits above the nav's — centering aligns the
-           row and puts the mark's middle bar at the line's middle */
+
         align-items: center;
       }
       header .brand {
@@ -226,9 +207,7 @@ const current = (href) => (path === href || path.startsWith(href) ? "page" : und
         line-height: 1.4;
       }
       #nav-toggle:hover { color: var(--accent); border-color: var(--accent); }
-      /* the phone header: links collapse behind the hamburger and open
-         as a full-width column — seven wrapped links were an unusable
-         pile at this width, not a navigation */
+
       @media (max-width: 720px) {
         #nav-toggle { display: inline-block; }
         header nav {
@@ -248,7 +227,6 @@ const current = (href) => (path === href || path.startsWith(href) ? "page" : und
           border-top: 1px solid var(--border);
         }
       }
-      /* touch gets the full 44px hit area; pointers keep the compact nav */
       @media (pointer: coarse) {
         .icon-link { padding: 0.85rem; }
         #theme-toggle { padding: 0.6rem 0.85rem; }
@@ -271,13 +249,11 @@ const current = (href) => (path === href || path.startsWith(href) ? "page" : und
         font-weight: 600;
         box-shadow: inset 0 -2px 0 var(--b2);
       }
-      /* the measure: 65–70 characters — readability beats width, and it
-         matters more the denser the content */
+
       main { max-width: 68ch; margin: 0 auto; padding: 3rem 1.25rem 5rem; }
+      body > main { width: 100%; }
       :target, [id] { scroll-margin-top: 4.5rem; }
-      /* the side navigation: sticky, scrolls its own overflow, never
-         the page's. The measure is untouched — the grid centers the
-         pair, and narrow viewports fall back to one column. */
+
       .with-toc {
         display: grid;
         grid-template-columns: 15rem minmax(0, 68ch);
@@ -316,8 +292,7 @@ const current = (href) => (path === href || path.startsWith(href) ? "page" : und
       .toc li.d3 { padding-left: 0; }
       .toc li.d3 a { padding-left: 1.75rem; }
       .toc a:hover { color: var(--accent); border-left-color: var(--accent); }
-      /* the mobile stand-in: same links, a collapsed block above the
-         content — the sticky aside has no room below the breakpoint */
+
       .toc-mobile { display: none; }
       @media (max-width: 1100px) {
         .with-toc { display: block; padding: 0; }
@@ -343,10 +318,7 @@ const current = (href) => (path === href || path.startsWith(href) ? "page" : und
         text-decoration-thickness: 1px;
       }
       main a:hover { text-decoration-color: currentColor; }
-      /* the ONE code treatment — inline spans, blocks, install rows all
-         bound their code the same way: tinted, hairline-bordered, padded.
-         Highlighted blocks carry their theme background inline, which
-         wins over this tint; the border still bounds them. */
+
       pre {
         padding: 0.9rem 1.1rem;
         border-radius: 8px;
@@ -368,8 +340,7 @@ const current = (href) => (path === href || path.startsWith(href) ? "page" : und
         padding: 0.1em 0.4em;
         white-space: nowrap;
       }
-      /* inline code reads as an OBJECT in the sentence, not as the
-         sentence in another typeface: smaller, bounded, tinted */
+
       :not(pre) > code {
         background: var(--code-bg);
         padding: 0.16em 0.42em;
@@ -378,9 +349,6 @@ const current = (href) => (path === href || path.startsWith(href) ? "page" : und
       }
       h1, h2, h3 { line-height: 1.25; font-weight: 600; letter-spacing: -0.01em; }
       h1 { font-size: var(--text-2xl); margin-bottom: var(--space-3); }
-      /* the h2 triplet marker RETIRED [D:hero-2]: at 3px-bar scale it
-         read as a malformed logo beside every heading — the h1
-         underline and the hero mark carry the hues alone */
       h2 { font-size: var(--text-xl); margin: var(--space-6) 0 var(--space-3); }
       h2 + p, h3 + p { margin-top: 0; }
       main a:hover { color: var(--b2); }
@@ -400,6 +368,7 @@ const current = (href) => (path === href || path.startsWith(href) ? "page" : und
       }
       blockquote p { margin: 0.3rem 0; }
       footer {
+        margin-top: auto;
         border-top: 1px solid var(--border);
         color: var(--muted);
         font-size: var(--text-sm);
@@ -425,7 +394,7 @@ const current = (href) => (path === href || path.startsWith(href) ? "page" : und
           <rect class="b1" x="20" y="34" width="56" height="12" rx="6" />
           <rect class="b2" x="36" y="57" width="56" height="12" rx="6" />
           <rect class="b3" x="52" y="80" width="56" height="12" rx="6" />
-        </svg>weir</a>
+        </svg></a>
       <nav id="site-nav">
         <a href="/docs/install/" aria-current={current("/docs/install/")}>Install</a>
         <a href="/docs/guide/" aria-current={current("/docs/guide/")}>Guide</a>
@@ -454,7 +423,6 @@ const current = (href) => (path === href || path.startsWith(href) ? "page" : und
         document.getElementById("theme-toggle").addEventListener("click", () => {
           const dark = document.documentElement.classList.toggle("dark");
           const os = matchMedia("(prefers-color-scheme: dark)").matches;
-          // back at the OS value → forget, so the OS keeps driving
           if (dark === os) localStorage.removeItem("theme");
           else localStorage.setItem("theme", dark ? "dark" : "light");
         });

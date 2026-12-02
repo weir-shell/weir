@@ -1,22 +1,3 @@
-# The CI matrix [D:github-ci] — the battery ci/local.sh mirrors, grown
-# to three platforms. The conflict-marker and freshness gates ride
-# ci/e2e.sh and ci/check-fresh.sh on EVERY runner (the uneven-gate
-# lesson, per-platform): Windows runs the same bash via Git Bash — one
-# gate implementation, never a .ps1 twin.
-#
-# Expectations, stated so red reads as signal:
-# - macos e2e: the GNU-ism sweep finally running with a real signal —
-#   first-run reds there are FINDINGS to triage, not flakes.
-# - windows unit: STATED SKIPS (POSIX-tool fixtures, the into gap, the
-#   shim set) — the Skipped count is the visible list; a NEW skip is a
-#   finding. HTTP e2e is the one surface never run on Windows.
-# - the graph [D:e2e-shards]: per OS, `<os>` publishes and uploads the
-#   binary; the unit suite runs beside it from t=0, and every binary
-#   consumer (the e2e shards, linux-gates) starts the moment the build
-#   lands. Linux and macos run ci/e2e.sh as three shards on their own
-#   runners (body, repl-a, repl-b) — on macos the build is done before
-#   the shards start, so the peak is unit + 3 shards, under the 5-job
-#   macOS cap; windows has no pty probes to split and stays whole.
 name: ci
 
 on:
@@ -36,7 +17,7 @@ env:
   DOTNET_CLI_TELEMETRY_OPTOUT: "1"
 
 jobs:
-  # ---- build: publish + freshness, the binary every consumer below runs
+
   linux:
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -94,8 +75,6 @@ jobs:
     timeout-minutes: 20
     defaults:
       run:
-        # Git Bash: the one gate implementation runs unchanged — a .ps1
-        # twin would be the same-policy-twice shape
         shell: bash
     steps:
       - uses: actions/checkout@v7
@@ -119,11 +98,6 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
-  # ---- unit: needs no binary, so it runs beside the build from t=0
-  # the musl build, before a tag needs it [D:musl-builds]: release.yml's
-  # musl steps on x64 — published in the Alpine SDK image, then run on the
-  # Alpine floor with nothing added, and once on an older Alpine whose
-  # musl has no statx (a file read there takes the guarded path)
   musl:
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -166,21 +140,15 @@ jobs:
           path: ~/.nuget/packages
           key: nuget-linux-${{ hashFiles('**/*.fsproj') }}
           restore-keys: nuget-linux-
-      # F# formatting is a gate [D:fantomas-pinned]: the pinned fantomas,
-      # the repo .editorconfig; drift fails here, `dotnet fantomas src tests`
-      # is the repair
+
       - name: fantomas check
         run: dotnet tool restore && dotnet fantomas --check src tests
-      # Debug, stated [D:repro-gates]: Debug frames are larger, so a deep
-      # recursion that Release survives overflows here — ci/local.sh runs
-      # the same configuration
+
       - name: unit suite (twice — flake detection)
         run: |
           dotnet test tests/Weir.Tests/Weir.Tests.fsproj -c Debug
           dotnet test tests/Weir.Tests/Weir.Tests.fsproj -c Debug
-      # both parsers on every statement, any difference a failure
-      # [D:hand-parser] — two parsers that must agree drift by default;
-      # this run is what makes a drift a red build
+
       - name: unit suite (parse oracle)
         run: WEIR_PARSE_ORACLE=1 dotnet test tests/Weir.Tests/Weir.Tests.fsproj -c Debug
 
@@ -217,9 +185,6 @@ jobs:
       - name: unit suite (stated skips expected — the Skipped count is the list)
         run: dotnet test tests/Weir.Tests/Weir.Tests.fsproj -c Debug
 
-  # ---- binary consumers [D:e2e-shards]: each installs the build job's
-  # binary after checkout, keeping check-fresh's mtime gate true
-  # (artifacts also drop the exec bit — install restores it)
   linux-gates:
     needs: linux
     runs-on: ubuntu-latest
@@ -228,7 +193,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
-      # fuzz smoke and the F# oracle build and run under dotnet
+
       - uses: actions/setup-dotnet@v6
         with:
           dotnet-version: "11.0.x"
@@ -250,27 +215,15 @@ jobs:
       - name: commit-area check (PRs only)
         if: github.event_name == 'pull_request'
         run: ~/.local/bin/weir ci/commit-area.weir --range "${{ github.event.pull_request.base.sha }}..HEAD"
-      # the decision index resolves [D:decision-keys]: every [D:key] in
-      # src/, tests/ and the index itself names a real key-column row.
-      # Linux only — it reads git ls-files. A weir script, like the
-      # commit-area check above (the scripting policy's dogfood).
+
       - name: decision-key check
         run: ~/.local/bin/weir ci/decision-keys.weir
-      # the tag-without-publish gate [D:release-gate]: fails LOUD if a
-      # v* tag exists with no PUBLISHED release (releases/latest excludes
-      # drafts, so the installers 404). Passes pre-first-release and once
-      # the draft is published; red only in the tag->publish window,
-      # which is the missing-publish-click surfacing itself.
+
       - name: release-published check
         run: ~/.local/bin/weir ci/release-published.weir
         env:
-          # shared runner egress IPs exhaust the unauthenticated rate
-          # limit — the gates authenticate when the token is present
           GITHUB_TOKEN: ${{ github.token }}
-      # the served-installer staleness check [D:site-deploy]: weir.sh's
-      # embedded tag must match releases/latest — catches a site dispatch
-      # that never fired or failed quietly. Skips pre-first-release and
-      # defers the unpublished-draft state to the check above.
+
       - name: site staleness check
         run: ~/.local/bin/weir ci/site-staleness.weir
         env:
@@ -281,25 +234,18 @@ jobs:
         run: WEIR_PARSE_ORACLE=1 dotnet test tests/Weir.Fuzz/Weir.Fuzz.fsproj
       - name: doc-tests
         run: ./ci/skill-doc.sh
-      # dead private bindings [D:drop-command-impls]: expected count zero.
-      # Private only; a dead PUBLIC binding is out of its reach.
+
       - name: dead-private check
         run: ~/.local/bin/weir tools/dead-privates.weir
 
-      # the message census [D:census-first-diagnostic]: a regression
-      # baseline, so it has to run
       - name: message census
         run: ~/.local/bin/weir tools/dx-message-census.weir --bin ~/.local/bin/weir
 
-      - name: F# oracle
+      - name: FSharp Oracle
         run: ./ci/fsharp-oracle.sh
       - name: timing
         run: ./ci/timing.sh
 
-  # the bug hunts' acceptance harnesses, kept as regression gates
-  # [D:repro-gates]: one OK per probe; any REPRODUCES, failed control or
-  # SKIP exits nonzero. Their own job beside linux-gates — together they
-  # would be the longest pole
   linux-hunts:
     needs: linux
     runs-on: ubuntu-latest
@@ -320,8 +266,6 @@ jobs:
       - name: command-signature gate (sample tools)
         run: ~/.local/bin/weir tools/sig-score.weir --bin ~/.local/bin/weir
 
-  # the e2e shards: one runner each, so the battery's fixed ports and
-  # wall-clock thresholds never share a machine
   e2e-linux:
     needs: linux
     name: e2e-linux (${{ matrix.shard }}${{ matrix.oracle == '1' && ', parse oracle' || '' }})
@@ -332,8 +276,6 @@ jobs:
       matrix:
         shard: [body, repl-a, repl-b]
         oracle: [""]
-        # the battery once more with both parsers on every statement
-        # [D:hand-parser]: the shards that parse user text
         include:
           - shard: body
             oracle: "1"
@@ -343,7 +285,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
-      # the body's fuzz-driver cell runs dotnet test
+
       - uses: actions/setup-dotnet@v6
         if: matrix.shard == 'body'
         with:
@@ -364,12 +306,8 @@ jobs:
         env:
           E2E_SHARD: ${{ matrix.shard }}
           WEIR_PARSE_ORACLE: ${{ matrix.oracle }}
-          # the add-module live cells list refs over git smart HTTP (no
-          # API rate limit); the token rides so the authenticated listing
-          # is the path exercised here
           WEIR_TOKEN_GITHUB_COM: ${{ github.token }}
         run: |
-          # per-check cost report (ci/e2e-timing.py); pipefail keeps e2e's exit
           set -o pipefail
           py=python3; "$py" -c 1 2>/dev/null || py=python
           ./ci/e2e.sh 2>&1 | "$py" ci/e2e-timing.py
@@ -398,12 +336,9 @@ jobs:
         env:
           E2E_SHARD: ${{ matrix.shard }}
         run: |
-          # per-check cost report (ci/e2e-timing.py); pipefail keeps e2e's exit
           set -o pipefail
           py=python3; "$py" -c 1 2>/dev/null || py=python
           ./ci/e2e.sh 2>&1 | "$py" ci/e2e-timing.py
-      # macos's binary gates ride the body shard — the shortest, so its
-      # runner has the slack
       - name: doc-tests
         if: matrix.shard == 'body'
         run: ./ci/skill-doc.sh
@@ -428,7 +363,6 @@ jobs:
         run: mkdir -p "$LOCALAPPDATA/Programs/weir" && cp "$RUNNER_TEMP/weir-bin/weir.exe" "$LOCALAPPDATA/Programs/weir/weir.exe"
       - name: e2e battery
         run: |
-          # per-check cost report (ci/e2e-timing.py); pipefail keeps e2e's exit
           set -o pipefail
           py=python3; "$py" -c 1 2>/dev/null || py=python
           WEIR_BIN="$LOCALAPPDATA/Programs/weir/weir.exe" ./ci/e2e.sh 2>&1 | "$py" ci/e2e-timing.py

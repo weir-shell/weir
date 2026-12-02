@@ -19,7 +19,7 @@ const scopes = (rules) =>
 
 export const light = {
   name: "queil-weir-light",
-  type: "light",
+  type: /** @type {const} */ ("light"),
   colors: { "editor.background": "#f4f4f4", "editor.foreground": "#445588" },
   tokenColors: scopes([
     [["comment", "punctuation.definition.comment"], "#6e6e64", "italic"],
@@ -38,7 +38,7 @@ export const light = {
 
 export const dark = {
   name: "queil-weir-dark",
-  type: "dark",
+  type: /** @type {const} */ ("dark"),
   colors: { "editor.background": "#161b1e", "editor.foreground": "#a3b1d6" },
   tokenColors: scopes([
     [["comment", "punctuation.definition.comment"], "#8b8b7a", "italic"],

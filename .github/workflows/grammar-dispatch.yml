@@ -1,15 +1,3 @@
-# The manifest-change dispatch [D:grammar-currency] — an EVENT, not a
-# poll: when weir's grammar manifest changes on main, tell the grammar
-# repo so its check runs at the exact moment it could newly fail. Same
-# shape as `release: published` → site deploy. Collapses the drift
-# window from "until someone notices" to one CI run.
-#
-# Cross-repo dispatch needs a PAT (the workflow token is scoped to this
-# repo): the GRAMMAR_DISPATCH_TOKEN secret, fine-grained, weir-shell/
-# tree-sitter-weir only, contents:write (repository_dispatch is a
-# contents endpoint). A missing secret FAILS LOUD naming the setup —
-# a silently-skipped dispatch would recreate the invisibility this
-# exists to end.
 name: grammar-dispatch
 
 on:

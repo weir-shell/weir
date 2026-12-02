@@ -1,10 +1,3 @@
-# Editor-pin currency [D:grammar-currency] — scheduled, never per-PR: a
-# keyword PR cannot fix a stale grammar (it lives in another repo) or a
-# stale Zed rev (bumping it needs the grammar pushed first), and
-# red-that-cannot-be-fixed-here trains people to ignore red. The
-# dispatch (grammar-dispatch.yml) gives the fast signal on manifest
-# changes; this cron catches everything else, and release.yml's gate
-# runs the same two checks at the moment editor users arrive.
 name: editor-currency
 
 on:
