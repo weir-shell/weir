@@ -1,25 +1,3 @@
-# The nightly signal storm [D:storm-nightly] — scheduled, linux-only.
-#
-# ci/storm/storm.py sends INT/TERM/HUP/QUIT at random points into fixtures
-# that nest scopes, fan-outs, races, locks, procs, serve, a backstop-adopted
-# compute and a cleanup reading the terminal, and judges each run against
-# the documented signal semantics (dev/CONCURRENCY.md): the exit
-# status, cleanups whole and once, nothing after a cut, no orphan, no tmp
-# left, no core, a cooked terminal after a pty run. Storms: one signal,
-# several, at a terminal, QUIT, group-directed (kill -- -pgid), and terminal
-# keys with hangup (^C, ^\, closing the master). ci/storm/repl.py storms the
-# tty REPL: a ^C into a many-statement entry (it ends with exit 130, nothing
-# after runs, the session lives on), and TERM/HUP/hangup at its prompt or
-# mid-entry. Unlike the review harnesses these GATE: every run must pass, so
-# a red night is a finding — its failing run dirs are in the artifact. A
-# run whose only issues are an open finding's prints as `known`, not bad.
-# ci/storm/fuzz.py rides the same job: random fan-out/race trees against a
-# discrete-event oracle.
-#
-# Sized for ~30 min on ubuntu-latest: --runs 30 per fixture per storm (10
-# fixtures, ~2.5 min a storm at 3 jobs, six storms), 100 runs per REPL mode
-# (~5 min both) and 500 fuzz trees (~3 min), beside the AOT publish. Raise
-# them on a workflow_dispatch for resolution.
 name: storm
 
 on:
@@ -76,9 +54,7 @@ jobs:
         run: |
           ./publish.sh
           ./ci/check-fresh.sh
-      # each storm draws its serve ports from its own 500-port block below
-      # the ephemeral range [D:harness-ports]; every step runs even after a
-      # red one, so one night reports them all
+
       - name: storm, one signal
         env:
           STORM_PORT0: "20000"
@@ -117,8 +93,7 @@ jobs:
       - name: race-tree fuzzer
         if: ${{ !cancelled() && steps.publish.outcome == 'success' }}
         run: python3 -I ci/storm/fuzz.py --bin ~/.local/bin/weir --out "$RUNNER_TEMP/storm/fuzz" --trees "$TREES" --jobs 3
-      # a report, never a gate [D:sig-sources]: `weir add sig` against the
-      # runner's installed tools, scored on tests/sigs/live — versions drift
+
       - name: command signatures, live report (not a gate)
         if: ${{ !cancelled() && steps.publish.outcome == 'success' }}
         continue-on-error: true

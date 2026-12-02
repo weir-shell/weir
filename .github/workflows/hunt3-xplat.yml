@@ -1,18 +1,3 @@
-# The third bug hunt's brief A (dev/plans/PLAN-hunt3.md): the cross-platform
-# probe kit, tools/hunt3-xplat.weir, on the AOT build of all three OSes.
-# Findings-shaped, not a gate (not required for merge). Runs on dispatch
-# and on a pull request that touches the kit, this file, or the process,
-# session, REPL and builtin code whose Windows/macOS paths only this kit
-# exercises.
-#
-# ubuntu is the CONTROL: a FAIL on windows/macos that is OK on ubuntu is the
-# finding; a FAIL everywhere is a platform-independent one. fail-fast is off
-# so every OS reports fully, and each OS's output is uploaded as an artifact
-# (hunt3-xplat-<os>) whatever the probe exit was.
-#
-# Each runner publishes AOT exactly as ci.yml does (publish.sh / publish.ps1)
-# and runs the kit ON that binary, passing it as --bin too. Windows runs under
-# Git Bash like ci.yml, so `sh` resolves to Git-for-Windows' MSYS sh.
 name: hunt3-xplat
 
 on:

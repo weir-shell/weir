@@ -1,15 +1,3 @@
-# The Zed extension pipeline [D:ext-publish] — Zed publishes by PR
-# against zed-industries/extensions (a submodule entry with
-# path = "editors/zed"; SUBDIRECTORIES ARE ACCEPTED — verified against
-# the live extensions.toml, so no repo split and zed-rev-current stays
-# where it is). A bot can open the PR; it cannot merge it — THE SUCCESS
-# CONDITION OF A GREEN RUN IS "PR OPENED", NOT "PUBLISHED"; the review
-# and merge are Zed's. Trigger: a dedicated ext-zed-v* tag, or dispatch.
-#
-# Needs ZED_EXTENSIONS_TOKEN: a CLASSIC PAT with public_repo scope —
-# fine-grained tokens cannot open PRs on repos you do not own, and the
-# PR targets zed-industries/extensions. The token also pushes the
-# branch to weir-shell/extensions (the fork).
 name: ext-zed
 
 on:

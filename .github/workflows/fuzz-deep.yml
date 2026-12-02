@@ -1,9 +1,3 @@
-# The deep fuzz run [D:github-ci] — scheduled, linux-only (the matrix's
-# stated shape). The driver (tools/fuzz.weir) holds the deep-lock for
-# its run and publish.sh refuses to install while a live holder exists —
-# the lock semantics ride unchanged; on a fresh runner the race it
-# guards cannot arise, and keeping the same entrypoint keeps that true
-# if this ever runs against a shared cache.
 name: fuzz-deep
 
 on:
@@ -39,9 +33,6 @@ jobs:
           ./ci/check-fresh.sh
       - name: deep run (three seeds, 10k each)
         run: |
-          # 4242 is the pattern-width regression seed [D:pattern-width]:
-          # the run exercises the deterministic pat-* depth fixtures on a
-          # constrained (Task.Run 1MB) stack, where patLeafNames overflowed
           ~/.local/bin/weir tools/fuzz.weir --seed 4242 --count 10000
           ~/.local/bin/weir tools/fuzz.weir --seed 1789001 --count 10000
           ~/.local/bin/weir tools/fuzz.weir --seed $(( GITHUB_RUN_NUMBER * 7919 )) --count 10000

@@ -1,24 +1,3 @@
-# The site deploy [D:site-deploy] — triggered by `release: published`,
-# NOT `push: tags`: only the publish CLICK fires this, which is the point
-# of [D:releases]'s draft coupling (wired to the tag it would deploy
-# before the assets are publishable and fetch a /latest that 404s).
-#
-# CHANNEL ROUTING: a PRERELEASE deploys to the `staging` Pages branch
-# (aliased staging.weir.sh) and a full release to production (weir.sh) —
-# so the v0.0.0-rc1 rehearsal exercises this entire chain against staging
-# with zero workflow changes. Content-only edits redeploy production via
-# the push trigger, taking installers from releases/latest.
-#
-# FAIL LOUD, NEVER A BROKEN INSTALL LINE: the installer fetch and the
-# pre-deploy verify fail the JOB; a failed job never reaches `wrangler
-# pages deploy`, so the prior deploy stays live BY CONSTRUCTION (direct
-# upload creates a deployment only when invoked — nothing here depends on
-# Pages' own build-retention behavior). Serving the previous version is
-# strictly better than a 404 at the most load-bearing string on the page.
-#
-# UNTESTED UNTIL THE REHEARSAL, stated plainly: the dispatch firing, the
-# content-type at the edge, and the staging alias are one-shot facts this
-# file cannot prove — item 5's rc1 rehearsal is where they are exercised.
 name: site
 
 on:
@@ -50,9 +29,6 @@ jobs:
           cache: npm
           cache-dependency-path: site/package-lock.json
 
-      # release event: the tag and channel come from THE release that
-      # fired — never /latest, which would race another publish and
-      # excludes the prereleases staging exists to serve
       - name: resolve channel and tag
         id: rel
         env:
@@ -66,20 +42,10 @@ jobs:
               echo "branch=main" >> "$GITHUB_OUTPUT"
             fi
           else
-            # content redeploy: production, installers from the latest
-            # PUBLISHED release; pre-first-release there is none and the
-            # site deploys docs-only (said aloud below, not hidden).
-            # gh api prints the ERROR BODY to stdout on a 404 — capture
-            # by exit code, never `|| true` (which handed the JSON blob
-            # to $GITHUB_OUTPUT and broke the next step), and only a
-            # v-shaped value is a tag
             if ! tag=$(gh api repos/${{ github.repository }}/releases/latest --jq .tag_name 2>/dev/null); then
               tag=""
             fi
-            # docs-only is for PRE-FIRST-RELEASE only. A latest that is
-            # not a weir tag means an adjacent release stole it — that
-            # deploy would silently drop install.sh (the edge cache hid
-            # exactly this once); refuse loudly instead.
+
             case "$tag" in
               v[0-9]*) ;;
               "") ;;
@@ -88,9 +54,7 @@ jobs:
                 exit 1 ;;
             esac
             echo "tag=$tag" >> "$GITHUB_OUTPUT"
-            # a manual dispatch can target the staging alias — the only
-            # other staging route is a prerelease publish, and DNS wiring
-            # deserves a cheaper probe than a full rehearsal
+
             if [ "${{ github.event_name }}" = "workflow_dispatch" ] && [ "${{ inputs.channel }}" = "staging" ]; then
               echo "branch=staging" >> "$GITHUB_OUTPUT"
             else
@@ -98,9 +62,6 @@ jobs:
             fi
           fi
 
-      # the generated installers are RELEASE ASSETS [D:install-checksum-scope]
-      # — the site serves them from a different origin than the binaries.
-      # A release with a tag but no fetchable installers FAILS the deploy.
       - name: fetch the pinned installers from the release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -116,13 +77,6 @@ jobs:
           grep -q "TAG=\"$tag\"" site/public/install.sh \
             || { echo "installer from $tag does not pin $tag — refusing to deploy" >&2; exit 1; }
 
-      # the three-way agreement [D:site-version]: the tag the site will
-      # DISPLAY, the release its installer targets, and the weir its
-      # reference documents must be one version. Display==installer by
-      # construction (one resolved tag; the TAG= grep above pins the
-      # installer). The reference: this checkout's reference.json must
-      # BE the released tag's — otherwise the site documents a weir
-      # nobody can install; release first, then deploy.
       - name: the reference documents the released weir
         run: |
           tag="${{ steps.rel.outputs.tag }}"
@@ -134,8 +88,6 @@ jobs:
       - name: install the site's dependencies
         run: cd site && npm ci
 
-      # the pages' TypeScript, checked before anything is built: the
-      # build itself type-checks nothing
       - name: type-check the site
         env:
           ASTRO_TELEMETRY_DISABLED: "1"
@@ -144,16 +96,9 @@ jobs:
       - name: build
         env:
           ASTRO_TELEMETRY_DISABLED: "1"
-          # the displayed version [D:site-version] — the SAME resolved
-          # tag the installer came from, never a second source
           WEIR_RELEASE_TAG: ${{ steps.rel.outputs.tag }}
         run: cd site && npm run build
 
-      # duplicate-anchor gate [D:ref-anchors]: two headings slugifying
-      # identically make the second unreachable — caught on the BUILT
-      # dist, before it ships. Needs a weir binary; the released one is
-      # fine (the gate uses long-stable surface). Pre-first-release:
-      # no binary to fetch, stated skip.
       - name: anchors unique in the built site
         run: |
           tag="${{ steps.rel.outputs.tag }}"
@@ -161,8 +106,6 @@ jobs:
           curl -fsSL "https://github.com/${{ github.repository }}/releases/download/$tag/install.sh" | sh
           ~/.local/bin/weir ci/site-anchors.weir
 
-      # pre-deploy staleness guard: what we are ABOUT to serve pins the
-      # tag we resolved — catches a stale public/ artifact before it ships
       - name: verify the artifact before it ships
         run: |
           tag="${{ steps.rel.outputs.tag }}"
@@ -180,14 +123,6 @@ jobs:
             --project-name weir-sh \
             --branch "${{ steps.rel.outputs.branch }}"
 
-      # post-deploy staleness check [D:site-deploy] — release-published's
-      # shape one layer out: the SERVED script's embedded tag must match
-      # the release that fired. Catches a deploy that landed on the wrong
-      # channel or an edge cache serving yesterday. Production only —
-      # staging's alias is verified by the rehearsal itself.
-      # the edge needs a moment after deploy — v0.0.2's check lost that
-      # race and cried stale over propagation. Poll up to ~2 minutes;
-      # the FINAL state is still asserted loudly.
       - name: served installer pins the released tag
         if: github.event_name == 'release' && github.event.release.prerelease == false
         run: |
