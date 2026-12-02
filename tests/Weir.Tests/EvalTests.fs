@@ -7223,6 +7223,19 @@ let tryTests =
             Expect.stringContains (bad "Str.urlDecode \"a%zzb\"") "\"%zz\" at index 1" "not hex"
             Expect.stringContains (bad "Str.urlDecode \"%ff\"") "not valid UTF-8" "bytes that are not text"
         }
+        test "Option.isSome and Option.isNone ask without comparing [D:option-is-some]" {
+            Expect.equal (run "Some 1 |> Option.isSome") (VBool true) "Some"
+            Expect.equal (run "Some 1 |> Option.isNone") (VBool false) "Some is not None"
+            Expect.equal (run "Env.get \"WEIR_NO_SUCH_VARIABLE\" |> Option.isNone") (VBool true) "None"
+            Expect.equal (run "Env.get \"WEIR_NO_SUCH_VARIABLE\" |> Option.isSome") (VBool false) "None is not Some"
+            // a payload == refuses
+            Expect.equal (run "Some [1; 2] |> Option.isSome") (VBool true) "an Option of a sequence"
+
+            Expect.equal
+                (run "[Some 1; None; Some 3] |> Seq.where Option.isSome |> Seq.length")
+                (VInt 2L)
+                "as a predicate"
+        }
         test "Result members" {
             Expect.equal
                 (run "(if 1 == 1 then fail \"x\" else 3) |> try result |> Result.defaultValue 7")

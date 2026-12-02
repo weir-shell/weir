@@ -4590,7 +4590,16 @@ let private optionOrElseWithImpl: Value =
             | VUnion("None", None) -> apply f VUnit
             | v -> unreachable $"the checker rejects 'Option.orElseWith' on {formatValue v}"))
 
+let private optionIsSomeImpl (want: bool) (who: string) : Value =
+    VBuiltin(fun opt ->
+        match opt with
+        | VUnion("Some", _) -> VBool want
+        | VUnion("None", None) -> VBool(not want)
+        | v -> unreachable $"the checker rejects '{who}' on {formatValue v}")
+
 let private optionMembers: (string * Ty * Value) list = [
+    "isSome", TFun(TNamed("Option", [ tA ]), TBool), optionIsSomeImpl true "Option.isSome"
+    "isNone", TFun(TNamed("Option", [ tA ]), TBool), optionIsSomeImpl false "Option.isNone"
     "iter", TFun(TFun(tA, TUnit), TFun(TNamed("Option", [ tA ]), TUnit)), optionIterImpl
     "orElse", TFun(TNamed("Option", [ tA ]), TFun(TNamed("Option", [ tA ]), TNamed("Option", [ tA ]))), optionOrElseImpl
     "orElseWith",
@@ -8858,6 +8867,15 @@ let builtinDocs: Lazy<Map<string, BuiltinDoc>> =
                 (Some "Some 5 |> Option.bind (fun x -> Some (x + 1))")
                 None
              |> named [ "f"; "opt" ])
+            "Option.isSome",
+            (bd
+                "True for Some, false for None. It works for any Option, where == None needs a value that compares: an Option of a sequence or of a function has no ==."
+                (Some "Env.get \"HOME\" |> Option.isSome")
+                None
+             |> named [ "opt" ])
+            "Option.isNone",
+            (bd "True for None, false for Some." (Some "Env.get \"NO_SUCH_VARIABLE\" |> Option.isNone") None
+             |> named [ "opt" ])
             "Option.flatten",
             (bd
                 "Collapse a nested Option<Option<T>> into Option<T> (Some (Some x) -> Some x; any None -> None)."

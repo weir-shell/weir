@@ -962,6 +962,20 @@
           "pointer": null
         },
         {
+          "name": "isNone",
+          "signature": "Option.isNone (opt: Option\u003C\u0027a\u003E) : bool",
+          "summary": "True for None, false for Some.",
+          "example": "Env.get \u0022NO_SUCH_VARIABLE\u0022 |\u003E Option.isNone",
+          "pointer": null
+        },
+        {
+          "name": "isSome",
+          "signature": "Option.isSome (opt: Option\u003C\u0027a\u003E) : bool",
+          "summary": "True for Some, false for None. It works for any Option, where == None needs a value that compares: an Option of a sequence or of a function has no ==.",
+          "example": "Env.get \u0022HOME\u0022 |\u003E Option.isSome",
+          "pointer": null
+        },
+        {
           "name": "iter",
           "signature": "Option.iter (f: \u0027a -\u003E unit) (opt: Option\u003C\u0027a\u003E) : unit",
           "summary": "Run a side effect on the value inside Some; do nothing for None. Saves writing a match.",
