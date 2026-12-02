@@ -10752,7 +10752,21 @@ let private globHoleImpl: Value =
             | VStr s -> s
             | v -> formatValue v
 
-        VStr(text.Replace("[", "[[]").Replace("*", "[*]").Replace("?", "[?]")))
+        // one pass, so a class written for one character is never read
+        // again; `]` and `-` too, which mean something only inside a class
+        // the checker never lets a hole into
+        VStr(
+            String.collect
+                (fun c ->
+                    match c with
+                    | '[' -> "[[]"
+                    | ']' -> "[]]"
+                    | '*' -> "[*]"
+                    | '?' -> "[?]"
+                    | '-' -> "[-]"
+                    | c -> string c)
+                text
+        ))
 
 let internalAliases: (string * Ty * Value) list =
     let m (modName: string) (field: string) =

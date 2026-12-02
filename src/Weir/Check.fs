@@ -3256,6 +3256,31 @@ let private replyModule (env: TypeEnv) : bool =
 let private pathModule (env: TypeEnv) : bool =
     not (Map.containsKey "Path" env.Values) && Map.containsKey "Path" env.Modules
 
+// is a `[` class left open at the end of this literal text of a glob
+// pattern [D:glob-pattern-at-call]? A `]` written first in a class, after
+// an optional `!` or `^`, is a member and does not close it
+let private globClassOpenAfter (opened: bool) (text: string) : bool =
+    let mutable inClass = opened
+    // members seen in the open class; 0 right after `[`, `[!` or `[^`
+    let mutable members = if opened then 1 else 0
+
+    for c in text do
+        if not inClass then
+            if c = '[' then
+                inClass <- true
+                members <- 0
+        elif c = ']' && members > 0 then
+            inClass <- false
+        elif (c = '!' || c = '^') && members = 0 then
+            ()
+        else
+            members <- members + 1
+
+    inClass
+
+let private globHoleInClass =
+    "a value cannot go inside a `[…]` class of a glob pattern — nothing makes it literal there (a `]`, a `-` or a leading `!` in it would rewrite the class); close the class before the hole, or match the value outside it"
+
 // [D:glob-pattern-at-call]
 let private globNotAtCall =
     "Path.glob takes its pattern where it is called — `Path.glob \"*.md\"` or `Path.glob $\"{dir}/*.md\"`, where a value in a hole is matched as it is written and only the text around it is a pattern; a pattern that is itself data (read from a config file) goes through Path.globPattern"
@@ -5125,6 +5150,17 @@ let rec private infer (ctx: Ctx) (env: TypeEnv) (expr: Expr) : Result<TypedExpr,
             let! pattern =
                 match targ.Kind with
                 | TEStr _ -> Ok targ
+                | TEInterp parts when
+                    parts
+                    |> List.scan
+                        (fun (opened, _) part ->
+                            match part with
+                            | IStr s -> globClassOpenAfter opened s, false
+                            | IExpr _ -> false, opened)
+                        (false, false)
+                    |> List.exists snd
+                    ->
+                    err arg.Span globHoleInClass
                 | TEInterp parts ->
                     Ok {
                         targ with

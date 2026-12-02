@@ -103,7 +103,9 @@ stop it. That is deliberate.
 
 - **A value in a glob is not a pattern.** `Path.glob $"{dir}/*.log"`
   matches `dir` exactly as it is: a `*`, `?` or `[` in the value is that
-  character, so a value can't widen what a glob matches. The pattern
+  character, so a value can't widen what a glob matches. A hole inside
+  a `[…]` class you wrote is refused, since nothing makes a value
+  literal there. The pattern
   must be written at the call, and the checker refuses one held in a
   variable. `Path.globPattern` takes a pattern as data and gives no
   such protection. A value can still name another directory (`..`, an

@@ -7305,7 +7305,7 @@ let tryTests =
         test
             "Path.glob: the pattern is written at the call, and a hole's value is matched as it is [D:glob-pattern-at-call]" {
             withTempDir "weir-glob-holes" (fun dir ->
-                for d in [ "axb"; "a*b"; "[x]"; "x" ] do
+                for d in [ "axb"; "a*b"; "[x]"; "x"; "p]q"; "p-q"; "!a-z" ] do
                     Directory.CreateDirectory(Path.Combine(dir, d, "t")) |> ignore
                     File.WriteAllText(Path.Combine(dir, d, "t", "f.txt"), "x")
 
@@ -7322,6 +7322,9 @@ let tryTests =
                         "    want \"a bracket in the value is a bracket in the name\" (found \"[x]\") \"[x]/t/f.txt\""
                         "    want \"a value adds no wildcard\" (found \"**\") \"\""
                         "    want \"a question mark neither\" (found \"a?b\") \"\""
+                        "    want \"a closing bracket in the value\" (found \"p]q\") \"p]q/t/f.txt\""
+                        "    want \"a dash in the value\" (found \"p-q\") \"p-q/t/f.txt\""
+                        "    want \"a bang and a range in the value\" (found \"!a-z\") \"!a-z/t/f.txt\""
                         "    want \"the text around a hole is still a pattern\" (Path.glob $\"{\"axb\"}/*/f.*\" |> Str.join \" \") \"axb/t/f.txt\""
                         "    want \"a literal, piped\" (\"x/t/*\" |> Path.glob |> Str.join \" \") \"x/t/f.txt\""
                         "    let data = \"a*b/t/f.txt\""
@@ -7330,6 +7333,25 @@ let tryTests =
                 )
 
                 Expect.equal (Weir.Script.run entry []) 0 "the self-checking script runs clean")
+
+            // a hole inside a class the pattern wrote can not be made
+            // literal, so it is refused; `]`, `-` and `!` in a value outside
+            // one are plain characters
+            for src in
+                [
+                    "let id = \"!a-z\"\nPath.glob $\"logs/[{id}]/*.log\" |> Seq.iter print"
+                    "let id = \"a\"\nPath.glob $\"logs/[!{id}]/*.log\" |> Seq.iter print"
+                    "let id = \"a\"\nPath.glob $\"logs/[]{id}]/*.log\" |> Seq.iter print"
+                    "let id = \"a\"\nPath.glob $\"logs/[ab{id}/*.log\" |> Seq.iter print"
+                ] do
+                Expect.exists
+                    (errorMsgsIn "g.weir" (src.Split '\n' |> List.ofArray))
+                    (fun m -> m.Contains "a value cannot go inside a `[…]` class of a glob pattern")
+                    src
+
+            Expect.isEmpty
+                (errorMsgsIn "g.weir" [ "let id = \"a\""; "Path.glob $\"logs/[ab]/{id}.log\" |> Seq.iter print" ])
+                "a hole after a closed class is fine"
 
             for src in
                 [

@@ -1421,7 +1421,8 @@ on any field. A row has `name`, `kind` (`Regular`, `Directory` or
 - A glob's pattern is written at the call: `Path.glob "*.md"` or
   `Path.glob $"{dir}/*.md"`. Only the text you wrote is a pattern; a
   value in a hole is matched exactly as it is, so a `*` or `[` in `dir`
-  is that character in a file name and can never widen the match.
+  is that character in a file name and can never widen the match. A
+  hole can't sit inside a `[…]` class you wrote: put it outside.
   `Path.glob p` with the pattern in a variable is a check error. For a
   pattern that really is data, such as one read from a config file, use
   `Path.globPattern p`, where the whole string is the pattern.
