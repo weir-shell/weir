@@ -1,3 +1,20 @@
+// | feeds a command, |> hands its output to typed code
+weir> cat app.log
+10:01 INFO start
+10:02 ERROR db timeout
+10:03 INFO retry
+10:04 ERROR db timeout
+10:05 ERROR disk full
+weir> cat app.log | grep ERROR | wc -l
+3
+weir> cat app.log | grep ERROR |> countBy (split " " >> last)
+0        1
+───────  ─
+timeout  2
+full     1
+weir> cat app.log | grep ERROR |> map _[..4] | paste -sd,
+10:02,10:04,10:05
+
 // draft a type from a sample, then reshape the rows
 weir> #infer let svcs = cat services.jsonl |> from jsonl as _
 defined: Type1 (1 type)
@@ -15,13 +32,6 @@ api   0.82   512  true  true
 web   0.31   256  true  false
 db    0.95  2048  true  true
 
-// | pipes commands, |> carries the output into an expression
-weir> cat app.log | grep ERROR |> countBy (split " " >> last)
-0        1
-───────  ─
-timeout  2
-full     1
-
 // a typo is caught before anything runs
 weir> svcs |> map _.nmae
                     ^^^^
@@ -32,6 +42,16 @@ weir> 90m + 45s
 1h30m45s
 weir> 512MiB * 4 > 1GiB
 true
+
+// a reifier ends a pipeline: the run becomes a value
+weir> cat app.log | grep FATAL | succeeds
+false
+weir> cat app.log | grep -c ERROR | line
+"3"
+weir> let code = cat app.log | grep FATAL | exitCode
+code = 1
+weir> if cat app.log | grep FATAL | succeeds then "page someone" else "all quiet"
+"all quiet"
 
 // a script: its flags are a typed record
 $ cat deploy.weir
@@ -55,3 +75,102 @@ ship a build to an environment
   -e, --env <string>          required — where to deploy
   -r, --replicas <int>        default: 2 — how many copies
   -d, --dry-run               print the plan, change nothing
+
+// a match must cover every case of a union
+$ cat health.weir
+type Health =
+    | Healthy
+    | Hot of float
+    | Down
+
+let label h =
+    match h with
+    | Healthy -> "fine"
+    | Hot cpu -> $"hot at {cpu}"
+
+print (label (Hot 0.95))
+$ weir health.weir
+health.weir:7:5: type error:
+    match h with
+    ^
+match is not exhaustive; missing: Down
+
+// a validated type is checked at every boundary
+$ cat users.weir
+type Email = Email of string
+    validate s = if not (Str.contains "@" s) then fail $"not an email: {s}"
+
+type User = { name: string; email: Email }
+
+File.read "users.jsonl" |> from jsonl User |> Seq.iter (fun u -> print u.name)
+$ weir users.weir
+ada
+users.weir:6: error: from jsonl: email: not an email: bob.example.org
+
+// heredocs are values: interpolate them, pipe them
+$ cat motd.weir
+let env = "prod"
+
+let note = $<<<
+    deploying to {env}
+    replicas: {2 + 1}
+    $HOME and "quotes" stay as typed
+
+note | tr a-z A-Z
+$ weir motd.weir
+DEPLOYING TO PROD
+REPLICAS: 3
+$HOME AND "QUOTES" STAY AS TYPED
+
+// yaml is checked syntax: splice values in, patch by structure
+$ cat manifest.weir
+let app = "web"
+
+let base = yaml
+    name: $app
+    replicas: 1
+    labels:
+        app: $app
+        tier: canary
+
+let prod = yaml patch
+    replicas: 3
+    labels:
+        tier: $-
+
+base |> Yaml.merge prod |> to yaml |> Seq.iter print
+$ weir manifest.weir
+name: web
+replicas: 3
+labels:
+  app: web
+
+// a scope cleans up on every exit, failure included
+$ cat scratch.weir
+within tmp dir
+    within cd dir
+        File.write "build.log" ["compiling"]
+        print $"scratch holds {ls |> Seq.map _.name |> Str.join ", "}"
+        sh -c "exit 3"
+always
+    print "cleanup runs on every exit"
+$ weir scratch.weir
+scratch holds build.log
+cleanup runs on every exit
+scratch.weir:5:9: error: command failed with exit code 3: sh -c exit 3
+
+// a server holds its scope until stopped, then the script goes on
+$ cat serve.weir
+let route req =
+    match req.method, req.path with
+    | Get, "/health" -> Reply.text 200 "ok"
+    | Get, Regex @"^/hello/(\w+)$" name -> Reply.json 200 {| hello = name |}
+    | _ -> Reply.text 404 "not found"
+
+within serve srv port=8472 handler=route
+until stopped
+
+print "stopped, port freed"
+$ timeout -s INT 2 weir serve.weir
+serving on http://localhost:8472 — Ctrl+C to stop
+stopped, port freed

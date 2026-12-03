@@ -2538,6 +2538,25 @@ print(f"adapters match across builtinDocs + in-repo grammars ({sorted(source)})"
 PYADP
     echo "e2e ok: adapter inventory (builtinDocs == micro == tmLanguage; the tree-sitter third TRUSTS the manifest — checked in its repo + [D:grammar-currency])"
 
+    # reifier inventory [D:reifier-term] [D:cmd-chaining]: the reifiers are
+    # one table (src/Weir/Ast.fs reifiers) plus the two chain words; the
+    # tmLanguage grammar hard-codes the same set (micro states its
+    # exemption) — this pins them together
+    python3 - "$(dirname "$0")/.." <<'PYRF' || fail "reifier inventory diverges from Ast.reifiers"
+import json, re, sys
+root = sys.argv[1]
+ast = open(f"{root}/src/Weir/Ast.fs").read()
+tbl = re.search(r"let reifiers = \[(.*?)\n\]", ast, re.S).group(1)
+source = set(re.findall(r'^\s*"(\w+)",', tbl, re.M)) | {"and", "or"}
+rule = json.load(open(f"{root}/editors/vscode/syntaxes/weir.tmLanguage.json"))["repository"]["reifier"]["match"]
+grammar = set(re.search(r"\(\\\|\)\[ \\t\]\*\(([A-Za-z|]+)\)", rule).group(1).split("|"))
+if len(source) < 3 or grammar != source:
+    print(f"source={sorted(source)}  tmLanguage={sorted(grammar)}")
+    sys.exit(1)
+print(f"reifiers match across Ast.reifiers + tmLanguage ({sorted(source)})")
+PYRF
+    echo "e2e ok: reifier inventory (Ast.reifiers + and/or == tmLanguage)"
+
     # the Zed highlight drift guard retired with the split [D:ts-split]:
     # the canonical queries live in weir-shell/tree-sitter-weir now, so
     # this repo cannot diff against them. The replacement is a ritual,
@@ -15483,7 +15502,7 @@ if [ "$IS_WINDOWS" != "1" ] && command -v python3 >/dev/null 2>&1; then
     mkdir "$demodir/.bin"
     ln -s "$BIN" "$demodir/.bin/weir"
     while IFS= read -r din; do
-        case "$din" in '$ '*) dout="$dout"$'\n'"$(cd "$demodir" && PATH="$demodir/.bin:$PATH" sh -c "${din#'$ '} 2>&1")" ;; esac
+        case "$din" in '$ '*) dout="$dout"$'\n'"$(cd "$demodir" && PATH="$demodir/.bin:$PATH" sh -c "${din#'$ '} 2>&1" || true)" ;; esac
     done < "$ROOT/site/src/demo/session.txt"
     while IFS= read -r want; do
         case "$want" in ""|"//"*|"weir> "*|'$ '*|*[!\ -~]*) continue ;; esac

@@ -1,0 +1,6 @@
+type Email = Email of string
+    validate s = if not (Str.contains "@" s) then fail $"not an email: {s}"
+
+type User = { name: string; email: Email }
+
+File.read "users.jsonl" |> from jsonl User |> Seq.iter (fun u -> print u.name)

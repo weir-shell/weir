@@ -1,0 +1,15 @@
+let app = "web"
+
+let base = yaml
+    name: $app
+    replicas: 1
+    labels:
+        app: $app
+        tier: canary
+
+let prod = yaml patch
+    replicas: 3
+    labels:
+        tier: $-
+
+base |> Yaml.merge prod |> to yaml |> Seq.iter print

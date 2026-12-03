@@ -1,0 +1,10 @@
+let route req =
+    match req.method, req.path with
+    | Get, "/health" -> Reply.text 200 "ok"
+    | Get, Regex @"^/hello/(\w+)$" name -> Reply.json 200 {| hello = name |}
+    | _ -> Reply.text 404 "not found"
+
+within serve srv port=8472 handler=route
+until stopped
+
+print "stopped, port freed"

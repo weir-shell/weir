@@ -1,9 +1,12 @@
+// | feeds a command, |> hands its output to typed code
+cat app.log
+cat app.log | grep ERROR | wc -l
+cat app.log | grep ERROR |> countBy (split " " >> last)
+cat app.log | grep ERROR |> map _[..4] | paste -sd,
+
 // draft a type from a sample, then reshape the rows
 #infer let svcs = cat services.jsonl |> from jsonl as _
 svcs |> where _.up |> map (fun s -> {| s with hot = s.cpu > 0.8 |})
-
-// | pipes commands, |> carries the output into an expression
-cat app.log | grep ERROR |> countBy (split " " >> last)
 
 // a typo is caught before anything runs
 svcs |> map _.nmae
@@ -12,6 +15,36 @@ svcs |> map _.nmae
 90m + 45s
 512MiB * 4 > 1GiB
 
+// a reifier ends a pipeline: the run becomes a value
+cat app.log | grep FATAL | succeeds
+cat app.log | grep -c ERROR | line
+let code = cat app.log | grep FATAL | exitCode
+if cat app.log | grep FATAL | succeeds then "page someone" else "all quiet"
+
 // a script: its flags are a typed record
 $ cat deploy.weir
 $ weir deploy.weir --help
+
+// a match must cover every case of a union
+$ cat health.weir
+$ weir health.weir
+
+// a validated type is checked at every boundary
+$ cat users.weir
+$ weir users.weir
+
+// heredocs are values: interpolate them, pipe them
+$ cat motd.weir
+$ weir motd.weir
+
+// yaml is checked syntax: splice values in, patch by structure
+$ cat manifest.weir
+$ weir manifest.weir
+
+// a scope cleans up on every exit, failure included
+$ cat scratch.weir
+$ weir scratch.weir
+
+// a server holds its scope until stopped, then the script goes on
+$ cat serve.weir
+$ timeout -s INT 2 weir serve.weir
