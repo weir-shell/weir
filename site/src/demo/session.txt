@@ -1,4 +1,5 @@
 // | pipes commands, |> crosses into typed code and back
+cat app.log
 cat app.log | grep ERROR | wc -l
 cat app.log | grep ERROR |> countBy (split " " >> last)
 cat app.log | grep ERROR |> map _[..4] | paste -sd,

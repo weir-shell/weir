@@ -1,4 +1,10 @@
 // | pipes commands, |> crosses into typed code and back
+weir> cat app.log
+10:01 INFO start
+10:02 ERROR db timeout
+10:03 INFO retry
+10:04 ERROR db timeout
+10:05 ERROR disk full
 weir> cat app.log | grep ERROR | wc -l
 3
 weir> cat app.log | grep ERROR |> countBy (split " " >> last)
