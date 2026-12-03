@@ -78,13 +78,14 @@ const labels = [...scenes.map((scene) => scene.label), insideLabel];
 
     <div class="demo-dots" id="demo-dots" role="tablist" aria-label="Examples" hidden>
       {labels.map((label, i) => (
-        <button role="tab" aria-selected={i === 0 ? "true" : "false"} aria-label={label} title={label}></button>
+        <button role="tab" aria-selected={i === 0 ? "true" : "false"} aria-label={label} title={label}>_</button>
       ))}
+      <span class="demo-now" id="demo-now">{labels[0]}</span>
     </div>
     <div class="demo" id="demo">
       {scenes.map((scene) => (
         <div class="demo-scene">
-          <div class="demo-label"><Code code={`// ${scene.label}`} lang={weirGrammar} themes={queilThemes} defaultColor={false} inline /></div>
+          <div class="demo-label">{scene.label}</div>
           {scene.steps.map((s) => (
             <div class="demo-step">
               <div class="demo-in"><span class="demo-prompt">{s.prompt}</span><span class="demo-cmd">{s.shell ? s.code : <Code code={s.code} lang={weirGrammar} themes={queilThemes} defaultColor={false} inline />}</span></div>
@@ -94,7 +95,7 @@ const labels = [...scenes.map((scene) => scene.label), insideLabel];
         </div>
       ))}
       <div class="demo-scene">
-        <div class="demo-label"><Code code={`// ${insideLabel}`} lang={weirGrammar} themes={queilThemes} defaultColor={false} inline /></div>
+        <div class="demo-label">{insideLabel}</div>
         {inside.map(([cmd, what]) => (
           <div class="demo-in"><span class="demo-prompt">$ </span><span class="demo-have">{cmd.padEnd(18)}</span><span class="demo-what">{what}</span></div>
         ))}
@@ -135,7 +136,7 @@ const labels = [...scenes.map((scene) => scene.label), insideLabel];
   #demo .astro-code { margin: 0; padding: 0; border: none; border-radius: 0; box-shadow: none; font-size: inherit; }
   .demo-prompt { color: var(--accent); }
   .demo-out { color: var(--muted); margin-bottom: 0.35rem; }
-  .demo-label { white-space: pre; }
+  .demo-label { color: var(--muted); }
   .demo-scene + .demo-scene { margin-top: var(--space-4); }
   .demo.live { display: grid; }
   .demo.live .demo-scene { grid-area: 1 / 1; min-width: 0; margin-top: 0; }
@@ -147,69 +148,32 @@ const labels = [...scenes.map((scene) => scene.label), insideLabel];
   .demo-step.wait,
   .demo-out.wait { opacity: 0; }
   .demo-scene.wait { visibility: hidden; transition: opacity 0.3s ease, visibility 0s 0.3s; }
-  .demo-dots { display: flex; gap: 0.5rem; margin: var(--space-4) 0 0; }
+  .demo-dots {
+    display: flex;
+    align-items: baseline;
+    margin: var(--space-4) 0 0;
+    font-family: "Iosevka Term Ext", ui-monospace, monospace;
+    font-size: var(--text-code);
+    line-height: 1.5;
+  }
   .demo-dots[hidden] { display: none; }
-  .demo-dots + .demo { margin-top: var(--space-3); }
+  .demo-dots + .demo { margin-top: var(--space-2); }
   .demo-dots button {
-    width: 0.5rem;
-    height: 0.5rem;
-    padding: 0;
+    padding: 0 0.2rem;
     border: none;
-    border-radius: 50%;
-    background: var(--border);
+    background: transparent;
+    font: inherit;
+    font-weight: 700;
+    color: var(--border);
     cursor: pointer;
   }
-  .demo-dots button:hover { background: var(--muted); }
-  .demo-dots button[aria-selected="true"] { background: var(--accent); }
+  .demo-dots button:first-child { padding-left: 0; }
+  .demo-dots button:hover { color: var(--muted); }
+  .demo-dots button[aria-selected="true"] { color: var(--accent); }
+  .demo-now { margin-left: 0.8rem; color: var(--muted); }
+  .demo.live .demo-label { display: none; }
   @media (pointer: coarse) {
-    .demo-dots { gap: 1rem; }
-    .demo-dots button { width: 0.75rem; height: 0.75rem; }
-  }
-
-  .what {
-    font-size: var(--text-lg);
-    font-weight: 600;
-    margin: var(--space-2) 0 var(--space-4);
-  }
-  .install-lines[data-show="unix"] [data-os="win"],
-  .install-lines[data-show="win"] [data-os="unix"] { display: none; }
-  .install-lines {
-    margin: 0;
-    display: flex;
-    flex-direction: column;
-    gap: var(--space-2);
-  }
-  .install-line {
-    display: flex;
-    align-items: center;
-    gap: 0.5rem;
-  }
-  .install-line pre {
-    background: transparent;
-    border: none;
-    box-shadow: none;
-    padding: 0.2rem 0;
-  }
-  .install-line pre { margin: 0; flex: 0 1 auto; min-width: 0; }
-  .copy-btn {
-    border: none;
-    background: transparent;
-    color: var(--muted);
-    border-radius: 6px;
-    padding: 0.45rem 0.55rem;
-    cursor: pointer;
-    line-height: 0;
-  }
-  .copy-btn:hover { color: var(--fg); }
-  .copy-btn .ico-done,
-  .copy-btn.copied .ico-copy { display: none; }
-  .copy-btn.copied .ico-done { display: block; }
-
-  .hero-grid {
-    width: min(52rem, calc(100vw - 2.5rem));
-    margin-left: 50%;
-    transform: translateX(-50%);
-    padding: var(--space-5) 0 var(--space-3);
+    .demo-dots button { padding: 0.3rem 0.45rem; }
   }
 </style>
 
@@ -232,7 +196,11 @@ const labels = [...scenes.map((scene) => scene.label), insideLabel];
       }),
     }));
     let run = 0;
-    const mark = (i: number) => dots.forEach((d, n) => d.setAttribute("aria-selected", n === i ? "true" : "false"));
+    const now = document.getElementById("demo-now");
+    const mark = (i: number) => {
+      dots.forEach((d, n) => d.setAttribute("aria-selected", n === i ? "true" : "false"));
+      if (now) now.textContent = dots[i]?.title ?? "";
+    };
     const show = (i: number) => {
       run++;
       sceneParts.forEach((sp, n) => {
