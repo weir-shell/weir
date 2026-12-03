@@ -51,7 +51,7 @@ const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="630">
   <rect width="1200" height="630" fill="${P.bg}"/>
   ${mark(64, 58, 2.1)}
   <text x="330" y="188" font-family="Iosevka Term Ext" font-weight="700" font-size="120" fill="${P.fg}">weir</text>
-  <text x="64" y="290" font-family="Iosevka Term Ext" font-size="40" fill="${P.muted}">a typed shell-scripting language</text>
+  <text x="64" y="290" font-family="Iosevka Term Ext" font-size="40" fill="${P.muted}">a typed functional shell language</text>
   <rect x="64" y="${termY}" width="1072" height="${term.length * lineH + 44}" rx="10" fill="${P.codeBg}" stroke="${P.border}"/>
   <rect x="64" y="${termY}" width="5" height="${term.length * lineH + 44}" fill="${P.danger}"/>
   ${term

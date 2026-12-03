@@ -1,6 +1,6 @@
 # weir
 
-**weir is a typed shell-scripting language.** Commands, pipes and files,
+**weir is a typed functional shell language.** Commands, pipes and files,
 like bash, with F#-shaped expressions and a checker that reads the whole
 script — every command included — before anything runs.
 

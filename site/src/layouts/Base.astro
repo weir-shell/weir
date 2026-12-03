@@ -19,14 +19,14 @@ const current = (href: string) => (path === href || path.startsWith(href) ? "pag
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>{title ? `${title} · weir` : "weir — a typed shell-scripting language"}</title>
+    <title>{title ? `${title} · weir` : "weir — a typed functional shell language"}</title>
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png" />
     <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
 
     <meta property="og:type" content="website" />
     <meta property="og:site_name" content="weir" />
-    <meta property="og:title" content={title ? `${title} · weir` : "weir — a typed shell-scripting language"} />
+    <meta property="og:title" content={title ? `${title} · weir` : "weir — a typed functional shell language"} />
     <meta
       property="og:description"
       content="Commands, pipes and files, like a shell — with a checker up front. The whole file is checked, every command included, before anything runs."
