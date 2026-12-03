@@ -232,21 +232,19 @@ import refUrl from "../data/reference.json?url";
      stays fenced under the modal's own ids -->
 <style is:global>
   #search-open {
-    border: 1px solid var(--border);
-    background: var(--bg);
+    border: none;
+    background: transparent;
     color: var(--muted);
-    border-radius: 6px;
-    padding: 0.28rem 0.45rem;
+    padding: 0.45rem;
     cursor: pointer;
     line-height: 0;
   }
   #search-open:hover {
     color: var(--accent);
-    border-color: var(--accent);
   }
   @media (pointer: coarse) {
     #search-open {
-      padding: 0.6rem;
+      padding: 0.85rem;
     }
   }
   #search-modal {
