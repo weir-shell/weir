@@ -33,6 +33,89 @@ weir> 90m + 45s
 weir> 512MiB * 4 > 1GiB
 true
 
+// a match must cover every case of a union
+$ cat health.weir
+type Health =
+    | Healthy
+    | Hot of float
+    | Down
+
+let label h =
+    match h with
+    | Healthy -> "fine"
+    | Hot cpu -> $"hot at {cpu}"
+
+print (label (Hot 0.95))
+$ weir health.weir
+health.weir:7:5: type error:
+    match h with
+    ^
+match is not exhaustive; missing: Down
+
+// a validated type is checked at every boundary
+$ cat users.weir
+type Email = Email of string
+    validate s = if not (Str.contains "@" s) then fail $"not an email: {s}"
+
+type User = { name: string; email: Email }
+
+File.read "users.jsonl" |> from jsonl User |> Seq.iter (fun u -> print u.name)
+$ weir users.weir
+ada
+users.weir:6: error: from jsonl: email: not an email: bob.example.org
+
+// a scope cleans up on every exit, failure included
+$ cat scratch.weir
+within tmp dir
+    within cd dir
+        File.write "build.log" ["compiling"]
+        print $"scratch holds {ls |> Seq.map _.name |> Str.join ", "}"
+        sh -c "exit 3"
+always
+    print "cleanup runs on every exit"
+$ weir scratch.weir
+scratch holds build.log
+cleanup runs on every exit
+scratch.weir:5:9: error: command failed with exit code 3: sh -c exit 3
+
+// yaml is checked syntax: splice values in, patch by structure
+$ cat manifest.weir
+let app = "web"
+
+let base = yaml
+    name: $app
+    replicas: 1
+    labels:
+        app: $app
+        tier: canary
+
+let prod = yaml patch
+    replicas: 3
+    labels:
+        tier: $-
+
+base |> Yaml.merge prod |> to yaml |> Seq.iter print
+$ weir manifest.weir
+name: web
+replicas: 3
+labels:
+  app: web
+
+// heredocs are values: interpolate them, pipe them
+$ cat motd.weir
+let env = "prod"
+
+let note = $<<<
+    deploying to {env}
+    replicas: {2 + 1}
+    $HOME and "quotes" stay as typed
+
+note | tr a-z A-Z
+$ weir motd.weir
+DEPLOYING TO PROD
+REPLICAS: 3
+$HOME AND "QUOTES" STAY AS TYPED
+
 // a script: its flags are a typed record
 $ cat deploy.weir
 /// ship a build to an environment

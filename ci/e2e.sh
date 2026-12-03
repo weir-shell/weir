@@ -15483,7 +15483,7 @@ if [ "$IS_WINDOWS" != "1" ] && command -v python3 >/dev/null 2>&1; then
     mkdir "$demodir/.bin"
     ln -s "$BIN" "$demodir/.bin/weir"
     while IFS= read -r din; do
-        case "$din" in '$ '*) dout="$dout"$'\n'"$(cd "$demodir" && PATH="$demodir/.bin:$PATH" sh -c "${din#'$ '} 2>&1")" ;; esac
+        case "$din" in '$ '*) dout="$dout"$'\n'"$(cd "$demodir" && PATH="$demodir/.bin:$PATH" sh -c "${din#'$ '} 2>&1" || true)" ;; esac
     done < "$ROOT/site/src/demo/session.txt"
     while IFS= read -r want; do
         case "$want" in ""|"//"*|"weir> "*|'$ '*|*[!\ -~]*) continue ;; esac

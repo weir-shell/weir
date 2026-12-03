@@ -1,0 +1,11 @@
+type Health =
+    | Healthy
+    | Hot of float
+    | Down
+
+let label h =
+    match h with
+    | Healthy -> "fine"
+    | Hot cpu -> $"hot at {cpu}"
+
+print (label (Hot 0.95))

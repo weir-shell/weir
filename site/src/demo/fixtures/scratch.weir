@@ -1,0 +1,7 @@
+within tmp dir
+    within cd dir
+        File.write "build.log" ["compiling"]
+        print $"scratch holds {ls |> Seq.map _.name |> Str.join ", "}"
+        sh -c "exit 3"
+always
+    print "cleanup runs on every exit"

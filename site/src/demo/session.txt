@@ -12,6 +12,26 @@ svcs |> map _.nmae
 90m + 45s
 512MiB * 4 > 1GiB
 
+// a match must cover every case of a union
+$ cat health.weir
+$ weir health.weir
+
+// a validated type is checked at every boundary
+$ cat users.weir
+$ weir users.weir
+
+// a scope cleans up on every exit, failure included
+$ cat scratch.weir
+$ weir scratch.weir
+
+// yaml is checked syntax: splice values in, patch by structure
+$ cat manifest.weir
+$ weir manifest.weir
+
+// heredocs are values: interpolate them, pipe them
+$ cat motd.weir
+$ weir motd.weir
+
 // a script: its flags are a typed record
 $ cat deploy.weir
 $ weir deploy.weir --help

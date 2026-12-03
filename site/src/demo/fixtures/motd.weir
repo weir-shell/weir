@@ -1,0 +1,8 @@
+let env = "prod"
+
+let note = $<<<
+    deploying to {env}
+    replicas: {2 + 1}
+    $HOME and "quotes" stay as typed
+
+note | tr a-z A-Z
