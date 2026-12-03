@@ -19,14 +19,14 @@ const current = (href: string) => (path === href || path.startsWith(href) ? "pag
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>{title ? `${title} · weir` : "weir — a typed shell-scripting language"}</title>
+    <title>{title ? `${title} · weir` : "weir — a typed functional shell language"}</title>
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png" />
     <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
 
     <meta property="og:type" content="website" />
     <meta property="og:site_name" content="weir" />
-    <meta property="og:title" content={title ? `${title} · weir` : "weir — a typed shell-scripting language"} />
+    <meta property="og:title" content={title ? `${title} · weir` : "weir — a typed functional shell language"} />
     <meta
       property="og:description"
       content="Commands, pipes and files, like a shell — with a checker up front. The whole file is checked, every command included, before anything runs."
@@ -408,7 +408,7 @@ const current = (href: string) => (path === href || path.startsWith(href) ? "pag
       <div class="nav-right">
         <Search />
         <button id="theme-toggle" aria-label="Toggle dark mode" title="Toggle dark mode"><svg class="ico-moon" viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg><svg class="ico-sun" viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg></button>
-                {releaseTag && (
+        {releaseTag && (
           <a class="ver" href={`https://github.com/weir-shell/weir/releases/tag/${releaseTag}`}>{releaseTag}</a>
         )}
         <a class="icon-link" href="https://github.com/weir-shell/weir" aria-label="GitHub">

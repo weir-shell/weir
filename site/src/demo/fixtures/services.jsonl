@@ -1,0 +1,4 @@
+{"name":"api","cpu":0.82,"mem":512,"up":true}
+{"name":"web","cpu":0.31,"mem":256,"up":true}
+{"name":"db","cpu":0.95,"mem":2048,"up":true}
+{"name":"cron","cpu":0.02,"mem":64,"up":false}

@@ -1,6 +1,6 @@
 # The weir guide
 
-Weir is a typed shell-scripting language. You write F#-style
+Weir is a typed functional shell language. You write F#-style
 expressions and run real commands, and a type checker reads the whole
 script before anything runs.
 

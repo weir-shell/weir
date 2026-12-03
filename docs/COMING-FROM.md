@@ -19,7 +19,7 @@ happen.
 | `out=$(git branch)` | `let out = git branch` gives a `seq<string>`, one element per line |
 | `for f in *.txt; do … done` | `for f in Path.glob "*.txt" do …` |
 | `if grep -q pat f; then` | `if grep -q pat f \| succeeds then` |
-| `cmd > out.txt` | `cmd \|> File.write "out.txt"` |
+| `cmd > out.txt` | `cmd \| into "out.txt"` |
 | `$?` | `cmd \| exitCode` (the output still prints; you get the code as an `int`) |
 | `a && b` / `a \|\| b` | `a \| and b` / `a \| or b` |
 | `FOO=1 cmd` | `FOO=1 cmd`, same as bash |
