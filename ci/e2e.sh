@@ -1880,6 +1880,7 @@ pipout=$(printf '%s\n%s\n%s\n' \
   '#quit' | $BIN 2>&1)
 echo "$pipout" | grep -qF "defined: Rowz" || fail "#infer must read '<source> |> from <fmt> as <Name>': $pipout"
 echo "$pipout" | grep -qF "is going away" && fail "the piped spelling is the spelling — no note: $pipout"
+echo "$pipout" | grep -qF "names the element" && fail "a jsonl sample has no top-level array to note: $pipout"
 # the two spellings from before the pipe still read, and name the line to
 # write instead [D:infer-piped]
 oldout=$(printf '%s\n%s\n%s\n%s\n%s\n' \
@@ -2027,6 +2028,7 @@ osarr=$(printf '%s\n%s\n%s\n' \
   '#infer let xs = ns |> from json as Svc' \
   '#quit' | $BIN 2>&1)
 echo "$osarr" | grep -qF "xs : seq<Svc>" || fail "#infer let must bind a top-level array as seq<Name>: $osarr"
+echo "$osarr" | grep -qF "names the element" && fail "#infer let has done the read — no note on how to spell it: $osarr"
 # the script-side leak of the directive spelling teaches, at check
 cat > "$osdir/leak.weir" <<'WEOF'
 let z = ["{}"] |> from json as Zeds
