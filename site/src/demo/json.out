@@ -1,2 +1,0 @@
-acme-api is at v2.4.0
-json.weir:6:38: error: from json: field 'version' expected string, got a number in: {"name": "acme-api", "version": 2}

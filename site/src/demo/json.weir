@@ -1,7 +1,0 @@
-type Pkg = { name: string; version: string }
-
-let pkg = File.read "package.json" |> from json Pkg
-print $"{pkg.name} is at v{pkg.version}"
-
-let bad = File.read "broken.json" |> from json Pkg
-print bad.name

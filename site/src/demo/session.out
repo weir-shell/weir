@@ -1,0 +1,9 @@
+weir> ["app.log"; "package.json"] : seq<string>
+weir> [("timeout", 2); ("full", 1)] : seq<string * int>
+weir> pkg : {| version: string |} = { version = "2.4.0" }
+weir>                     ^
+[1:15-16] type error: expected string, got int
+weir> Error "toInt: not an integer: \"2.4.0\"" : Result<int, string>
+weir> 3 : int
+weir> 1h30m45s : Duration
+weir> 

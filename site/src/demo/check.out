@@ -1,4 +1,0 @@
-check.weir:6:18: type error:
-print ("kept " + kept)
-                 ^^^^
-expected string, got int

@@ -15470,13 +15470,10 @@ done
 echo "e2e ok: homepage hero currency (hero tag run + tag created, beat-1 three-distance check + wrote-nothing, beat-2 --help, the splice refusal, the --can quote — all match live runs)"
 
 demodir=$(mkweirtmp)
-cp "$ROOT"/site/src/demo/fixtures/* "$ROOT"/site/src/demo/*.weir "$demodir/"
-for scene in "$ROOT"/site/src/demo/*.weir; do
-    name=$(basename "$scene" .weir)
-    dout=$(cd "$demodir" && "$BIN" "$name.weir" 2>&1) || true
-    [ "$dout" = "$(cat "$ROOT/site/src/demo/$name.out")" ] || fail "the homepage demo scene '$name' drifted — regenerate site/src/demo/$name.out: $dout"
-done
-echo "e2e ok: homepage demo scenes (every site/src/demo/*.weir run matches its committed .out)"
+cp "$ROOT"/site/src/demo/fixtures/* "$demodir/"
+dout=$(cd "$demodir" && "$BIN" < "$ROOT/site/src/demo/session.txt" 2>&1) || true
+[ "$dout" = "$(cat "$ROOT/site/src/demo/session.out")" ] || fail "the homepage demo session drifted — regenerate site/src/demo/session.out: $dout"
+echo "e2e ok: homepage demo session (site/src/demo/session.txt through the REPL matches its committed session.out)"
 
 # the ported-module findings triage [D:fail-bottom] [D:continuation-siblings]:
 # a fail arm opposite a value arm, a lambda body's tuple block-let, and
