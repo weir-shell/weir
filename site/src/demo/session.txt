@@ -1,1 +1,1 @@
-grep ERROR app.log |> map (split " " >> last) |> countBy id
+cat app.log | grep ERROR |> countBy (split " " >> last)

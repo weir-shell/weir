@@ -11,12 +11,12 @@ const weirGrammar = JSON.parse(
 );
 
 const demoDir = resolve(process.cwd(), "src/demo");
-const demoIn = readFileSync(resolve(demoDir, "session.txt"), "utf8").trimEnd().split("\n");
-const demoOut = readFileSync(resolve(demoDir, "session.out"), "utf8").split("weir> ").slice(1);
-const steps = demoIn.map((code, i) => {
-  const out = (demoOut[i] ?? "").trimEnd();
-  return { code, out: /^\s/.test(out) ? " ".repeat(6) + out : out };
-});
+const steps = [
+  {
+    code: readFileSync(resolve(demoDir, "session.txt"), "utf8").trimEnd(),
+    out: readFileSync(resolve(demoDir, "session.out"), "utf8").trimEnd(),
+  },
+];
 
 ---
 

@@ -1,2 +1,4 @@
-weir> [("timeout", 2); ("full", 1)] : seq<string * int>
-weir> 
+0        1
+───────  ─
+timeout  2
+full     1

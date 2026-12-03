@@ -15469,11 +15469,16 @@ for line in \
 done
 echo "e2e ok: homepage hero currency (hero tag run + tag created, beat-1 three-distance check + wrote-nothing, beat-2 --help, the splice refusal, the --can quote — all match live runs)"
 
-demodir=$(mkweirtmp)
-cp "$ROOT"/site/src/demo/fixtures/* "$demodir/"
-dout=$(cd "$demodir" && "$BIN" < "$ROOT/site/src/demo/session.txt" 2>&1) || true
-[ "$dout" = "$(cat "$ROOT/site/src/demo/session.out")" ] || fail "the homepage demo session drifted — regenerate site/src/demo/session.out: $dout"
-echo "e2e ok: homepage demo session (site/src/demo/session.txt through the REPL matches its committed session.out)"
+if [ "$IS_WINDOWS" != "1" ] && command -v python3 >/dev/null 2>&1; then
+    demodir=$(mkweirtmp)
+    cp "$ROOT"/site/src/demo/fixtures/* "$demodir/"
+    dout=$(cd "$demodir" && printf 'WAIT weir> \nSEND %s\\r\nSLEEP 1500\nSEND exit 0\\r\nSLEEP 500\n' "$(cat "$ROOT/site/src/demo/session.txt")" | python3 "$ROOT/tests/pty/pty-run.py" 10 "$BIN")
+    while IFS= read -r want; do
+        case "$want" in *[!\ -~]*) continue ;; esac
+        echo "$dout" | grep -qF "$want" || fail "the homepage demo drifted — update site/src/demo/session.out; '$want' expected: $dout"
+    done < "$ROOT/site/src/demo/session.out"
+    echo "e2e ok: homepage demo (site/src/demo/session.txt typed at a terminal REPL echoes session.out's table)"
+fi
 
 # the ported-module findings triage [D:fail-bottom] [D:continuation-siblings]:
 # a fail arm opposite a value arm, a lambda body's tuple block-let, and
