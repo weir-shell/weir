@@ -1,7 +1,1 @@
-ls |> where (fun f -> f.bytes > 50B) |> map (fun f -> f.name)
 grep ERROR app.log |> map (split " " >> last) |> countBy id
-let pkg = File.read "package.json" |> from json {| version: string |}
-pkg.version + 1
-toInt pkg.version |> try result
-sh -c "exit 3" | exitCode
-Duration.parse "90m" + 45s
