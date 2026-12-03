@@ -23,6 +23,15 @@
   is still an ordinary name everywhere except before `type` at the
   start of a statement.
 
+### Fixed
+
+- **The REPL no longer paints a reifier red.** In `cat app.log | grep
+  FATAL | succeeds` the last word took the colour of a command that
+  would fail, as did `complete`, `exitCode`, `exec`, `line`, `text`,
+  `into` and `bytes`. After a command's `|` they now take the keyword
+  colour, like `and`, `or` and `orFail`, and so does the `append` of
+  `| into append`. A stage head that names no program is still red.
+
 ## v0.0.107
 
 ### Changed

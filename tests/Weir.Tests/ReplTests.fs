@@ -1961,6 +1961,45 @@ let replColorTests =
             Expect.isFalse (c.Contains "\u001b[1;34mSeq") "not painted as a PATH head"
             Expect.isFalse (c.Contains "\u001b[31mSeq") "not painted as an unknown head"
         }
+        test "a reifier after a command's bar paints as form, like the chain words [D:reifier-term]" {
+            let none = Weir.ReplColor.colorizeRepl (fun _ -> false)
+            let kw (w: string) = $"\x1b[34m{w}\x1b[0m"
+            let red (w: string) = $"\x1b[31m{w}\x1b[0m"
+
+            for r in Weir.Ast.reifierNames do
+                let c = none $"nosuch-a x | nosuch-b y | {r}"
+                Expect.stringContains c (kw r) $"'{r}' after a stage"
+                Expect.stringContains (none $"let v = nosuch-a x | {r}") (kw r) $"'{r}' at a let's right side"
+                Expect.stringContains (none $"(nosuch-a x | {r})") (kw r) $"'{r}' inside a group"
+
+            Expect.stringContains (none "nosuch-a x | and nosuch-b") (kw "and") "the chain word is unchanged"
+
+            Expect.stringContains
+                (none "nosuch-a x | nosuchprogram")
+                (red "nosuchprogram")
+                "an unresolved stage head stays red"
+
+            Expect.stringContains
+                (none "nosuch-a x | and complete")
+                (red "complete")
+                "after a chain word the name is a head again"
+
+            Expect.stringContains (none "complete") (red "complete") "a reifier's name as a statement head is a head"
+            Expect.isFalse ((none "nosuch-a succeeds text").Contains "\x1b[34m") "as an argument it is argv"
+            Expect.isFalse ((none "xs |> complete").Contains(kw "complete")) "after |> it is an expression"
+        }
+        test "into append is one form; the path after it is untouched [D:reifier-term]" {
+            let none = Weir.ReplColor.colorizeRepl (fun _ -> false)
+            let c = none "nosuch-a x | into append out.txt"
+            Expect.stringContains c "\x1b[34minto\x1b[0m \x1b[34mappend\x1b[0m out.txt" "into and append as form"
+            Expect.stringContains (none "nosuch-a x | into out.txt") "\x1b[34minto\x1b[0m out.txt" "the plain form"
+
+            Expect.isFalse
+                ((none "nosuch-a x | into append append").EndsWith "\x1b[34mappend\x1b[0m")
+                "only the first append"
+
+            Expect.isFalse ((none "nosuch-a into append").Contains "\x1b[34m") "into as an argument has no form"
+        }
         test
             "form-words paint as the form: a within kind and a from/to adapter colour keyword, not identifier [D:form-word-hover]" {
             let kw = "\x1b[34m"
