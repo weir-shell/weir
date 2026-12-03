@@ -139,6 +139,8 @@ const labels = [...scenes.map((scene) => scene.label), insideLabel];
   .demo-label {
     color: var(--muted);
     font-family: "Iosevka Aile", system-ui, -apple-system, "Segoe UI", sans-serif;
+    font-size: var(--text-sm);
+    font-weight: 600;
   }
   .demo-scene + .demo-scene { margin-top: var(--space-4); }
   .demo.live { display: grid; }
@@ -177,10 +179,10 @@ const labels = [...scenes.map((scene) => scene.label), insideLabel];
     margin-left: 0.8rem;
     color: var(--muted);
     font-family: "Iosevka Aile", system-ui, -apple-system, "Segoe UI", sans-serif;
+    font-size: var(--text-sm);
+    font-weight: 600;
   }
   .demo.live .demo-label { display: none; }
-  .demo-now::before,
-  .demo-label::before { content: "> // "; }
   @media (pointer: coarse) {
     .demo-dots button { padding: 0.3rem 0.45rem; }
   }
