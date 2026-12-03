@@ -156,6 +156,7 @@ const labels = [...scenes.map((scene) => scene.label), insideLabel];
   .demo-dots {
     display: flex;
     flex-wrap: wrap;
+    --dot-pad: 0.25rem;
     align-items: center;
     margin: var(--space-4) 0 0;
     font-family: "Iosevka Term Ext", ui-monospace, monospace;
@@ -163,9 +164,9 @@ const labels = [...scenes.map((scene) => scene.label), insideLabel];
     line-height: 1.5;
   }
   .demo-dots[hidden] { display: none; }
-  .demo-dots + .demo { margin-top: var(--space-4); }
+  .demo-dots + .demo { margin-top: var(--space-3); }
   .demo-dots button {
-    padding: 0.25rem;
+    padding: var(--dot-pad);
     border: none;
     background: transparent;
     font: inherit;
@@ -185,7 +186,7 @@ const labels = [...scenes.map((scene) => scene.label), insideLabel];
   .demo-dots button[aria-selected="true"] { color: var(--accent); }
   .demo-now {
     flex-basis: 100%;
-    margin-top: var(--space-3);
+    margin-top: calc(var(--space-3) - var(--dot-pad));
     transition: opacity 0.3s ease;
     color: var(--muted);
     font-family: "Iosevka Aile", system-ui, -apple-system, "Segoe UI", sans-serif;
@@ -195,7 +196,7 @@ const labels = [...scenes.map((scene) => scene.label), insideLabel];
   .demo-now.wait { opacity: 0; }
   .demo.live .demo-label { display: none; }
   @media (pointer: coarse) {
-    .demo-dots button { padding: 0.45rem; }
+    .demo-dots { --dot-pad: 0.45rem; }
   }
 
   .what {
