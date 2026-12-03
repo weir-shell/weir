@@ -78,7 +78,7 @@ const labels = [...scenes.map((scene) => scene.label), insideLabel];
 
     <div class="demo-dots" id="demo-dots" role="tablist" aria-label="Examples" hidden>
       {labels.map((label, i) => (
-        <button role="tab" aria-selected={i === 0 ? "true" : "false"} aria-label={label} title={label}>{">"}</button>
+        <button role="tab" aria-selected={i === 0 ? "true" : "false"} aria-label={label} title={label}>{String(i + 1).padStart(2, "0")}</button>
       ))}
       <span class="demo-now" id="demo-now">{labels[0]}</span>
     </div>
@@ -169,7 +169,7 @@ const labels = [...scenes.map((scene) => scene.label), insideLabel];
     border: none;
     background: transparent;
     font: inherit;
-    font-size: 1.3em;
+    font-size: 1.1em;
     line-height: 1;
     font-weight: 700;
     color: var(--border);
