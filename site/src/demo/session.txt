@@ -1,2 +1,2 @@
 #infer let svcs = cat services.jsonl |> from jsonl as _
-svcs |> where (fun s -> s.up) |> map (fun s -> {| s with hot = s.cpu > 0.8 |})
+svcs |> where _.up |> map (fun s -> {| s with hot = s.cpu > 0.8 |})

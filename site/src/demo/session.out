@@ -8,7 +8,7 @@ web   0.31   256  true
 db    0.95  2048  true
 cron  0.02    64  false
 svcs
-weir> svcs |> where (fun s -> s.up) |> map (fun s -> {| s with hot = s.cpu > 0.8 |})
+weir> svcs |> where _.up |> map (fun s -> {| s with hot = s.cpu > 0.8 |})
 name   cpu   mem  up    hot
 ────  ────  ────  ────  ─────
 api   0.82   512  true  true
