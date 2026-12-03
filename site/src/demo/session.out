@@ -6,7 +6,7 @@ weir> cat app.log | grep ERROR |> countBy (split " " >> last)
 ───────  ─
 timeout  2
 full     1
-weir> cat app.log | grep ERROR |> map (sub 0 5) | paste -sd,
+weir> cat app.log | grep ERROR |> map _[..4] | paste -sd,
 10:02,10:04,10:05
 weir> cat app.log | grep FATAL | succeeds
 false

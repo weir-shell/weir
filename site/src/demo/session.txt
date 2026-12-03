@@ -1,7 +1,7 @@
 // | pipes commands, |> crosses into typed code and back
 cat app.log | grep ERROR | wc -l
 cat app.log | grep ERROR |> countBy (split " " >> last)
-cat app.log | grep ERROR |> map (sub 0 5) | paste -sd,
+cat app.log | grep ERROR |> map _[..4] | paste -sd,
 cat app.log | grep FATAL | succeeds
 
 // draft a type from a sample, then reshape the rows
