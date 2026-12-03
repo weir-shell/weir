@@ -234,7 +234,7 @@ The highs and mediums are dev/plans/PLAN-hunt5.md. Open, one line each:
 
 ## From the homepage demo (2026-12-03)
 
-- **`#infer`'s array note prints only when it is actionable.** "the
+- ~~**`#infer`'s array note prints only when it is actionable.**~~ — done in v0.0.107. "the
   sample's top level is an array — 'T' names the element; read it as
   'seq<T>'" (`src/Weir/Infer.fs`) tells the user how to write the
   read. The `#infer let x = … as T` form has already done the read and

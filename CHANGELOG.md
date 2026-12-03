@@ -1,5 +1,16 @@
 # Changelog
 
+## v0.0.107
+
+### Changed
+
+- **`#infer` says how to read an array only when you still have to.**
+  The note "the sample's top level is an array — 'T' names the
+  element; read it as 'seq<T>'" no longer prints for `#infer let x =
+  … as T`, which has already done the read and bound `x : seq<T>`, or
+  for a `jsonl` sample, which has no top-level array. `#infer <source>
+  |> from json as T` over an array still prints it.
+
 ## v0.0.106
 
 ### Added
@@ -34,13 +45,6 @@
   - A pattern placed in a hole (`$"{base}/{pat}"` with `pat =
     "*.md"`) no longer expands; it now matches a file named `*.md`.
     Write that part as text, or use `Path.globPattern`.
-
-- **`#infer` says how to read an array only when you still have to.**
-  The note "the sample's top level is an array — 'T' names the
-  element; read it as 'seq<T>'" no longer prints for `#infer let x =
-  … as T`, which has already done the read and bound `x : seq<T>`, or
-  for a `jsonl` sample, which has no top-level array. `#infer <source>
-  |> from json as T` over an array still prints it.
 
 ### Fixed
 
