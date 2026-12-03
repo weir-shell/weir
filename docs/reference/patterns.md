@@ -120,7 +120,7 @@ match arm, `let`, parameter, lambda, or nested.
 - Cases of a union declared in the same file are written bare.
 
 ```weir
-["module Shapes"; "type Shape = Circle of int | Square of int"; "type Tag = Tag of string"]
+["module Shapes"; "pub type Shape = Circle of int | Square of int"; "pub type Tag = Tag of string"]
     |> File.write "shapes.weir"
 let use = <<<
     import "./shapes.weir"
@@ -144,7 +144,7 @@ declaring module and outside it. Binder positions take it too, since
 one case cannot fail to match.
 
 ```weir
-["module Mail"; "type Email = Email of string"; "    validate s = if not (Str.contains \"@\" s) then fail \"no @\""]
+["module Mail"; "pub type Email = Email of string"; "    validate s = if not (Str.contains \"@\" s) then fail \"no @\""]
     |> File.write "mail-v.weir"
 let use = <<<
     import "./mail-v.weir"

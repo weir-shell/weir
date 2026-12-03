@@ -694,7 +694,7 @@ let b22 d =
 
 let b23A = <<<
     module A
-    type Pt = { x: int; y: int }
+    pub type Pt = { x: int; y: int }
 
 let b23B = <<<
     module B

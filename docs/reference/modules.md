@@ -145,7 +145,7 @@ construction: `X.Email "a@b"` is refused, naming `X.Email.create`.
 let langA = <<<
     module
 
-    type LangDefaults = { symbol: string }
+    pub type LangDefaults = { symbol: string }
 
     let make : string -> LangDefaults
 
@@ -154,7 +154,7 @@ let langA = <<<
 let langB = <<<
     module
 
-    type LangDefaults = { symbol: string; style: string }
+    pub type LangDefaults = { symbol: string; style: string }
 
 let root = <<<
     import "./lang-a.weir" as A
@@ -174,12 +174,12 @@ weir use-langs.weir
 let paintA = <<<
     module
 
-    type Paint = Paint of string
+    pub type Paint = Paint of string
 
 let paintB = <<<
     module
 
-    type Paint = Paint of int
+    pub type Paint = Paint of int
 
 let walls = <<<
     import "./paint-a.weir" as A
