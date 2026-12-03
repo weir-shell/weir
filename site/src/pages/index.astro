@@ -138,10 +138,10 @@ const labels = [...scenes.map((scene) => scene.label), insideLabel];
   .demo-out { color: var(--muted); margin-bottom: 0.35rem; }
   .demo-label {
     color: var(--muted);
-    margin-bottom: 0.35rem;
+    font-family: "Iosevka Aile", system-ui, -apple-system, "Segoe UI", sans-serif;
+    font-size: var(--text-sm);
+    font-weight: 600;
   }
-  .demo-label::before,
-  .demo-now::before { content: "// "; }
   .demo-scene + .demo-scene { margin-top: var(--space-4); }
   .demo.live { display: grid; }
   .demo.live .demo-scene { grid-area: 1 / 1; min-width: 0; margin-top: 0; }
@@ -155,18 +155,19 @@ const labels = [...scenes.map((scene) => scene.label), insideLabel];
   .demo-scene.wait { visibility: hidden; transition: opacity 0.3s ease, visibility 0s 0.3s; }
   .demo-dots {
     display: flex;
-    flex-wrap: wrap;
-    --dot-pad: 0rem;
     align-items: baseline;
     margin: var(--space-4) 0 0;
+    padding-bottom: var(--space-2);
+    border-bottom: 1px solid var(--border);
     font-family: "Iosevka Term Ext", ui-monospace, monospace;
     font-size: var(--text-code);
     line-height: 1.5;
   }
   .demo-dots[hidden] { display: none; }
-  .demo-dots + .demo { margin-top: 0.35rem; }
+  .demo-dots + .demo { margin-top: var(--space-3); }
   .demo-dots button {
-    padding: var(--dot-pad) 0.3rem;
+    flex: none;
+    padding: 0 0.3rem;
     border: none;
     background: transparent;
     font: inherit;
@@ -180,16 +181,32 @@ const labels = [...scenes.map((scene) => scene.label), insideLabel];
   .demo-dots button:hover { color: var(--muted); }
   .demo-dots button[aria-selected="true"] { color: var(--accent); }
   .demo-now {
-    flex-basis: 100%;
-    margin-top: calc(var(--space-3) - var(--dot-pad));
+    flex: 0 1 auto;
+    min-width: 0;
+    margin: 0 0.7rem 0 0.25rem;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
     transition: opacity 0.3s ease;
-    color: var(--muted);
+    color: var(--accent);
+    font-family: "Iosevka Aile", system-ui, -apple-system, "Segoe UI", sans-serif;
+    font-size: var(--text-sm);
+    font-weight: 600;
   }
   .demo-now.wait { opacity: 0; }
   .demo.live .demo-label { display: none; }
   @media (pointer: coarse) {
-    .demo-dots { --dot-pad: 0.3rem; }
-    .demo-dots button { padding: var(--dot-pad) 0.45rem; }
+    .demo-dots button { padding: 0.3rem 0.45rem; }
+  }
+  @media (max-width: 52rem) {
+    .demo-dots { flex-wrap: wrap; }
+    .demo-now {
+      order: 1;
+      flex-basis: 100%;
+      min-height: 3em;
+      margin: var(--space-2) 0 0;
+      white-space: normal;
+    }
   }
 
   .what {
@@ -261,7 +278,10 @@ const labels = [...scenes.map((scene) => scene.label), insideLabel];
     const now = document.getElementById("demo-now");
     const mark = (i: number) => {
       dots.forEach((d, n) => d.setAttribute("aria-selected", n === i ? "true" : "false"));
-      if (now) now.textContent = dots[i]?.title ?? "";
+      if (now && dots[i]) {
+        dots[i].after(now);
+        now.textContent = now.title = dots[i].title;
+      }
     };
     const show = (i: number) => {
       run++;
