@@ -15,7 +15,7 @@ api   0.82   512  true  true
 web   0.31   256  true  false
 db    0.95  2048  true  true
 
-// a command's output is a value
+// | pipes commands, |> carries the output into an expression
 weir> cat app.log | grep ERROR |> countBy (split " " >> last)
 0        1
 ───────  ─
