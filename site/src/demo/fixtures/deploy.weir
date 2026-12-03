@@ -1,0 +1,12 @@
+/// ship a build to an environment
+type Cli = {
+    /// where to deploy
+    env: string
+    /// how many copies
+    [<Default 2>] replicas: int
+    /// print the plan, change nothing
+    dryRun: bool
+}
+
+let cli = Args.load Cli
+print $"deploying {cli.replicas}x to {cli.env}"

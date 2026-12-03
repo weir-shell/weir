@@ -11,3 +11,7 @@ svcs |> map _.nmae
 // durations and sizes are types, not strings
 90m + 45s
 512MiB * 4 > 1GiB
+
+// a script: its flags are a typed record
+$ cat deploy.weir
+$ weir deploy.weir --help

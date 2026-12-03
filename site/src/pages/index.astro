@@ -12,18 +12,21 @@ const weirGrammar = JSON.parse(
 
 const demoDir = resolve(process.cwd(), "src/demo");
 const scenes = readFileSync(resolve(demoDir, "session.out"), "utf8")
-  .trim()
-  .split(/\n\n+/)
+  .split(/^(?=\/\/ )/m)
   .map((scene) => {
-    const [label, ...rest] = scene.split("\n");
-    const steps = rest
-      .join("\n")
-      .split(/^weir> /m)
-      .slice(1)
-      .map((part) => {
-        const [code, ...out] = part.trimEnd().split("\n");
-        return { code, out: out.join("\n") };
+    const [label, ...rest] = scene.trimEnd().split("\n");
+    const parts = rest.join("\n").split(/^(weir> |\$ )/m).slice(1);
+    const steps = [];
+    for (let i = 0; i < parts.length; i += 2) {
+      const [code, ...out] = parts[i + 1].trimEnd().split("\n");
+      steps.push({
+        prompt: parts[i],
+        code,
+        out: out.join("\n"),
+        shell: parts[i] === "$ ",
+        file: parts[i] === "$ " && /^cat \S+\.weir$/.test(code),
       });
+    }
     return { label: label.replace(/^\/\/\s*/, ""), steps };
   });
 
@@ -66,8 +69,8 @@ const scenes = readFileSync(resolve(demoDir, "session.out"), "utf8")
           <div class="demo-label"><Code code={`// ${scene.label}`} lang={weirGrammar} themes={queilThemes} defaultColor={false} inline /></div>
           {scene.steps.map((s) => (
             <div class="demo-step">
-              <div class="demo-in"><span class="demo-prompt">weir&gt; </span><Code code={s.code} lang={weirGrammar} themes={queilThemes} defaultColor={false} inline /></div>
-              <div class="demo-out">{s.out}</div>
+              <div class="demo-in"><span class="demo-prompt">{s.prompt}</span><span class="demo-cmd">{s.shell ? s.code : <Code code={s.code} lang={weirGrammar} themes={queilThemes} defaultColor={false} inline />}</span></div>
+              <div class="demo-out">{s.file ? <Code code={s.out} lang={weirGrammar} themes={queilThemes} defaultColor={false} /> : s.out}</div>
             </div>
           ))}
         </div>
@@ -105,7 +108,7 @@ const scenes = readFileSync(resolve(demoDir, "session.out"), "utf8")
   .demo-out { white-space: pre; }
   #demo .astro-code,
   #demo .astro-code span { background-color: transparent; }
-  #demo .astro-code { padding: 0; border: none; border-radius: 0; font-size: inherit; }
+  #demo .astro-code { margin: 0; padding: 0; border: none; border-radius: 0; box-shadow: none; font-size: inherit; }
   .demo-prompt { color: var(--accent); }
   .demo-out { color: var(--muted); margin-bottom: 0.35rem; }
   .demo-label { white-space: pre; }
@@ -173,7 +176,7 @@ const scenes = readFileSync(resolve(demoDir, "session.out"), "utf8")
     const sceneParts = [...demo.querySelectorAll<HTMLElement>(".demo-scene")].map((scene) => ({
       scene,
       steps: [...scene.querySelectorAll<HTMLElement>(".demo-step")].map((step) => {
-        const code = step.querySelector<HTMLElement>(".astro-code");
+        const code = step.querySelector<HTMLElement>(".demo-cmd");
         const texts: [Text, string][] = [];
         if (code) {
           const walk = document.createTreeWalker(code, NodeFilter.SHOW_TEXT);

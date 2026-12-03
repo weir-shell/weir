@@ -32,3 +32,26 @@ weir> 90m + 45s
 1h30m45s
 weir> 512MiB * 4 > 1GiB
 true
+
+// a script: its flags are a typed record
+$ cat deploy.weir
+/// ship a build to an environment
+type Cli = {
+    /// where to deploy
+    env: string
+    /// how many copies
+    [<Default 2>] replicas: int
+    /// print the plan, change nothing
+    dryRun: bool
+}
+
+let cli = Args.load Cli
+print $"deploying {cli.replicas}x to {cli.env}"
+$ weir deploy.weir --help
+usage: deploy.weir [flags]
+
+ship a build to an environment
+
+  -e, --env <string>          required — where to deploy
+  -r, --replicas <int>        default: 2 — how many copies
+  -d, --dry-run               print the plan, change nothing

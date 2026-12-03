@@ -15474,12 +15474,17 @@ if [ "$IS_WINDOWS" != "1" ] && command -v python3 >/dev/null 2>&1; then
     cp "$ROOT"/site/src/demo/fixtures/* "$demodir/"
     dscn='WAIT weir> '
     while IFS= read -r din; do
-        case "$din" in ""|"//"*) continue ;; esac
+        case "$din" in ""|"//"*|'$ '*) continue ;; esac
         dscn="$dscn"$'\n'"SEND $din\\r"$'\n''SLEEP 1500'
     done < "$ROOT/site/src/demo/session.txt"
     dout=$(cd "$demodir" && printf '%s\nSEND exit 0\\r\nSLEEP 500\n' "$dscn" | NO_COLOR=1 python3 "$ROOT/tests/pty/pty-run.py" 40 "$BIN")
+    mkdir "$demodir/.bin"
+    ln -s "$BIN" "$demodir/.bin/weir"
+    while IFS= read -r din; do
+        case "$din" in '$ '*) dout="$dout"$'\n'"$(cd "$demodir" && PATH="$demodir/.bin:$PATH" sh -c "${din#'$ '} 2>&1")" ;; esac
+    done < "$ROOT/site/src/demo/session.txt"
     while IFS= read -r want; do
-        case "$want" in ""|"//"*|"weir> "*|*[!\ -~]*) continue ;; esac
+        case "$want" in ""|"//"*|"weir> "*|'$ '*|*[!\ -~]*) continue ;; esac
         echo "$dout" | grep -qF -- "$want" || fail "the homepage demo drifted — update site/src/demo/session.out; '$want' expected: $dout"
     done < "$ROOT/site/src/demo/session.out"
     echo "e2e ok: homepage demo (site/src/demo/session.txt typed at a terminal REPL echoes every line of session.out)"
