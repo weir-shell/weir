@@ -1,4 +1,4 @@
-// | pipes commands, |> crosses into typed code and back
+// | pipes into a command, |> pipes into typed code
 weir> cat app.log
 10:01 INFO start
 10:02 ERROR db timeout

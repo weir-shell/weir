@@ -1,4 +1,4 @@
-// | pipes commands, |> crosses into typed code and back
+// | pipes into a command, |> pipes into typed code
 cat app.log
 cat app.log | grep ERROR | wc -l
 cat app.log | grep ERROR |> countBy (split " " >> last)

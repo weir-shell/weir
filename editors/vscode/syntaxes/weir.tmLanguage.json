@@ -69,6 +69,9 @@
           "include": "#adapter-word"
         },
         {
+          "include": "#reifier"
+        },
+        {
           "include": "#keywords"
         },
         {
@@ -173,6 +176,9 @@
       "include": "#adapter-word"
     },
     {
+      "include": "#reifier"
+    },
+    {
       "include": "#keywords"
     },
     {
@@ -263,6 +269,18 @@
         },
         "3": {
           "name": "keyword.other.adapter.weir"
+        }
+      }
+    },
+    "reifier": {
+      "comment": "a reifier or chain word after a command's `|` is form, not a program [D:reifier-term] [D:cmd-chaining]. Something must stand before the `|` and no `->`/`when` may follow, so a match arm's `| line ->` binder stays a name.",
+      "match": "(?<=\\S)[ \\t]*(\\|)[ \\t]*(complete|succeeds|exitCode|orFail|exec|line|text|into|bytes|and|or)\\b(?![ \\t]*(?:->|when\\b))",
+      "captures": {
+        "1": {
+          "name": "keyword.operator.weir"
+        },
+        "2": {
+          "name": "keyword.other.reifier.weir"
         }
       }
     },
