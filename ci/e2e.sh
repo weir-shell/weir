@@ -15472,10 +15472,14 @@ echo "e2e ok: homepage hero currency (hero tag run + tag created, beat-1 three-d
 if [ "$IS_WINDOWS" != "1" ] && command -v python3 >/dev/null 2>&1; then
     demodir=$(mkweirtmp)
     cp "$ROOT"/site/src/demo/fixtures/* "$demodir/"
-    dout=$(cd "$demodir" && printf 'WAIT weir> \nSEND %s\\r\nSLEEP 1500\nSEND exit 0\\r\nSLEEP 500\n' "$(cat "$ROOT/site/src/demo/session.txt")" | python3 "$ROOT/tests/pty/pty-run.py" 10 "$BIN")
+    dscn='WAIT weir> '
+    while IFS= read -r din; do
+        dscn="$dscn"$'\n'"SEND $din\\r"$'\n''SLEEP 1500'
+    done < "$ROOT/site/src/demo/session.txt"
+    dout=$(cd "$demodir" && printf '%s\nSEND exit 0\\r\nSLEEP 500\n' "$dscn" | NO_COLOR=1 python3 "$ROOT/tests/pty/pty-run.py" 15 "$BIN")
     while IFS= read -r want; do
-        case "$want" in *[!\ -~]*) continue ;; esac
-        echo "$dout" | grep -qF "$want" || fail "the homepage demo drifted — update site/src/demo/session.out; '$want' expected: $dout"
+        case "$want" in "weir> "*|*[!\ -~]*) continue ;; esac
+        echo "$dout" | grep -qF -- "$want" || fail "the homepage demo drifted — update site/src/demo/session.out; '$want' expected: $dout"
     done < "$ROOT/site/src/demo/session.out"
     echo "e2e ok: homepage demo (site/src/demo/session.txt typed at a terminal REPL echoes session.out's table)"
 fi

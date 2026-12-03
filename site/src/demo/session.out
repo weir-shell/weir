@@ -1,4 +1,16 @@
-0        1
-───────  ─
-timeout  2
-full     1
+weir> #infer let svcs = cat services.jsonl |> from jsonl as _
+defined: Type1 (1 type)
+  note: the sample's top level is an array — 'Type1' names the element; read it as 'seq<Type1>'
+name   cpu   mem  up
+────  ────  ────  ─────
+api   0.82   512  true
+web   0.31   256  true
+db    0.95  2048  true
+cron  0.02    64  false
+svcs
+weir> svcs |> where (fun s -> s.up) |> map (fun s -> {| s with hot = s.cpu > 0.8 |})
+name   cpu   mem  up    hot
+────  ────  ────  ────  ─────
+api   0.82   512  true  true
+web   0.31   256  true  false
+db    0.95  2048  true  true

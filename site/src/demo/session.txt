@@ -1,1 +1,2 @@
-cat app.log | grep ERROR |> countBy (split " " >> last)
+#infer let svcs = cat services.jsonl |> from jsonl as _
+svcs |> where (fun s -> s.up) |> map (fun s -> {| s with hot = s.cpu > 0.8 |})
