@@ -78,6 +78,27 @@ scratch holds build.log
 cleanup runs on every exit
 scratch.weir:5:9: error: command failed with exit code 3: sh -c exit 3
 
+// an http server lives exactly as long as its scope
+$ cat serve.weir
+let route req =
+    match req.method, req.path with
+    | Get, "/health" -> Reply.text 200 "ok"
+    | Get, Regex @"^/hello/(\w+)$" name -> Reply.json 200 {| hello = name |}
+    | _ -> Reply.text 404 "not found"
+
+within serve srv handler=route
+    let base = $"http://localhost:{Server.port srv}"
+    for path in ["/health"; "/hello/weir"; "/nope"] do
+        let r = Http.send (Http.get $"{base}{path}")
+        print $"{path} -> {r.status} {r.body |> Str.join ""}"
+
+print "scope closed, port freed"
+$ weir serve.weir
+/health -> 200 ok
+/hello/weir -> 200 {"hello":"weir"}
+/nope -> 404 not found
+scope closed, port freed
+
 // yaml is checked syntax: splice values in, patch by structure
 $ cat manifest.weir
 let app = "web"

@@ -24,6 +24,10 @@ $ weir users.weir
 $ cat scratch.weir
 $ weir scratch.weir
 
+// an http server lives exactly as long as its scope
+$ cat serve.weir
+$ weir serve.weir
+
 // yaml is checked syntax: splice values in, patch by structure
 $ cat manifest.weir
 $ weir manifest.weir

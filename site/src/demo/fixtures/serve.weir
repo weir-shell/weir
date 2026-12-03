@@ -1,0 +1,13 @@
+let route req =
+    match req.method, req.path with
+    | Get, "/health" -> Reply.text 200 "ok"
+    | Get, Regex @"^/hello/(\w+)$" name -> Reply.json 200 {| hello = name |}
+    | _ -> Reply.text 404 "not found"
+
+within serve srv handler=route
+    let base = $"http://localhost:{Server.port srv}"
+    for path in ["/health"; "/hello/weir"; "/nope"] do
+        let r = Http.send (Http.get $"{base}{path}")
+        print $"{path} -> {r.status} {r.body |> Str.join ""}"
+
+print "scope closed, port freed"
