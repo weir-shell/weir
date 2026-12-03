@@ -1649,6 +1649,13 @@ type TypeEnv = {
     // the migration (the signature to add, type included). Empty
     // for builtin modules and single-file runs.
     ModulePrivate: Map<string, Map<string, Scheme>>
+    // the file's own declared types [D:pub-types]: name -> whether it
+    // is `pub`
+    OwnTypes: Map<string, bool>
+    // imported modules' private types [D:pub-types]: alias -> a private
+    // type's name, or a private union's case -> that type's name. Never
+    // resolvable — carried so naming one can teach `pub type`
+    ModulePrivateTypes: Map<string, Map<string, string>>
     // anonymous literal defs minted mid-statement [D:anon-literals]:
     // a literal's canonical name exists only after inference — too
     // late for the withAnonDefs pre-walk — so the check arm writes

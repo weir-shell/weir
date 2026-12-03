@@ -7770,7 +7770,7 @@ let validatedTypeTests =
         "        if not (Str.contains \"@\" s) then fail $\"not an email: {s}\""
     ]
 
-    let emailModule = [ "module Mail" ] @ email
+    let emailModule = [ "module Mail"; "pub " + List.head email ] @ List.tail email
 
     let errs lines = errorMsgsIn "v.weir" lines
 
@@ -8349,7 +8349,7 @@ let validatedTypeTests =
         test "the writer's case table: a validated case and a tagged case of one name refuse; two validated share" {
             let other = [
                 "module Other"
-                "type Email = Email of int"
+                "pub type Email = Email of int"
                 "    validate n = if n <= 0 then fail \"neg\""
             ]
 
@@ -8386,7 +8386,7 @@ let validatedTypeTests =
         test "qualified access from another module; an ambiguous bare create names both spellings" {
             let other = [
                 "module Other"
-                "type Email = Email of int"
+                "pub type Email = Email of int"
                 "    validate n = if n <= 0 then fail \"neg\""
             ]
 
@@ -8395,7 +8395,7 @@ let validatedTypeTests =
                     "mail.weir",
                     emailModule
                     @ [
-                        "type Contact = { name: string; email: Email }"
+                        "pub type Contact = { name: string; email: Email }"
                         "let mk : string -> Email"
                         "let mk s = Email.create s"
                     ]
@@ -8487,9 +8487,9 @@ let validatedTypeTests =
                     "vt.weir",
                     [
                         "module Vt"
-                        "type ConfigFile = ConfigFile of string"
+                        "pub type ConfigFile = ConfigFile of string"
                         "    validate s = ()"
-                        "type Cmd = {"
+                        "pub type Cmd = {"
                         "    conf: ConfigFile"
                         "    label: string"
                         "}"
@@ -8550,9 +8550,9 @@ let qualifiedTypeNameTests =
     let a = [
         "module"
         ""
-        "type LangDefaults = { symbol: string }"
+        "pub type LangDefaults = { symbol: string }"
         ""
-        "type Shape ="
+        "pub type Shape ="
         "    | Circle of int"
         "    | Square of int"
         ""
@@ -8569,9 +8569,9 @@ let qualifiedTypeNameTests =
     let b = [
         "module"
         ""
-        "type LangDefaults = { symbol: string; style: string }"
+        "pub type LangDefaults = { symbol: string; style: string }"
         ""
-        "type Shape ="
+        "pub type Shape ="
         "    | Circle of int"
         "    | Tri of int"
         ""
@@ -8614,8 +8614,8 @@ let qualifiedTypeNameTests =
                     [ "module M" ]
                     @ both
                     @ [
-                        "type Both = { a: A.LangDefaults; b: seq<B.LangDefaults> }"
-                        "type Pick ="
+                        "pub type Both = { a: A.LangDefaults; b: seq<B.LangDefaults> }"
+                        "pub type Pick ="
                         "    | First of A.LangDefaults"
                         "    | Second of B.LangDefaults"
                         "let pair : string -> Both"
@@ -8672,7 +8672,7 @@ let qualifiedTypeNameTests =
                     [ "module S" ]
                     @ both
                     @ [ "let f : LangDefaults -> string"; "let f d = d.symbol" ]
-                    "field.weir", [ "module F" ] @ both @ [ "type W = { d: LangDefaults }" ]
+                    "field.weir", [ "module F" ] @ both @ [ "pub type W = { d: LangDefaults }" ]
                     "load.weir", both @ [ "let e = Env.load LangDefaults"; "print e.symbol" ]
                 ]
                 (fun td ->
@@ -8709,14 +8709,14 @@ let qualifiedTypeNameTests =
                     "a.weir",
                     [
                         "module A"
-                        "type Cfg = { name: string }"
+                        "pub type Cfg = { name: string }"
                         "let mk : string -> Cfg"
                         "let mk s = { name = s }"
                     ]
                     "b.weir",
                     [
                         "module B"
-                        "type Cfg = { name: string }"
+                        "pub type Cfg = { name: string }"
                         "let mk : string -> Cfg"
                         "let mk s = { name = s }"
                     ]
@@ -8762,7 +8762,7 @@ let qualifiedTypeNameTests =
                     [ "module M" ]
                     @ both
                     @ [
-                        "type Both = { a: A.LangDefaults; b: B.LangDefaults }"
+                        "pub type Both = { a: A.LangDefaults; b: B.LangDefaults }"
                         "let pair : string -> Both"
                         "let pair s = { a = A.make s; b = B.make s }"
                     ]
@@ -8819,8 +8819,8 @@ let qualifiedTypeNameTests =
         test "one record name, two wire tables, in one write refuses [D:wire-keys]" {
             withDir
                 [
-                    "a.weir", [ "module A"; "type Cfg = {"; "    [<Wire \"nm\">]"; "    name: string"; "}" ]
-                    "b.weir", [ "module B"; "type Cfg = { name: string }" ]
+                    "a.weir", [ "module A"; "pub type Cfg = {"; "    [<Wire \"nm\">]"; "    name: string"; "}" ]
+                    "b.weir", [ "module B"; "pub type Cfg = { name: string }" ]
                     "w.weir",
                     both
                     @ [
@@ -8858,7 +8858,7 @@ let qualifiedTypeNameTests =
 
                 Expect.equal
                     (Weir.Lsp.definitionTarget entry lines 4 12)
-                    (Some(Some(System.IO.Path.Combine(td, "b.weir")), 3, 6, 12))
+                    (Some(Some(System.IO.Path.Combine(td, "b.weir")), 3, 10, 12))
                     "the qualified literal's type jumps to B's declaration")
         }
     ]

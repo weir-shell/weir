@@ -410,6 +410,12 @@ let private notInModuleMsg (m: string) (t: string) (owned: string list) : string
 let unknownTypeMsg (env: TypeEnv) (n: string) : string =
     match resolveTypeName env n with
     | TypeAmbiguous qs -> ambiguousTypeMsg n qs
+    | TypeNotInModule(m, t, _) when
+        env.ModulePrivateTypes
+        |> Map.tryFind m
+        |> Option.exists (fun hidden -> Map.tryFind t hidden = Some t)
+        ->
+        $"type '{m}.{t}' is private to its module — write 'pub type {t}' there to export it"
     | TypeNotInModule(m, t, owned) -> notInModuleMsg m t owned
     | _ when n.IndexOf '.' > 0 ->
         let m = n.Substring(0, n.IndexOf '.')
@@ -460,7 +466,7 @@ let rec canonTyKeeping (self: string) (env: TypeEnv) (span: Span) (ty: Ty) : Res
             match resolveTypeName env n with
             | TypeKey k -> Ok(TNamed(k, args'))
             | TypeAmbiguous qs -> err span (ambiguousTypeMsg n qs)
-            | TypeNotInModule(m, t, owned) -> err span (notInModuleMsg m t owned)
+            | TypeNotInModule _ -> err span (unknownTypeMsg env n)
             | TypeUnresolved -> Ok(TNamed(n, args')))
     | t -> Ok t
 
@@ -6332,6 +6338,20 @@ let rec private infer (ctx: Ctx) (env: TypeEnv) (expr: Expr) : Result<TypedExpr,
                     // signature to add, its inferred type included);
                     // did-you-mean stays scoped to the signed members
                     match env.ModulePrivate |> Map.tryFind m |> Option.bind (Map.tryFind field) with
+                    | _ when
+                        env.ModulePrivateTypes
+                        |> Map.tryFind m
+                        |> Option.exists (Map.containsKey field)
+                        ->
+                        let owner = env.ModulePrivateTypes[m][field]
+
+                        return!
+                            err
+                                fieldSpan
+                                (if owner = field then
+                                     $"type '{m}.{field}' is private to its module — write 'pub type {field}' there to export it"
+                                 else
+                                     $"'{m}.{field}' is a case of the private type '{owner}' — write 'pub type {owner}' in the module to export it")
                     | Some priv ->
                         let hint = didYouMean field (Map.keys members)
 

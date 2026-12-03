@@ -5904,18 +5904,18 @@ let qualifiedCasePatternTests =
     let runs td entry label =
         Expect.equal (Weir.Script.run (System.IO.Path.Combine(td, entry)) []) 0 $"{label}: runs clean"
 
-    let contract = [ "module Contract"; ""; "type Ghost = Ghost of string" ]
-    let spirit = [ "module Spirit"; ""; "type Spook = Ghost of int" ]
+    let contract = [ "module Contract"; ""; "pub type Ghost = Ghost of string" ]
+    let spirit = [ "module Spirit"; ""; "pub type Spook = Ghost of int" ]
 
     let a = [
         "module A"
         ""
-        "type Ghost = Ghost of string"
-        "type Multi = One of int | Two"
-        "type Box = Box of Ghost"
+        "pub type Ghost = Ghost of string"
+        "pub type Multi = One of int | Two"
+        "pub type Box = Box of Ghost"
     ]
 
-    let b = [ "module B"; ""; "type Ghost = Ghost of int" ]
+    let b = [ "module B"; ""; "pub type Ghost = Ghost of int" ]
     let both = [ "import \"a.weir\""; "import \"b.weir\"" ]
 
     let tree (extra: (string * string list) list) f =
@@ -8430,12 +8430,12 @@ let replImportTests =
                     Expect.stringContains (run "N.v") "7 : int" "the new alias reads the edit"
                     Expect.stringContains (run "M.w") "\"new\"" "the old alias stays"
                     // a re-import whose module changed a type's shape replaces it
-                    write m [ "module M"; "type R = { a: int }"; "let r : R"; "let r = { a = 1 }" ]
+                    write m [ "module M"; "pub type R = { a: int }"; "let r : R"; "let r = { a = 1 }" ]
                     run "import \"./m.weir\"" |> ignore
 
                     write m [
                         "module M"
-                        "type R = { a: int; b: string }"
+                        "pub type R = { a: int; b: string }"
                         "let r : R"
                         "let r = { a = 2; b = \"x\" }"
                     ]
@@ -8451,11 +8451,11 @@ let replImportTests =
             withTempDir "weir-replimp" (fun dir ->
                 inCwd dir (fun () ->
                     let m = Path.Combine(dir, "m.weir")
-                    write m [ "module M"; "type R = { a: int }"; "let r : R"; "let r = { a = 1 }" ]
+                    write m [ "module M"; "pub type R = { a: int }"; "let r : R"; "let r = { a = 1 }" ]
 
                     write (Path.Combine(dir, "o.weir")) [
                         "module O"
-                        "type R = { c: bool }"
+                        "pub type R = { c: bool }"
                         "let r : R"
                         "let r = { c = true }"
                     ]
@@ -8466,7 +8466,7 @@ let replImportTests =
 
                     write m [
                         "module M"
-                        "type R = { a: int; b: string }"
+                        "pub type R = { a: int; b: string }"
                         "let r : R"
                         "let r = { a = 2; b = \"x\" }"
                     ]
@@ -8627,7 +8627,7 @@ let parallelImportTests =
             withTempDir "weir-vendored-twin" (fun dir ->
                 let hook = [
                     "module Webhook"
-                    "type Hook = { url: string }"
+                    "pub type Hook = { url: string }"
                     "let hook : string -> Hook"
                     "let hook url = { url = url }"
                     "let describe : Hook -> string"
@@ -8697,7 +8697,7 @@ let parallelImportTests =
                     write (Path.Combine(mods, home)) "top.weir" [
                         "module Top"
                         "import \"./util.weir\" as Util"
-                        "type T = T of string"
+                        "pub type T = T of string"
                         "let make : unit -> T"
                         "let make () = T Util.word"
                         "let read : T -> string"

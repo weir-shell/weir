@@ -1077,13 +1077,31 @@ let rec loadModuleCachedWith
                                     // is the export — signed members and declared types'
                                     // constructors cross; unsigned members stay private
                                     // (carried for the import-of-private error only)
-                                    let ctorNames =
-                                        typeDefs
-                                        |> List.collect (fun (_, d) ->
-                                            match d with
-                                            | Union u -> u.Cases |> List.map fst
-                                            | Record _ -> [])
+                                    // only a `pub` type crosses [D:pub-types]: its
+                                    // name, its definition and its cases
+                                    let pubTypes =
+                                        moduleBody
+                                        |> List.choose (function
+                                            // a command signature is no import: its
+                                            // types are its whole content
+                                            | _, CType(decl, _) when decl.Pub || sigContract -> Some decl.Name
+                                            | _ -> None)
                                         |> Set.ofList
+
+                                    let casesOf (defs: (string * TypeDef) list) =
+                                        defs
+                                        |> List.collect (fun (n, d) ->
+                                            match d with
+                                            | Union u -> u.Cases |> List.map (fun (c, _) -> c, n)
+                                            | Record _ -> [])
+
+                                    let privateTypes =
+                                        let hidden = typeDefs |> List.filter (fun (n, _) -> not (pubTypes.Contains n))
+                                        (hidden |> List.map (fun (n, _) -> n, n)) @ casesOf hidden
+
+                                    let allCtorNames = casesOf typeDefs |> List.map fst |> Set.ofList
+                                    let typeDefs = typeDefs |> List.filter (fun (n, _) -> pubTypes.Contains n)
+                                    let ctorNames = casesOf typeDefs |> List.map fst |> Set.ofList
 
                                     // own = declared in this body, a builtin's name
                                     // included — exported, reachable qualified
@@ -1097,6 +1115,8 @@ let rec loadModuleCachedWith
                                             | _ -> [])
                                         |> Set.ofList
                                         |> Set.union ctorNames
+
+                                    let privateCtors = Set.difference allCtorNames ctorNames
 
                                     let ownMembers =
                                         finalTenv.Values
@@ -1163,7 +1183,8 @@ let rec loadModuleCachedWith
                                         AbsPath = absPath
                                         TypeDefs = typeDefs @ reachableDefs
                                         Members = members
-                                        PrivateMembers = privateMembers
+                                        PrivateMembers = privateMembers |> List.filter (fun (n, _) -> not (privateCtors.Contains n))
+                                        PrivateTypes = privateTypes
                                         MemberDocs =
                                             let byLine =
                                                 docAttachments rawLines

@@ -2595,8 +2595,8 @@ let completionTypeNameTests =
                         Path.Combine(dir, "m.weir"),
                         [
                             "module M"
-                            "type Cfg = { a: int }"
-                            "type Mail = Email of string"
+                            "pub type Cfg = { a: int }"
+                            "pub type Mail = Email of string"
                             "    validate s = if not (Str.contains \"@\" s) then fail \"no @\""
                             "let mk : int -> Cfg"
                             "let mk n = { a = n }"

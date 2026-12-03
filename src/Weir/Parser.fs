@@ -5874,13 +5874,15 @@ let private typeDecl =
     >>= fun (p, attrs) ->
         let core =
             pipe4
-                (declKeyword "type" >>. ident .>>. typeParams .>> str_ws "=")
+                (opt (attempt (declKeyword "pub" .>> followedBy (declKeyword "type")))
+                 .>>. (declKeyword "type" >>. ident .>>. typeParams .>> str_ws "="))
                 (recordBody <|> unionBody)
                 (opt validateClause)
                 getPosition
-                (fun (name, tps) body validate e ->
+                (fun (pub, (name, tps)) body validate e ->
                     SType {
                         Name = name
+                        Pub = pub.IsSome
                         Params = tps
                         Body = body
                         Attrs = defaultArg attrs []

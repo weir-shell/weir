@@ -443,6 +443,8 @@ type Validator = {
 
 type Decl = {
     Name: string
+    // `pub type` [D:pub-types]: a module's type an importer may name
+    Pub: bool
     Params: string list
     Body: DeclBody
     // declaration-level attributes [D:attr-positions] — union decls

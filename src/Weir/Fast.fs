@@ -4034,13 +4034,32 @@ let private attrLists (st: St) : AttrSpec list =
 
     if st.Ok then all else Unchecked.defaultof<_>
 
+// `pub type` [D:pub-types]: `pub` is a word everywhere else
+let private pubTypeAhead (st: St) =
+    keywordAhead st "pub"
+    && (let mutable j = st.I + 3
+
+        while j < st.Text.Length && st.Text[j] = ' ' do
+            j <- j + 1
+
+        j > st.I + 3
+        && j + 4 <= st.Text.Length
+        && String.CompareOrdinal(st.Text, j, "type", 0, 4) = 0
+        && not (j + 4 < st.Text.Length && isIdentCont st.Text[j + 4]))
+
 let private typeDecl (st: St) : Stmt =
     let p = here st
     let attrs = attrLists st
+    let mutable isPub = false
 
     if not st.Ok then
         Unchecked.defaultof<_>
-    elif not (keyword st "type") then
+    elif (let pub = pubTypeAhead st in
+          (if pub then
+               keyword st "pub" |> ignore)
+
+          isPub <- pub
+          not (keyword st "type")) then
         refuse st
     else
         let name, _ = identSpanned st
@@ -4150,6 +4169,7 @@ let private typeDecl (st: St) : Stmt =
                 else
                     SType {
                         Name = name
+                        Pub = isPub
                         Params = List.rev tps
                         Body = body
                         Attrs = attrs
@@ -4340,7 +4360,7 @@ let private statement (st: St) : Stmt =
         moduleDecl st
     elif keywordAhead st "import" then
         importDecl st
-    elif matches st "[<" || keywordAhead st "type" then
+    elif matches st "[<" || keywordAhead st "type" || pubTypeAhead st then
         typeDecl st
     elif keywordAhead st "let" then
         letStmt st
