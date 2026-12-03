@@ -231,3 +231,14 @@ The highs and mediums are dev/plans/PLAN-hunt5.md. Open, one line each:
 - **csv:** int/float cells trim surrounding spaces even inside quotes while bool/Uuid/string do not; a CRLF inside a quoted cell read via `File.read` comes back as LF (File.read's line split); `#infer … |> from csv` drafts a uuid column as string.
 - **serve / http:** `ServerBind.create` accepts spellings it does not normalise — `"LOOPBACK"` binds as loopback but `== Server.loopback` is false, `" any"` likewise, `"::ffff:127.0.0.1"` and `"01.2.3.4"` pass create and fail at bind, `"[::1]"` is accepted bracketed while `"127.0.0.1:80"` is refused; the `until stopped` announce line says `http://0.0.0.0:<port>` for `Server.any` and `http://[::]:<port>` for `ServerBind.create "::"` though both bind one `[::]` socket; a handler can put two `Content-Type` lines on the wire via `Reply.header` in two casings; `Reply.text 100` is sent as the final response so the client waits forever, `Reply.text 101` closes the connection (a 1xx should be a 500 + streamErrors like status 99, or documented); a CR/LF/NUL in a `secretHeaders`/`auth` value is refused without the promised byte offset; absolute-form request-target is answered 400 (RFC 7230 §5.3.2 says accept); a proxy answering non-HTTP bytes is reported as the ORIGIN answering garbage; a response cut short of its Content-Length says "closed the connection before answering"; the partial-config-literal error ("no declared record has exactly the fields: bind, handler, port") does not name `ServerConfig` or the port+maxConcurrent rule; `--can` files `Http.send` of a GET and `Http.expect` of a QUERY under "mutations: network".
 - **debug / dap / cli:** `check --json` gives the Debug.peek/Debug.break warning the placeholder code `"warning"` and no end position; the `-e` `Debug.peek` warning has no position; the break prompt answers an unknown directive (`#help`) with a raw parser token dump; `weir dap` answers a request whose `seq` is fractional or out of range with `request_seq: 0`; `weir add sig` on a clap tool leaks the repeat marker into the doc (`-v, --verbose...` → `/// ...     More output`); the break prompt inside a `within serve` handler shows unresolved types (`who : 'a`) for the handler's values.
+
+## From the homepage demo (2026-12-03)
+
+- **`#infer`'s array note prints only when it is actionable.** "the
+  sample's top level is an array — 'T' names the element; read it as
+  'seq<T>'" (`src/Weir/Infer.fs`) tells the user how to write the
+  read. The `#infer let x = … as T` form has already done the read and
+  bound `x : seq<T>`, and a `jsonl` sample has no top-level array at
+  all — drop the note in both. Keep it for the bare `#infer <src> |>
+  from json as T` over an array. Then regenerate
+  `site/src/demo/session.out`, which quotes the note.
