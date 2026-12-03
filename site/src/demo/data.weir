@@ -1,0 +1,6 @@
+let errors = grep ERROR app.log |> Seq.map (Str.split " " >> Seq.skip 2 >> Str.join " ")
+
+errors
+|> Seq.countBy id
+|> Seq.sortBy (fun (_, n) -> -n)
+|> Seq.iter (fun (msg, n) -> print $"{n}x {msg}")

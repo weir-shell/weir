@@ -10,16 +10,17 @@ const weirGrammar = JSON.parse(
   readFileSync(resolve(process.cwd(), "../editors/vscode/syntaxes/weir.tmLanguage.json"), "utf8"),
 );
 
-const heroWeir = `type Pkg = { name: string; version: string }
-
-let pkg = File.read "package.json" |> from json Pkg
-let tag = $"v{pkg.version}"
-git tag $tag
-print $"tagged {pkg.name} v{pkg.version}"`;
-
-// verbatim from running the script in a git repo — e2e-pinned
-const heroOut = `tagged acme-api v2.4.0`;
-
+const demoDir = resolve(process.cwd(), "src/demo");
+const scenes = [
+  { name: "check", note: "The whole script is checked before any line runs. The rm -rf never happened." },
+  { name: "json", note: "JSON arrives as a typed record, or the script stops and says where it didn't fit." },
+  { name: "data", note: "A command's output is a value: filter it, count it, sort it." },
+  { name: "fail", note: "A failing command stops the script, unless you ask for its result." },
+].map((s) => ({
+  ...s,
+  code: readFileSync(resolve(demoDir, `${s.name}.weir`), "utf8").trimEnd(),
+  out: readFileSync(resolve(demoDir, `${s.name}.out`), "utf8").trimEnd(),
+}));
 
 ---
 
@@ -31,6 +32,25 @@ const heroOut = `tagged acme-api v2.4.0`;
       </div>
       <p class="what">a typed shell-scripting language.</p>
 
+    </div>
+
+    <div class="demo" id="demo">
+      <div class="demo-stage">
+        {scenes.map((s, i) => (
+          <figure class={i === 0 ? "demo-scene active" : "demo-scene"} data-scene={i}>
+            <figcaption>{s.name}.weir</figcaption>
+            <Code code={s.code} lang={weirGrammar} themes={queilThemes} defaultColor={false} />
+            <pre class="demo-run"><span class="demo-prompt">$ </span><span class="demo-cmd">weir {s.name}.weir</span></pre>
+            <pre class="demo-out">{s.out}</pre>
+            <p class="demo-note">{s.note}</p>
+          </figure>
+        ))}
+      </div>
+      <div class="demo-dots" role="tablist" aria-label="Demo scenes">
+        {scenes.map((s, i) => (
+          <button role="tab" aria-selected={i === 0 ? "true" : "false"} aria-label={`${s.name}.weir`} title={`${s.name}.weir`} data-go={i}></button>
+        ))}
+      </div>
     </div>
 
     <div class="hero-install">
@@ -68,7 +88,72 @@ const heroOut = `tagged acme-api v2.4.0`;
     font-family: "Iosevka Term Ext";
   }
   .cursor {
-    color: #e8730c;
+    color: var(--accent);
+  }
+  .demo { margin: var(--space-4) 0; }
+  .demo-stage {
+    display: grid;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    overflow: hidden;
+    background: var(--code-bg);
+  }
+  .demo-scene {
+    grid-area: 1 / 1;
+    margin: 0;
+    min-width: 0;
+    visibility: hidden;
+    opacity: 0;
+    transition: opacity 0.4s ease;
+  }
+  .demo-scene.active { visibility: visible; opacity: 1; }
+  .demo-scene figcaption {
+    font: 0.78rem/1 "Iosevka Term Ext", ui-monospace, monospace;
+    color: var(--muted);
+    padding: 0.55rem 0.9rem;
+    border-bottom: 1px solid var(--border);
+  }
+  .demo-scene pre {
+    margin: 0;
+    border: none;
+    border-radius: 0;
+    box-shadow: none;
+    background: transparent;
+    padding: 0.7rem 0.9rem;
+    font-size: var(--text-code);
+    overflow-x: auto;
+  }
+  .demo-scene pre.demo-run { border-top: 1px solid var(--border); padding-bottom: 0.2rem; }
+  .demo-scene pre.demo-out { padding-top: 0.2rem; color: var(--muted); white-space: pre-wrap; overflow-wrap: anywhere; }
+  .demo-prompt { color: var(--accent); }
+  .demo-note {
+    margin: 0;
+    padding: 0.6rem 0.9rem 0.8rem;
+    border-top: 1px solid var(--border);
+    font-size: var(--text-sm);
+    color: var(--fg);
+  }
+  .demo .demo-scene .line,
+  .demo .demo-out,
+  .demo .demo-note { transition: opacity 0.35s ease; }
+  .demo-scene.playing .line.wait,
+  .demo-scene.playing .demo-run.wait,
+  .demo-scene.playing .demo-out.wait,
+  .demo-scene.playing .demo-note.wait { opacity: 0; }
+  .demo-dots { display: flex; justify-content: center; gap: 0.5rem; margin-top: var(--space-2); }
+  .demo-dots button {
+    width: 0.55rem;
+    height: 0.55rem;
+    padding: 0;
+    border: none;
+    border-radius: 50%;
+    background: var(--border);
+    cursor: pointer;
+  }
+  .demo-dots button[aria-selected="true"] { background: var(--accent); }
+  @media (pointer: coarse) {
+    .demo-dots { gap: 1rem; }
+    .demo-dots button { width: 0.8rem; height: 0.8rem; }
   }
 
   .mark-lg { display: block; flex: none; }
@@ -196,6 +281,72 @@ const heroOut = `tagged acme-api v2.4.0`;
 </style>
 
 <script>
+  const demo = document.getElementById("demo");
+  if (demo) {
+    const sceneEls = [...demo.querySelectorAll<HTMLElement>(".demo-scene")];
+    const dots = [...demo.querySelectorAll<HTMLElement>(".demo-dots button")];
+    const calm = matchMedia("(prefers-reduced-motion: reduce)").matches;
+    let run = 0;
+    const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+    const show = (i: number) => {
+      sceneEls.forEach((s, n) => {
+        s.classList.toggle("active", n === i);
+        s.classList.remove("playing");
+        s.querySelectorAll(".wait").forEach((e) => e.classList.remove("wait"));
+        const cmd = s.querySelector<HTMLElement>(".demo-cmd");
+        if (cmd?.dataset.text) cmd.textContent = cmd.dataset.text;
+      });
+      dots.forEach((d, n) => d.setAttribute("aria-selected", n === i ? "true" : "false"));
+    };
+
+    const play = async (i: number, auto: boolean) => {
+      const my = ++run;
+      show(i);
+      if (calm) return;
+      const scene = sceneEls[i];
+      const lines = [...scene.querySelectorAll<HTMLElement>(".astro-code .line")];
+      const cmd = scene.querySelector<HTMLElement>(".demo-cmd");
+      const rest = [".demo-run", ".demo-out", ".demo-note"].map((q) => scene.querySelector<HTMLElement>(q));
+      const text = (cmd && (cmd.dataset.text ??= cmd.textContent ?? "")) || "";
+      [...lines, ...rest].forEach((e) => e?.classList.add("wait"));
+      if (cmd) cmd.textContent = "";
+      scene.classList.add("playing");
+      await sleep(400);
+      for (const line of lines) {
+        if (my !== run) return;
+        line.classList.remove("wait");
+        await sleep(line.textContent?.trim() ? 260 : 60);
+      }
+      await sleep(700);
+      if (my !== run) return;
+      rest[0]?.classList.remove("wait");
+      for (const ch of text) {
+        if (my !== run) return;
+        if (cmd) cmd.textContent += ch;
+        await sleep(55);
+      }
+      await sleep(500);
+      if (my !== run) return;
+      rest[1]?.classList.remove("wait");
+      await sleep(700);
+      if (my !== run) return;
+      rest[2]?.classList.remove("wait");
+      if (!auto || i + 1 >= sceneEls.length) return;
+      await sleep(5000);
+      if (my !== run) return;
+      play(i + 1, true);
+    };
+
+    dots.forEach((d, n) => d.addEventListener("click", () => play(n, false)));
+    const seen = new IntersectionObserver((entries) => {
+      if (entries.some((e) => e.isIntersecting)) {
+        seen.disconnect();
+        play(0, true);
+      }
+    }, { threshold: 0.4 });
+    seen.observe(demo);
+  }
 
   for (const btn of document.querySelectorAll<HTMLElement>(".copy-btn")) {
     btn.addEventListener("click", async () => {

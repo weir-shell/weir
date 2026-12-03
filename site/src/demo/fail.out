@@ -1,0 +1,2 @@
+exit 3: oops
+fail.weir:4:1: error: command failed with exit code 3: sh -c exit 3

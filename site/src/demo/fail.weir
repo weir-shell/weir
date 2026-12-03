@@ -1,0 +1,5 @@
+let r = sh -c "echo oops >&2; exit 3" | complete
+print $"exit {r.exitCode}: {r.stderr |> Str.join " "}"
+
+sh -c "exit 3"
+print "never printed"

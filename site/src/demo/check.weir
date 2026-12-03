@@ -1,0 +1,6 @@
+let release = "/srv/app/releases/old"
+rm -rf $release
+print "old release removed"
+
+let kept = Path.glob "/srv/app/releases/*" |> Seq.length
+print ("kept " + kept)
