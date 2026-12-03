@@ -78,7 +78,7 @@ const labels = [...scenes.map((scene) => scene.label), insideLabel];
 
     <div class="demo-dots" id="demo-dots" role="tablist" aria-label="Examples" hidden>
       {labels.map((label, i) => (
-        <button role="tab" aria-selected={i === 0 ? "true" : "false"} aria-label={label} title={label}>_</button>
+        <button role="tab" aria-selected={i === 0 ? "true" : "false"} aria-label={label} title={label}></button>
       ))}
       <span class="demo-now" id="demo-now">{labels[0]}</span>
     </div>
@@ -156,31 +156,36 @@ const labels = [...scenes.map((scene) => scene.label), insideLabel];
   .demo-dots {
     display: flex;
     flex-wrap: wrap;
-    align-items: baseline;
+    align-items: center;
     margin: var(--space-4) 0 0;
     font-family: "Iosevka Term Ext", ui-monospace, monospace;
     font-size: var(--text-code);
     line-height: 1.5;
   }
   .demo-dots[hidden] { display: none; }
-  .demo-dots + .demo { margin-top: var(--space-2); }
+  .demo-dots + .demo { margin-top: var(--space-4); }
   .demo-dots button {
-    padding: 0 0.3rem;
+    padding: 0.25rem;
     border: none;
     background: transparent;
     font: inherit;
-    font-size: 1.8em;
-    line-height: 1;
-    font-weight: 700;
+    line-height: 0;
     color: var(--border);
     cursor: pointer;
+  }
+  .demo-dots button::before {
+    content: "";
+    display: block;
+    width: 0.75rem;
+    height: 0.75rem;
+    background: currentColor;
   }
   .demo-dots button:first-child { padding-left: 0; }
   .demo-dots button:hover { color: var(--muted); }
   .demo-dots button[aria-selected="true"] { color: var(--accent); }
   .demo-now {
     flex-basis: 100%;
-    margin-top: var(--space-2);
+    margin-top: var(--space-3);
     transition: opacity 0.3s ease;
     color: var(--muted);
     font-family: "Iosevka Aile", system-ui, -apple-system, "Segoe UI", sans-serif;
@@ -190,7 +195,7 @@ const labels = [...scenes.map((scene) => scene.label), insideLabel];
   .demo-now.wait { opacity: 0; }
   .demo.live .demo-label { display: none; }
   @media (pointer: coarse) {
-    .demo-dots button { padding: 0.3rem 0.45rem; }
+    .demo-dots button { padding: 0.45rem; }
   }
 
   .what {
