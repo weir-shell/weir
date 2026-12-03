@@ -30,6 +30,19 @@ const scenes = readFileSync(resolve(demoDir, "session.out"), "utf8")
     return { label: label.replace(/^\/\/\s*/, ""), steps };
   });
 
+const inside = [
+  ["weir", "the REPL"],
+  ["weir deploy.weir", "run a script, checked whole before its first line"],
+  ["weir check", "the type checker on its own"],
+  ["weir fmt", "the formatter"],
+  ["weir test", "the test runner"],
+  ["weir lsp", "the language server, for any editor"],
+  ["weir dap", "the debugger"],
+  ["weir add", "modules, command signatures and schemas, locked"],
+];
+const insideLabel = "one binary for Linux, macOS and Windows, nothing else to install";
+const labels = [...scenes.map((scene) => scene.label), insideLabel];
+
 ---
 
 <Base search={false}>
@@ -63,6 +76,11 @@ const scenes = readFileSync(resolve(demoDir, "session.out"), "utf8")
       </script>
     </div>
 
+    <div class="demo-dots" id="demo-dots" role="tablist" aria-label="Examples" hidden>
+      {labels.map((label, i) => (
+        <button role="tab" aria-selected={i === 0 ? "true" : "false"} aria-label={label} title={label}></button>
+      ))}
+    </div>
     <div class="demo" id="demo">
       {scenes.map((scene) => (
         <div class="demo-scene">
@@ -75,6 +93,12 @@ const scenes = readFileSync(resolve(demoDir, "session.out"), "utf8")
           ))}
         </div>
       ))}
+      <div class="demo-scene">
+        <div class="demo-label"><Code code={`// ${insideLabel}`} lang={weirGrammar} themes={queilThemes} defaultColor={false} inline /></div>
+        {inside.map(([cmd, what]) => (
+          <div class="demo-in"><span class="demo-prompt">$ </span><span class="demo-have">{cmd.padEnd(18)}</span><span class="demo-what">{what}</span></div>
+        ))}
+      </div>
     </div>
 
   </div>
@@ -115,12 +139,32 @@ const scenes = readFileSync(resolve(demoDir, "session.out"), "utf8")
   .demo-scene + .demo-scene { margin-top: var(--space-4); }
   .demo.live { display: grid; }
   .demo.live .demo-scene { grid-area: 1 / 1; min-width: 0; margin-top: 0; }
-  .demo-scene,
+  .demo-what { color: var(--muted); }
+  .demo-scene { transition: opacity 0.3s ease, visibility 0s; }
   .demo-step,
   .demo-out { transition: opacity 0.3s ease; }
   .demo-scene.wait,
   .demo-step.wait,
   .demo-out.wait { opacity: 0; }
+  .demo-scene.wait { visibility: hidden; transition: opacity 0.3s ease, visibility 0s 0.3s; }
+  .demo-dots { display: flex; gap: 0.5rem; margin: var(--space-4) 0 0; }
+  .demo-dots[hidden] { display: none; }
+  .demo-dots + .demo { margin-top: var(--space-3); }
+  .demo-dots button {
+    width: 0.5rem;
+    height: 0.5rem;
+    padding: 0;
+    border: none;
+    border-radius: 50%;
+    background: var(--border);
+    cursor: pointer;
+  }
+  .demo-dots button:hover { background: var(--muted); }
+  .demo-dots button[aria-selected="true"] { background: var(--accent); }
+  @media (pointer: coarse) {
+    .demo-dots { gap: 1rem; }
+    .demo-dots button { width: 0.75rem; height: 0.75rem; }
+  }
 
   .what {
     font-size: var(--text-lg);
@@ -171,8 +215,10 @@ const scenes = readFileSync(resolve(demoDir, "session.out"), "utf8")
 
 <script>
   const demo = document.getElementById("demo");
-  if (demo && !matchMedia("(prefers-reduced-motion: reduce)").matches) {
+  const dotBar = document.getElementById("demo-dots");
+  if (demo && dotBar) {
     const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+    const dots = [...dotBar.querySelectorAll<HTMLElement>("button")];
     const sceneParts = [...demo.querySelectorAll<HTMLElement>(".demo-scene")].map((scene) => ({
       scene,
       steps: [...scene.querySelectorAll<HTMLElement>(".demo-step")].map((step) => {
@@ -185,46 +231,76 @@ const scenes = readFileSync(resolve(demoDir, "session.out"), "utf8")
         return { step, texts, out: step.querySelector<HTMLElement>(".demo-out") };
       }),
     }));
-    demo.classList.add("live");
-    for (const sp of sceneParts) {
-      sp.scene.classList.add("wait");
-      for (const p of sp.steps) {
-        p.step.classList.add("wait");
-        p.out?.classList.add("wait");
-        p.texts.forEach(([node]) => (node.textContent = ""));
-      }
-    }
-    const play = async () => {
-      await sleep(500);
+    let run = 0;
+    const mark = (i: number) => dots.forEach((d, n) => d.setAttribute("aria-selected", n === i ? "true" : "false"));
+    const show = (i: number) => {
+      run++;
+      sceneParts.forEach((sp, n) => {
+        sp.scene.classList.toggle("wait", n !== i);
+        for (const p of sp.steps) {
+          p.step.classList.remove("wait");
+          p.out?.classList.remove("wait");
+          p.texts.forEach(([node, text]) => (node.textContent = text));
+        }
+      });
+      mark(i);
+    };
+    const blank = () => {
       for (const sp of sceneParts) {
+        sp.scene.classList.add("wait");
+        for (const p of sp.steps) {
+          p.step.classList.add("wait");
+          p.out?.classList.add("wait");
+          p.texts.forEach(([node]) => (node.textContent = ""));
+        }
+      }
+    };
+    const play = async () => {
+      const my = ++run;
+      await sleep(500);
+      for (const [i, sp] of sceneParts.entries()) {
+        if (my !== run) return;
+        mark(i);
         sp.scene.classList.remove("wait");
         await sleep(900);
         for (const p of sp.steps) {
+          if (my !== run) return;
           p.step.classList.remove("wait");
           await sleep(450);
           for (const [node, text] of p.texts) {
             for (const ch of text) {
+              if (my !== run) return;
               node.textContent += ch;
               await sleep(32);
             }
           }
           await sleep(350);
+          if (my !== run) return;
           p.out?.classList.remove("wait");
           await sleep(2500);
         }
-        if (sp === sceneParts[sceneParts.length - 1]) break;
+        if (i === sceneParts.length - 1) break;
         await sleep(3500);
+        if (my !== run) return;
         sp.scene.classList.add("wait");
         await sleep(400);
       }
     };
-    const seen = new IntersectionObserver((entries) => {
-      if (entries.some((e) => e.isIntersecting)) {
-        seen.disconnect();
-        play();
-      }
-    }, { threshold: 0.3 });
-    seen.observe(demo);
+    demo.classList.add("live");
+    dotBar.hidden = false;
+    dots.forEach((d, i) => d.addEventListener("click", () => show(i)));
+    if (matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      show(0);
+    } else {
+      blank();
+      const seen = new IntersectionObserver((entries) => {
+        if (entries.some((e) => e.isIntersecting)) {
+          seen.disconnect();
+          play();
+        }
+      }, { threshold: 0.3 });
+      seen.observe(demo);
+    }
   }
 
   for (const btn of document.querySelectorAll<HTMLElement>(".copy-btn")) {
