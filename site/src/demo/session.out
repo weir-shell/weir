@@ -1,6 +1,6 @@
+// draft a type from a sample, then reshape the rows
 weir> #infer let svcs = cat services.jsonl |> from jsonl as _
 defined: Type1 (1 type)
-  note: the sample's top level is an array — 'Type1' names the element; read it as 'seq<Type1>'
 name   cpu   mem  up
 ────  ────  ────  ─────
 api   0.82   512  true
@@ -14,3 +14,21 @@ name   cpu   mem  up    hot
 api   0.82   512  true  true
 web   0.31   256  true  false
 db    0.95  2048  true  true
+
+// a command's output is a value
+weir> cat app.log | grep ERROR |> countBy (split " " >> last)
+0        1
+───────  ─
+timeout  2
+full     1
+
+// a typo is caught before anything runs
+weir> svcs |> map _.nmae
+                    ^^^^
+[1:15-19] type error: Type1 has no field 'nmae'. Did you mean 'name'?
+
+// durations and sizes are types, not strings
+weir> 90m + 45s
+1h30m45s
+weir> 512MiB * 4 > 1GiB
+true

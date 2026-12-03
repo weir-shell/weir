@@ -1,2 +1,13 @@
+// draft a type from a sample, then reshape the rows
 #infer let svcs = cat services.jsonl |> from jsonl as _
 svcs |> where _.up |> map (fun s -> {| s with hot = s.cpu > 0.8 |})
+
+// a command's output is a value
+cat app.log | grep ERROR |> countBy (split " " >> last)
+
+// a typo is caught before anything runs
+svcs |> map _.nmae
+
+// durations and sizes are types, not strings
+90m + 45s
+512MiB * 4 > 1GiB

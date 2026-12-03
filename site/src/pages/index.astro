@@ -11,13 +11,20 @@ const weirGrammar = JSON.parse(
 );
 
 const demoDir = resolve(process.cwd(), "src/demo");
-const steps = readFileSync(resolve(demoDir, "session.out"), "utf8")
-  .trimEnd()
-  .split(/^weir> /m)
-  .slice(1)
-  .map((part) => {
-    const [code, ...out] = part.trimEnd().split("\n");
-    return { code, out: out.join("\n") };
+const scenes = readFileSync(resolve(demoDir, "session.out"), "utf8")
+  .trim()
+  .split(/\n\n+/)
+  .map((scene) => {
+    const [label, ...rest] = scene.split("\n");
+    const steps = rest
+      .join("\n")
+      .split(/^weir> /m)
+      .slice(1)
+      .map((part) => {
+        const [code, ...out] = part.trimEnd().split("\n");
+        return { code, out: out.join("\n") };
+      });
+    return { label: label.replace(/^\/\/\s*/, ""), steps };
   });
 
 ---
@@ -54,10 +61,15 @@ const steps = readFileSync(resolve(demoDir, "session.out"), "utf8")
     </div>
 
     <div class="demo" id="demo">
-      {steps.map((s) => (
-        <div class="demo-step">
-          <div class="demo-in"><span class="demo-prompt">weir&gt; </span><Code code={s.code} lang={weirGrammar} themes={queilThemes} defaultColor={false} inline /></div>
-          <div class="demo-out">{s.out}</div>
+      {scenes.map((scene) => (
+        <div class="demo-scene">
+          <p class="demo-label">{scene.label}</p>
+          {scene.steps.map((s) => (
+            <div class="demo-step">
+              <div class="demo-in"><span class="demo-prompt">weir&gt; </span><Code code={s.code} lang={weirGrammar} themes={queilThemes} defaultColor={false} inline /></div>
+              <div class="demo-out">{s.out}</div>
+            </div>
+          ))}
         </div>
       ))}
     </div>
@@ -96,8 +108,19 @@ const steps = readFileSync(resolve(demoDir, "session.out"), "utf8")
   #demo .astro-code { padding: 0; border: none; border-radius: 0; font-size: inherit; }
   .demo-prompt { color: var(--accent); }
   .demo-out { color: var(--muted); margin-bottom: 0.35rem; }
+  .demo-label {
+    margin: 0 0 var(--space-2);
+    font-family: inherit;
+    font-size: var(--text-sm);
+    color: var(--muted);
+  }
+  .demo-scene + .demo-scene { margin-top: var(--space-4); }
+  .demo.live { display: grid; }
+  .demo.live .demo-scene { grid-area: 1 / 1; min-width: 0; margin-top: 0; }
+  .demo-scene,
   .demo-step,
   .demo-out { transition: opacity 0.3s ease; }
+  .demo-scene.wait,
   .demo-step.wait,
   .demo-out.wait { opacity: 0; }
 
@@ -152,35 +175,49 @@ const steps = readFileSync(resolve(demoDir, "session.out"), "utf8")
   const demo = document.getElementById("demo");
   if (demo && !matchMedia("(prefers-reduced-motion: reduce)").matches) {
     const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
-    const stepEls = [...demo.querySelectorAll<HTMLElement>(".demo-step")];
-    const parts = stepEls.map((step) => {
-      const code = step.querySelector<HTMLElement>(".astro-code");
-      const texts: [Text, string][] = [];
-      if (code) {
-        const walk = document.createTreeWalker(code, NodeFilter.SHOW_TEXT);
-        while (walk.nextNode()) texts.push([walk.currentNode as Text, walk.currentNode.textContent ?? ""]);
+    const sceneParts = [...demo.querySelectorAll<HTMLElement>(".demo-scene")].map((scene) => ({
+      scene,
+      steps: [...scene.querySelectorAll<HTMLElement>(".demo-step")].map((step) => {
+        const code = step.querySelector<HTMLElement>(".astro-code");
+        const texts: [Text, string][] = [];
+        if (code) {
+          const walk = document.createTreeWalker(code, NodeFilter.SHOW_TEXT);
+          while (walk.nextNode()) texts.push([walk.currentNode as Text, walk.currentNode.textContent ?? ""]);
+        }
+        return { step, texts, out: step.querySelector<HTMLElement>(".demo-out") };
+      }),
+    }));
+    demo.classList.add("live");
+    for (const sp of sceneParts) {
+      sp.scene.classList.add("wait");
+      for (const p of sp.steps) {
+        p.step.classList.add("wait");
+        p.out?.classList.add("wait");
+        p.texts.forEach(([node]) => (node.textContent = ""));
       }
-      return { step, texts, out: step.querySelector<HTMLElement>(".demo-out") };
-    });
-    for (const p of parts) {
-      p.step.classList.add("wait");
-      p.out?.classList.add("wait");
-      p.texts.forEach(([node]) => (node.textContent = ""));
     }
     const play = async () => {
       await sleep(500);
-      for (const p of parts) {
-        p.step.classList.remove("wait");
-        await sleep(450);
-        for (const [node, text] of p.texts) {
-          for (const ch of text) {
-            node.textContent += ch;
-            await sleep(32);
+      for (const sp of sceneParts) {
+        sp.scene.classList.remove("wait");
+        await sleep(900);
+        for (const p of sp.steps) {
+          p.step.classList.remove("wait");
+          await sleep(450);
+          for (const [node, text] of p.texts) {
+            for (const ch of text) {
+              node.textContent += ch;
+              await sleep(32);
+            }
           }
+          await sleep(350);
+          p.out?.classList.remove("wait");
+          await sleep(2500);
         }
-        await sleep(350);
-        p.out?.classList.remove("wait");
-        await sleep(2500);
+        if (sp === sceneParts[sceneParts.length - 1]) break;
+        await sleep(3500);
+        sp.scene.classList.add("wait");
+        await sleep(400);
       }
     };
     const seen = new IntersectionObserver((entries) => {
