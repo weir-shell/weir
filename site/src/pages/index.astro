@@ -90,6 +90,8 @@ const steps = demoIn.map((code, i) => {
   #demo .astro-code { padding: 0; border: none; border-radius: 0; font-size: inherit; }
   .demo-prompt { color: var(--accent); }
   .demo-out { color: var(--muted); margin-bottom: 0.35rem; }
+  .demo.live { display: grid; }
+  .demo.live .demo-step { grid-area: 1 / 1; min-width: 0; }
   .demo-step,
   .demo-out { transition: opacity 0.3s ease; }
   .demo-step.wait,
@@ -233,6 +235,7 @@ const steps = demoIn.map((code, i) => {
       }
       return { step, texts, out: step.querySelector<HTMLElement>(".demo-out") };
     });
+    demo.classList.add("live");
     for (const p of parts) {
       p.step.classList.add("wait");
       p.out?.classList.add("wait");
@@ -251,7 +254,10 @@ const steps = demoIn.map((code, i) => {
         }
         await sleep(350);
         p.out?.classList.remove("wait");
-        await sleep(1300);
+        if (p === parts[parts.length - 1]) break;
+        await sleep(4000);
+        p.step.classList.add("wait");
+        await sleep(400);
       }
     };
     const seen = new IntersectionObserver((entries) => {
