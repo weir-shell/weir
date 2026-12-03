@@ -138,10 +138,10 @@ const labels = [...scenes.map((scene) => scene.label), insideLabel];
   .demo-out { color: var(--muted); margin-bottom: 0.35rem; }
   .demo-label {
     color: var(--muted);
-    font-family: "Iosevka Aile", system-ui, -apple-system, "Segoe UI", sans-serif;
-    font-size: var(--text-sm);
-    font-weight: 600;
+    margin-bottom: 0.35rem;
   }
+  .demo-label::before,
+  .demo-now::before { content: "// "; }
   .demo-scene + .demo-scene { margin-top: var(--space-4); }
   .demo.live { display: grid; }
   .demo.live .demo-scene { grid-area: 1 / 1; min-width: 0; margin-top: 0; }
@@ -164,7 +164,7 @@ const labels = [...scenes.map((scene) => scene.label), insideLabel];
     line-height: 1.5;
   }
   .demo-dots[hidden] { display: none; }
-  .demo-dots + .demo { margin-top: var(--space-3); }
+  .demo-dots + .demo { margin-top: 0.35rem; }
   .demo-dots button {
     padding: var(--dot-pad) 0.3rem;
     border: none;
@@ -184,9 +184,6 @@ const labels = [...scenes.map((scene) => scene.label), insideLabel];
     margin-top: calc(var(--space-3) - var(--dot-pad));
     transition: opacity 0.3s ease;
     color: var(--muted);
-    font-family: "Iosevka Aile", system-ui, -apple-system, "Segoe UI", sans-serif;
-    font-size: var(--text-sm);
-    font-weight: 600;
   }
   .demo-now.wait { opacity: 0; }
   .demo.live .demo-label { display: none; }
