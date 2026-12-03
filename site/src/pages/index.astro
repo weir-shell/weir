@@ -153,8 +153,6 @@ const labels = [...scenes.map((scene) => scene.label), insideLabel];
   .demo-scene.wait { visibility: hidden; transition: opacity 0.3s ease, visibility 0s 0.3s; }
   .demo-dots {
     display: flex;
-    flex-wrap: wrap;
-    justify-content: center;
     align-items: baseline;
     margin: var(--space-4) 0 0;
     font-family: "Iosevka Term Ext", ui-monospace, monospace;
@@ -172,12 +170,11 @@ const labels = [...scenes.map((scene) => scene.label), insideLabel];
     color: var(--border);
     cursor: pointer;
   }
+  .demo-dots button:first-child { padding-left: 0; }
   .demo-dots button:hover { color: var(--muted); }
   .demo-dots button[aria-selected="true"] { color: var(--accent); }
   .demo-now {
-    order: -1;
-    flex-basis: 100%;
-    text-align: center;
+    margin-left: 0.8rem;
     color: var(--muted);
     font-family: "Iosevka Aile", system-ui, -apple-system, "Segoe UI", sans-serif;
   }
