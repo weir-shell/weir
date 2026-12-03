@@ -32,6 +32,27 @@ const steps = readFileSync(resolve(demoDir, "session.out"), "utf8")
 
     </div>
 
+    <div class="hero-install">
+      <div class="install-lines">
+        <div class="install-line" data-os="unix">
+          <pre><code id="install-cmd">curl -fsSL https://weir.sh/install.sh | sh</code></pre>
+          <button class="copy-btn" data-copy="install-cmd" aria-label="Copy install command" title="Copy">
+            <svg class="ico-copy" width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><rect x="5" y="5" width="9" height="9" rx="1.5"/><path d="M11 5V3.5A1.5 1.5 0 0 0 9.5 2h-6A1.5 1.5 0 0 0 2 3.5v6A1.5 1.5 0 0 0 3.5 11H5"/></svg><svg class="ico-done" width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8.5l3 3 7-7"/></svg>
+          </button>
+        </div>
+        <div class="install-line" data-os="win">
+          <pre><code id="install-cmd-win">irm https://weir.sh/install.ps1 | iex</code></pre>
+          <button class="copy-btn" data-copy="install-cmd-win" aria-label="Copy Windows install command" title="Copy">
+            <svg class="ico-copy" width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><rect x="5" y="5" width="9" height="9" rx="1.5"/><path d="M11 5V3.5A1.5 1.5 0 0 0 9.5 2h-6A1.5 1.5 0 0 0 2 3.5v6A1.5 1.5 0 0 0 3.5 11H5"/></svg><svg class="ico-done" width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8.5l3 3 7-7"/></svg>
+          </button>
+        </div>
+      </div>
+      <script is:inline>
+        document.querySelector(".install-lines").dataset.show =
+          /^win/i.test(navigator.userAgentData?.platform ?? navigator.platform) ? "win" : "unix";
+      </script>
+    </div>
+
     <div class="demo" id="demo">
       {steps.map((s) => (
         <div class="demo-step">
@@ -39,23 +60,6 @@ const steps = readFileSync(resolve(demoDir, "session.out"), "utf8")
           <div class="demo-out">{s.out}</div>
         </div>
       ))}
-    </div>
-
-    <div class="hero-install">
-      <div class="install-lines">
-        <div class="install-line">
-          <pre><code id="install-cmd">curl -fsSL https://weir.sh/install.sh | sh</code></pre>
-          <button class="copy-btn" data-copy="install-cmd" aria-label="Copy install command" title="Copy">
-            <svg class="ico-copy" width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><rect x="5" y="5" width="9" height="9" rx="1.5"/><path d="M11 5V3.5A1.5 1.5 0 0 0 9.5 2h-6A1.5 1.5 0 0 0 2 3.5v6A1.5 1.5 0 0 0 3.5 11H5"/></svg><svg class="ico-done" width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8.5l3 3 7-7"/></svg>
-          </button>
-        </div>
-        <div class="install-line">
-          <pre><code id="install-cmd-win">irm https://weir.sh/install.ps1 | iex</code></pre>
-          <button class="copy-btn" data-copy="install-cmd-win" aria-label="Copy Windows install command" title="Copy">
-            <svg class="ico-copy" width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><rect x="5" y="5" width="9" height="9" rx="1.5"/><path d="M11 5V3.5A1.5 1.5 0 0 0 9.5 2h-6A1.5 1.5 0 0 0 2 3.5v6A1.5 1.5 0 0 0 3.5 11H5"/></svg><svg class="ico-done" width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8.5l3 3 7-7"/></svg>
-          </button>
-        </div>
-      </div>
     </div>
 
   </div>
@@ -102,8 +106,10 @@ const steps = readFileSync(resolve(demoDir, "session.out"), "utf8")
     font-weight: 600;
     margin: var(--space-2) 0 var(--space-4);
   }
+  .install-lines[data-show="unix"] [data-os="win"],
+  .install-lines[data-show="win"] [data-os="unix"] { display: none; }
   .install-lines {
-    margin: 0 0 var(--space-5);
+    margin: 0;
     display: flex;
     flex-direction: column;
     gap: var(--space-2);
