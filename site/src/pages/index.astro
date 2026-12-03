@@ -63,7 +63,7 @@ const scenes = readFileSync(resolve(demoDir, "session.out"), "utf8")
     <div class="demo" id="demo">
       {scenes.map((scene) => (
         <div class="demo-scene">
-          <p class="demo-label">{scene.label}</p>
+          <div class="demo-label"><Code code={`// ${scene.label}`} lang={weirGrammar} themes={queilThemes} defaultColor={false} inline /></div>
           {scene.steps.map((s) => (
             <div class="demo-step">
               <div class="demo-in"><span class="demo-prompt">weir&gt; </span><Code code={s.code} lang={weirGrammar} themes={queilThemes} defaultColor={false} inline /></div>
@@ -108,12 +108,7 @@ const scenes = readFileSync(resolve(demoDir, "session.out"), "utf8")
   #demo .astro-code { padding: 0; border: none; border-radius: 0; font-size: inherit; }
   .demo-prompt { color: var(--accent); }
   .demo-out { color: var(--muted); margin-bottom: 0.35rem; }
-  .demo-label {
-    margin: 0 0 var(--space-2);
-    font-family: inherit;
-    font-size: var(--text-sm);
-    color: var(--muted);
-  }
+  .demo-label { white-space: pre; }
   .demo-scene + .demo-scene { margin-top: var(--space-4); }
   .demo.live { display: grid; }
   .demo.live .demo-scene { grid-area: 1 / 1; min-width: 0; margin-top: 0; }
