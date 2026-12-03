@@ -4366,7 +4366,7 @@ let private inferLetDirective (state: State) (rest: string) : State =
                         | _ ->
                             Infer.nodeOf fmt lines
                             |> Result.map (fun node ->
-                                let decls, notes = Infer.inferDecls Parser.keywords taken name node
+                                let decls, notes = Infer.inferDeclsNoting false Parser.keywords taken name node
 
                                 let spelling =
                                     match fmt, node with

@@ -785,7 +785,13 @@ let renderDecls (reserved: Set<string>) (decls: (string * (string * string) list
 /// (Weir.Parser.keywords); `taken` is the in-scope type-name set
 /// (takenTypeNames over the live env) that derived names must dodge —
 /// both threaded in because their sources compile after this file.
-let inferDecls (reserved: Set<string>) (taken: Set<string>) (topName: string) (node: INode) : string list * Note list =
+let inferDeclsNoting
+    (noteElement: bool)
+    (reserved: Set<string>)
+    (taken: Set<string>)
+    (topName: string)
+    (node: INode)
+    : string list * Note list =
     // the top name is the caller's choice, exempt from the guard: the
     // REPL refuses a builtin 'as'-name outright, and re-inferring under
     // a session name re-declares it (the REPL's redeclare semantics)
@@ -807,7 +813,7 @@ let inferDecls (reserved: Set<string>) (taken: Set<string>) (topName: string) (n
              if ty.StartsWith "seq<string * " then
                  reg.AddNote
                      $"the sample's top level is an array of open mappings — nothing to name; read it as 'seq<{ty}>'"
-             else
+             elif noteElement then
                  reg.AddNote
                      $"the sample's top level is an array — '{topName}' names the element; read it as 'seq<{ty}>'"
      | IObj _ ->
@@ -822,6 +828,9 @@ let inferDecls (reserved: Set<string>) (taken: Set<string>) (topName: string) (n
          reg.AddNote "the sample's top level is a scalar — nothing to name; #infer drafts record shapes")
 
     renderDecls reserved reg.Decls, reg.Notes
+
+let inferDecls (reserved: Set<string>) (taken: Set<string>) (topName: string) (node: INode) : string list * Note list =
+    inferDeclsNoting true reserved taken topName node
 
 // ---- the aligned-table drafting arm [D:from-table] --------------------
 // A table never lowers to INode: Option-ness is a per-column merge
@@ -1045,7 +1054,7 @@ let infer
         csvDecls reserved topName lines
     | fmt ->
         nodeOf fmt lines
-        |> Result.map (fun node -> inferDecls reserved taken topName node)
+        |> Result.map (fun node -> inferDeclsNoting (fmt <> Jsonl) reserved taken topName node)
 
 /// the composable builtin body: sample lines -> declaration text (the
 /// notes ride as trailing `//` comment lines so the one-string return

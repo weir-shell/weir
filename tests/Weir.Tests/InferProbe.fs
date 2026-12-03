@@ -365,6 +365,32 @@ let inferRules =
             | Error e -> failtestf "infer failed: %s" e
         }
 
+        test "a jsonl sample names the row without the array note" {
+            match Infer.infer Parser.keywords takenBase Infer.Jsonl "Row" [ "{\"id\": 1}"; "{\"id\": 2}" ] with
+            | Ok(decls, notes) ->
+                Expect.stringContains (String.concat "\n" decls) "type Row = {" "row named Row"
+                Expect.isEmpty notes "no notes"
+            | Error e -> failtestf "infer failed: %s" e
+        }
+
+        test "the binding form drops the array note, keeps the others" {
+            let named, n1 =
+                Infer.inferDeclsNoting
+                    false
+                    Parser.keywords
+                    takenBase
+                    "T"
+                    (Infer.IArr [ Infer.IObj [ "id", Infer.IInt ] ])
+
+            Expect.stringContains (String.concat "\n" named) "type T = {" "element named T"
+            Expect.isEmpty n1 "no array note"
+
+            let _, n2 =
+                Infer.inferDeclsNoting false Parser.keywords takenBase "T" (Infer.IArr [])
+
+            Expect.isTrue (n2 |> List.exists (fun n -> n.Contains "empty top-level array")) "the empty-array notes stay"
+        }
+
         test
             "PROBE PIN: the parser eats the primitive spellings in FIELD position — a decl under one is injected-and-shadowed [D:repl-infer]" {
             // the taken set's primitive completion holds exactly because
