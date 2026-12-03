@@ -24,9 +24,9 @@ $ weir users.weir
 $ cat scratch.weir
 $ weir scratch.weir
 
-// an http server lives exactly as long as its scope
+// a server holds its scope until stopped, then the script goes on
 $ cat serve.weir
-$ weir serve.weir
+$ timeout -s INT 2 weir serve.weir
 
 // yaml is checked syntax: splice values in, patch by structure
 $ cat manifest.weir
