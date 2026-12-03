@@ -136,7 +136,10 @@ const labels = [...scenes.map((scene) => scene.label), insideLabel];
   #demo .astro-code { margin: 0; padding: 0; border: none; border-radius: 0; box-shadow: none; font-size: inherit; }
   .demo-prompt { color: var(--accent); }
   .demo-out { color: var(--muted); margin-bottom: 0.35rem; }
-  .demo-label { color: var(--muted); }
+  .demo-label {
+    color: var(--muted);
+    font-family: "Iosevka Aile", system-ui, -apple-system, "Segoe UI", sans-serif;
+  }
   .demo-scene + .demo-scene { margin-top: var(--space-4); }
   .demo.live { display: grid; }
   .demo.live .demo-scene { grid-area: 1 / 1; min-width: 0; margin-top: 0; }
@@ -170,7 +173,11 @@ const labels = [...scenes.map((scene) => scene.label), insideLabel];
   .demo-dots button:first-child { padding-left: 0; }
   .demo-dots button:hover { color: var(--muted); }
   .demo-dots button[aria-selected="true"] { color: var(--accent); }
-  .demo-now { margin-left: 0.8rem; color: var(--muted); }
+  .demo-now {
+    margin-left: 0.8rem;
+    color: var(--muted);
+    font-family: "Iosevka Aile", system-ui, -apple-system, "Segoe UI", sans-serif;
+  }
   .demo.live .demo-label { display: none; }
   @media (pointer: coarse) {
     .demo-dots button { padding: 0.3rem 0.45rem; }
