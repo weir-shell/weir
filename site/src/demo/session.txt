@@ -1,9 +1,8 @@
-// | pipes into a command, |> pipes into typed code
+// | feeds a command, |> hands its output to typed code
 cat app.log
 cat app.log | grep ERROR | wc -l
 cat app.log | grep ERROR |> countBy (split " " >> last)
 cat app.log | grep ERROR |> map _[..4] | paste -sd,
-cat app.log | grep FATAL | succeeds
 
 // draft a type from a sample, then reshape the rows
 #infer let svcs = cat services.jsonl |> from jsonl as _
@@ -15,6 +14,12 @@ svcs |> map _.nmae
 // durations and sizes are types, not strings
 90m + 45s
 512MiB * 4 > 1GiB
+
+// a reifier ends a pipeline: the run becomes a value
+cat app.log | grep FATAL | succeeds
+cat app.log | grep -c ERROR | line
+let code = cat app.log | grep FATAL | exitCode
+if cat app.log | grep FATAL | succeeds then "page someone" else "all quiet"
 
 // a script: its flags are a typed record
 $ cat deploy.weir

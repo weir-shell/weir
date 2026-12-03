@@ -1,4 +1,4 @@
-// | pipes into a command, |> pipes into typed code
+// | feeds a command, |> hands its output to typed code
 weir> cat app.log
 10:01 INFO start
 10:02 ERROR db timeout
@@ -14,8 +14,6 @@ timeout  2
 full     1
 weir> cat app.log | grep ERROR |> map _[..4] | paste -sd,
 10:02,10:04,10:05
-weir> cat app.log | grep FATAL | succeeds
-false
 
 // draft a type from a sample, then reshape the rows
 weir> #infer let svcs = cat services.jsonl |> from jsonl as _
@@ -44,6 +42,16 @@ weir> 90m + 45s
 1h30m45s
 weir> 512MiB * 4 > 1GiB
 true
+
+// a reifier ends a pipeline: the run becomes a value
+weir> cat app.log | grep FATAL | succeeds
+false
+weir> cat app.log | grep -c ERROR | line
+"3"
+weir> let code = cat app.log | grep FATAL | exitCode
+code = 1
+weir> if cat app.log | grep FATAL | succeeds then "page someone" else "all quiet"
+"all quiet"
 
 // a script: its flags are a typed record
 $ cat deploy.weir
