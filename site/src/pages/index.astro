@@ -175,6 +175,52 @@ const labels = [...scenes.map((scene) => scene.label), insideLabel];
   @media (pointer: coarse) {
     .demo-dots button { padding: 0.3rem 0.45rem; }
   }
+
+  .what {
+    font-size: var(--text-lg);
+    font-weight: 600;
+    margin: var(--space-2) 0 var(--space-4);
+  }
+  .install-lines[data-show="unix"] [data-os="win"],
+  .install-lines[data-show="win"] [data-os="unix"] { display: none; }
+  .install-lines {
+    margin: 0;
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+  }
+  .install-line {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+  }
+  .install-line pre {
+    background: transparent;
+    border: none;
+    box-shadow: none;
+    padding: 0.2rem 0;
+  }
+  .install-line pre { margin: 0; flex: 0 1 auto; min-width: 0; }
+  .copy-btn {
+    border: none;
+    background: transparent;
+    color: var(--muted);
+    border-radius: 6px;
+    padding: 0.45rem 0.55rem;
+    cursor: pointer;
+    line-height: 0;
+  }
+  .copy-btn:hover { color: var(--fg); }
+  .copy-btn .ico-done,
+  .copy-btn.copied .ico-copy { display: none; }
+  .copy-btn.copied .ico-done { display: block; }
+
+  .hero-grid {
+    width: min(52rem, calc(100vw - 2.5rem));
+    margin-left: 50%;
+    transform: translateX(-50%);
+    padding: var(--space-5) 0 var(--space-3);
+  }
 </style>
 
 <script>
