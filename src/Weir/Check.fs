@@ -6338,11 +6338,7 @@ let rec private infer (ctx: Ctx) (env: TypeEnv) (expr: Expr) : Result<TypedExpr,
                     // signature to add, its inferred type included);
                     // did-you-mean stays scoped to the signed members
                     match env.ModulePrivate |> Map.tryFind m |> Option.bind (Map.tryFind field) with
-                    | _ when
-                        env.ModulePrivateTypes
-                        |> Map.tryFind m
-                        |> Option.exists (Map.containsKey field)
-                        ->
+                    | _ when env.ModulePrivateTypes |> Map.tryFind m |> Option.exists (Map.containsKey field) ->
                         let owner = env.ModulePrivateTypes[m][field]
 
                         return!

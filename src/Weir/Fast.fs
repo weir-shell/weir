@@ -4054,12 +4054,15 @@ let private typeDecl (st: St) : Stmt =
 
     if not st.Ok then
         Unchecked.defaultof<_>
-    elif (let pub = pubTypeAhead st in
-          (if pub then
-               keyword st "pub" |> ignore)
+    elif
+        (let pub = pubTypeAhead st in
 
-          isPub <- pub
-          not (keyword st "type")) then
+         (if pub then
+              keyword st "pub" |> ignore)
+
+         isPub <- pub
+         not (keyword st "type"))
+    then
         refuse st
     else
         let name, _ = identSpanned st

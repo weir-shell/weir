@@ -4,7 +4,7 @@ module Lib
 
 /// a context record crossing the module boundary — types cross, and
 /// the importer builds one with the qualified literal Lib.Ctx { … }
-type Ctx = { name: string; port: int }
+pub type Ctx = { name: string; port: int }
 
 /// derive a display label from a context
 // the SIGNATURE is the export [D:module-signatures]: its types flow

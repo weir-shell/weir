@@ -1183,7 +1183,8 @@ let rec loadModuleCachedWith
                                         AbsPath = absPath
                                         TypeDefs = typeDefs @ reachableDefs
                                         Members = members
-                                        PrivateMembers = privateMembers |> List.filter (fun (n, _) -> not (privateCtors.Contains n))
+                                        PrivateMembers =
+                                            privateMembers |> List.filter (fun (n, _) -> not (privateCtors.Contains n))
                                         PrivateTypes = privateTypes
                                         MemberDocs =
                                             let byLine =

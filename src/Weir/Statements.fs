@@ -1362,7 +1362,9 @@ let rec private checkStatementCore
                     if decl.Pub then
                         match Types.typeDefFor tenv' decl.Name with
                         | Some(Record rd) -> rd.Fields |> List.collect (snd >> privateTypesIn tenv')
-                        | Some(Union u) -> u.Cases |> List.collect (snd >> Option.toList >> List.collect (privateTypesIn tenv'))
+                        | Some(Union u) ->
+                            u.Cases
+                            |> List.collect (snd >> Option.toList >> List.collect (privateTypesIn tenv'))
                         | None -> []
                     else
                         []

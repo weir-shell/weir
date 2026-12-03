@@ -2315,8 +2315,11 @@ conf |> Seq.iter print
   signature's types flow INTO its checking, and a generic sig (`'a ->
   'a`) is honoured — an impl that pins `'a` refuses as less-general.
   The sig precedes its impl; a sig without an impl is a check error.
-  `///` docs live ON the signature line. `type` declarations stay
-  auto-exported. SCRIPTS REFUSE the signature form. An imported type
+  `///` docs live ON the signature line. A type exports with `pub type
+  T = …` [D:pub-types]; a plain `type` is module-PRIVATE (importers
+  cannot name it, build it or match its cases). A signature naming a
+  private type, or a `pub type` holding one, is a check error; `pub`
+  outside a module refuses. SCRIPTS REFUSE the signature form. An imported type
   is `X.Ty` in ANY type position [D:qualified-type-names] — signature,
   field, case payload, the adapter slot (`from json X.Cfg`,
   `seq<X.Cfg>`), `Env.load`/`Args.load`, the literal `X.Cfg { … }` —
