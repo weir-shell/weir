@@ -27,7 +27,7 @@ const heroOut = `tagged acme-api v2.4.0`;
   <div class="hero-grid">
     <div class="hero-intro">
       <div class="hero-brand">
-        <h1>weir&gt;</h1>
+        <h1>weir&gt;<span class="cursor" aria-hidden="true">_</span></h1>
       </div>
       <p class="what">a typed shell-scripting language.</p>
 
@@ -66,6 +66,16 @@ const heroOut = `tagged acme-api v2.4.0`;
     font-size: clamp(2.1rem, 4.5vw, 2.6rem);
     letter-spacing: -0.015em;
     font-family: "Iosevka Term Ext";
+  }
+  .cursor {
+    color: #e8730c;
+    animation: blink 1s steps(1) infinite;
+  }
+  @keyframes blink {
+    50% { opacity: 0; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .cursor { animation: none; }
   }
 
   .mark-lg { display: block; flex: none; }
