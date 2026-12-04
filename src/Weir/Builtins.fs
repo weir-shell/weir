@@ -2240,7 +2240,8 @@ let private rangeImpl: Value =
 // the fan-out ceiling [D:tasks-underneath]: 64, stated — well above
 // any core count because arms are I/O-bound by domain; the cap keeps
 // an unbounded fan-out over 10k items from becoming a fork bomb.
-// WEIR_LOG (trace|debug|info|warn|off), read once at startup; it
+// WEIR_LOG (trace|debug|info|warn|off), read once at startup, and
+// Log.setLevel from then on [D:log-set-level]; the level
 // changes what is printed, never what the script computes. There is
 // deliberately no Log.error: an error silenced by WEIR_LOG=off is the
 // one message a user needs — unconditional messages are `printerr`,
@@ -5649,6 +5650,21 @@ let private logMembers: (string * Ty * Value) list =
         "debugWith", TFun(thunk, TUnit), logWithMember 1 "36" "DEBUG"
         "infoWith", TFun(thunk, TUnit), logWithMember 2 "32" "INFO"
         "warnWith", TFun(thunk, TUnit), logWithMember 3 "33" "WARN"
+        // the level, read and set by the script [D:log-set-level]
+        "level", TFun(TUnit, TStr), VBuiltin(fun _ -> VStr logLevelNames[logThresholdNow ()])
+        "setLevel",
+        TFun(TStr, TUnit),
+        VBuiltin(fun v ->
+            match v with
+            | VStr name ->
+                match logLevelNames |> List.tryFindIndex ((=) (name.ToLowerInvariant())) with
+                | Some i ->
+                    setLogThreshold i
+                    VUnit
+                | None ->
+                    failwith
+                        $"Log.setLevel: unknown log level \"{excerpt name}\" (one of trace|debug|info|warn|off)"
+            | v -> unreachable $"the checker rejects the level {formatValue v}")
     ]
 
 // ---- the filesystem family [D:fs-members] ---------------------------
@@ -9548,6 +9564,19 @@ let builtinDocs: Lazy<Map<string, BuiltinDoc>> =
                 (Some "Log.warnWith (fun () -> \"expensive detail\")")
                 None
              |> named [ "thunk" ])
+
+            "Log.level",
+            (bd
+                "The log level in force: trace, debug, info, warn or off. It starts as WEIR_LOG says, or info."
+                (Some "Log.level ()")
+                None
+             |> named [ "unit" ])
+            "Log.setLevel",
+            (bd
+                "Set the log level for the rest of the run, whatever WEIR_LOG said: trace, debug, info, warn or off, in any letter case. An unknown level raises. The level belongs to this process; a command the script starts still reads WEIR_LOG."
+                (Some "Log.setLevel \"debug\"")
+                (Some "Keep Log.level () first to put the level back afterwards.")
+             |> named [ "level" ])
 
             // ---- Env ----
             "Env.get",

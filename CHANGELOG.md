@@ -13,6 +13,12 @@
   lock now records what each module was added as; for an entry from
   an older weir, a library module is treated as following its latest
   release, and any other needs adding once more.
+- **`Log.setLevel` and `Log.level`.** `Log.setLevel "debug"` sets the
+  log level for the rest of the run, whatever `WEIR_LOG` said, and
+  `Log.level ()` reads it. Before, the level was fixed at startup, so
+  a script could not turn its own debug logging on from a `--verbose`
+  flag or a CI's debug mode. A command the script starts still reads
+  `WEIR_LOG`.
 - **`weir module available`** lists the official library's modules,
   each with its latest release, the weir it needs and a one-line
   description. With a name it lists that module's releases.

@@ -2953,7 +2953,8 @@ print port
 - `Log.trace/debug/info/warn "msg"` — levelled diagnostics, ALWAYS to
   stderr (stdout is data; there is no stream knob). `WEIR_LOG=level`
   selects (`trace|debug|info|warn|off`; default `info`; invalid
-  values error at startup). There is NO `Log.error` — an error
+  values error at startup); `Log.setLevel "debug"` sets it for the
+  rest of the run and `Log.level ()` reads it. There is NO `Log.error` — an error
   silenced by `WEIR_LOG=off` is the message you needed; unconditional
   messages are `printerr`, stopping is `fail` (never filtered).
   Arguments are EAGER (weir has no lazy positions): in hot loops use
@@ -3016,7 +3017,7 @@ not the teaching.
 - `Tree`: `fold` `walk`
 - `Http`: `defaults` `delete` `expect` `get` `head` `header` `headerAll` `options` `patch` `post` `put` `query` `send` `withQuery`
 - `Debug`: `break` `peek`
-- `Log`: `debug` `debugWith` `info` `infoWith` `trace` `traceWith` `warn` `warnWith`
+- `Log`: `debug` `debugWith` `info` `infoWith` `level` `setLevel` `trace` `traceWith` `warn` `warnWith`
 - `Map`: `add` `count` `get` `has` `keys` `ofPairs` `pairs` `remove` `tryGet` `values`
 - `Net`: `portOpen`
 - `Reply`: `empty` `events` `header` `html` `json` `rawJson` `redirect` `stream` `text` — `evs |> Reply.events 200` is `stream` with an id on each event; a handler's responses: `Reply.text 200 "ok"`, `Reply.json 200 {| ok = true |}` (the value, as `Json` takes it; rendered lines are `Reply.rawJson 200 lines`), `Reply.html 200 page`, `Reply.redirect 302 "/login"`, `events |> Reply.stream 200`; `resp |> Reply.header "k" "v"` adds a header; each an ordinary `HttpServerResponse`

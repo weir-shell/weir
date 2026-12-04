@@ -1000,6 +1000,11 @@ WEIR_LOG=debug weir script.weir    # turn the detail on
 WEIR_LOG=off weir script.weir      # silence the log
 ```
 
+A script can also set the level itself: `Log.setLevel "debug"`
+applies for the rest of the run, whatever `WEIR_LOG` said, and
+`Log.level ()` reads the level in force. The setting belongs to the
+script's own process; a command it starts still reads `WEIR_LOG`.
+
 `printerr` and `fail` always print, whatever the level. There is
 deliberately no `Log.error`, because an environment variable should
 never be able to hide an error message. Logging never writes to

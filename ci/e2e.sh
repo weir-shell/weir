@@ -15374,6 +15374,29 @@ cgout=$(cd "$cgdir" && $BIN sig update 2>&1) && fail "sig update must refuse a s
 echo "$cgout" | grep -qF "update runs no file a lock names by path" || fail "sig update must say why it refused: $cgout"
 echo "e2e ok: cli groups (six old spellings refuse naming the new one and write nothing; module/lock/schema list; remove deletes files and entry; a missing name refuses; sig update runs no file named by path)"
 
+# ---- Log.setLevel: a script sets its own level [D:log-set-level] ----------
+lsdir=$(mkweirtmp)
+cat > "$lsdir/l.weir" <<'WEOF'
+print (Log.level ())
+Log.debug "hidden"
+Log.setLevel "DEBUG"
+Log.debug "shown"
+print (Log.level ())
+sh -c 'echo "child=${WEIR_LOG:-unset}"'
+let r = Log.setLevel "loud" |> try result
+print $"{r}"
+Log.setLevel "off"
+Log.warn "silent"
+WEOF
+lsout=$(env -u WEIR_LOG NO_COLOR=1 $BIN "$lsdir/l.weir" 2>&1) || fail "Log.setLevel script failed: $lsout"
+[ "$lsout" = 'info
+DEBUG shown
+debug
+child=unset
+Error "Log.setLevel: unknown log level \"loud\" (one of trace|debug|info|warn|off)"' ] || fail "Log.setLevel: the level moves for the script, not its children, and an unknown level raises: $lsout"
+[ "$(WEIR_LOG=warn $BIN -e 'Log.level ()' 2>&1)" = '"warn" : string' ] || fail "Log.level starts as WEIR_LOG says"
+echo "e2e ok: Log.setLevel (debug shown after the call and hidden before, the child's WEIR_LOG untouched, an unknown level raises, off silences warn, Log.level reads WEIR_LOG)"
+
 # ---- the homepage quotes the compiler [D:hero] ----------------------------
 # site/src/pages/index.astro quotes four outputs verbatim; all are pinned
 # here against live runs so the homepage cannot go stale while green (the

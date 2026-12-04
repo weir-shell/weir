@@ -814,6 +814,20 @@
           "pointer": null
         },
         {
+          "name": "level",
+          "signature": "Log.level () : string",
+          "summary": "The log level in force: trace, debug, info, warn or off. It starts as WEIR_LOG says, or info.",
+          "example": "Log.level ()",
+          "pointer": null
+        },
+        {
+          "name": "setLevel",
+          "signature": "Log.setLevel (level: string) : unit",
+          "summary": "Set the log level for the rest of the run, whatever WEIR_LOG said: trace, debug, info, warn or off, in any letter case. An unknown level raises. The level belongs to this process; a command the script starts still reads WEIR_LOG.",
+          "example": "Log.setLevel \u0022debug\u0022",
+          "pointer": "Keep Log.level () first to put the level back afterwards."
+        },
+        {
           "name": "trace",
           "signature": "Log.trace (message: string) : unit",
           "summary": "Write a TRACE line to stderr. This is the most detailed level, hidden unless WEIR_LOG=trace.",
