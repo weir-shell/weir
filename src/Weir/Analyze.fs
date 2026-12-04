@@ -128,7 +128,7 @@ let private topLevelLoad (te: Check.TypedExpr) : (string * Span) option =
 
     let rec go (e: Check.TypedExpr) =
         match e.Kind with
-        | Check.TEArgsLoad target ->
+        | Check.TEArgsLoad(target, _) ->
             let name =
                 match target with
                 | Check.ArgsRecord d -> d.Name

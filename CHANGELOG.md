@@ -21,6 +21,13 @@
   a script could not turn its own debug logging on from a `--verbose`
   flag or a CI's debug mode. A command the script starts still reads
   `WEIR_LOG`.
+- **`Args.load` takes enum flags.** An `Option` field of a union
+  whose cases carry nothing is a flag that takes a case's name:
+  with `format: Option<Format>`, `--format yaml` gives `Some Yaml`, in
+  any letter case. `--help` lists the words, and a wrong one names the
+  choices with a did-you-mean. Before, such a field was refused and
+  the script took a string and matched it by hand. A union field that
+  is not optional is still the subcommand slot.
 - **`weir module available`** lists the official library's modules,
   each with its latest release, the weir it needs and a one-line
   description. With a name it lists that module's releases.

@@ -5802,6 +5802,10 @@ let private validateFlat
 // non-bool field takes a value, so every one gets a slot named for its
 // type (bare and Option alike — an optional still takes a value). bool
 // is presence-only, so it never shows one.
+// the enum flags of the Args.load being read [D:args-enum-flags]: each
+// union's case names, set when the load starts
+let mutable private argvEnums: Map<string, string list> = Map.empty
+
 let private argvValueSlot (ty: Ty) : string =
     let inner =
         match ty with
@@ -5816,6 +5820,11 @@ let private argvValueSlot (ty: Ty) : string =
     | TSize -> " <size>"
     | TInstant -> " <instant>"
     | TSecret -> " <secret>"
+    // the words the flag takes, as they are usually typed
+    | TNamed(un, []) when argvEnums.ContainsKey un ->
+        " <"
+        + (argvEnums[un] |> List.map (fun c -> c.ToLowerInvariant()) |> String.concat "|")
+        + ">"
     | _ -> ""
 
 // a string default shows as data [D:args-help-default]: escapes render
@@ -6267,6 +6276,29 @@ let private argvDup
 // every refusal reads `not a <type>: '<value>'` (a tail may teach), so
 // one Args/Env error never mixes phrasings. A Secret never fails, so its
 // value never reaches a message.
+// a union case by name, for both boundaries [D:env-enums]
+// [D:args-enum-flags]: matching is case-insensitive against the declared
+// names, and a miss lists them
+let private enumScalar (un: string) (cases: string list) (raw: string) : Result<Value, string> =
+    match
+        cases
+        |> List.tryFind (fun c -> System.String.Equals(c, raw, System.StringComparison.OrdinalIgnoreCase))
+    with
+    | Some c -> Ok(VUnion(c, None))
+    | None ->
+        // the hint compares as the matcher does, and names the declared spelling
+        let hint =
+            cases
+            |> List.tryPick (fun c ->
+                if didYouMean (raw.ToLowerInvariant()) [ c.ToLowerInvariant() ] <> "" then
+                    Some $". Did you mean '{c}'?"
+                else
+                    None)
+            |> Option.defaultValue ""
+
+        let listed = String.concat ", " cases
+        Error $"not a {un}: '{excerpt raw}' — expected one of: {listed}{hint}"
+
 let private boundaryScalar (ty: Ty) (raw: string) : Result<Value, string> =
     let inner =
         match ty with
@@ -6300,6 +6332,8 @@ let private boundaryScalar (ty: Ty) (raw: string) : Result<Value, string> =
         // the boundary wraps [D:secret]: a Secret field's token is secret
         // from the moment it enters, so it is VSecret, never a bare VStr
         | TSecret -> Ok(VSecret raw)
+        // an enum flag [D:args-enum-flags]: a case's name, in any letter case
+        | TNamed(un, []) when argvEnums.ContainsKey un -> enumScalar un argvEnums[un] raw
         | _ -> Ok(VStr raw)
 
     wrapped |> Result.map (wrapOpt ty)
@@ -8165,7 +8199,9 @@ and private evalNode (env: Scope) (te: TypedExpr) : Value =
         // cannot stream)
         drainsWhole (VBuiltin(fun v -> VSeq [ VStr(jsonLine renames unions (encodeTree fmt codecs v)) ]))
     | TEMatch(scrutinee, arms) -> armMatch (fun e t -> evalIn e t) (fun arms v -> matchView arms v) env scrutinee arms
-    | TEArgsLoad target -> argvLoad target
+    | TEArgsLoad(target, enums) ->
+        argvEnums <- enums
+        argvLoad target
     | TEEnvLoad(def, enums) ->
         // snapshot at force time; collect every problem, raise once
         let problems = ResizeArray<string>()
@@ -8217,27 +8253,10 @@ and private evalNode (env: Scope) (te: TypedExpr) : Value =
                         // miss listing the candidates, as the int rule does
                         let cases = enums |> Map.tryFind un |> Option.defaultValue []
 
-                        match
-                            cases
-                            |> List.tryFind (fun c ->
-                                System.String.Equals(c, v, System.StringComparison.OrdinalIgnoreCase))
-                        with
-                        | Some c -> wrapOpt ty (VUnion(c, None))
-                        | None ->
-                            // the hint compares like the matcher does —
-                            // case-insensitively — but names the declared
-                            // spelling
-                            let hint =
-                                cases
-                                |> List.tryPick (fun c ->
-                                    if didYouMean (v.ToLowerInvariant()) [ c.ToLowerInvariant() ] <> "" then
-                                        Some $". Did you mean '{c}'?"
-                                    else
-                                        None)
-                                |> Option.defaultValue ""
-
-                            let listed = String.concat ", " cases
-                            problems.Add $"{name}: not a {un}: '{excerpt v}' — expected one of: {listed}{hint}"
+                        match enumScalar un cases v with
+                        | Ok case -> wrapOpt ty case
+                        | Error e ->
+                            problems.Add $"{name}: {e}"
                             VUnit
                     | _ -> unreachable "the checker rejects non-scalar Env.load fields"
 

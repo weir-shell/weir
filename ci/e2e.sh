@@ -15410,6 +15410,34 @@ echo "$lsout" | grep -qF "expected LogLevel, got string" || fail "the check name
 [ "$(WEIR_LOG=warn $BIN -e 'Log.level ()' 2>&1)" = 'Warn : LogLevel' ] || fail "Log.level starts as WEIR_LOG says"
 echo "e2e ok: Log.setLevel (debug shown after the call and hidden before, the child's WEIR_LOG untouched, LogLevel matched and loaded from the environment, a string level is a check error, Debug.peek still the module)"
 
+# ---- Args.load enum flags [D:args-enum-flags] ------------------------------
+efdir=$(mkweirtmp)
+cat > "$efdir/a.weir" <<'WEOF'
+type Format = Json | Yaml | Table
+type Cli = {
+    /// how much to log
+    logLevel: Option<LogLevel>
+    /// the output shape
+    format: Option<Format>
+    name: string
+}
+let cli = Args.load Cli
+cli.logLevel |> Option.iter Log.setLevel
+Log.debug "debug on"
+print $"{cli.name} {cli.format |> Option.defaultValue Table}"
+WEOF
+efout=$(cd "$efdir" && NO_COLOR=1 $BIN a.weir --help 2>&1) || fail "enum flags: --help: $efout"
+echo "$efout" | grep -qF -- '-l, --log-level <trace|debug|info|warn|off>' || fail "enum flags: --help lists the built-in union's words: $efout"
+echo "$efout" | grep -qF -- '-f, --format <json|yaml|table>' || fail "enum flags: --help lists a declared union's words: $efout"
+efout=$(cd "$efdir" && NO_COLOR=1 $BIN a.weir --name x --log-level DEBUG --format yaml 2>&1) || fail "enum flags: a run failed: $efout"
+[ "$efout" = "DEBUG debug on
+x Yaml" ] || fail "enum flags: a case is read by name in any letter case, and LogLevel sets the level: $efout"
+[ "$(cd "$efdir" && $BIN a.weir --name x 2>&1)" = "x Table" ] || fail "enum flags: an absent flag is None"
+efout=$(cd "$efdir" && $BIN a.weir --name x --format ymal 2>&1); efrc=$?
+[ "$efrc" = 2 ] || fail "enum flags: a wrong word is a usage error (exit 2), got $efrc"
+echo "$efout" | grep -qF "a.weir: --format: not a Format: 'ymal' — expected one of: Json, Yaml, Table. Did you mean 'Yaml'?" || fail "enum flags: a wrong word names the choices: $efout"
+echo "e2e ok: Args.load enum flags (--help lists the words, a case reads by name in any letter case, absent is None, a wrong word is a usage error naming the choices)"
+
 # ---- the homepage quotes the compiler [D:hero] ----------------------------
 # site/src/pages/index.astro quotes four outputs verbatim; all are pinned
 # here against live runs so the homepage cannot go stale while green (the

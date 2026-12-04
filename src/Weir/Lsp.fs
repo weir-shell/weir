@@ -1626,7 +1626,7 @@ let definitionTarget
                     // its declaration — the bespoke arm absorbs the argument, so
                     // it is no TEVar; resolve it off the load node's own def
                     | Check.TEEnvLoad(def, _) -> onTypeWord def.Name (fun () -> def.Name)
-                    | Check.TEArgsLoad target ->
+                    | Check.TEArgsLoad(target, _) ->
                         let tyName = argsTargetName target
                         onTypeWord tyName (fun () -> tyName)
                     // the schema= name opens the vendored file [D:schema-hover]
@@ -2214,7 +2214,7 @@ let private memberOccurrences
             | TEFromYaml(tyName, _, _)
             | TEFromToml(tyName, _) -> typeUse tyName te.Span
             | TEEnvLoad(def, _) -> typeUse def.Name te.Span
-            | TEArgsLoad target -> typeUse (argsTargetName target) te.Span
+            | TEArgsLoad(target, _) -> typeUse (argsTargetName target) te.Span
             | TEYaml(tpl, _, _) -> walkTpl tpl
             | _ -> childExprs te |> List.iter walk
 
@@ -3487,7 +3487,7 @@ let hoverAt (path: string) (lines: string list) (line: int) (col: int) : string 
                     | Check.TEFromYaml(tyName, _, _)
                     | Check.TEFromToml(tyName, _) -> named tyName
                     | Check.TEEnvLoad(def, _) -> named def.Name
-                    | Check.TEArgsLoad target -> named (argsTargetName target)
+                    | Check.TEArgsLoad(target, _) -> named (argsTargetName target)
                     | _ -> None))
             |> Option.orElseWith (fun () -> node |> Option.map (fun n -> formatTy n.Ty))
             |> Option.orElseWith (fun () ->

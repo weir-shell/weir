@@ -210,7 +210,7 @@ let private badArgsShape (label: string) (def: RecordDef) : string option =
         Some $"{label}'{f}' is Option<bool>: a presence flag is already optional; use bool"
     | Some(f, ft) ->
         Some
-            $"{label}Args.load fields must be string, int, float, bool, Duration, Size, Instant, Secret, or Option of those; '{f}' is {formatTy ft}"
+            $"{label}Args.load fields must be string, int, float, bool, Duration, Size, Instant, Secret, or Option of those; an Option of an enum union is a flag that takes a case's name; '{f}' is {formatTy ft}"
     | None -> None
 
 let private dupFlag (label: string) (def: RecordDef) : string option =

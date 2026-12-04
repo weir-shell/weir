@@ -176,7 +176,9 @@ and TypedKind =
     | TEAlways of body: TypedExpr * cleanup: TypedExpr
     | TEHold of body: TypedExpr
     | TEEnvLoad of def: RecordDef * enums: Map<string, string list>
-    | TEArgsLoad of target: ArgsTarget
+    // enums: each `Option<enum>` flag's union -> its case names
+    // [D:args-enum-flags]
+    | TEArgsLoad of target: ArgsTarget * enums: Map<string, string list>
     | TEFrom of
         format: string *
         top: JsonTop *
@@ -5701,17 +5703,72 @@ let rec private infer (ctx: Ctx) (env: TypeEnv) (expr: Expr) : Result<TypedExpr,
                         (if not (Map.tryFind "Self" env.Modules |> Option.exists (Map.containsKey "args")) then
                              err expr.Span "Args.load is script-only (Self.args is not available here)"
                          else
+                             // an enum flag [D:args-enum-flags]: an `Option` of a
+                             // monomorphic union. A bare union field is the
+                             // subcommand slot [D:shared-flags], so the optional
+                             // one is the flag that takes a case's name
+                             let enumFlagOf ft =
+                                 match ft with
+                                 | TNamed("Option", [ TNamed(n, []) ]) ->
+                                     match typeDefFor env n with
+                                     | Some(Union u) when u.Params.IsEmpty -> Some(n, u)
+                                     | _ -> None
+                                 | _ -> None
+
+                             let enumsOf (defs: RecordDef list) =
+                                 defs
+                                 |> List.collect (fun d -> d.Fields)
+                                 |> List.choose (fun (_, ft) ->
+                                     enumFlagOf ft |> Option.map (fun (n, u) -> n, u.Cases |> List.map fst))
+                                 |> Map.ofList
+
                              let validateFields span (label: string) (def: RecordDef) =
+                                 // a flag's value is one token, and matching is
+                                 // case-insensitive, as at Env.load [D:env-enums]
+                                 let enumProblem =
+                                     def.Fields
+                                     |> List.tryPick (fun (f, ft) ->
+                                         enumFlagOf ft
+                                         |> Option.bind (fun (n, u) ->
+                                             match u.Cases |> List.tryFind (fun (_, p) -> p.IsSome) with
+                                             | Some(c, _) ->
+                                                 Some
+                                                     $"{label}'{f}': a flag's value is one word, so an enum flag needs 0-arity cases; case '{c}' of {n} carries a payload"
+                                             | None ->
+                                                 u.Cases
+                                                 |> List.groupBy (fun (c, _) -> c.ToLowerInvariant())
+                                                 |> List.tryPick (fun (w, g) ->
+                                                     match g with
+                                                     | (a, _) :: (b, _) :: _ ->
+                                                         Some
+                                                             $"{label}'{f}': cases '{a}' and '{b}' of {n} both read as '{w}' — a flag's value matches case-insensitively"
+                                                     | _ -> None)))
+
+                                 // the shape rules see an enum flag as the optional
+                                 // valued flag it is
+                                 let shaped = {
+                                     def with
+                                         Fields =
+                                             def.Fields
+                                             |> List.map (fun (f, ft) ->
+                                                 if (enumFlagOf ft).IsSome then
+                                                     f, TNamed("Option", [ TStr ])
+                                                 else
+                                                     f, ft)
+                                 }
+
                                  // Default cells / field shapes / flag collisions —
                                  // the policy lives in Argv [D:typed-argv]; the arm
                                  // keeps the span plumbing
                                  match
                                      validatedOptionalPayload env def |> Option.map ((+) label),
-                                     Argv.fieldProblems label def
+                                     enumProblem,
+                                     Argv.fieldProblems label shaped
                                  with
-                                 | Some msg, _
-                                 | None, Some msg -> err span msg
-                                 | None, None -> Ok()
+                                 | Some msg, _, _
+                                 | None, Some msg, _
+                                 | None, None, Some msg -> err span msg
+                                 | None, None, None -> Ok()
 
                              // case collisions + payload validation, shared by the bare-union
                              // and shared-flags shapes [D:shared-flags]
@@ -5777,7 +5834,7 @@ let rec private infer (ctx: Ctx) (env: TypeEnv) (expr: Expr) : Result<TypedExpr,
                                                  do! validateFields arg.Span "" def
 
                                                  return {
-                                                     Kind = TEArgsLoad(ArgsRecord def)
+                                                     Kind = TEArgsLoad(ArgsRecord def, enumsOf [ def ])
                                                      Ty = TNamed(tyName, [])
                                                      Span = expr.Span
                                                  }
@@ -5846,7 +5903,11 @@ let rec private infer (ctx: Ctx) (env: TypeEnv) (expr: Expr) : Result<TypedExpr,
                                                  | Some msg -> return! err arg.Span msg
                                                  | None ->
                                                      return {
-                                                         Kind = TEArgsLoad(ArgsShared(def, uf, udef, payloads))
+                                                         Kind =
+                                                             TEArgsLoad(
+                                                                 ArgsShared(def, uf, udef, payloads),
+                                                                 enumsOf (def :: (payloads |> Map.values |> List.ofSeq))
+                                                             )
                                                          Ty = TNamed(tyName, [])
                                                          Span = expr.Span
                                                      }
@@ -5860,7 +5921,11 @@ let rec private infer (ctx: Ctx) (env: TypeEnv) (expr: Expr) : Result<TypedExpr,
                                          let! payloads = unionPayloads arg.Span udef
 
                                          return {
-                                             Kind = TEArgsLoad(ArgsUnion(udef, payloads))
+                                             Kind =
+                                                 TEArgsLoad(
+                                                     ArgsUnion(udef, payloads),
+                                                     enumsOf (payloads |> Map.values |> List.ofSeq)
+                                                 )
                                              Ty = TNamed(tyName, [])
                                              Span = expr.Span
                                          }

@@ -2630,7 +2630,8 @@ print $"{fixed} {Path.isName fixed}"
 - Argv: `Args.load T` (script-only) — the typed front door. Three
   shapes: a RECORD of flags (`bool` = presence; `string`/`int` =
   required valued; `Option<string|int>` = optional valued;
-  `Option<bool>` rejected); a UNION of record-payload cases =
+  `Option<Enum>` = a flag taking a 0-arity case's name, any letter
+  case [D:args-enum-flags]; `Option<bool>` rejected); a UNION of record-payload cases =
   subcommands (first token matches the lowercased case name; bare
   cases take no flags); or a record CONTAINING exactly one
   union-typed field — shared flags by containment: the scalar

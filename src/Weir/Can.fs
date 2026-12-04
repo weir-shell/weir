@@ -336,7 +336,7 @@ let rec private walkExpr
              | TSecret
              | TNamed("Option", [ TSecret ]) -> add (SecretLoad $"{fname} (Env.load {def.Name})") te.Span
              | _ -> ()
-     | TEArgsLoad target ->
+     | TEArgsLoad(target, _) ->
          let defs =
              match target with
              | ArgsRecord d -> [ d ]
