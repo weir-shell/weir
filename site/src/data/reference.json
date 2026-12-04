@@ -778,7 +778,7 @@
           "signature": "Json.inferShape (lines: seq\u003Cstring\u003E) : string",
           "summary": "Generate draft \u0060type\u0060 declarations from a JSON sample and return them as text; this is what \u0060#infer\u0060 uses. The top record is named Root; nested records are named after their field, with array element types in the singular. Array elements are merged, and a key missing from some elements becomes an Option. An object used as a dictionary (values of one shape with mostly non-identifier keys, different keys in sibling objects, or an empty {}) becomes seq\u003Cstring * _\u003E. Notes are added as \u0060//\u0060 lines. The draft only covers what the sample contains, so review and edit it. This runs on a sample at runtime; it does not affect type checking.",
           "example": "print (Json.inferShape [\u0022{\\\u0022id\\\u0022: 1, \\\u0022name\\\u0022: \\\u0022x\\\u0022}\u0022])",
-          "pointer": "Like \u0060weir add schema\u0060, this turns outside data into a type declaration you paste into your script and own; it does not change how \u0060check\u0060 or \u0060from json\u0060 behave."
+          "pointer": "Like \u0060weir schema add\u0060, this turns outside data into a type declaration you paste into your script and own; it does not change how \u0060check\u0060 or \u0060from json\u0060 behave."
         }
       ]
     },
@@ -2268,7 +2268,7 @@
           "signature": "Table.inferShape (lines: seq\u003Cstring\u003E) : string",
           "summary": "Generate a draft row \u0060type\u0060 declaration from a sample of column-aligned output and return it as text; this is what \u0060#infer \u2026 from table\u0060 uses. Each column\u0027s type comes from its values: int if all are ints, otherwise float or bool if they all fit, otherwise string; a column with empty or \u0060\u003Cnone\u003E\u0060 cells becomes an Option, with a note. Headers become field names, with \u0060[\u003CWire\u003E]\u0060 added when the original header cannot be recovered from the name. A note says the result is read as seq\u003CRoot\u003E. Review and edit the draft. This runs on a sample at runtime; it does not affect type checking.",
           "example": "print (Table.inferShape [\u0022NAME   RESTARTS\u0022; \u0022web-1  0\u0022])",
-          "pointer": "Like \u0060weir add schema\u0060, this turns outside data into a type declaration you paste into your script and own; it does not change how \u0060check\u0060 or \u0060from table\u0060 behave."
+          "pointer": "Like \u0060weir schema add\u0060, this turns outside data into a type declaration you paste into your script and own; it does not change how \u0060check\u0060 or \u0060from table\u0060 behave."
         },
         {
           "name": "render",
@@ -2428,7 +2428,7 @@
           "signature": "Yaml.inferShape (lines: seq\u003Cstring\u003E) : string",
           "summary": "Generate draft \u0060type\u0060 declarations from a YAML sample and return them as text; this is what \u0060#infer\u0060 uses. The top record is named Root and nested records are named automatically. Array elements are merged, and a key missing from some elements becomes an Option. An object used as a dictionary (values of one shape with mostly non-identifier keys, different keys in sibling objects, or an empty {}) becomes seq\u003Cstring * _\u003E. Notes are added as \u0060//\u0060 lines. The draft only covers what the sample contains, so review and edit it. This runs on a sample at runtime; it does not affect type checking.",
           "example": "let sample = \u003C\u003C\u003C\n    name: web\n    port: 8080\nprint (Yaml.inferShape sample)",
-          "pointer": "Like \u0060weir add schema\u0060, this turns outside data into a type declaration you paste into your script and own; it does not change how \u0060check\u0060 or \u0060from yaml\u0060 behave."
+          "pointer": "Like \u0060weir schema add\u0060, this turns outside data into a type declaration you paste into your script and own; it does not change how \u0060check\u0060 or \u0060from yaml\u0060 behave."
         },
         {
           "name": "merge",

@@ -2290,7 +2290,7 @@ let s7Fake d name mode =
     let body =
         match mode with
         | "crash" -> ["#!/bin/sh"; "if [ \"$1\" = check ]; then echo 'Unhandled exception: boom' >&2; exit 134; fi"; $"exec '{real}' \"$@\""]
-        | _ -> ["#!/bin/sh"; $"if [ \"$1\" = add ]; then '{real}' \"$@\"; rc=$?; echo 'type Broken = {{' >> \".weir/sigs/$3.weir\"; exit $rc; fi"; $"exec '{real}' \"$@\""]
+        | _ -> ["#!/bin/sh"; $"if [ \"$1\" = sig ] && [ \"$2\" = add ]; then '{real}' \"$@\"; rc=$?; echo 'type Broken = {{' >> \".weir/sigs/$3.weir\"; exit $rc; fi"; $"exec '{real}' \"$@\""]
     let p = put d name body
     sChmod p
     p
