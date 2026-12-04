@@ -3942,7 +3942,7 @@ let replPreviewText (file: string) (index: string) : string =
     let line =
         try
             match Int32.TryParse index with
-            | true, n -> File.ReadLines file |> Seq.tryItem n |> Option.defaultValue ""
+            | true, n -> File.ReadAllLines file |> Array.tryItem n |> Option.defaultValue ""
             | _ -> ""
         with _ ->
             ""
