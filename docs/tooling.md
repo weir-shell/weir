@@ -966,7 +966,8 @@ file.
 | `historySize` | `5000` | entries kept |
 | `historyDedup` | `true` | remove duplicates and keep the latest, so each entry appears once, most recent last |
 | `historyPath` | `<state>/weir/history` | where history lives (`$XDG_STATE_HOME`, `~/.local/state`, or `%LOCALAPPDATA%`) |
-| `finderFlags` | `["--height", "40%", "--reverse"]` | extra arguments for the `Ctrl+R` fzf search |
+| `finderFlags` | `["--height", "40%", "--reverse"]` | extra arguments for fzf: the `Ctrl+R` search, `#find` and Tab |
+| `tabFinder` | `true` | Tab over several candidates opens fzf when it is installed; `false` keeps the plain listing. `WEIR_TAB_FINDER=0` in the environment does the same for one run |
 | `echoElems` | `100` | how many elements of a lazy seq the REPL prints ([the REPL](repl.md)) |
 | `types` | `"off"` | `"on"` shows types in the REPL echo (`2 : int`); `#types` overrides it for the session ([the REPL](repl.md#what-the-echo-shows)) |
 

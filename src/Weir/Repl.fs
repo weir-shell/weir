@@ -3965,7 +3965,7 @@ let replPreviewText (file: string) (index: string) : string =
                     sb.Append subject[i] |> ignore
                     i <- i + 1
 
-            Eval.sanitizeTtyData (sb.ToString())
+            Eval.sanitizeTtyEcho (sb.ToString())
         | "prog" -> Contracts.locateTool subject |> Option.defaultValue ""
         | "path" ->
             try
@@ -3975,7 +3975,7 @@ let replPreviewText (file: string) (index: string) : string =
                     |> Seq.map (fun e -> Path.GetFileName e + (if Directory.Exists e then "/" else ""))
                     |> Seq.sort
                     |> Seq.truncate 60
-                    |> Seq.map Eval.sanitizeTtyData
+                    |> Seq.map Eval.sanitizeTtyEcho
                     |> String.concat "\n"
                 else
                     use f = File.OpenRead subject
@@ -3987,7 +3987,7 @@ let replPreviewText (file: string) (index: string) : string =
                     else
                         Text.Encoding.UTF8.GetString(buf, 0, n).Split('\n')
                         |> Seq.truncate 60
-                        |> Seq.map (fun l -> Eval.sanitizeTtyData (l.TrimEnd '\r'))
+                        |> Seq.map (fun l -> Eval.sanitizeTtyEcho (l.TrimEnd '\r'))
                         |> String.concat "\n"
             with _ ->
                 ""

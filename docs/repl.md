@@ -123,7 +123,17 @@ scope: `az … --location $l<TAB>` offers every binding starting with
 parameter or a `let` in the same block. An argument without `$`
 completes paths only.
 
-**Long lists.** When several candidates match, Tab lists them all in
+**Several candidates.** With [fzf](#weir-and-fzf) installed, Tab opens it over
+the candidates: type to narrow them, Enter inserts the one you picked,
+Esc leaves the line as it was. The side pane shows what the highlighted
+candidate is: a member's `#help` text, a binding's type, the first
+lines of a file, a directory's entries, or where a program lives.
+Flags and the values a tool supplies have no preview yet. Set
+`tabFinder` to `false` in the [config](tooling.md#configuration) to
+keep the plain listing.
+
+**Long lists.** Without fzf, Tab extends the word as far as the
+candidates agree and then lists them all in
 columns that fit the terminal; past 200 it counts the rest. At the
 start of a command the candidates are colored as they would be once
 typed: programs on PATH bold blue, weir names and modules bold.
@@ -1081,13 +1091,15 @@ PATH:
   minimal reverse substring search).
 - **`#find`** is fuzzy help search with a live doc preview
   (fallback: a substring filter over the same candidate lines).
+- **Tab** over several candidates picks one in fzf, with a preview
+  (fallback: the candidate listing).
 - **fzf and similar tools work in ordinary pipelines.** An
   interactive picker draws on /dev/tty while its input and output are
   piped, so `git branch | fzf` just works. When you need both the
   selection and the exit code (for a cancel), use `cmd | complete`
   ([guide](GUIDE.md#exit-codes-from-command-to-value)).
 - **`finderFlags`** in the [config](tooling.md#configuration) sets the
-  fzf options (`--height 40% --reverse` by default) for both uses.
+  fzf options (`--height 40% --reverse` by default) for all three.
 
 One catch is handled for you: characters common in weir (`^`, `|`,
 `$`, `!`) are *operators* in fzf's extended search, so weir passes
