@@ -15433,7 +15433,8 @@ efout=$(cd "$efdir" && NO_COLOR=1 $BIN a.weir --name x --log-level DEBUG --forma
 [ "$efout" = "DEBUG debug on
 x Yaml" ] || fail "enum flags: a case is read by name in any letter case, and LogLevel sets the level: $efout"
 [ "$(cd "$efdir" && $BIN a.weir --name x 2>&1)" = "x Table" ] || fail "enum flags: an absent flag is None"
-efout=$(cd "$efdir" && $BIN a.weir --name x --format ymal 2>&1); efrc=$?
+efrc=0
+efout=$(cd "$efdir" && $BIN a.weir --name x --format ymal 2>&1) || efrc=$?
 [ "$efrc" = 2 ] || fail "enum flags: a wrong word is a usage error (exit 2), got $efrc"
 echo "$efout" | grep -qF "a.weir: --format: not a Format: 'ymal' — expected one of: Json, Yaml, Table. Did you mean 'Yaml'?" || fail "enum flags: a wrong word names the choices: $efout"
 echo "e2e ok: Args.load enum flags (--help lists the words, a case reads by name in any letter case, absent is None, a wrong word is a usage error naming the choices)"
