@@ -597,6 +597,10 @@ type LockEntry = {
     // the directory modules/<name>, Url the fetch base its files hang
     // off, Sha256 the tree hash over Files. None = a single file
     Closure: ModuleClosure option
+    // what the entry was asked for, as typed (`test`, `test@v0.2.0`,
+    // `host/org/repo//file@main`) — what `update` resolves again
+    // [D:cli-groups]. None: an entry from before the field
+    Source: string option
 }
 
 /// a vendored module's closure [D:add-module-closure]: the entry and
@@ -672,6 +676,7 @@ let closureFileDest (weirDir: string) (e: LockEntry) (rel: string) : Result<stri
             e with
                 Path = e.Path + "/" + rel
                 Closure = None
+                Source = None
         }
 
 /// one hash for a whole closure [D:add-module-closure]: sha256 over
@@ -897,6 +902,7 @@ let readLock (weirDir: string) : Result<LockEntry list, string> =
                     Path = path
                     Version = str "version" false
                     Closure = closure
+                    Source = str "source" false
                 })
             |> List.ofSeq
             |> Ok
@@ -941,6 +947,7 @@ let writeLock (weirDir: string) (entries: LockEntry list) : unit =
                      "sha256", e.Sha256
                      "path", e.Path
                      "version", Json.orOmit e.Version
+                     "source", Json.orOmit e.Source
 
                      match e.Closure with
                      | Some c ->
@@ -1559,6 +1566,65 @@ let resolveLibSpec (l: LibSpec) (entryPath: string option) : Result<ResolvedModu
                     Error
                         $"no {l.Name}/v* tag at {libRepo} — a library module is released as <name>/v<semver>; the tags: {tagsUrl}")
 
+/// the library's modules and each one's releases, newest first
+/// [D:cli-groups]: (name, [(version, sha)]) read from the tag listing —
+/// a release is a `<name>/v<semver>` tag [D:lib-module-tags]
+let libCatalogue () : Result<(string * (string * string) list) list, string> =
+    let host, repo =
+        libRepo.Substring(0, libRepo.IndexOf '/'), libRepo.Substring(libRepo.IndexOf '/' + 1)
+
+    listRefs host repo "x-access-token"
+    |> Result.map (fun refs ->
+        refs
+        |> List.choose (fun (sha, r) ->
+            let m =
+                Text.RegularExpressions.Regex.Match(r, @"^refs/tags/([A-Za-z][A-Za-z0-9_]*)/v([^/^]+)(\^\{\})?$")
+
+            if m.Success then
+                semverKey m.Groups[2].Value
+                |> Option.map (fun k -> m.Groups[1].Value, (k, m.Groups[2].Value, sha, m.Groups[3].Success))
+            else
+                None)
+        |> List.groupBy fst
+        |> List.sortBy fst
+        |> List.map (fun (name, vs) ->
+            name,
+            vs
+            |> List.map snd
+            // an annotated tag lists twice: the peeled line is the commit
+            |> List.groupBy (fun (_, v, _, _) -> v)
+            |> List.map (fun (_, same) ->
+                same
+                |> List.sortBy (fun (_, _, _, peeled) -> if peeled then 0 else 1)
+                |> List.head)
+            |> List.sortWith (fun (a, _, _, _) (b, _, _, _) -> semverCompare b a)
+            |> List.map (fun (_, v, sha, _) -> "v" + v, sha)))
+
+/// what a library module says of itself at a commit: its `///` module
+/// doc's first line and the weir its `#weir` line asks for
+let libModuleHead (name: string) (sha: string) : string * string =
+    match fetchBytesWith uaHeader $"https://raw.githubusercontent.com/weir-shell/lib/{sha}/modules/{name}.weir" with
+    | Error _ -> "", ""
+    | Ok(bytes, _) ->
+        let lines =
+            Text.Encoding.UTF8.GetString(bytes).Split('\n')
+            |> Array.map (fun l -> l.TrimEnd('\r'))
+            |> Array.takeWhile (fun l -> not (l.StartsWith "module"))
+
+        let doc =
+            lines
+            |> Array.tryFind (fun l -> l.StartsWith "///")
+            |> Option.map (fun l -> l.Substring(3).Trim())
+            |> Option.defaultValue ""
+
+        let weir =
+            lines
+            |> Array.tryFind (fun l -> l.StartsWith "#weir ")
+            |> Option.map (fun l -> l.Substring(6).Trim())
+            |> Option.defaultValue ""
+
+        doc, weir
+
 /// the credential a re-fetch of a locked module carries — the same
 /// WEIR_TOKEN_<host> header `module add` sent, derived from the locked
 /// raw URL (the lock never stores a token). A raw.githubusercontent.com
@@ -1638,6 +1704,7 @@ let private writeEntry
         Path = rel
         Version = None
         Closure = None
+        Source = None
     }
 
     let others = entries |> List.filter (fun e -> not (e.Kind = kind && e.Name = name))
@@ -1725,6 +1792,7 @@ let vendorClosure
                         Entry = entryRel
                         Files = hashed
                     }
+                Source = None
             }
 
             let priorFiles =
@@ -2862,6 +2930,122 @@ type VersionProbe =
     | ToolAbsent
     | RefusesVersionFlag
     | ToolVersion of string
+
+// ---- what the lock holds, by entry [D:cli-groups] --------------------------
+
+/// record what an entry was asked for, after the add that wrote it
+let recordSource (weirDir: string) (kind: string) (name: string) (source: string) : unit =
+    AtomicFile.withWeirDirLock weirDir (fun () ->
+        readLock weirDir
+        |> Result.map (fun entries ->
+            entries
+            |> List.map (fun e ->
+                if e.Kind = kind && e.Name = name then
+                    { e with Source = Some source }
+                else
+                    e)
+            |> writeLock weirDir))
+    |> ignore
+
+let private libLeafUrl =
+    Text.RegularExpressions.Regex(
+        @"^https://raw\.githubusercontent\.com/weir-shell/lib/[0-9a-f]{40}/modules/([A-Za-z][A-Za-z0-9_]*)\.weir$"
+    )
+
+let private libRootUrl =
+    Text.RegularExpressions.Regex(@"^https://raw\.githubusercontent\.com/weir-shell/lib/[0-9a-f]{40}/modules/$")
+
+/// what `update` resolves again: the recorded source, or for an entry
+/// from before the field a library module's own name, which tracks its
+/// latest release as a bare add does
+let sourceOf (e: LockEntry) : string option =
+    match e.Source, e.Closure with
+    | Some s, _ -> Some s
+    | None, _ when e.Kind <> "module" -> None
+    | None, None ->
+        let m = libLeafUrl.Match e.Url
+        if m.Success then Some m.Groups[1].Value else None
+    | None, Some c when
+        libRootUrl.IsMatch e.Url
+        && c.Entry.EndsWith ".weir"
+        && not (c.Entry.Contains '/')
+        ->
+        Some(c.Entry.Substring(0, c.Entry.Length - 5))
+    | None, Some _ -> None
+
+let private commitIn = Text.RegularExpressions.Regex(@"/([0-9a-f]{40})/")
+
+/// where an entry stands: a module's commit, a signature's recorded
+/// version, a schema's content hash — each shortened
+let standingOf (e: LockEntry) : string =
+    match e.Kind, e.Version with
+    | "sig", Some v -> (v.Split('\n')[0]).Trim()
+    | _ ->
+        match e.Closure |> Option.bind (fun c -> c.Commit) with
+        | Some c when c.Length >= 7 -> c.Substring(0, 7)
+        | _ ->
+            let m = commitIn.Match e.Url
+
+            if m.Success then
+                m.Groups[1].Value.Substring(0, 7)
+            else
+                e.Sha256.Substring(0, 12) + "…"
+
+/// the lock's entries of one kind (None: every kind) as aligned rows:
+/// kind, name, where it stands, what it was asked for
+let listRows (kind: string option) (entries: LockEntry list) : string list =
+    let rows =
+        entries
+        |> List.filter (fun e -> kind |> Option.forall ((=) e.Kind))
+        |> List.sortBy (fun e -> e.Kind, e.Name)
+        |> List.map (fun e ->
+            let from =
+                match sourceOf e with
+                | Some s -> s
+                | None when e.Kind = "sig" -> e.Url
+                | None -> Http.redactUrl e.Url
+
+            [ e.Kind; e.Name; standingOf e; from ])
+
+    let width i =
+        rows |> List.fold (fun w (r: string list) -> max w r[i].Length) 0
+
+    let ws = [ width 0; width 1; width 2 ]
+
+    rows
+    |> List.map (fun r -> $"{r[0].PadRight ws[0]}  {r[1].PadRight ws[1]}  {r[2].PadRight ws[2]}  {r[3]}".TrimEnd())
+
+/// drop an entry and the files it vendored, each through its confined
+/// destination [D:lockfile-confinement]
+let removeEntry (weirDir: string) (kind: string) (name: string) : Result<string, string> =
+    AtomicFile.withWeirDirLock weirDir (fun () ->
+        readLock weirDir
+        |> Result.bind (fun entries ->
+            match entries |> List.tryFind (fun e -> e.Kind = kind && e.Name = name) with
+            | None ->
+                let have =
+                    entries |> List.filter (fun e -> e.Kind = kind) |> List.map (fun e -> e.Name)
+
+                Error $"no {kind} '{Weir.Types.quoteData name}' in the lock{Weir.Types.didYouMean name have}"
+            | Some e ->
+                let gone =
+                    match e.Closure with
+                    | Some _ ->
+                        removeClosureFiles weirDir e Set.empty
+                        Ok()
+                    | None ->
+                        entryDest weirDir e
+                        |> Result.map (fun dest ->
+                            if File.Exists dest then
+                                File.Delete dest)
+
+                gone
+                |> Result.map (fun () ->
+                    entries
+                    |> List.filter (fun x -> not (x.Kind = kind && x.Name = name))
+                    |> writeLock weirDir
+
+                    $"removed {kind} {name}")))
 
 /// probe output is parsed, so terminal escapes are noise — a colored
 /// help banner fails an all-caps test (ToUpper turns the CSI final

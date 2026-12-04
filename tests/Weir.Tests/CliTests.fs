@@ -89,6 +89,7 @@ let lockfileConfinementTests =
         Path = path
         Version = None
         Closure = None
+        Source = None
     }
 
     testList "lockfile path confinement [D:lockfile-confinement]" [
@@ -248,6 +249,7 @@ let lockfileConfinementTests =
                         Path = "sigs/ls.weir"
                         Version = None
                         Closure = None
+                        Source = None
                     }
                 ]
 
@@ -320,6 +322,7 @@ let lockfileConfinementTests =
                         Path = "modules/m.weir"
                         Version = None
                         Closure = None
+                        Source = None
                     }
                 ]
 
@@ -389,6 +392,157 @@ let lockfileConfinementTests =
                         System.IO.Directory.Delete(dir, true)
                     with _ ->
                         ()
+        }
+    ]
+
+let cliGroupTests =
+    // the lock by entry [D:cli-groups]: what `list`, `update` and
+    // `remove` read and write
+    let sha = System.String('a', 64)
+    let commit = "0123456789abcdef0123456789abcdef01234567"
+
+    let entry kind name url path : Weir.Contracts.LockEntry = {
+        Kind = kind
+        Name = name
+        Url = url
+        Sha256 = sha
+        Path = path
+        Version = None
+        Closure = None
+        Source = None
+    }
+
+    let libLeaf =
+        entry
+            "module"
+            "t"
+            $"https://raw.githubusercontent.com/weir-shell/lib/{commit}/modules/test.weir"
+            "modules/t.weir"
+
+    let libTree = {
+        entry "module" "ci" $"https://raw.githubusercontent.com/weir-shell/lib/{commit}/modules/" "modules/ci" with
+            Closure =
+                Some {
+                    Commit = Some commit
+                    Entry = "ci.weir"
+                    Files = [ "ci.weir", sha; "ci/github.weir", sha ]
+                }
+    }
+
+    let elsewhere =
+        entry "module" "m" $"https://raw.githubusercontent.com/acme/tools/{commit}/lib/m.weir" "modules/m.weir"
+
+    let withDir (f: string -> unit) =
+        let dir =
+            System.IO.Path.Combine(System.IO.Path.GetTempPath(), $"weir-cligroups-{System.Guid.NewGuid():N}", ".weir")
+
+        System.IO.Directory.CreateDirectory dir |> ignore
+
+        try
+            f dir
+        finally
+            System.IO.Directory.Delete(System.IO.Path.GetDirectoryName dir, true)
+
+    testList "cli groups [D:cli-groups]" [
+        test "the recorded source wins; an older library entry is inferred from its URL; any other has none" {
+            Expect.equal
+                (Weir.Contracts.sourceOf {
+                    elsewhere with
+                        Source = Some "acme/tools//lib/m.weir@main"
+                })
+                (Some "acme/tools//lib/m.weir@main")
+                "recorded"
+
+            Expect.equal
+                (Weir.Contracts.sourceOf libLeaf)
+                (Some "test")
+                "a library file: its module name, not the --as name"
+
+            Expect.equal (Weir.Contracts.sourceOf libTree) (Some "ci") "a library module with parts: its entry's name"
+            Expect.equal (Weir.Contracts.sourceOf elsewhere) None "another repo's module has no inferable source"
+
+            Expect.equal
+                (Weir.Contracts.sourceOf (entry "schema" "s" "https://example.com/s.json" "schemas/s.json"))
+                None
+                "a schema's source is its URL already"
+        }
+        test "source survives the lock's round trip, and an entry without one writes none" {
+            withDir (fun dir ->
+                Weir.Contracts.writeLock dir [
+                    {
+                        libLeaf with
+                            Source = Some "test@v0.2.0"
+                    }
+                    elsewhere
+                ]
+
+                let text = System.IO.File.ReadAllText(System.IO.Path.Combine(dir, "lock.json"))
+                Expect.equal (text.Split("\"source\"").Length - 1) 1 "one source field written"
+
+                match Weir.Contracts.readLock dir with
+                | Ok [ a; b ] ->
+                    Expect.equal a.Source (Some "test@v0.2.0") "read back"
+                    Expect.equal b.Source None "absent stays absent"
+                | other -> failtestf "unexpected lock: %A" other
+
+                Weir.Contracts.recordSource dir "module" "m" "acme/tools//lib/m.weir@main"
+
+                match Weir.Contracts.readLock dir with
+                | Ok [ _; b ] -> Expect.equal b.Source (Some "acme/tools//lib/m.weir@main") "recorded after the add"
+                | other -> failtestf "unexpected lock: %A" other)
+        }
+        test "list rows: one kind or all, sorted, aligned, a commit shortened" {
+            let sigE = {
+                entry "sig" "git" "generated:help" "sigs/git.weir" with
+                    Version = Some "git version 2.47.0\nextra"
+            }
+
+            let all = [ libTree; sigE; { libLeaf with Source = Some "test" } ]
+
+            Expect.equal
+                (Weir.Contracts.listRows (Some "module") all)
+                [ "module  ci  0123456  ci"; "module  t   0123456  test" ]
+                "modules only"
+
+            Expect.equal
+                (Weir.Contracts.listRows None all |> List.last)
+                "sig     git  git version 2.47.0  generated:help"
+                "a signature stands at its recorded version's first line"
+
+            Expect.isEmpty (Weir.Contracts.listRows (Some "schema") all) "no schema"
+        }
+        test "remove deletes the files and the entry together, and names a miss" {
+            withDir (fun dir ->
+                let file (rel: string) =
+                    let p = System.IO.Path.Combine(dir, rel)
+                    System.IO.Directory.CreateDirectory(System.IO.Path.GetDirectoryName p) |> ignore
+                    System.IO.File.WriteAllText(p, "module\n")
+                    p
+
+                let leaf = file "modules/t.weir"
+                let entryFile = file "modules/ci/ci.weir"
+                let part = file "modules/ci/ci/github.weir"
+                Weir.Contracts.writeLock dir [ libLeaf; libTree ]
+
+                Expect.equal (Weir.Contracts.removeEntry dir "module" "ci") (Ok "removed module ci") "the closure"
+                Expect.isFalse (System.IO.File.Exists entryFile || System.IO.File.Exists part) "its files are gone"
+
+                Expect.isFalse
+                    (System.IO.Directory.Exists(System.IO.Path.Combine(dir, "modules/ci")))
+                    "and its directory"
+
+                Expect.isTrue (System.IO.File.Exists leaf) "the other module is untouched"
+
+                match Weir.Contracts.readLock dir with
+                | Ok [ only ] -> Expect.equal only.Name "t" "one entry left"
+                | other -> failtestf "unexpected lock: %A" other
+
+                match Weir.Contracts.removeEntry dir "module" "tt" with
+                | Error e -> Expect.stringContains e "no module 'tt' in the lock" "a miss is named"
+                | Ok _ -> failtest "removing a module that is not there must fail"
+
+                Expect.equal (Weir.Contracts.removeEntry dir "module" "t") (Ok "removed module t") "the single file"
+                Expect.isFalse (System.IO.File.Exists leaf) "gone")
         }
     ]
 
@@ -721,6 +875,7 @@ let vendorClosureTests =
                 Entry = fst files.Head
                 Files = files
             }
+        Source = None
     }
 
     testList "vendor closure [D:add-module-closure]" [
@@ -894,6 +1049,7 @@ let vendorClosureTests =
                     Path = "modules/l.weir"
                     Version = None
                     Closure = None
+                    Source = None
                 }
 
                 Weir.Contracts.writeLock dir [ leaf ]
@@ -1054,6 +1210,7 @@ let lockfileSymlinkConfinementTests =
         Path = path
         Version = None
         Closure = None
+        Source = None
     }
 
     testList "lockfile symlink confinement [D:lockfile-symlink-confinement]" [

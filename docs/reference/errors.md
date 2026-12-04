@@ -60,8 +60,8 @@ path, a file name, an env var name) is shown escaped, at a terminal
 and piped alike: CR, LF and escape characters appear as `\x0d`, `\x0a`
 and `\x1b`. Renderers that draw a value do the same for CR and colour
 escapes: `show` writes a CR as `\r`, and the REPL and `-e` echo,
-`Plan.preview` lines, `weir lock verify`/`restore` lines and `weir add
-sig`'s output show them visibly.
+`Plan.preview` lines, `weir lock verify`/`restore` lines and `weir sig
+add`'s output show them visibly.
 
 When the type being read holds a `Secret` anywhere, a read error shows
 `<excerpt withheld: the type holds a Secret>` in place of the

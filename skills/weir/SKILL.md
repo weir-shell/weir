@@ -38,8 +38,9 @@ stops being true fails the build.
   any other host: `weir module add <root
   url> --path <file> --as <name>`; an official library module by bare
   name: `weir module add semver`, `semver@v0.1.0` pins one — `--as`
-  optional), `weir lock restore` re-materializes the lock's files, `weir
-  verify` diffs them against the lock (exit 1 on drift). See
+  optional), `weir lock restore` re-materializes the lock's files, `weir lock
+  verify` diffs them against the lock (exit 1 on drift), and each of
+  `module`/`sig`/`schema` has `list`, `update` and `remove`. See
   docs/tooling.md.
 - The whole file typechecks before ANY line runs. A check error = zero
   side effects. Iterate until it checks.
@@ -2058,8 +2059,8 @@ m |> to json |> Seq.iter print // JSON object keys are strings — show the key 
   `None` splice omits its entry, and `for (k, v) in pairs` under a
   mapping yields dynamic keys (under a sequence, items). `yaml
   schema=<name>` on the marker line validates the block against
-  `.weir/schemas/<name>.json` at CHECK time (add one with `weir add
-  schema <url> --as <name>`; structural errors like a misspelled field
+  `.weir/schemas/<name>.json` at CHECK time (add one with `weir schema
+  add <url> --as <name>`; structural errors like a misspelled field
   are check errors with did-you-mean; splices check by TYPE). A `key:
   |` block scalar's content is LITERAL — `$VAR` and `for` lines inside
   it are bytes; templated content interpolates upstream and splices
@@ -2079,7 +2080,7 @@ m |> to json |> Seq.iter print // JSON object keys are strings — show the key 
   See docs/reference/adapters.md, "Editing YAML".
 - The typed-boundary TIERING [D:schema-types]: `#infer`/`inferShape`
   SCAFFOLD from a sample (they see only what the sample had); a
-  published JSON Schema is a CONTRACT — `weir schema types --schema
+  published JSON Schema is a CONTRACT — `weir schema types
   <name>` (CLI, after `weir schema add … --as <name>`) generates a
   user-owned decl-only module at `.weir/types/<name>.weir`; import it
   with `import "weir:<name>" as X` (the slot takes `X.Name`, or the

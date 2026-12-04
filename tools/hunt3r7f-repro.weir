@@ -1016,7 +1016,7 @@ let h3r7t33 d =
         let imp = put proj "imp.weir" ["import \"./no" + esc + "cfile.weir\" as M"]
         let cnf = put proj "cnf.weir" ["^ech" + esc + "co hi"]
         let cases = [
-            ("weir schema types <data> (an unexpected argument)", at ["gen"; "types"; t33Data])
+            ("weir schema types s <data> (an unexpected argument)", at ["schema"; "types"; "s"; t33Data])
             ("weir schema types <data> (no locked schema)", at ["schema"; "types"; t33Data])
             ("weir schema types s --as <data>", at ["schema"; "types"; "s"; "--as"; t33Data])
             ("weir fmt --<data> (an unknown flag)", at ["fmt"; "--" + t33Data])

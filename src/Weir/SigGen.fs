@@ -2164,6 +2164,7 @@ module SigGen =
                                                 Path = IO.Path.Combine("sigs", sigFileName tool)
                                                 Version = version
                                                 Closure = None
+                                                Source = None
                                             }
 
                                             let others =

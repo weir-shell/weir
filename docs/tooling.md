@@ -17,20 +17,28 @@ usage: weir                                    the REPL
        weir <script> [args...]                 run a script
        weir --trace <script> [args...]         run it, each command shown on stderr
        weir -e <program>                       evaluate a program; the result is its last expression
+
        weir check [--json] <script>            diagnostics only (no evaluation)
        weir check --can [--strict] [--json] <script>  the static capability report
        weir fmt [--check] <script>             canonical formatter
        weir test [paths...]                    run the *.test.weir files, one process each
+
        weir lsp                                language server (stdio)
        weir dap                                debug adapter (stdio), for an editor's debugger
-       weir sig add [--global] <tool>          generate a command signature from the installed binary
-       weir schema add <url> --as <name>       fetch an external contract, lock it
+
        weir module add <src>//<file>@<ref> --as <name>  vendor a remote module, lock it
        weir module add <url> [--path <file>] --as <name>  the raw-URL form (--path: the URL is the root)
        weir module add <name>[@<tag>] [--as <name>]    an official library module (github.com/weir-shell/lib); no tag = latest
-       weir schema types <name>          generate weir types from a locked schema
-       weir lock restore                            re-materialize the lock's artifacts
-       weir lock verify [--probe-paths]             vendored contracts vs the lock
+       weir module list | available [<name>] | update [<name>...] | remove <name>
+       weir sig add [--global] <tool>          generate a command signature from the installed binary
+       weir sig list | update [<tool>...] | remove <tool>
+       weir schema add <url> --as <name>       fetch an external contract, lock it
+       weir schema types <name>                generate weir types from a locked schema
+       weir schema list | update [<name>...] | remove <name>
+       weir lock list                          everything vendored, and what each was added as
+       weir lock restore                       re-create vendored files from the lock
+       weir lock verify [--probe-paths]        vendored files vs the lock
+
        weir --version                          the build stamp
 ```
 
@@ -125,39 +133,82 @@ unknown directive, so the lowest version worth writing is `0.0.106`.
 
 ### The project subcommands
 
-These maintain the [`.weir/` tree](#project-layout-weir):
+These maintain the [`.weir/` tree](#project-layout-weir). They are
+grouped by what they work on: `module`, `sig`, `schema`, and `lock`
+for the whole tree.
 
-- `weir sig add <tool>` — read the flags of the installed tool and
-  write `.weir/sigs/<tool>.weir`, plus an entry in the lock
-  ([signatures](#command-signatures)). With `--global`, write it to
-  your user sig directory instead, with no lock entry
-  ([signatures drive Tab](#signatures-drive-tab-completion)).
-- `weir schema add <url> --as <name>` — download a JSON schema into
-  `.weir/schemas/` and record it in the lock ([schemas](#yaml-schemas)).
-  The source must be an http(s) URL, as for `module add`; a local path
-  or `file://` is refused
-  (`weir schema add: schema add takes an http(s) URL; got '<x>'`).
-- `weir module add` — download a copy of a remote module, with the
-  files it imports, into `.weir/modules/` and record it in the lock
-  ([modules](#remote-modules)):
+**`weir module`**, for [remote modules](#remote-modules):
+
+- `weir module add` downloads a copy of a remote module, with the
+  files it imports, into `.weir/modules/` and records it in the lock:
   - `<src>//<file>@<ref> --as <name>`, from a git host
   - `<url> --as <name>`, one file from any other host
   - `<root url> --path <file> --as <name>`, a file and its imports from
     any other host
   - `<name>`, a module of the official library at its latest release;
     `<name>@v<x.y.z>` at one ([the library](#the-library))
-- `weir schema types <name>` — generate weir `type` declarations
-  from a locked schema into `.weir/types/<name>.weir`
+- `weir module list` shows each vendored module, the commit it is at,
+  and what it was added as.
+- `weir module available` lists the official library's modules with
+  their latest release, the weir each needs and a one-line
+  description. `weir module available <name>` lists one module's
+  releases, newest first.
+- `weir module update [<name>...]` moves each module to what it was
+  added as. A module added at a branch (`@main`) moves to the
+  branch's current commit, and a library module added by bare name
+  moves to its latest release. A module added at a tag or a commit
+  stays where it is; for a pinned library module, `update` says when
+  a newer release exists. The new copy is checked before it replaces
+  the old one, as in `add`. `--check` changes nothing: it says what
+  would move, and exits 1 if anything would.
+- `weir module remove <name>` deletes the module's files and its lock
+  entry.
+
+The lock records what a module was added as (its `source`), which is
+what `update` resolves again. An entry written by an older weir has no
+`source`: a library module is then treated as following its latest
+release, and any other module needs adding once more.
+
+**`weir sig`**, for [command signatures](#command-signatures):
+
+- `weir sig add <tool>` reads the flags of the installed tool and
+  writes `.weir/sigs/<tool>.weir`, plus an entry in the lock. With
+  `--global`, it writes to your user sig directory instead, with no
+  lock entry ([signatures drive Tab](#signatures-drive-tab-completion)).
+- `weir sig list` shows each signature and the tool version it
+  records.
+- `weir sig update [<tool>...]` generates the signatures again from
+  the tools installed now.
+- `weir sig remove <tool>` deletes a signature and its lock entry.
+
+**`weir schema`**, for [YAML schemas](#yaml-schemas):
+
+- `weir schema add <url> --as <name>` downloads a JSON schema into
+  `.weir/schemas/` and records it in the lock. The source must be an
+  http(s) URL, as for `module add`; a local path or `file://` is
+  refused
+  (`weir schema add: schema add takes an http(s) URL; got '<x>'`).
+- `weir schema list`, `weir schema update [<name>...]` (fetch again)
+  and `weir schema remove <name>` work as for modules.
+- `weir schema types <name>` generates weir `type` declarations from a
+  locked schema into `.weir/types/<name>.weir`
   ([types from a schema](#types-from-a-schema)).
-- `weir lock restore` — bring the downloaded files back in line with the
-  lock, checking each hash. A missing or locally changed file is
+
+**`weir lock`**, for everything at once:
+
+- `weir lock list` shows every entry of all three kinds.
+- `weir lock restore` brings the downloaded files back in line with
+  the lock, checking each hash. A missing or locally changed file is
   downloaded again. A missing signature can't be restored, because it
   was generated rather than downloaded; `restore` reports it and tells
-  you to run `weir sig add` again. Apart from `schema add` and
-  `module add`, this is the only subcommand that downloads anything.
-- `weir lock verify` — compare the vendored files against the lock. It
+  you to run `weir sig add` again.
+- `weir lock verify` compares the vendored files against the lock. It
   reports every missing or modified file, and for signatures a tool
   version mismatch or a missing tool; it exits 1 if there are any.
+
+Before v0.0.109 these were `weir add <kind>`, `weir gen types
+--schema`, `weir restore` and `weir verify`. Each old spelling now
+stops with a line naming the new one.
 
 ### Conventions
 

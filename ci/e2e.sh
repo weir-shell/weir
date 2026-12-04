@@ -15327,6 +15327,45 @@ pout=$($BIN "$pubdir/script.weir" 2>&1) && fail "pub outside a module must refus
 echo "$pout" | grep -qF "this is not a module" || fail "pub in a script must say why: $pout"
 echo "e2e ok: pub type (a pub type crosses, a private type and its cases do not, a leaking signature refuses at its line, pub outside a module refuses)"
 
+# ---- the dependency commands, grouped [D:cli-groups] ----------------------
+cgdir=$(mkweirtmp)
+for old in "add module test" "add sig git" "add schema https://example.com/s.json --as s" "gen types --schema s" "restore" "verify"; do
+    # shellcheck disable=SC2086
+    cgout=$(cd "$cgdir" && $BIN $old 2>&1) && fail "the old spelling 'weir $old' must refuse: $cgout"
+    echo "$cgout" | grep -qF "is now spelled by what it works on" || fail "'weir $old' must name its new spelling: $cgout"
+    [ -e "$cgdir/.weir" ] && fail "a refused old spelling writes nothing"
+done
+(cd "$cgdir" && $BIN add module test 2>&1 || true) | grep -qF "weir module add" || fail "the old module spelling names weir module add"
+(cd "$cgdir" && $BIN verify 2>&1 || true) | grep -qF "weir lock verify" || fail "the old verify names weir lock verify"
+mkdir -p "$cgdir/.weir/modules/ci/ci" "$cgdir/.weir/schemas"
+printf 'module\n' > "$cgdir/.weir/modules/t.weir"
+printf 'module\n' > "$cgdir/.weir/modules/ci/ci.weir"
+printf 'module\n' > "$cgdir/.weir/modules/ci/ci/github.weir"
+cgsha=$(printf 'a%.0s' $(seq 1 64))
+cgcommit=0123456789abcdef0123456789abcdef01234567
+cat > "$cgdir/.weir/lock.json" <<JEOF
+{ "schemaVersion": 2, "artifacts": [
+  { "kind": "module", "name": "t", "url": "https://raw.githubusercontent.com/weir-shell/lib/$cgcommit/modules/test.weir", "sha256": "$cgsha", "path": "modules/t.weir" },
+  { "kind": "module", "name": "ci", "url": "https://raw.githubusercontent.com/weir-shell/lib/$cgcommit/modules/", "sha256": "$cgsha", "path": "modules/ci", "source": "ci@v0.1.0",
+    "commit": "$cgcommit", "entry": "ci.weir", "files": [ { "path": "ci.weir", "sha256": "$cgsha" }, { "path": "ci/github.weir", "sha256": "$cgsha" } ] }
+] }
+JEOF
+cgout=$(cd "$cgdir" && $BIN module list 2>&1) || fail "module list: $cgout"
+[ "$cgout" = "module  ci  0123456  ci@v0.1.0
+module  t   0123456  test" ] || fail "module list shows the commit and what each was added as: $cgout"
+[ "$(cd "$cgdir" && $BIN lock list 2>&1)" = "$cgout" ] || fail "lock list shows every kind — here the same two rows"
+[ "$(cd "$cgdir" && $BIN schema list 2>&1)" = "no schema in the lock" ] || fail "an empty kind says so"
+cgout=$(cd "$cgdir" && $BIN module remove ci 2>&1) || fail "module remove: $cgout"
+[ "$cgout" = "removed module ci" ] || fail "module remove says what it removed: $cgout"
+[ -e "$cgdir/.weir/modules/ci" ] && fail "module remove deletes the module's directory"
+[ -f "$cgdir/.weir/modules/t.weir" ] || fail "module remove leaves the other module"
+[ "$(cd "$cgdir" && $BIN module list 2>&1)" = "module  t  0123456  test" ] || fail "the removed entry left the lock"
+cgout=$(cd "$cgdir" && $BIN module remove nope 2>&1) && fail "removing a module that is not there must fail: $cgout"
+echo "$cgout" | grep -qF "no module 'nope' in the lock" || fail "a missing module is named: $cgout"
+cgout=$(cd "$cgdir" && $BIN module update nope 2>&1) && fail "updating a module that is not there must fail: $cgout"
+echo "$cgout" | grep -qF "no module 'nope' in the lock" || fail "update names a missing module before anything moves: $cgout"
+echo "e2e ok: cli groups (six old spellings refuse naming the new one and write nothing; module/lock/schema list; remove deletes files and entry; a missing name refuses)"
+
 # ---- the homepage quotes the compiler [D:hero] ----------------------------
 # site/src/pages/index.astro quotes four outputs verbatim; all are pinned
 # here against live runs so the homepage cannot go stale while green (the

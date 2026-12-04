@@ -1,5 +1,47 @@
 # Changelog
 
+## v0.0.109
+
+### Added
+
+- **`weir module update`.** It moves each vendored module to what it
+  was added as: a module added at a branch (`@main`) goes to the
+  branch's current commit, and a library module added by bare name
+  goes to its latest release. A module added at a tag or commit stays
+  put, and a pinned library module says when a newer release exists.
+  `--check` changes nothing and exits 1 if anything would move. The
+  lock now records what each module was added as; for an entry from
+  an older weir, a library module is treated as following its latest
+  release, and any other needs adding once more.
+- **`weir module available`** lists the official library's modules,
+  each with its latest release, the weir it needs and a one-line
+  description. With a name it lists that module's releases.
+- **`list`, `update` and `remove` for modules, signatures and
+  schemas.** `weir module list`, `weir sig list` and `weir schema
+  list` show what the lock holds and what each was added as, and
+  `weir lock list` shows all three. `weir sig update` generates
+  signatures again from the installed tools, and `weir schema update`
+  fetches schemas again. `remove` deletes the files and the lock
+  entry together.
+
+### Changed
+
+- **The dependency commands are grouped by what they work on.** This
+  breaks every script and habit that used the old spellings:
+
+  | Before | Now |
+  |---|---|
+  | `weir add module …` | `weir module add …` |
+  | `weir add sig …` | `weir sig add …` |
+  | `weir add schema …` | `weir schema add …` |
+  | `weir gen types --schema <name>` | `weir schema types <name>` |
+  | `weir restore` | `weir lock restore` |
+  | `weir verify` | `weir lock verify` |
+
+  The old spellings are not kept as aliases: each stops with one line
+  naming the new one. `weir --help` is grouped to match. Running a
+  script, `check`, `fmt`, `test`, `lsp` and `dap` are unchanged.
+
 ## v0.0.108
 
 ### Added

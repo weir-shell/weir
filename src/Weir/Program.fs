@@ -282,6 +282,465 @@ let private runOnMain (run: unit -> int) : int =
     Session.saveTerminal ()
     run () |> Session.exitCodeOr
 
+// an update names what moved; the import line is the add's own
+let mutable private updating = false
+
+// `weir module add` [D:add-module]: resolve, fetch, validate, vendor.
+// A successful add records what was asked for [D:cli-groups]
+let private moduleAddCore (spec: string) (flags: string list) : int =
+    let asName, entryPath =
+        match flags with
+        | [ "--as"; n ] -> Some n, None
+        | [ "--as"; n; "--path"; p ]
+        | [ "--path"; p; "--as"; n ] -> Some n, Some p
+        | [ "--path"; p ] -> None, Some p
+        | _ -> None, None
+
+    // the library's short spelling [D:lib-short-name] resolves through
+    // its own ref pick [D:lib-module-tags]; everything after the
+    // resolve sees the shorthand's result, as if typed
+    let lib, name, libError =
+        match Contracts.libSpec spec with
+        | Error e -> None, "", Some e
+        | Ok None -> None, (asName |> Option.defaultValue ""), None
+        | Ok(Some l) -> Some l, (asName |> Option.defaultValue l.Name), None
+
+    let weirDir = weirDirOrLocal ()
+
+    // R5: the alias namespace — a builtin module's name is reserved,
+    // and the name must be able to derive an import alias. The
+    // plain-name rule is Contracts.plainName [D:lockfile-confinement]
+    // — the one spelling every `--as` kind shares
+    let nameOk = Contracts.plainName name
+
+    let derivedAlias =
+        if name.Length > 0 then
+            string (System.Char.ToUpper name[0]) + name.Substring 1
+        else
+            name
+
+    if libError.IsSome then
+        Console.Error.WriteLine $"weir module add: {lockText (Option.get libError)}"
+        1
+    elif not nameOk then
+        Console.Error.WriteLine
+            $"weir module add: '--as {quoteData name}' must be a plain name (a letter, then letters/digits/_) — it becomes the vendored file and the import alias"
+
+        1
+    elif Map.containsKey derivedAlias Builtins.typeEnvStrict.Modules then
+        Console.Error.WriteLine
+            $"weir module add: '{name}' derives the alias '{derivedAlias}', a builtin module — pick another --as"
+
+        1
+    else
+        let shortSha (h: string) = h.Substring(0, 12) + "…"
+
+        // one name vendored at two contents [D:vendored-identity]:
+        // said here, where the second copy arrives
+        let splitNote () =
+            for file, paths in ModuleLoader.vendoredSplits weirDir do
+                let listed = paths |> List.map quoteData |> String.concat ", "
+
+                Console.Error.WriteLine
+                    $"note: {quoteData file} is vendored {paths.Length} times with different content ({listed}) — each copy is its own module, so a value of one's types is not a value of the other's; re-add them from the same commit to share one"
+
+        // the single-file form, unchanged [D:add-module]
+        let addLeaf (url: string) (bytes: byte[]) =
+            // validate before any .weir/ write [D:add-validates]:
+            // a module that does not check must not land
+            let scratch = IO.Directory.CreateTempSubdirectory("weir-add-").FullName
+            let tmp = IO.Path.Combine(scratch, name + ".weir")
+
+            let checked' =
+                try
+                    IO.File.WriteAllBytes(tmp, bytes)
+                    ModuleLoader.checkVendoredModule tmp
+                finally
+                    try
+                        IO.Directory.Delete(scratch, true)
+                    with _ ->
+                        ()
+
+            match checked' with
+            | Error e ->
+                // the error names the source, not the temp
+                // file validation ran against
+                let e = e.Replace(tmp, quoteData (Http.redactUrl url))
+                Console.Error.WriteLine $"weir module add: {lockText e}; nothing was written"
+                1
+            | Ok memberCount ->
+                match Contracts.vendorFile weirDir "module" name ("modules/" + name + ".weir") url bytes with
+                | Error e ->
+                    Console.Error.WriteLine $"weir module add: {lockText e}"
+                    1
+                | Ok(hash, prior) ->
+                    (match prior with
+                     | Some old when old <> hash ->
+                         // a re-add is the update path: the sha
+                         // pair signals there is a diff to review
+                         Console.WriteLine $"updated module {name}: {shortSha old} → {shortSha hash}"
+                     | Some _ -> Console.WriteLine $"module {name}: unchanged ({shortSha hash})"
+                     | None ->
+                         Console.WriteLine
+                             $"added module {name} ({shortSha hash}, {memberCount} member(s)) from {quoteData (Http.redactUrl url)}")
+
+                    if not updating then
+
+                        Console.WriteLine $"import it:  import \"weir:{name}\" as {derivedAlias}"
+
+                    userinfoNote url
+                    splitNote ()
+                    0
+
+        // the closure form [D:add-module-closure]: validated whole in
+        // a scratch directory, then vendored under modules/<name>/
+        let addClosure (src: Contracts.ResolvedModuleSource) (rawBase: string) (files: (string * byte[]) list) =
+            let entryRepo = fst files.Head
+            let ancestor = ModuleLoader.closureAncestor (files |> List.map fst)
+            let rel (p: string) = p.Substring ancestor.Length
+            let baseUrl = rawBase + ancestor
+            let scratch = IO.Directory.CreateTempSubdirectory($"weir-add-{name}-").FullName
+
+            let checked' =
+                try
+                    for p, b in files do
+                        let dest = IO.Path.Combine(scratch, rel p)
+                        IO.Directory.CreateDirectory(IO.Path.GetDirectoryName dest) |> ignore
+                        IO.File.WriteAllBytes(dest, b)
+
+                    ModuleLoader.checkVendoredClosure scratch (rel entryRepo)
+                finally
+                    try
+                        IO.Directory.Delete(scratch, true)
+                    with _ ->
+                        ()
+
+            match checked' with
+            | Error e ->
+                // the error names the source files, not the scratch copy
+                let e =
+                    e.Replace(scratch + string IO.Path.DirectorySeparatorChar, Http.redactUrl baseUrl)
+
+                Console.Error.WriteLine $"weir module add: {lockText e}; nothing was written"
+                1
+            | Ok memberCount ->
+                let relFiles = files |> List.map (fun (p, b) -> rel p, b)
+
+                match Contracts.vendorClosure weirDir name baseUrl src.Sha (rel entryRepo) relFiles with
+                | Error e ->
+                    Console.Error.WriteLine $"weir module add: {lockText e}"
+                    1
+                | Ok(hash, prior, changes) ->
+                    let n = List.length files
+
+                    (match prior with
+                     | Some old when old = hash ->
+                         Console.WriteLine $"module {name}: unchanged ({n} files, {shortSha hash})"
+                     | Some _ ->
+                         // the R4 update path, per file: the sha pairs
+                         // say where the diff to review is
+                         Console.WriteLine $"updated module {name}: {n} files, {memberCount} member(s)"
+
+                         for p, o, nw in changes do
+                             match o, nw with
+                             | Some a, Some b when a <> b ->
+                                 Console.WriteLine $"  {quoteData p}: {shortSha a} → {shortSha b}"
+                             | None, Some b -> Console.WriteLine $"  {quoteData p}: added ({shortSha b})"
+                             | Some _, None -> Console.WriteLine $"  {quoteData p}: removed"
+                             | _ -> ()
+                     | None ->
+                         Console.WriteLine
+                             $"added module {name} ({n} files, {memberCount} member(s)) from {quoteData (Http.redactUrl baseUrl)}")
+
+                    if not updating then
+
+                        Console.WriteLine $"import it:  import \"weir:{name}\" as {derivedAlias}"
+
+                    userinfoNote src.Url
+                    splitNote ()
+                    0
+
+        let fetchFail (src: Contracts.ResolvedModuleSource) (e: string) =
+            let e =
+                match src.Host with
+                | Some h -> Contracts.hintPrivate h e
+                | None -> e
+
+            Console.Error.WriteLine $"weir module add: {lockText e}; nothing was written"
+            1
+
+        let resolved =
+            match lib with
+            | Some l ->
+                Contracts.resolveLibSpec l entryPath
+                |> Result.map (fun (src, picked) ->
+                    // a bare add says which tag it picked — the lock
+                    // holds the raw URL only [D:lib-module-tags]
+                    if l.Tag.IsNone && not updating then
+                        Console.WriteLine $"{l.Name}: latest is {picked}"
+
+                    src)
+            | None -> Contracts.resolveModuleSpec spec entryPath
+
+        (match resolved with
+         | Error e ->
+             Console.Error.WriteLine $"weir module add: {lockText e}"
+             1
+         | Ok({ Root = None } as src) ->
+             match Contracts.fetchBytesWith src.FetchHeaders src.Url with
+             | Error e -> fetchFail src e
+             | Ok(bytes, _) ->
+                 match ModuleLoader.importsOfSource bytes with
+                 | (l, _, p) :: _ ->
+                     // one raw URL has no repo root to fetch an import from
+                     Console.Error.WriteLine
+                         $"weir module add: {quoteData (Http.redactUrl src.Url)} imports '{quoteData p}' (line {l}), and a single raw URL has no repo root to fetch it from — name the root and the entry: weir module add <root url> --path <file> --as {name}, or vendor it as <host>/<org>/<repo>//<file>@<ref>; nothing was written"
+
+                     1
+                 | [] -> addLeaf src.Url bytes
+         | Ok({ Root = Some(rawBase, entry) } as src) ->
+             let fetch (p: string) =
+                 Contracts.fetchBytesWith src.FetchHeaders (rawBase + p) |> Result.map fst
+
+             match ModuleLoader.walkVendorClosure fetch entry with
+             | Error e -> fetchFail src e
+             | Ok [ (p, bytes) ] -> addLeaf (rawBase + p) bytes
+             | Ok files -> addClosure src rawBase files)
+
+let private moduleAdd (spec: string) (flags: string list) : int =
+    let rc = moduleAddCore spec flags
+
+    if rc = 0 then
+        let asName, path =
+            match flags with
+            | [ "--as"; n ] -> Some n, None
+            | [ "--as"; n; "--path"; p ]
+            | [ "--path"; p; "--as"; n ] -> Some n, Some p
+            | [ "--path"; p ] -> None, Some p
+            | _ -> None, None
+
+        let name =
+            match asName, Contracts.libSpec spec with
+            | Some n, _ -> Some n
+            | None, Ok(Some l) -> Some l.Name
+            | _ -> None
+
+        let source =
+            match path with
+            | Some p -> spec + " --path " + p
+            | None -> spec
+
+        name
+        |> Option.iter (fun n -> Contracts.recordSource (weirDirOrLocal ()) "module" n source)
+
+    rc
+
+// the lock's entries of one kind, or of every kind [D:cli-groups]
+let private listEntries (kind: string option) : int =
+    match Contracts.findWeirDir "." |> Result.bind Contracts.readLock with
+    | Error e ->
+        Console.Error.WriteLine $"weir: {lockText e}"
+        1
+    | Ok entries ->
+        match Contracts.listRows kind entries with
+        | [] ->
+            Console.WriteLine(
+                match kind with
+                | Some k -> $"no {k} in the lock"
+                | None -> "the lock is empty"
+            )
+        | rows -> rows |> List.iter (fun r -> Console.WriteLine(lockText r))
+
+        0
+
+// the entries of a kind an update or a check is asked about: every one,
+// or the named ones — an unknown name refuses before anything moves
+let private entriesNamed (kind: string) (names: string list) : Result<string * Contracts.LockEntry list, string> =
+    Contracts.findWeirDir "."
+    |> Result.bind (fun weirDir ->
+        Contracts.readLock weirDir
+        |> Result.bind (fun entries ->
+            let ofKind = entries |> List.filter (fun e -> e.Kind = kind)
+            let have = ofKind |> List.map (fun e -> e.Name)
+
+            match names |> List.tryFind (fun n -> not (List.contains n have)) with
+            | Some n -> Error $"no {kind} '{quoteData n}' in the lock{didYouMean n have}"
+            | None when names.IsEmpty -> Ok(weirDir, ofKind)
+            | None -> Ok(weirDir, ofKind |> List.filter (fun e -> List.contains e.Name names))))
+
+// a recorded source back as `module add`'s spec and flags
+let private addArgs (e: Contracts.LockEntry) (source: string) : string * string list =
+    match source.IndexOf " --path " with
+    | -1 -> source, [ "--as"; e.Name ]
+    | i -> source.Substring(0, i), [ "--as"; e.Name; "--path"; source.Substring(i + 8) ]
+
+let private moduleUpdate (names: string list) : int =
+    match entriesNamed "module" names with
+    | Error e ->
+        Console.Error.WriteLine $"weir module update: {lockText e}"
+        1
+    | Ok(_, []) ->
+        Console.WriteLine "no module in the lock"
+        0
+    | Ok(_, entries) ->
+        updating <- true
+
+        entries
+        |> List.fold
+            (fun rc e ->
+                match Contracts.sourceOf e with
+                | None ->
+                    Console.Error.WriteLine
+                        $"module {lockText e.Name}: the lock does not record what it was added as — add it once more (weir module add …) and update follows it from then on"
+
+                    1
+                | Some source ->
+                    let spec, flags = addArgs e source
+                    let one = moduleAdd spec flags
+
+                    // a pinned library module says when a newer release exists
+                    (match Contracts.libSpec spec with
+                     | Ok(Some({ Tag = Some t } as l)) when t.StartsWith "v" ->
+                         match Contracts.resolveLibSpec { l with Tag = None } None with
+                         | Ok(_, latest) when latest <> $"{l.Name}/{t}" ->
+                             let v = latest.Substring(latest.IndexOf '/' + 1)
+
+                             Console.WriteLine
+                                 $"module {e.Name}: pinned at {t}; the latest is {v} — weir module add {l.Name}@{v} moves it"
+                         | _ -> ()
+                     | _ -> ())
+
+                    max rc one)
+            0
+
+// what an update would move, changing nothing: exit 1 when anything would
+let private moduleUpdateCheck (names: string list) : int =
+    match entriesNamed "module" names with
+    | Error e ->
+        Console.Error.WriteLine $"weir module update: {lockText e}"
+        2
+    | Ok(_, entries) ->
+        entries
+        |> List.fold
+            (fun rc e ->
+                match Contracts.sourceOf e with
+                | None ->
+                    Console.WriteLine $"module {lockText e.Name}: no recorded source"
+                    rc
+                | Some source ->
+                    let spec, flags = addArgs e source
+
+                    let path =
+                        match flags with
+                        | [ _; _; "--path"; p ] -> Some p
+                        | _ -> None
+
+                    let resolved =
+                        match Contracts.libSpec spec with
+                        | Ok(Some l) -> Contracts.resolveLibSpec l path |> Result.map fst
+                        | Ok None -> Contracts.resolveModuleSpec spec path
+                        | Error err -> Error err
+
+                    let standing = Contracts.standingOf e
+
+                    match resolved with
+                    | Error err ->
+                        Console.Error.WriteLine $"module {lockText e.Name}: {lockText err}"
+                        max rc 2
+                    | Ok { Sha = Some sha } when not (sha.StartsWith standing) ->
+                        Console.WriteLine
+                            $"module {lockText e.Name}: {standing} → {sha.Substring(0, 7)}  ({lockText source})"
+
+                        max rc 1
+                    | Ok _ ->
+                        Console.WriteLine $"module {lockText e.Name}: up to date ({standing})"
+                        rc)
+            0
+
+let private schemaUpdate (names: string list) : int =
+    match entriesNamed "schema" names with
+    | Error e ->
+        Console.Error.WriteLine $"weir schema update: {lockText e}"
+        1
+    | Ok(_, []) ->
+        Console.WriteLine "no schema in the lock"
+        0
+    | Ok(weirDir, entries) ->
+        entries
+        |> List.fold
+            (fun rc e ->
+                match Contracts.addFetched weirDir "schema" e.Name e.Url with
+                | Ok line ->
+                    Console.WriteLine line
+                    rc
+                | Error err ->
+                    Console.Error.WriteLine $"weir schema update: {lockText err}"
+                    1)
+            0
+
+let private sigUpdate (names: string list) : int =
+    match entriesNamed "sig" names with
+    | Error e ->
+        Console.Error.WriteLine $"weir sig update: {lockText e}"
+        1
+    | Ok(_, []) ->
+        Console.WriteLine "no sig in the lock"
+        0
+    | Ok(weirDir, entries) ->
+        entries
+        |> List.fold
+            (fun rc e ->
+                match SigGen.generateTo None weirDir e.Name with
+                | Ok line ->
+                    Console.WriteLine(lockText line)
+                    rc
+                | Error err ->
+                    Console.Error.WriteLine $"weir sig update: {lockText err}"
+                    1)
+            0
+
+// the library's modules, or one module's releases [D:cli-groups]
+let private moduleAvailable (name: string option) : int =
+    match Contracts.libCatalogue () with
+    | Error e ->
+        Console.Error.WriteLine $"weir module available: {lockText e}"
+        1
+    | Ok catalogue ->
+        match name with
+        | Some n ->
+            (match catalogue |> List.tryFind (fun (m, _) -> m = n) with
+             | None ->
+                 Console.Error.WriteLine
+                     $"weir module available: the library has no module '{quoteData n}'{didYouMean n (catalogue |> List.map fst)}"
+
+                 1
+             | Some(_, versions) ->
+                 for v, sha in versions do
+                     let _, weir = Contracts.libModuleHead n sha
+                     Console.WriteLine(if weir = "" then v else $"{v}  weir ≥ {weir}")
+
+                 0)
+        | None ->
+            let rows =
+                catalogue
+                |> List.map (fun (m, versions) ->
+                    let v, sha = versions.Head
+                    let doc, weir = Contracts.libModuleHead m sha
+                    [ m; v; (if weir = "" then "" else $"weir ≥ {weir}"); doc ])
+
+            let width i =
+                rows |> List.fold (fun w (r: string list) -> max w r[i].Length) 0
+
+            for r in rows do
+                Console.WriteLine(
+                    lockText (
+                        $"{r[0].PadRight(width 0)}  {r[1].PadRight(width 1)}  {r[2].PadRight(width 2)}  {r[3]}"
+                            .TrimEnd()
+                    )
+                )
+
+            0
+
 [<EntryPoint>]
 let main argv =
 
@@ -422,6 +881,28 @@ let main argv =
         // kind-aware (acquiring differs per kind); `restore`/`verify`
         // operate on the lockfile and are kind-agnostic by construction.
         // All resolve .weir/ from the CWD; check never does any of this.
+        | [ ("module" | "sig" | "schema" as kind); "list" ] -> listEntries (Some kind)
+        | [ "lock"; "list" ] -> listEntries None
+        | [ ("module" | "sig" | "schema" as kind); "remove"; name ] when not (name.StartsWith "-") ->
+            (match
+                Contracts.findWeirDir "."
+                |> Result.bind (fun w -> Contracts.removeEntry w kind name)
+             with
+             | Ok line ->
+                 Console.WriteLine(lockText line)
+                 0
+             | Error e ->
+                 Console.Error.WriteLine $"weir {kind} remove: {lockText e}"
+                 1)
+        | "module" :: "update" :: "--check" :: names when names |> List.forall (fun n -> not (n.StartsWith "-")) ->
+            moduleUpdateCheck names
+        | "module" :: "update" :: names when names |> List.forall (fun n -> not (n.StartsWith "-")) ->
+            moduleUpdate names
+        | "schema" :: "update" :: names when names |> List.forall (fun n -> not (n.StartsWith "-")) ->
+            schemaUpdate names
+        | "sig" :: "update" :: names when names |> List.forall (fun n -> not (n.StartsWith "-")) -> sigUpdate names
+        | [ "module"; "available" ] -> moduleAvailable None
+        | [ "module"; "available"; name ] when not (name.StartsWith "-") -> moduleAvailable (Some name)
         | [ "schema"; "add"; url; "--as"; name ] ->
             let weirDir = weirDirOrLocal ()
 
@@ -464,7 +945,7 @@ let main argv =
                  1)
         | "sig" :: _ ->
             Console.Error.WriteLine
-                "usage: weir sig add [--global] <tool>   generate a signature from the installed binary (--global: into the user dir, for the REPL's Tab everywhere)"
+                "usage: weir sig add [--global] <tool>   generate a signature from the installed binary (--global: into the user dir, for the REPL's Tab everywhere)\n       weir sig list                      the signatures in the lock\n       weir sig update [<tool>...]        generate them again from the installed tools\n       weir sig remove <tool>             drop a signature and its lock entry"
 
             2
         | "module" :: "add" :: spec :: flags when
@@ -478,221 +959,10 @@ let main argv =
              | [ "--path"; _; "--as"; _ ] -> true
              | _ -> false)
             ->
-            let asName, entryPath =
-                match flags with
-                | [ "--as"; n ] -> Some n, None
-                | [ "--as"; n; "--path"; p ]
-                | [ "--path"; p; "--as"; n ] -> Some n, Some p
-                | [ "--path"; p ] -> None, Some p
-                | _ -> None, None
-
-            // the library's short spelling [D:lib-short-name] resolves through
-            // its own ref pick [D:lib-module-tags]; everything after the
-            // resolve sees the shorthand's result, as if typed
-            let lib, name, libError =
-                match Contracts.libSpec spec with
-                | Error e -> None, "", Some e
-                | Ok None -> None, (asName |> Option.defaultValue ""), None
-                | Ok(Some l) -> Some l, (asName |> Option.defaultValue l.Name), None
-
-            let weirDir = weirDirOrLocal ()
-
-            // R5: the alias namespace — a builtin module's name is reserved,
-            // and the name must be able to derive an import alias. The
-            // plain-name rule is Contracts.plainName [D:lockfile-confinement]
-            // — the one spelling every `--as` kind shares
-            let nameOk = Contracts.plainName name
-
-            let derivedAlias =
-                if name.Length > 0 then
-                    string (System.Char.ToUpper name[0]) + name.Substring 1
-                else
-                    name
-
-            if libError.IsSome then
-                Console.Error.WriteLine $"weir module add: {lockText (Option.get libError)}"
-                1
-            elif not nameOk then
-                Console.Error.WriteLine
-                    $"weir module add: '--as {quoteData name}' must be a plain name (a letter, then letters/digits/_) — it becomes the vendored file and the import alias"
-
-                1
-            elif Map.containsKey derivedAlias Builtins.typeEnvStrict.Modules then
-                Console.Error.WriteLine
-                    $"weir module add: '{name}' derives the alias '{derivedAlias}', a builtin module — pick another --as"
-
-                1
-            else
-                let shortSha (h: string) = h.Substring(0, 12) + "…"
-
-                // one name vendored at two contents [D:vendored-identity]:
-                // said here, where the second copy arrives
-                let splitNote () =
-                    for file, paths in ModuleLoader.vendoredSplits weirDir do
-                        let listed = paths |> List.map quoteData |> String.concat ", "
-
-                        Console.Error.WriteLine
-                            $"note: {quoteData file} is vendored {paths.Length} times with different content ({listed}) — each copy is its own module, so a value of one's types is not a value of the other's; re-add them from the same commit to share one"
-
-                // the single-file form, unchanged [D:add-module]
-                let addLeaf (url: string) (bytes: byte[]) =
-                    // validate before any .weir/ write [D:add-validates]:
-                    // a module that does not check must not land
-                    let scratch = IO.Directory.CreateTempSubdirectory("weir-add-").FullName
-                    let tmp = IO.Path.Combine(scratch, name + ".weir")
-
-                    let checked' =
-                        try
-                            IO.File.WriteAllBytes(tmp, bytes)
-                            ModuleLoader.checkVendoredModule tmp
-                        finally
-                            try
-                                IO.Directory.Delete(scratch, true)
-                            with _ ->
-                                ()
-
-                    match checked' with
-                    | Error e ->
-                        // the error names the source, not the temp
-                        // file validation ran against
-                        let e = e.Replace(tmp, quoteData (Http.redactUrl url))
-                        Console.Error.WriteLine $"weir module add: {lockText e}; nothing was written"
-                        1
-                    | Ok memberCount ->
-                        match Contracts.vendorFile weirDir "module" name ("modules/" + name + ".weir") url bytes with
-                        | Error e ->
-                            Console.Error.WriteLine $"weir module add: {lockText e}"
-                            1
-                        | Ok(hash, prior) ->
-                            (match prior with
-                             | Some old when old <> hash ->
-                                 // a re-add is the update path: the sha
-                                 // pair signals there is a diff to review
-                                 Console.WriteLine $"updated module {name}: {shortSha old} → {shortSha hash}"
-                             | Some _ -> Console.WriteLine $"module {name}: unchanged ({shortSha hash})"
-                             | None ->
-                                 Console.WriteLine
-                                     $"added module {name} ({shortSha hash}, {memberCount} member(s)) from {quoteData (Http.redactUrl url)}")
-
-                            Console.WriteLine $"import it:  import \"weir:{name}\" as {derivedAlias}"
-                            userinfoNote url
-                            splitNote ()
-                            0
-
-                // the closure form [D:add-module-closure]: validated whole in
-                // a scratch directory, then vendored under modules/<name>/
-                let addClosure (src: Contracts.ResolvedModuleSource) (rawBase: string) (files: (string * byte[]) list) =
-                    let entryRepo = fst files.Head
-                    let ancestor = ModuleLoader.closureAncestor (files |> List.map fst)
-                    let rel (p: string) = p.Substring ancestor.Length
-                    let baseUrl = rawBase + ancestor
-                    let scratch = IO.Directory.CreateTempSubdirectory($"weir-add-{name}-").FullName
-
-                    let checked' =
-                        try
-                            for p, b in files do
-                                let dest = IO.Path.Combine(scratch, rel p)
-                                IO.Directory.CreateDirectory(IO.Path.GetDirectoryName dest) |> ignore
-                                IO.File.WriteAllBytes(dest, b)
-
-                            ModuleLoader.checkVendoredClosure scratch (rel entryRepo)
-                        finally
-                            try
-                                IO.Directory.Delete(scratch, true)
-                            with _ ->
-                                ()
-
-                    match checked' with
-                    | Error e ->
-                        // the error names the source files, not the scratch copy
-                        let e =
-                            e.Replace(scratch + string IO.Path.DirectorySeparatorChar, Http.redactUrl baseUrl)
-
-                        Console.Error.WriteLine $"weir module add: {lockText e}; nothing was written"
-                        1
-                    | Ok memberCount ->
-                        let relFiles = files |> List.map (fun (p, b) -> rel p, b)
-
-                        match Contracts.vendorClosure weirDir name baseUrl src.Sha (rel entryRepo) relFiles with
-                        | Error e ->
-                            Console.Error.WriteLine $"weir module add: {lockText e}"
-                            1
-                        | Ok(hash, prior, changes) ->
-                            let n = List.length files
-
-                            (match prior with
-                             | Some old when old = hash ->
-                                 Console.WriteLine $"module {name}: unchanged ({n} files, {shortSha hash})"
-                             | Some _ ->
-                                 // the R4 update path, per file: the sha pairs
-                                 // say where the diff to review is
-                                 Console.WriteLine $"updated module {name}: {n} files, {memberCount} member(s)"
-
-                                 for p, o, nw in changes do
-                                     match o, nw with
-                                     | Some a, Some b when a <> b ->
-                                         Console.WriteLine $"  {quoteData p}: {shortSha a} → {shortSha b}"
-                                     | None, Some b -> Console.WriteLine $"  {quoteData p}: added ({shortSha b})"
-                                     | Some _, None -> Console.WriteLine $"  {quoteData p}: removed"
-                                     | _ -> ()
-                             | None ->
-                                 Console.WriteLine
-                                     $"added module {name} ({n} files, {memberCount} member(s)) from {quoteData (Http.redactUrl baseUrl)}")
-
-                            Console.WriteLine $"import it:  import \"weir:{name}\" as {derivedAlias}"
-                            userinfoNote src.Url
-                            splitNote ()
-                            0
-
-                let fetchFail (src: Contracts.ResolvedModuleSource) (e: string) =
-                    let e =
-                        match src.Host with
-                        | Some h -> Contracts.hintPrivate h e
-                        | None -> e
-
-                    Console.Error.WriteLine $"weir module add: {lockText e}; nothing was written"
-                    1
-
-                let resolved =
-                    match lib with
-                    | Some l ->
-                        Contracts.resolveLibSpec l entryPath
-                        |> Result.map (fun (src, picked) ->
-                            // a bare add says which tag it picked — the lock
-                            // holds the raw URL only [D:lib-module-tags]
-                            if l.Tag.IsNone then
-                                Console.WriteLine $"{l.Name}: latest is {picked}"
-
-                            src)
-                    | None -> Contracts.resolveModuleSpec spec entryPath
-
-                (match resolved with
-                 | Error e ->
-                     Console.Error.WriteLine $"weir module add: {lockText e}"
-                     1
-                 | Ok({ Root = None } as src) ->
-                     match Contracts.fetchBytesWith src.FetchHeaders src.Url with
-                     | Error e -> fetchFail src e
-                     | Ok(bytes, _) ->
-                         match ModuleLoader.importsOfSource bytes with
-                         | (l, _, p) :: _ ->
-                             // one raw URL has no repo root to fetch an import from
-                             Console.Error.WriteLine
-                                 $"weir module add: {quoteData (Http.redactUrl src.Url)} imports '{quoteData p}' (line {l}), and a single raw URL has no repo root to fetch it from — name the root and the entry: weir module add <root url> --path <file> --as {name}, or vendor it as <host>/<org>/<repo>//<file>@<ref>; nothing was written"
-
-                             1
-                         | [] -> addLeaf src.Url bytes
-                 | Ok({ Root = Some(rawBase, entry) } as src) ->
-                     let fetch (p: string) =
-                         Contracts.fetchBytesWith src.FetchHeaders (rawBase + p) |> Result.map fst
-
-                     match ModuleLoader.walkVendorClosure fetch entry with
-                     | Error e -> fetchFail src e
-                     | Ok [ (p, bytes) ] -> addLeaf (rawBase + p) bytes
-                     | Ok files -> addClosure src rawBase files)
+            moduleAdd spec flags
         | "module" :: _ ->
             Console.Error.WriteLine
-                "usage: weir module add <host>/<org>/<repo>//<file>@<ref> --as <name>   vendor a remote module, lock it\n       weir module add <raw url> --as <name>                           one file, fetched verbatim\n       weir module add <raw root url> --path <file> --as <name>        the entry <file> under the root, with its imports\n       weir module add <name>[@<tag>] [--as <name>]                    an official library module (github.com/weir-shell/lib); no tag = the latest release\n       (an explicit @ref is required on the shorthand)"
+                "usage: weir module add <host>/<org>/<repo>//<file>@<ref> --as <name>   vendor a remote module, lock it\n       weir module add <raw url> --as <name>                           one file, fetched verbatim\n       weir module add <raw root url> --path <file> --as <name>        the entry <file> under the root, with its imports\n       weir module add <name>[@<tag>] [--as <name>]                    an official library module (github.com/weir-shell/lib); no tag = the latest release\n       (an explicit @ref is required on the shorthand)\n       weir module list                   the modules in the lock, and what each was added as\n       weir module available [<name>]     the library's modules, or one module's releases\n       weir module update [--check] [<name>...]   move each to what it was added as: a branch's head, the latest release (--check: say what would move, exit 1 if anything would)\n       weir module remove <name>          drop a module, its files and its lock entry"
 
             2
         | [ "lock"; "restore" ] ->
@@ -922,12 +1192,12 @@ let main argv =
                                                                  0)
         | "schema" :: _ ->
             Console.Error.WriteLine
-                "usage: weir schema add <url> --as <name>   fetch a JSON schema into .weir/schemas/, lock it\n       weir schema types <name> [--as <TypeName>] [--out <path>|-]   generate weir types from a locked schema"
+                "usage: weir schema add <url> --as <name>   fetch a JSON schema into .weir/schemas/, lock it\n       weir schema list                   the schemas in the lock\n       weir schema update [<name>...]     fetch them again\n       weir schema remove <name>          drop a schema and its lock entry\n       weir schema types <name> [--as <TypeName>] [--out <path>|-]   generate weir types from a locked schema"
 
             2
         | "lock" :: _ ->
             Console.Error.WriteLine
-                "usage: weir lock verify [--probe-paths]   vendored files against the lock\n       weir lock restore                 re-create vendored files from the lock"
+                "usage: weir lock list                    everything the lock holds\n       weir lock verify [--probe-paths]   vendored files against the lock\n       weir lock restore                 re-create vendored files from the lock"
 
             2
         // the commands this grouping replaced [D:cli-groups]: each names
@@ -1015,9 +1285,13 @@ let main argv =
                 + "       weir module add <src>//<file>@<ref> --as <name>  vendor a remote module, lock it\n"
                 + "       weir module add <url> [--path <file>] --as <name>  the raw-URL form (--path: the URL is the root)\n"
                 + "       weir module add <name>[@<tag>] [--as <name>]    an official library module (github.com/weir-shell/lib); no tag = latest\n"
+                + "       weir module list | available [<name>] | update [<name>...] | remove <name>\n"
                 + "       weir sig add [--global] <tool>          generate a command signature from the installed binary\n"
+                + "       weir sig list | update [<tool>...] | remove <tool>\n"
                 + "       weir schema add <url> --as <name>       fetch an external contract, lock it\n"
                 + "       weir schema types <name>                generate weir types from a locked schema\n"
+                + "       weir schema list | update [<name>...] | remove <name>\n"
+                + "       weir lock list                          everything vendored, and what each was added as\n"
                 + "       weir lock restore                       re-create vendored files from the lock\n"
                 + "       weir lock verify [--probe-paths]        vendored files vs the lock\n"
                 + "\n"
