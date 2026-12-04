@@ -512,7 +512,12 @@ let cliGroupTests =
                         }
                     ])
                     [ "module  m  0123456  https://***@example.com/m.weir" ]
-                    "a lock written by hand still lists redacted")
+                    "a lock written by hand still lists redacted"
+
+                Expect.equal
+                    (Weir.Contracts.shownSource "acme/tools//lib/m.weir@main", Weir.Contracts.shownSource "ci@v0.1.0")
+                    ("acme/tools//lib/m.weir@main", "ci@v0.1.0")
+                    "a shorthand's @ names a ref, and is shown")
         }
         test "a lock field in a suggested command is one shell word [D:lock-print-sanitize]" {
             Expect.equal (Weir.Contracts.shellWord "semver") "semver" "a plain name stays bare"

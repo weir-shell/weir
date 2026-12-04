@@ -663,7 +663,7 @@ let private moduleUpdateCheck (names: string list) : int =
                         max rc 2
                     | Ok { Sha = Some sha } when not (sha.StartsWith standing) ->
                         Console.WriteLine
-                            $"module {lockText e.Name}: {standing} → {sha.Substring(0, 7)}  ({lockText (Http.redactUrl source)})"
+                            $"module {lockText e.Name}: {standing} → {sha.Substring(0, 7)}  ({lockText (Contracts.shownSource source)})"
 
                         max rc 1
                     | Ok _ ->

@@ -2946,6 +2946,15 @@ type VersionProbe =
 
 // ---- what the lock holds, by entry [D:cli-groups] --------------------------
 
+/// a recorded source as it is shown: a URL's userinfo masked. A
+/// shorthand (`test@v0.2.0`, `host/org/repo//file@ref`) has none — its
+/// `@` names a ref
+let shownSource (source: string) : string =
+    if source.Contains "://" then
+        Http.redactUrl source
+    else
+        source
+
 /// record what an entry was asked for, after the add that wrote it —
 /// without a URL's userinfo, as the entry's own URL [D:lock-no-userinfo]
 let recordSource (weirDir: string) (kind: string) (name: string) (source: string) : unit =
@@ -3017,7 +3026,7 @@ let listRows (kind: string option) (entries: LockEntry list) : string list =
         |> List.map (fun e ->
             let from =
                 match sourceOf e with
-                | Some s -> Http.redactUrl s
+                | Some s -> shownSource s
                 | None when e.Kind = "sig" -> e.Url
                 | None -> Http.redactUrl e.Url
 
