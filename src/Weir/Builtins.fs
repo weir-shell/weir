@@ -5662,8 +5662,7 @@ let private logMembers: (string * Ty * Value) list =
                     setLogThreshold i
                     VUnit
                 | None ->
-                    failwith
-                        $"Log.setLevel: unknown log level \"{excerpt name}\" (one of trace|debug|info|warn|off)"
+                    failwith $"Log.setLevel: unknown log level \"{excerpt name}\" (one of trace|debug|info|warn|off)"
             | v -> unreachable $"the checker rejects the level {formatValue v}")
     ]
 
