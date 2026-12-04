@@ -1092,8 +1092,8 @@ let h3r4e1 d =
         let proj = $"{d}/proj"
         Dir.create proj
         ["x"] |> File.write $"{proj}/.git"
-        let add = runEnv proj "30" (eCreds ports[0]) ["add"; "module"; "https://example.com/a//b.weir@v1"; "--as"; "b"]
-        let addCase = ($"weir add module through a 407 proxy: the error must name the proxy without userinfo or .NET text (exit {codeOf add}: {diagOf add |> oneLine})", eProxyErrOk ports[0] add)
+        let add = runEnv proj "30" (eCreds ports[0]) ["module"; "add"; "https://example.com/a//b.weir@v1"; "--as"; "b"]
+        let addCase = ($"weir module add through a 407 proxy: the error must name the proxy without userinfo or .NET text (exit {codeOf add}: {diagOf add |> oneLine})", eProxyErrOk ports[0] add)
         failing (Seq.append refusals [addCase]))
 
 // a dead proxy's error names the proxy [D:proxy-err-names-proxy]
@@ -1120,7 +1120,7 @@ let h3r4e2 d =
         ($"Plan.preview at a tty: the http send line must render the url/body ESC visibly (both lines shown: {shown}, EXIT {run.code}, raw ESC[8m: {run.text |> Str.contains "<ESC>[8m"})", shown && run.code == "0" && not (run.text |> Str.contains "<ESC>[8m"))
     ]
 
-// ---- H3R4-E3: weir add sig prints and stores a tool's escapes raw --------------
+// ---- H3R4-E3: weir sig add prints and stores a tool's escapes raw --------------
 
 let eEvil = <<<
     #!/bin/sh
@@ -1138,7 +1138,7 @@ let eTidy = <<<
       *) printf 'Usage: tidy [options]\n\nOptions:\n  --fix    fix in place\n';;
     esac
 
-// a project dir with the tool first on PATH; `weir add sig <tool>` at a tty
+// a project dir with the tool first on PATH; `weir sig add <tool>` at a tty
 let eAddSig d tool src =
     let proj = $"{d}/{tool}"
     Dir.create $"{proj}/bin"
@@ -1146,7 +1146,7 @@ let eAddSig d tool src =
     chmod +x $exe
     ["x"] |> File.write $"{proj}/.git"
     let path = Env.getOr "PATH" "/usr/bin:/bin"
-    let run = eTty proj "10" [$"PATH={proj}/bin:{path}"] ["add"; "sig"; tool]
+    let run = eTty proj "10" [$"PATH={proj}/bin:{path}"] ["sig"; "add"; tool]
     (run, linesOf $"{proj}/.weir/sigs/{tool}.weir")
 
 let ctlAddSigClean d =
@@ -1157,8 +1157,8 @@ let h3r4e3 d =
     let (run, sig) = eAddSig d "evil" eEvil
     let stored = sig |> Seq.exists (fun l -> (l |> Str.contains esc) || (l |> Str.contains bel))
     failing [
-        ($"weir add sig at a tty: the tool's --version OSC 52 / ESC[8m reach the session raw (EXIT {run.code}, sig written: {not (Seq.isEmpty sig)})", run.code == "0" && not (run.text |> Str.contains "<ESC>]52") && not (run.text |> Str.contains "<ESC>[8m"))
-        ($"weir add sig: the generated .weir/sigs/evil.weir must hold no raw ESC/BEL (written: {not (Seq.isEmpty sig)}, raw: {stored})", not (Seq.isEmpty sig) && not stored)
+        ($"weir sig add at a tty: the tool's --version OSC 52 / ESC[8m reach the session raw (EXIT {run.code}, sig written: {not (Seq.isEmpty sig)})", run.code == "0" && not (run.text |> Str.contains "<ESC>]52") && not (run.text |> Str.contains "<ESC>[8m"))
+        ($"weir sig add: the generated .weir/sigs/evil.weir must hold no raw ESC/BEL (written: {not (Seq.isEmpty sig)}, raw: {stored})", not (Seq.isEmpty sig) && not stored)
     ]
 
 // ---- H3R4-E4: NO_PROXY domain entries miss subdomains --------------------------
@@ -1249,7 +1249,7 @@ let fFilesPy = <<<
     print(s.server_address[1], flush=True)
     s.serve_forever()
 
-// serve the schemas, run `weir add schema` + `gen types` per name in its own
+// serve the schemas, run `weir schema add` + `schema types` per name in its own
 // project dir; the body gets (name, (add, gen)) per schema
 let fGen d schemas body =
     Dir.create $"{d}/srv"
@@ -1261,8 +1261,8 @@ let fGen d schemas body =
             |> Seq.map (fun (n, _) ->
                 let proj = $"{d}/p-{n}"
                 Dir.create proj
-                let add = runIn proj "30" ["add"; "schema"; $"http://127.0.0.1:{port}/{n}.json"; "--as"; n]
-                let gen = runIn proj "30" ["gen"; "types"; "--schema"; n]
+                let add = runIn proj "30" ["schema"; "add"; $"http://127.0.0.1:{port}/{n}.json"; "--as"; n]
+                let gen = runIn proj "30" ["schema"; "types"; n]
                 (n, (add, gen)))
             |> Seq.freeze
         body results)
@@ -1379,7 +1379,7 @@ let h3r4b2 d =
         ($"""{label} inside a plan: captured and previewed instead of raising at capture (exit {codeOf r}, previewed {previewed}, m1 written {File.exists $"{w}/m1.txt"}: {errOf r |> oneLine})""", codeOf r <> 0 && not previewed && (errOf r |> Str.trim) <> "" && not (File.exists $"{w}/m1.txt")))
     |> failing
 
-// ---- H3R4-B3: gen types: anyOf [X, {type: null}] drafts a plain X --------------
+// ---- H3R4-B3: schema types: anyOf [X, {type: null}] drafts a plain X --------------
 
 let b3Schema = """{"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object","$defs":{"Base":{"type":"object","properties":{"x":{"type":"string"}},"required":["x"]}},"properties":{"refOrNull":{"anyOf":[{"$ref":"#/$defs/Base"},{"type":"null"}]},"tagsOrNull":{"anyOf":[{"type":"array","items":{"type":"string"}},{"type":"null"}]},"nullOrRef":{"anyOf":[{"type":"null"},{"$ref":"#/$defs/Base"}]}},"required":["refOrNull","tagsOrNull","nullOrRef"]}"""
 
@@ -1408,7 +1408,7 @@ let h3r4b3 d =
         ]
         failing cases)
 
-// ---- H3R4-B4: gen types drops a $ref's sibling properties/required -------------
+// ---- H3R4-B4: schema types drops a $ref's sibling properties/required -------------
 
 let b4Schema = """{"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object","$defs":{"Base":{"type":"object","properties":{"x":{"type":"string"}},"required":["x"]}},"properties":{"item":{"$ref":"#/$defs/Base","properties":{"y":{"type":"integer"}},"required":["y"]}},"required":["item"]}"""
 
@@ -1434,7 +1434,7 @@ let b5Case d (n, (add, gen)) =
     let msg = diagOf add + diagOf gen
     let label = if n == "dp" then "a deep pointer #/definitions/opts/properties/inner" else "the root pointer #"
     let base = [
-        ($"""{label}: add schema/gen types refuse (exit {codeOf add}/{codeOf gen}: {diagOf add |> oneLine})""", codeOf add == 0 && codeOf gen == 0 && not (msg |> Str.contains "does not point into this document"))
+        ($"""{label}: schema add/gen types refuse (exit {codeOf add}/{codeOf gen}: {diagOf add |> oneLine})""", codeOf add == 0 && codeOf gen == 0 && not (msg |> Str.contains "does not point into this document"))
     ]
     if n == "dp" then Seq.append base [fReadsBack d n """{"o": {"inner": {"a": "1"}}, "copy": {"a": "2"}}""" ["\"a\":\"2\""]] else base
 

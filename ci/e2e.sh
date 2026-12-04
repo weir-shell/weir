@@ -10056,7 +10056,7 @@ expect "running a module errors: it declares, it does not run" "a module declare
 printf 'let x = 1\nprint x\n' > "$mdir/plain.weir"
 printf 'import "./plain.weir"\n' > "$mdir/e_notmod.weir"
 out=$($BIN check "$mdir/e_notmod.weir" 2>&1 || true)
-expect "importing a non-module names the fix (add module, or invoke as a command)" "is not a module; add \`module\` at the top" "$out"
+expect "importing a non-module names the fix (module add, or invoke as a command)" "is not a module; add \`module\` at the top" "$out"
 
 # a missing import puts the resolved absolute path in the message
 printf 'import "./nope.weir"\n' > "$mdir/e_missing.weir"
@@ -11392,9 +11392,9 @@ awaitHttp "http://127.0.0.1:$ctport/configmap-v1.json" || { kill $ctsrv 2>/dev/n
 
 mkdir -p "$ctdir/proj/sub"
 ( cd "$ctdir/proj" && git init -q . )
-( cd "$ctdir/proj" && $BIN add schema http://127.0.0.1:$ctport/configmap-v1.json --as k8s-configmap ) | grep -q "added schema k8s-configmap" || fail "add schema"
+( cd "$ctdir/proj" && $BIN schema add http://127.0.0.1:$ctport/configmap-v1.json --as k8s-configmap ) | grep -q "added schema k8s-configmap" || fail "schema add"
 test -f "$ctdir/proj/.weir/lock.json" || fail "the lockfile exists after the first fetch"
-echo "e2e ok: weir add schema fetches, writes, and locks"
+echo "e2e ok: weir schema add fetches, writes, and locks"
 
 # [D:add-validates]: add validates before it writes — nothing on disk
 # on any failure, including no .weir/ creation at all (the strongest
@@ -11404,56 +11404,56 @@ printf '{"name": "pkg", "version": "1.0.0"}' > "$ctdir/serve/notschema.json"
 printf '{"type": "object", "properties": {"a": {"$ref": "#/x"}}}' > "$ctdir/serve/refschema.json"
 mkdir -p "$ctdir/fresh"
 ( cd "$ctdir/fresh" && git init -q . )
-out=$( cd "$ctdir/fresh" && $BIN add schema http://127.0.0.1:$ctport/page.html --as bad 2>&1 ) && fail "an HTML response must fail add" || true
+out=$( cd "$ctdir/fresh" && $BIN schema add http://127.0.0.1:$ctport/page.html --as bad 2>&1 ) && fail "an HTML response must fail add" || true
 echo "$out" | grep -qF "the response is not JSON (Content-Type: text/html)" || fail "gate 2 names what came back: $out"
 echo "$out" | grep -qF "use the raw URL" || fail "gate 2 carries the raw-URL hint: $out"
-out=$( cd "$ctdir/fresh" && $BIN add schema http://127.0.0.1:$ctport/notschema.json --as pkg 2>&1 ) && fail "a non-schema JSON must fail add" || true
+out=$( cd "$ctdir/fresh" && $BIN schema add http://127.0.0.1:$ctport/notschema.json --as pkg 2>&1 ) && fail "a non-schema JSON must fail add" || true
 echo "$out" | grep -qF "valid JSON, but not a schema" || fail "gate 3 rejects non-schema JSON: $out"
-out=$( cd "$ctdir/fresh" && $BIN add schema http://127.0.0.1:$ctport/refschema.json --as reffy 2>&1 ) && fail "an out-of-subset schema must fail add" || true
+out=$( cd "$ctdir/fresh" && $BIN schema add http://127.0.0.1:$ctport/refschema.json --as reffy 2>&1 ) && fail "an out-of-subset schema must fail add" || true
 echo "$out" | grep -q 'ref' || fail "gate 4 is the subset teaching at ADD time: $out"
 echo "$out" | grep -qF "nothing was written" || fail "gate 4 states nothing was written: $out"
 test ! -e "$ctdir/fresh/.weir" || fail "a failed add must leave NO .weir at all"
 echo "e2e ok: add validates before it writes — HTML/non-schema/out-of-subset fail with .weir untouched"
 
 # verify: ok / modified / absent, distinct — then restore
-( cd "$ctdir/proj" && $BIN verify ) | grep -q ": ok" || fail "verify clean"
+( cd "$ctdir/proj" && $BIN lock verify ) | grep -q ": ok" || fail "verify clean"
 echo junk >> "$ctdir/proj/.weir/schemas/k8s-configmap.json"
-out=$( cd "$ctdir/proj" && $BIN verify ) && fail "verify must exit 1 on modified" || true
+out=$( cd "$ctdir/proj" && $BIN lock verify ) && fail "verify must exit 1 on modified" || true
 echo "$out" | grep -q "MODIFIED" || fail "modified named: $out"
 rm "$ctdir/proj/.weir/schemas/k8s-configmap.json"
-out=$( cd "$ctdir/proj" && $BIN verify ) && fail "verify must exit 1 on absent" || true
+out=$( cd "$ctdir/proj" && $BIN lock verify ) && fail "verify must exit 1 on absent" || true
 echo "$out" | grep -q "ABSENT" || fail "absent named: $out"
-( cd "$ctdir/proj" && $BIN restore ) | grep -q "restored" || fail "restore re-materializes from the lock"
-echo "e2e ok: weir verify distinguishes modified from absent; restore re-materializes"
+( cd "$ctdir/proj" && $BIN lock restore ) | grep -q "restored" || fail "restore re-materializes from the lock"
+echo "e2e ok: weir lock verify distinguishes modified from absent; restore re-materializes"
 
 # ---- Bundle A+B: the lockfile path boundary [D:lockfile-confinement] --------
 # F14: an absolute/traversal `--as` name must refuse before the fetch,
-# writing nothing (the rule add module already had, now shared)
+# writing nothing (the rule module add already had, now shared)
 mkdir -p "$ctdir/f14" && ( cd "$ctdir/f14" && git init -q . )
 f14abs="$ctdir/F14-ABSOLUTE.json"
-out=$( cd "$ctdir/f14" && $BIN add schema http://127.0.0.1:$ctport/configmap-v1.json --as "$f14abs" 2>&1 ) && fail "an absolute --as must refuse" || true
+out=$( cd "$ctdir/f14" && $BIN schema add http://127.0.0.1:$ctport/configmap-v1.json --as "$f14abs" 2>&1 ) && fail "an absolute --as must refuse" || true
 echo "$out" | grep -qF "must be a plain file name" || fail "F14 absolute --as teaches the plain-name rule: $out"
 test ! -e "$f14abs" || fail "F14: an absolute --as must write nothing outside .weir/"
-out=$( cd "$ctdir/f14" && $BIN add schema http://127.0.0.1:$ctport/configmap-v1.json --as "../escape" 2>&1 ) && fail "a traversal --as must refuse" || true
+out=$( cd "$ctdir/f14" && $BIN schema add http://127.0.0.1:$ctport/configmap-v1.json --as "../escape" 2>&1 ) && fail "a traversal --as must refuse" || true
 echo "$out" | grep -qF "must be a plain file name" || fail "F14 traversal --as teaches the plain-name rule: $out"
 test ! -e "$ctdir/f14/../escape.json" || fail "F14: a traversal --as must write nothing outside .weir/"
-echo "e2e ok: add schema refuses an absolute/traversal --as, writing nothing (F14)"
+echo "e2e ok: schema add refuses an absolute/traversal --as, writing nothing (F14)"
 # a local path or file:// URL is refused by add's own usage, never the
 # transport's "cannot reach  — An invalid request URI" [D:http-url-refused]
 mkdir -p "$ctdir/local" && ( cd "$ctdir/local" && git init -q . )
 for src in "$ctdir/serve/configmap-v1.json" "file://$ctdir/serve/configmap-v1.json"; do
-    out=$( cd "$ctdir/local" && $BIN add schema "$src" --as cm 2>&1 ) && fail "add schema of a local source must refuse: $out" || true
-    expect "add schema refuses '$src' by usage" "weir add: add schema takes an http(s) URL; got '$src'" "$out"
-    test ! -e "$ctdir/local/.weir" || fail "add schema of a local source must write nothing"
+    out=$( cd "$ctdir/local" && $BIN schema add "$src" --as cm 2>&1 ) && fail "schema add of a local source must refuse: $out" || true
+    expect "schema add refuses '$src' by usage" "weir schema add: schema add takes an http(s) URL; got '$src'" "$out"
+    test ! -e "$ctdir/local/.weir" || fail "schema add of a local source must write nothing"
 done
 # the lock is committed: add writes the URL without its userinfo and says
 # so [D:lock-no-userinfo]
 mkdir -p "$ctdir/ui" && ( cd "$ctdir/ui" && git init -q . )
-out=$( cd "$ctdir/ui" && $BIN add schema "http://bob:S3cr3t@127.0.0.1:$ctport/configmap-v1.json" --as ui 2>&1 ) || fail "lock-no-userinfo: add schema with userinfo must succeed: $out"
+out=$( cd "$ctdir/ui" && $BIN schema add "http://bob:S3cr3t@127.0.0.1:$ctport/configmap-v1.json" --as ui 2>&1 ) || fail "lock-no-userinfo: schema add with userinfo must succeed: $out"
 echo "$out" | grep -qF "credentials are not written" || fail "lock-no-userinfo: add must say the credentials were dropped: $out"
 grep -qF "\"http://127.0.0.1:$ctport/configmap-v1.json\"" "$ctdir/ui/.weir/lock.json" || fail "lock-no-userinfo: the lock must name the URL sans userinfo: $(cat "$ctdir/ui/.weir/lock.json")"
 grep -qE "bob|S3cr3t" "$ctdir/ui/.weir/lock.json" && fail "lock-no-userinfo: the credentials LEAKED into the lock: $(cat "$ctdir/ui/.weir/lock.json")" || true
-echo "e2e ok: add schema keeps a URL's userinfo out of .weir/lock.json"
+echo "e2e ok: schema add keeps a URL's userinfo out of .weir/lock.json"
 
 # F1: a hostile lock (an entry pointing outside .weir/) refuses per entry
 # with a located diagnostic, restores the benign sibling, and writes
@@ -11470,13 +11470,13 @@ cat > "$f1repo/.weir/lock.json" <<F1EOF
   {"kind":"schema","name":"absolute","url":"http://127.0.0.1:$ctport/configmap-v1.json","sha256":"$f1hash","path":"$f1esc"}
 ] }
 F1EOF
-out=$( cd "$f1repo" && $BIN restore 2>&1 ) && fail "restore on a hostile lock must exit nonzero" || true
+out=$( cd "$f1repo" && $BIN lock restore 2>&1 ) && fail "restore on a hostile lock must exit nonzero" || true
 echo "$out" | grep -qF "escapes .weir/" || fail "F1: the hostile entry is a located refusal naming the escape: $out"
 test -f "$f1repo/.weir/schemas/benign.json" || fail "F1: the benign sibling must still restore"
 test ! -e "$f1esc" || fail "F1: an absolute lock path must not be written outside .weir/"
 test ! -e "$ctdir/F1-TRAVERSAL.json" || fail "F1: a traversal lock path must not be written outside .weir/"
 # verify refuses to read outside .weir/ too — same located refusal
-out=$( cd "$f1repo" && $BIN verify 2>&1 ) && fail "verify on a hostile lock must exit nonzero" || true
+out=$( cd "$f1repo" && $BIN lock verify 2>&1 ) && fail "verify on a hostile lock must exit nonzero" || true
 echo "$out" | grep -qF "escapes .weir/" || fail "F1: verify names the escape rather than reading it: $out"
 echo "e2e ok: a hostile lock refuses per entry (restore + verify), the benign sibling restores, nothing escapes (F1)"
 
@@ -11494,7 +11494,7 @@ if [ "$IS_WINDOWS" = "0" ]; then
   {"kind":"schema","name":"marker","url":"http://127.0.0.1:$ctport/configmap-v1.json","sha256":"$f1hash","path":"schemas/marker.json"}
 ] }
 DA04EOF
-    out=$( cd "$darepo" && $BIN restore 2>&1 ) && fail "DA-04: restore through a symlinked .weir/schemas must exit nonzero" || true
+    out=$( cd "$darepo" && $BIN lock restore 2>&1 ) && fail "DA-04: restore through a symlinked .weir/schemas must exit nonzero" || true
     echo "$out" | grep -qF "escapes .weir/" || fail "DA-04: a symlinked intermediate dir is a located refusal: $out"
     test ! -e "$daout/marker.json" || fail "DA-04: nothing may be written outside .weir/ through the symlink"
     echo "e2e ok: a symlinked .weir/schemas is refused on restore, nothing escapes (DA-04)"
@@ -11510,11 +11510,11 @@ DA04EOF
   {"kind":"schema","name":"marker","url":"http://127.0.0.1:$ctport/configmap-v1.json","sha256":"$f1hash","path":"schemas/marker.json"}
 ] }
 DA04EOF2
-    out=$( cd "$da2repo" && $BIN restore 2>&1 ) && fail "DA-04: restore over a symlinked leaf must exit nonzero" || true
+    out=$( cd "$da2repo" && $BIN lock restore 2>&1 ) && fail "DA-04: restore over a symlinked leaf must exit nonzero" || true
     echo "$out" | grep -qF "escapes .weir/" || fail "DA-04: a symlinked final component is refused: $out"
     test "$(cat "$da2out/leak.json")" = "x" || fail "DA-04: the symlinked leaf's target must not be overwritten"
     # (3) verify must not read through the symlinked leaf either
-    out=$( cd "$da2repo" && $BIN verify 2>&1 ) && fail "DA-04: verify through a symlinked leaf must exit nonzero" || true
+    out=$( cd "$da2repo" && $BIN lock verify 2>&1 ) && fail "DA-04: verify through a symlinked leaf must exit nonzero" || true
     echo "$out" | grep -qF "escapes .weir/" || fail "DA-04: verify names the escape rather than reading through it: $out"
     echo "e2e ok: a symlinked final component is refused on restore/verify, its target untouched (DA-04)"
 
@@ -11526,7 +11526,7 @@ DA04EOF2
   {"kind":"schema","name":"benign","url":"http://127.0.0.1:$ctport/configmap-v1.json","sha256":"$f1hash","path":"schemas/benign.json"}
 ] }
 DA04EOF3
-    out=$( cd "$da3repo" && $BIN restore 2>&1 ) || fail "DA-04 control: a real .weir/schemas must still restore: $out"
+    out=$( cd "$da3repo" && $BIN lock restore 2>&1 ) || fail "DA-04 control: a real .weir/schemas must still restore: $out"
     test -f "$da3repo/.weir/schemas/benign.json" || fail "DA-04 control: the benign artifact must land inside .weir/"
     echo "e2e ok: a real .weir/schemas directory still restores — not over-refused (DA-04 control)"
 else
@@ -11534,7 +11534,7 @@ else
 fi
 
 # DA-05: the contract-fetch client drops the credential on a cross-origin
-# redirect [D:contract-redirect]. `add module <full-url>` attaches
+# redirect [D:contract-redirect]. `module add <full-url>` attaches
 # `Authorization: token <WEIR_TOKEN_host>` when a host token is set (the
 # GitLab PRIVATE-TOKEN's shape) and downloads via fetchBytesWith; a bare
 # HttpClient re-sent it to a redirect target. Driven at the CLI over a local
@@ -11576,7 +11576,7 @@ DA5EOF2
     awaitTcp $da5a || { kill $da5as $da5bs 2>/dev/null || true; fail "DA-05: the redirect server never came up on $da5a"; }
     mkdir -p "$ctdir/da5repo" && ( cd "$ctdir/da5repo" && git init -q . )
     # the CLI attaches Authorization: token <this> for host 127.0.0.1
-    out=$( cd "$ctdir/da5repo" && WEIR_TOKEN_127_0_0_1="SECRET-CONTRACT-TOKEN" $BIN add module "http://127.0.0.1:$da5a/start.weir" --as da5 2>&1 ) || true
+    out=$( cd "$ctdir/da5repo" && WEIR_TOKEN_127_0_0_1="SECRET-CONTRACT-TOKEN" $BIN module add "http://127.0.0.1:$da5a/start.weir" --as da5 2>&1 ) || true
     kill $da5as $da5bs 2>/dev/null || true
     da5log=$(cat "$ctdir/da5.log" 2>/dev/null)
     # the artifact did land at origin B (the redirect was followed)
@@ -11636,7 +11636,7 @@ echo "e2e ok: the transport fallback redacts an unparseable URL's userinfo (Fix 
 # ---- url-userinfo-basic / proxy-env-malformed / message-data-escape ----------
 # R1: a URL's userinfo is sent as Authorization: Basic base64(user:pass),
 # percent-decoded, as curl sends it — unless the request sets Authorization;
-# add schema sends it too [D:url-redact]. A malformed HTTP_PROXY refuses,
+# schema add sends it too [D:url-redact]. A malformed HTTP_PROXY refuses,
 # never goes direct [D:proxy-env-malformed]. R2: add/restore messages escape a
 # URL's control bytes, piped too [D:lock-print-sanitize]
 if command -v python3 >/dev/null 2>&1; then
@@ -11666,9 +11666,9 @@ UAEOF
     [ "$out" = "AUTH=Bearer t1 N=1" ] || fail "url-userinfo-basic: the script's Authorization wins, exactly one: $out"
     mkdir -p "$ctdir/uia" && ( cd "$ctdir/uia" && git init -q . )
     : > "$ctdir/uiauth.log"
-    out=$( cd "$ctdir/uia" && $BIN add schema "http://bob:S3cr3t@127.0.0.1:$uaport/s.json" --as uia 2>&1 ) || fail "url-userinfo-basic: add schema must succeed: $out"
-    grep -qF "/s.json Basic Ym9iOlMzY3IzdA==" "$ctdir/uiauth.log" || fail "url-userinfo-basic: add schema must send the userinfo as Basic: $(cat "$ctdir/uiauth.log")"
-    echo "e2e ok: a URL's userinfo is sent as Basic auth (decoded), a script's Authorization wins, add schema sends it [D:url-redact]"
+    out=$( cd "$ctdir/uia" && $BIN schema add "http://bob:S3cr3t@127.0.0.1:$uaport/s.json" --as uia 2>&1 ) || fail "url-userinfo-basic: schema add must succeed: $out"
+    grep -qF "/s.json Basic Ym9iOlMzY3IzdA==" "$ctdir/uiauth.log" || fail "url-userinfo-basic: schema add must send the userinfo as Basic: $(cat "$ctdir/uiauth.log")"
+    echo "e2e ok: a URL's userinfo is sent as Basic auth (decoded), a script's Authorization wins, schema add sends it [D:url-redact]"
 
     # a malformed proxy variable refuses; the target never sees a request
     for bad in "http://127.0.0.1:99999" "http://[::1"; do
@@ -11694,13 +11694,13 @@ UAEOF
 
     # add's status line and restore's error escape a URL's ESC/BEL/CR, piped
     mkdir -p "$ctdir/uie" && ( cd "$ctdir/uie" && git init -q . )
-    out=$( cd "$ctdir/uie" && $BIN add schema "$(printf "http://127.0.0.1:$uaport/s.json?q=\033]52;c;ZXZp\007\r")" --as uie 2>&1 ) || fail "message-data-escape: add schema must succeed: $out"
+    out=$( cd "$ctdir/uie" && $BIN schema add "$(printf "http://127.0.0.1:$uaport/s.json?q=\033]52;c;ZXZp\007\r")" --as uie 2>&1 ) || fail "message-data-escape: schema add must succeed: $out"
     echo "$out" | grep -qF 's.json?q=\x1b]52;c;ZXZp\x07\x0d' || fail "message-data-escape: the added line must render ESC/BEL/CR visibly: $out"
     printf '%s' "$out" | python3 -c "import sys; d=sys.stdin.buffer.read(); sys.exit(1 if (b'\x1b' in d or b'\r' in d or b'\x07' in d) else 0)" \
-        || fail "message-data-escape: add schema put a raw ESC/BEL/CR in its output: $out"
+        || fail "message-data-escape: schema add put a raw ESC/BEL/CR in its output: $out"
     mkdir -p "$ctdir/uir/.weir" && ( cd "$ctdir/uir" && git init -q . )
     printf '{ "schemaVersion": 1, "artifacts": [ { "kind": "schema", "name": "s2", "url": "http://127.0.0.1:%s/nope\\u001b]52;c;ZXZp\\u0007\\r", "sha256": "59c23259e0885dbc4c2f746d071abed3c976dd479e1051c6838d9dd25f26db51", "path": "schemas/s2.json" } ] }\n' "$uaport" > "$ctdir/uir/.weir/lock.json"
-    out=$( cd "$ctdir/uir" && $BIN restore 2>&1 ) && fail "message-data-escape: restore of a changed source must fail: $out"
+    out=$( cd "$ctdir/uir" && $BIN lock restore 2>&1 ) && fail "message-data-escape: restore of a changed source must fail: $out"
     echo "$out" | grep -qF '/nope\x1b]52;c;ZXZp\x07\x0d' || fail "message-data-escape: restore must name the URL with ESC/BEL/CR visible: $out"
     printf '%s' "$out" | python3 -c "import sys; d=sys.stdin.buffer.read(); sys.exit(1 if (b'\x1b' in d or b'\r' in d or b'\x07' in d) else 0)" \
         || fail "message-data-escape: restore put a raw ESC/BEL/CR in its output: $out"
@@ -11714,7 +11714,7 @@ fi
 # message sinks, lock writes ---------------------------------------------------
 # a password with a raw / ? # @ never shows [D:url-redact]; a malformed proxy
 # variable refuses even when a later one is set [D:proxy-env-malformed]; the
-# CLI/check/add messages escape their data [D:error-data-escape]; gen types
+# CLI/check/add messages escape their data [D:error-data-escape]; schema types
 # drops a "" key with a note [D:infer-wire-escape]; lock.json is replaced
 # whole under the .weir/ writer lock [D:weir-dir-lock]
 if command -v python3 >/dev/null 2>&1; then
@@ -11734,7 +11734,7 @@ if command -v python3 >/dev/null 2>&1; then
         echo "$out" | grep -qE 'http://\*\*\*@(intranet|gitlab)/x' || fail "url-redact-last-at: show must mask a ported user:digits authority: $out"
     done
     mkdir -p "$h7dir/ua" && ( cd "$h7dir/ua" && git init -q . )
-    out=$( cd "$h7dir/ua" && $noprox "$BIN" add schema 'http://deploy:Tr0ub/4dor@127.0.0.1:1/s.json' --as s 2>&1 ) && fail "url-redact-last-at: add must fail"
+    out=$( cd "$h7dir/ua" && $noprox "$BIN" schema add 'http://deploy:Tr0ub/4dor@127.0.0.1:1/s.json' --as s 2>&1 ) && fail "url-redact-last-at: add must fail"
     echo "$out" | grep -qE 'Tr0ub|4dor' && fail "url-redact-last-at: weir add printed the credential: $out"
     for v in 'http://u:SEC/RETPW@h:99999' '//u:SEC@RETPW@h:99999' 'u:SEC#RETPW@h:99999'; do
         out=$($noprox HTTP_PROXY="$v" "$BIN" -e 'Http.send (Http.get "http://127.0.0.1:1/x")' 2>&1) && fail "url-redact-last-at: $v must refuse"
@@ -11778,8 +11778,8 @@ H7EOF
     E=$(printf 'Q\033]52;c;QQ==\007\rZ')
     mkdir -p "$h7dir/ms" && ( cd "$h7dir/ms" && git init -q . )
     noraw() { printf '%s' "$2" | python3 -c "import sys; d=sys.stdin.buffer.read(); sys.exit(1 if (b'\x1b' in d or b'\r' in d or b'\x07' in d) else 0)" || fail "message-sinks: $1 put a raw ESC/BEL/CR in its message: $2"; }
-    out=$( cd "$h7dir/ms" && $BIN gen types "$E" 2>&1 ) && fail "message-sinks: gen types must refuse"; noraw "gen types arg" "$out"
-    out=$( cd "$h7dir/ms" && $BIN gen types --schema "$E" 2>&1 ) && fail "message-sinks: gen types must refuse"; noraw "gen types --schema" "$out"
+    out=$( cd "$h7dir/ms" && $BIN schema types "$E" 2>&1 ) && fail "message-sinks: schema types must refuse"; noraw "schema types arg" "$out"
+    out=$( cd "$h7dir/ms" && $BIN schema types "$E" 2>&1 ) && fail "message-sinks: schema types must refuse"; noraw "schema types --schema" "$out"
     out=$( cd "$h7dir/ms" && $BIN fmt "--$E" 2>&1 ) && fail "message-sinks: fmt must refuse"; noraw "fmt flag" "$out"
     out=$( cd "$h7dir/ms" && $BIN check "--$E" 2>&1 ) && fail "message-sinks: check must refuse"; noraw "check flag" "$out"
     echo "$out" | grep -qF 'unknown flag --Q\x1b]52;c;QQ==\x07\x0dZ' || fail "message-sinks: the check flag must render visibly: $out"
@@ -11793,17 +11793,17 @@ H7EOF
     printf '^ech\033co hi\n' > "$h7dir/ms/cnf.weir"
     out=$( cd "$h7dir/ms" && $BIN check cnf.weir 2>&1 ) && fail "message-sinks: an unknown head must fail"; noraw "command not found" "$out"
     echo "$out" | grep -qF 'command not found: ech\x1bco' || fail "message-sinks: the head must render visibly: $out"
-    out=$( cd "$h7dir/ms" && $noprox "$BIN" add schema "http://127.0.0.1:$h7port/ref.json" --as ref 2>&1 ) && fail "message-sinks: an unresolvable \$ref must refuse"; noraw "add schema's \$ref" "$out"
+    out=$( cd "$h7dir/ms" && $noprox "$BIN" schema add "http://127.0.0.1:$h7port/ref.json" --as ref 2>&1 ) && fail "message-sinks: an unresolvable \$ref must refuse"; noraw "schema add's \$ref" "$out"
     echo "$out" | grep -qF '#/x\x1b]52;c;QQ==\x07\x0d' || fail "message-sinks: the \$ref must render visibly: $out"
     echo "e2e ok: CLI, check and add messages escape the data they quote, piped [D:error-data-escape]"
 
-    # gen types drops a "" property key with a note, as #infer does
-    out=$( cd "$h7dir/ms" && $noprox "$BIN" add schema "http://127.0.0.1:$h7port/k.json" --as k 2>&1 ) || fail "gentypes-empty-key: add must succeed: $out"
-    out=$( cd "$h7dir/ms" && $BIN gen types --schema k --out - 2>&1 ) || fail "gentypes-empty-key: gen types must succeed: $out"
+    # schema types drops a "" property key with a note, as #infer does
+    out=$( cd "$h7dir/ms" && $noprox "$BIN" schema add "http://127.0.0.1:$h7port/k.json" --as k 2>&1 ) || fail "gentypes-empty-key: add must succeed: $out"
+    out=$( cd "$h7dir/ms" && $BIN schema types k --out - 2>&1 ) || fail "gentypes-empty-key: schema types must succeed: $out"
     echo "$out" | grep -qF 'an empty-string key under' || fail "gentypes-empty-key: the drop must be noted: $out"
     echo "$out" | grep -qF 'ok: Option<string>' || fail "gentypes-empty-key: the other field stays: $out"
     kill $h7srv 2>/dev/null || true
-    echo "e2e ok: gen types drops a \"\" key with a note [D:infer-wire-escape]"
+    echo "e2e ok: schema types drops a \"\" key with a note [D:infer-wire-escape]"
 
     # parallel adds serialize under the .weir/ lock; lock.json is replaced whole
     if [ "$IS_WINDOWS" = "0" ]; then
@@ -11814,21 +11814,21 @@ H7EOF
         done
         pids=""
         for t in s1 s2 s3 s4 s5 s6; do
-            ( cd "$h7dir/pa" && PATH="$h7dir/pa/bin:$PATH" "$BIN" add sig $t > /dev/null 2>&1 ) & pids="$pids $!"
+            ( cd "$h7dir/pa" && PATH="$h7dir/pa/bin:$PATH" "$BIN" sig add $t > /dev/null 2>&1 ) & pids="$pids $!"
         done
-        for p in $pids; do wait $p || fail "weir-dir-lock: a parallel add sig failed"; done
+        for p in $pids; do wait $p || fail "weir-dir-lock: a parallel sig add failed"; done
         n=$(grep -c '"name"' "$h7dir/pa/.weir/lock.json")
         [ "$n" = 6 ] || fail "weir-dir-lock: 6 parallel adds must leave 6 lock entries, got $n: $(cat "$h7dir/pa/.weir/lock.json")"
         inode() { if stat -c %i "$1" >/dev/null 2>&1; then stat -c %i "$1"; else stat -f %i "$1"; fi; }
         i0=$(inode "$h7dir/pa/.weir/lock.json")
-        ( cd "$h7dir/pa" && PATH="$h7dir/pa/bin:$PATH" "$BIN" add sig s1 > /dev/null 2>&1 ) || fail "weir-dir-lock: a re-add must succeed"
+        ( cd "$h7dir/pa" && PATH="$h7dir/pa/bin:$PATH" "$BIN" sig add s1 > /dev/null 2>&1 ) || fail "weir-dir-lock: a re-add must succeed"
         [ "$(inode "$h7dir/pa/.weir/lock.json")" != "$i0" ] || fail "weir-dir-lock: lock.json must be replaced by rename, not rewritten in place"
         ls -a "$h7dir/pa/.weir" "$h7dir/pa/.weir/sigs" | grep -qF 'weir-tmp' && fail "weir-dir-lock: a temp was left behind: $(ls -a "$h7dir/pa/.weir")" || true
         # a missing signature is regenerated, never restored
         rm -f "$h7dir/pa/.weir/sigs/s2.weir"
-        out=$( cd "$h7dir/pa" && PATH="$h7dir/pa/bin:$PATH" "$BIN" verify 2>&1 ) && fail "weir-dir-lock: verify must report the absent sig"
-        echo "$out" | grep -qF "sig s2: ABSENT — regenerate it: weir add sig 's2'" || fail "verify-sig-absent: the hint must name weir add sig: $out"
-        echo "e2e ok: parallel adds keep every lock entry; lock.json is replaced whole; an absent sig says weir add sig [D:weir-dir-lock]"
+        out=$( cd "$h7dir/pa" && PATH="$h7dir/pa/bin:$PATH" "$BIN" lock verify 2>&1 ) && fail "weir-dir-lock: verify must report the absent sig"
+        echo "$out" | grep -qF "sig s2: ABSENT — regenerate it: weir sig add 's2'" || fail "verify-sig-absent: the hint must name weir sig add: $out"
+        echo "e2e ok: parallel adds keep every lock entry; lock.json is replaced whole; an absent sig says weir sig add [D:weir-dir-lock]"
     fi
 else
     echo "e2e skip: h3r7 stage B (python3 absent)"
@@ -11840,11 +11840,11 @@ fi
 if [ "$IS_WINDOWS" != "1" ] && unshare -rm true 2>/dev/null; then
     mpdir=$(mkweirtmp)
     mkdir -p "$mpdir/seed" "$mpdir/proj/.weir/sigs" "$mpdir/host"
-    ( cd "$mpdir/seed" && PATH="$ROOT/tests/sigs/clapfx/exe:/usr/bin:/bin" "$BIN" add sig clapfx > /dev/null 2>&1 ) || fail "mountpoint-write: the seed add must succeed"
+    ( cd "$mpdir/seed" && PATH="$ROOT/tests/sigs/clapfx/exe:/usr/bin:/bin" "$BIN" sig add clapfx > /dev/null 2>&1 ) || fail "mountpoint-write: the seed add must succeed"
     cp "$mpdir/seed/.weir/lock.json" "$mpdir/host/lock.json"
     cp "$mpdir/seed/.weir/sigs/clapfx.weir" "$mpdir/proj/.weir/sigs/"
     : > "$mpdir/proj/.weir/lock.json"
-    out=$(unshare -rm sh -c "mount --bind '$mpdir/host/lock.json' '$mpdir/proj/.weir/lock.json' && cd '$mpdir/proj' && PATH='$ROOT/tests/sigs/fishfx/exe:/usr/bin:/bin' '$BIN' add sig fishfx" 2>&1) || fail "mountpoint-write: an add over a bind-mounted lock.json must succeed: $out"
+    out=$(unshare -rm sh -c "mount --bind '$mpdir/host/lock.json' '$mpdir/proj/.weir/lock.json' && cd '$mpdir/proj' && PATH='$ROOT/tests/sigs/fishfx/exe:/usr/bin:/bin' '$BIN' sig add fishfx" 2>&1) || fail "mountpoint-write: an add over a bind-mounted lock.json must succeed: $out"
     echo "$out" | grep -qF 'added sig fishfx' || fail "mountpoint-write: the add must report: $out"
     grep -qF '"fishfx"' "$mpdir/host/lock.json" || fail "mountpoint-write: the new entry must land in the mounted file: $(cat "$mpdir/host/lock.json")"
     grep -qF '"clapfx"' "$mpdir/host/lock.json" || fail "mountpoint-write: the entry already there must survive: $(cat "$mpdir/host/lock.json")"
@@ -11857,7 +11857,7 @@ if [ "$IS_WINDOWS" != "1" ] && unshare -rm true 2>/dev/null; then
     : > "$mpdir/mnt/victim"
     ln -s "$mpdir/mnt/victim" "$mpdir/link/.weir/lock.json"
     before=$(cksum < "$mpdir/host2/victim")
-    out=$(unshare -rm sh -c "mount --bind '$mpdir/host2/victim' '$mpdir/mnt/victim' && cd '$mpdir/link' && PATH='$ROOT/tests/sigs/fishfx/exe:/usr/bin:/bin' '$BIN' add sig fishfx" 2>&1) && fail "mountpoint-write: an add through a symlink onto a mount point must refuse: $out"
+    out=$(unshare -rm sh -c "mount --bind '$mpdir/host2/victim' '$mpdir/mnt/victim' && cd '$mpdir/link' && PATH='$ROOT/tests/sigs/fishfx/exe:/usr/bin:/bin' '$BIN' sig add fishfx" 2>&1) && fail "mountpoint-write: an add through a symlink onto a mount point must refuse: $out"
     [ "$(cksum < "$mpdir/host2/victim")" = "$before" ] || fail "mountpoint-write: a mount point behind a symlink must keep its bytes: $(cat "$mpdir/host2/victim")"
     # the fallback is the vendor writer's alone: File.writeAtomic onto a
     # mount point keeps the rename's refusal
@@ -12029,7 +12029,7 @@ PYEOF2
 $BIN check "$ctdir/proj/sub/p3.weir" || fail "check must succeed offline from the vendored file"
 rm "$ctdir/proj/.weir/schemas/k8s-configmap.json"
 out=$($BIN check "$ctdir/proj/sub/p3.weir" 2>&1 || true)
-echo "$out" | grep -qF "the lock records it; run \`weir restore\`" || fail "locked-but-missing teaches restore, never fetches: $out"
+echo "$out" | grep -qF "the lock records it; run \`weir lock restore\`" || fail "locked-but-missing teaches restore, never fetches: $out"
 
 # ...and a never-declared schema teaches `add` — the checker tells the
 # two apart by the lock [D:contracts-spine]
@@ -12040,7 +12040,7 @@ let d = yaml schema=never-added
 d |> to yaml |> print
 WEOF
 out=$($BIN check "$ctdir/proj/sub/never.weir" 2>&1 || true)
-echo "$out" | grep -qF "add it: weir add schema <url> --as never-added" || fail "undeclared schema teaches add: $out"
+echo "$out" | grep -qF "add it: weir schema add <url> --as never-added" || fail "undeclared schema teaches add: $out"
 echo "e2e ok: check never fetches — locked-but-missing teaches restore, undeclared teaches add"
 
 # the six message shapes, re-pinned verbatim after the consistency pass
@@ -12135,7 +12135,7 @@ printf '{ "type": "object", "properties": { "a": { "type": "string" } } }' > "$c
 python3 -m http.server $ctport --bind 127.0.0.1 --directory "$ctdir/serve" >/dev/null 2>&1 &
 ctsrv2=$!
 awaitHttp "http://127.0.0.1:$ctport/loose.json" || { kill $ctsrv2 2>/dev/null || true; fail "the schema server (2) never came up"; }
-out=$( cd "$ctdir/proj" && $BIN add schema http://127.0.0.1:$ctport/loose.json --as loose 2>&1 )
+out=$( cd "$ctdir/proj" && $BIN schema add http://127.0.0.1:$ctport/loose.json --as loose 2>&1 )
 echo "$out" | grep -qF "unknown-field checking will NOT fire" || fail "the inert-schema warning: $out"
 echo "$out" | grep -qF "standalone-strict" || fail "the warning names the strict variant: $out"
 kill $ctsrv2 2>/dev/null || true
@@ -12171,7 +12171,7 @@ if [ "$IS_WINDOWS" = "0" ]; then
 fi
 rm -rf "$ovdir"
 
-# ---- schema→types: weir gen types [D:schema-types] -------------------------
+# ---- schema→types: weir schema types [D:schema-types] -------------------------
 # a locked schema becomes a user-owned decl-only module: required vs
 # optional by schema fact (the thing no #infer sample can carry), the
 # open mappings, the wire sanitizer — offline (reads the vendored file),
@@ -12189,34 +12189,34 @@ awaitHttp "http://127.0.0.1:$gtport/pod-v1-trimmed.json" || { kill $gtsrv 2>/dev
 
 # the widened subset: a $ref-heavy k8s document (definitions, allOf,
 # anyOf IntOrString, nullable, x-kubernetes-*) vendors clean
-( cd "$gtdir/proj" && $BIN add schema http://127.0.0.1:$gtport/pod-v1-trimmed.json --as pod ) | grep -q "added schema pod" || fail "add schema on the ref-heavy pod fixture"
-( cd "$gtdir/proj" && $BIN add schema http://127.0.0.1:$gtport/scalar.json --as scalar ) >/dev/null || fail "add schema scalar"
+( cd "$gtdir/proj" && $BIN schema add http://127.0.0.1:$gtport/pod-v1-trimmed.json --as pod ) | grep -q "added schema pod" || fail "schema add on the ref-heavy pod fixture"
+( cd "$gtdir/proj" && $BIN schema add http://127.0.0.1:$gtport/scalar.json --as scalar ) >/dev/null || fail "schema add scalar"
 # [D:schema-validation-keys] [D:schema-int-or-string] [D:schema-int-enum]:
 # validation keywords vendor; int-or-string and an integer enum draft
 # types the document's own values read into
 cat > "$gtdir/serve/svc.json" <<'JEOF'
 {"type":"object","$comment":"c","required":["level"],"properties":{"name":{"type":"string","minLength":1,"pattern":"^a"},"port":{"anyOf":[{"type":"integer"},{"type":"string"}],"x-kubernetes-int-or-string":true},"level":{"type":"integer","enum":[1,2,3]},"tags":{"type":"array","items":{"type":"string"},"maxItems":3,"uniqueItems":true}}}
 JEOF
-( cd "$gtdir/proj" && $BIN add schema http://127.0.0.1:$gtport/svc.json --as svc ) >/dev/null || fail "add schema over validation keywords"
+( cd "$gtdir/proj" && $BIN schema add http://127.0.0.1:$gtport/svc.json --as svc ) >/dev/null || fail "schema add over validation keywords"
 # [D:schema-num-or-string] [D:schema-enum-kind] [D:schema-const-format]:
 # number-or-string and format int-or-string draft Yaml, a typed enum its
 # type, a mixed enum Yaml; a root $id, const and contentEncoding vendor
 cat > "$gtdir/serve/r2.json" <<'JEOF'
 {"$id":"https://example.com/r2.json","type":"object","required":["on","ratio"],"properties":{"cpu":{"oneOf":[{"type":["string","null"]},{"type":["number","null"]}]},"port":{"type":"string","format":"int-or-string"},"on":{"type":"boolean","enum":[true]},"ratio":{"type":"number","enum":[0.5,1.5]},"mode":{"enum":["a",1]},"kind":{"type":"string","const":"Deployment"},"blob":{"type":"string","contentEncoding":"base64","format":"byte"}}}
 JEOF
-( cd "$gtdir/proj" && $BIN add schema http://127.0.0.1:$gtport/r2.json --as r2 ) >/dev/null || fail "add schema over \$id/const/contentEncoding"
+( cd "$gtdir/proj" && $BIN schema add http://127.0.0.1:$gtport/r2.json --as r2 ) >/dev/null || fail "schema add over \$id/const/contentEncoding"
 # [D:schema-anyof-mixed]: starship's config-schema.json, trimmed to its
 # string-or-array anyOfs (custom.shell; python_binary nests one more)
 cat > "$gtdir/serve/starship.json" <<'JEOF'
 {"type":"object","properties":{"custom":{"$ref":"#/$defs/CustomConfig"},"python":{"$ref":"#/$defs/PythonConfig"}},"$defs":{"VecOr_string":{"anyOf":[{"type":"string"},{"type":"array","items":{"type":"string"}}]},"VecOr_VecOr_string":{"anyOf":[{"$ref":"#/$defs/VecOr_string"},{"type":"array","items":{"$ref":"#/$defs/VecOr_string"}}]},"CustomConfig":{"type":"object","properties":{"command":{"type":"string","default":""},"shell":{"$ref":"#/$defs/VecOr_string","default":[]}},"additionalProperties":false},"PythonConfig":{"type":"object","properties":{"python_binary":{"$ref":"#/$defs/VecOr_VecOr_string","default":[["python"],["python3"],["python2"]]}},"additionalProperties":false}}}
 JEOF
-( cd "$gtdir/proj" && $BIN add schema http://127.0.0.1:$gtport/starship.json --as starship ) >/dev/null || fail "add schema over starship's anyOfs"
+( cd "$gtdir/proj" && $BIN schema add http://127.0.0.1:$gtport/starship.json --as starship ) >/dev/null || fail "schema add over starship's anyOfs"
 kill $gtsrv 2>/dev/null || true
 wait $gtsrv 2>/dev/null || true
 
 # generation is offline from here — the server is gone
-out=$( cd "$gtdir/proj" && $BIN gen types --schema pod )
-echo "$out" | grep -q "generated .*types.*pod\.weir" || fail "gen types announces the file: $out"
+out=$( cd "$gtdir/proj" && $BIN schema types pod )
+echo "$out" | grep -q "generated .*types.*pod\.weir" || fail "schema types announces the file: $out"
 echo "$out" | grep -qF 'import it:  import "weir:pod" as Pod' || fail "the import line teaches use: $out"
 test -f "$gtdir/proj/.weir/types/pod.weir" || fail "the generated module exists"
 grep -qF "type Pod = {" "$gtdir/proj/.weir/types/pod.weir" || fail "the root ref names the top type"
@@ -12224,16 +12224,16 @@ grep -qF "env: Option<seq<" "$gtdir/proj/.weir/types/pod.weir" || fail "env is O
 grep -qF "labels: Option<seq<string * string>>" "$gtdir/proj/.weir/types/pod.weir" || fail "labels generate the open mapping"
 grep -qF "containers: seq<Container>" "$gtdir/proj/.weir/types/pod.weir" || fail "the required array stays plain"
 grep -qF "an enum of 'Pending', 'Running'" "$gtdir/proj/.weir/types/pod.weir" || fail "the enum note lists the values"
-echo "e2e ok: gen types — required/optional by schema fact, mappings, enum notes"
+echo "e2e ok: schema types — required/optional by schema fact, mappings, enum notes"
 
 # determinism: same locked schema → byte-identical output; and the
 # output is fmt-canonical
 cp "$gtdir/proj/.weir/types/pod.weir" "$gtdir/gen1.weir"
-( cd "$gtdir/proj" && $BIN gen types --schema pod ) >/dev/null
-cmp -s "$gtdir/proj/.weir/types/pod.weir" "$gtdir/gen1.weir" || fail "gen types must be byte-deterministic"
+( cd "$gtdir/proj" && $BIN schema types pod ) >/dev/null
+cmp -s "$gtdir/proj/.weir/types/pod.weir" "$gtdir/gen1.weir" || fail "schema types must be byte-deterministic"
 cp "$gtdir/proj/.weir/types/pod.weir" "$gtdir/fmtprobe.weir"
 $BIN fmt --check "$gtdir/fmtprobe.weir" || fail "the generated module must be fmt-canonical"
-echo "e2e ok: gen types is byte-deterministic and fmt-canonical"
+echo "e2e ok: schema types is byte-deterministic and fmt-canonical"
 
 # the acceptance (the pain #infer cannot fix): a container without env
 # reads clean because the schema said env is optional; labels read as
@@ -12280,16 +12280,16 @@ echo "e2e ok: schema= district validation resolves in-document refs"
 
 # refusals, each teaching: an unrepresentable top level (nothing was
 # written), and a never-locked name
-out=$( cd "$gtdir/proj" && $BIN gen types --schema scalar 2>&1 ) && fail "a scalar-top schema must refuse" || true
+out=$( cd "$gtdir/proj" && $BIN schema types scalar 2>&1 ) && fail "a scalar-top schema must refuse" || true
 echo "$out" | grep -qF "no record to generate" || fail "the scalar-top refusal teaches: $out"
 test ! -e "$gtdir/proj/.weir/types/scalar.weir" || fail "a refused gen must write nothing"
-out=$( cd "$gtdir/proj" && $BIN gen types --schema nope 2>&1 ) && fail "an unlocked schema must refuse" || true
-echo "$out" | grep -qF "no locked schema 'nope' — add it: weir add schema <url> --as nope" || fail "the unlocked teach: $out"
-out=$( cd "$gtdir/proj" && $BIN gen types --schema pod --as lowercase 2>&1 ) && fail "a lowercase --as must refuse" || true
+out=$( cd "$gtdir/proj" && $BIN schema types nope 2>&1 ) && fail "an unlocked schema must refuse" || true
+echo "$out" | grep -qF "no locked schema 'nope' — add it: weir schema add <url> --as nope" || fail "the unlocked teach: $out"
+out=$( cd "$gtdir/proj" && $BIN schema types pod --as lowercase 2>&1 ) && fail "a lowercase --as must refuse" || true
 echo "$out" | grep -qF "must be a type name: an uppercase letter first" || fail "--as teaches the type-name rule: $out"
-echo "e2e ok: gen types refusals — scalar top, unlocked name, lowercase --as"
+echo "e2e ok: schema types refusals — scalar top, unlocked name, lowercase --as"
 
-( cd "$gtdir/proj" && $BIN gen types --schema svc ) >/dev/null || fail "gen types svc"
+( cd "$gtdir/proj" && $BIN schema types svc ) >/dev/null || fail "schema types svc"
 svcmod="$gtdir/proj/.weir/types/svc.weir"
 grep -qF "port: Option<Yaml>" "$svcmod" || fail "int-or-string drafts Yaml: $(cat "$svcmod")"
 grep -qF "level: int" "$svcmod" || fail "an integer enum drafts int: $(cat "$svcmod")"
@@ -12305,8 +12305,8 @@ WEOF
 out=$( cd "$gtdir/proj" && $BIN svc.weir 2>&1 ) || fail "the svc types read json and yaml: $out"
 echo "$out" | grep -qF '"port":8080' || fail "json keeps 8080 an int: $out"
 echo "$out" | grep -qxF "port: 8080" || fail "yaml writes 8080 unquoted: $out"
-echo "e2e ok: gen types — validation keywords noted, int-or-string as Yaml, an integer enum as int"
-( cd "$gtdir/proj" && $BIN gen types --schema r2 ) >/dev/null || fail "gen types r2"
+echo "e2e ok: schema types — validation keywords noted, int-or-string as Yaml, an integer enum as int"
+( cd "$gtdir/proj" && $BIN schema types r2 ) >/dev/null || fail "schema types r2"
 r2mod="$gtdir/proj/.weir/types/r2.weir"
 for want in "cpu: Option<Yaml>" "port: Option<Yaml>" "on: bool" "ratio: float" "mode: Option<Yaml>" "kind: Option<string>" \
     "// note: port: format int-or-string — drafted Yaml" "// note: not enforced: const on kind" \
@@ -12320,8 +12320,8 @@ j |> to json |> Seq.iter print
 WEOF
 out=$( cd "$gtdir/proj" && $BIN r2.weir 2>&1 ) || fail "the r2 types read the document's own values: $out"
 [ "$out" = '{"cpu":1.5,"mode":1,"on":true,"port":8080,"ratio":0.5}' ] || fail "the r2 round trip: $out"
-echo "e2e ok: gen types — number-or-string and format int-or-string as Yaml, typed and mixed enums, \$id/const/content keywords noted"
-( cd "$gtdir/proj" && $BIN gen types --schema starship ) >/dev/null || fail "gen types starship"
+echo "e2e ok: schema types — number-or-string and format int-or-string as Yaml, typed and mixed enums, \$id/const/content keywords noted"
+( cd "$gtdir/proj" && $BIN schema types starship ) >/dev/null || fail "schema types starship"
 ssmod="$gtdir/proj/.weir/types/starship.weir"
 for want in "shell: Option<Yaml>" "python_binary: Option<Yaml>" "command: Option<string>" \
     "// note: VecOr_string: anyOf allows array/string — drafted Yaml; a string reads as YStr s, a sequence as YSeq items"; do
@@ -12340,10 +12340,10 @@ out=$( cd "$gtdir/proj" && $BIN ss.weir 2>&1 ) || fail "the starship types read 
 echo "$out" | grep -qF 'YStr "bash"' || fail "a string shell reads as YStr: $out"
 echo "$out" | grep -qF 'YSeq' || fail "an array shell reads as YSeq: $out"
 echo "$out" | grep -qF '"python_binary":["python3",["py","-3"]]' || fail "python_binary round-trips: $out"
-echo "e2e ok: gen types — a string-or-array anyOf drafts Yaml with a note, and reads both kinds (starship) [D:schema-anyof-mixed]"
+echo "e2e ok: schema types — a string-or-array anyOf drafts Yaml with a note, and reads both kinds (starship) [D:schema-anyof-mixed]"
 
 # --out -: stdout, nothing written; --as renames the top type
-( cd "$gtdir/proj" && $BIN gen types --schema pod --as Manifest --out - ) | grep -qF "type Manifest = {" || fail "--as + --out - streams the renamed module"
+( cd "$gtdir/proj" && $BIN schema types pod --as Manifest --out - ) | grep -qF "type Manifest = {" || fail "--as + --out - streams the renamed module"
 
 # the missing-field teach [D:schema-types]: a required field a document
 # lacks names the Option repair — the drafted-from-a-sample pain, said
@@ -13558,26 +13558,26 @@ BEOF
 fi
 cd "$sgdir/proj"
 # generation: probes the tool, validates, writes sig + lock
-SIGTOOL_MARK="$sgdir/gen-mark" PATH="$(pathEntry "$sgdir/proj/bin"):$PATH" $BIN add sig sigtool | grep -qF "added sig sigtool (2 flag(s), source: help" || fail "add sig generates"
+SIGTOOL_MARK="$sgdir/gen-mark" PATH="$(pathEntry "$sgdir/proj/bin"):$PATH" $BIN sig add sigtool | grep -qF "added sig sigtool (2 flag(s), source: help" || fail "sig add generates"
 test -f .weir/sigs/sigtool.weir || fail "sig file written"
 grep -qF '"version": "sigtool 3.1.4"' .weir/lock.json || fail "lock carries the verbatim version"
 # --global [D:sig-arg-complete]: the user dir, no lock entry (the lock is
 # byte-identical after it)
 cp .weir/lock.json "$sgdir/lock.before"
-out=$(SIGTOOL_MARK="$sgdir/gen-mark-g" XDG_CONFIG_HOME="$sgdir/cfg" APPDATA="$sgdir/cfg" PATH="$(pathEntry "$sgdir/proj/bin"):$PATH" $BIN add sig --global sigtool 2>&1) || fail "add sig --global: $out"
-echo "$out" | grep -qF "no lock entry" || fail "add sig --global says it locks nothing: $out"
+out=$(SIGTOOL_MARK="$sgdir/gen-mark-g" XDG_CONFIG_HOME="$sgdir/cfg" APPDATA="$sgdir/cfg" PATH="$(pathEntry "$sgdir/proj/bin"):$PATH" $BIN sig add --global sigtool 2>&1) || fail "sig add --global: $out"
+echo "$out" | grep -qF "no lock entry" || fail "sig add --global says it locks nothing: $out"
 if [ "$IS_WINDOWS" = "1" ]; then
     # Windows: the user dir is the APPDATA known folder (no env override) —
     # check the path add reported, then remove it
     gsig=$(echo "$out" | sed -n 's/^added sig sigtool to \(.*sigtool\.weir\) .*/\1/p')
-    [ -n "$gsig" ] && test -f "$(cygpath -u "$gsig")" || fail "add sig --global writes the user dir: $out"
-    case "$gsig" in *[/\\]weir[/\\]sigs[/\\]sigtool.weir) ;; *) fail "add sig --global writes <APPDATA>/weir/sigs: $out" ;; esac
+    [ -n "$gsig" ] && test -f "$(cygpath -u "$gsig")" || fail "sig add --global writes the user dir: $out"
+    case "$gsig" in *[/\\]weir[/\\]sigs[/\\]sigtool.weir) ;; *) fail "sig add --global writes <APPDATA>/weir/sigs: $out" ;; esac
     rm -f "$(cygpath -u "$gsig")"
 else
-    test -f "$sgdir/cfg/weir/sigs/sigtool.weir" || fail "add sig --global writes the user dir: $out"
+    test -f "$sgdir/cfg/weir/sigs/sigtool.weir" || fail "sig add --global writes the user dir: $out"
 fi
-cmp -s .weir/lock.json "$sgdir/lock.before" || fail "add sig --global must not touch the lock"
-echo "e2e ok: add sig --global writes \$XDG_CONFIG_HOME/weir/sigs, no lock entry [D:sig-arg-complete]"
+cmp -s .weir/lock.json "$sgdir/lock.before" || fail "sig add --global must not touch the lock"
+echo "e2e ok: sig add --global writes \$XDG_CONFIG_HOME/weir/sigs, no lock entry [D:sig-arg-complete]"
 # checking: typo caught, and check spawns nothing (the marker pin)
 printf '#sig sigtool\nsigtool --dry-run --nmae x\nprint "done"\n' > use.weir
 rm -f "$sgdir/gen-mark"
@@ -13591,8 +13591,8 @@ rm -rf .weir
 PATH="$(pathEntry "$sgdir/proj/bin"):$PATH" $BIN p3.weir > without.out 2>/dev/null
 cmp -s with.out without.out || fail "property 3: contracts changed run output"
 # verify: version arm both ways; restore: the ruled generated behaviour
-SIGTOOL_MARK="$sgdir/gen-mark2" PATH="$(pathEntry "$sgdir/proj/bin"):$PATH" $BIN add sig sigtool >/dev/null
-PATH="$(pathEntry "$sgdir/proj/bin"):$PATH" $BIN verify | grep -qF "ok (hash + version)" || fail "verify version arm (match)"
+SIGTOOL_MARK="$sgdir/gen-mark2" PATH="$(pathEntry "$sgdir/proj/bin"):$PATH" $BIN sig add sigtool >/dev/null
+PATH="$(pathEntry "$sgdir/proj/bin"):$PATH" $BIN lock verify | grep -qF "ok (hash + version)" || fail "verify version arm (match)"
 # no `sed -i` (the BSD-suffix law stated at the once.weir block);
 # the tool file is per-platform (sigtool vs sigtool.bat — the mkFakeBin split)
 if [ "$IS_WINDOWS" = "1" ]; then
@@ -13600,10 +13600,10 @@ if [ "$IS_WINDOWS" = "1" ]; then
 else
     sed 's/3.1.4/9.0.0/' bin/sigtool > bin/sigtool.tmp && mv bin/sigtool.tmp bin/sigtool && chmod +x bin/sigtool
 fi
-out=$(PATH="$(pathEntry "$sgdir/proj/bin"):$PATH" $BIN verify 2>/dev/null) && fail "verify must FAIL on a mismatch" || true
+out=$(PATH="$(pathEntry "$sgdir/proj/bin"):$PATH" $BIN lock verify 2>/dev/null) && fail "verify must FAIL on a mismatch" || true
 echo "$out" | grep -qF "VERSION MISMATCH" || fail "verify version arm (mismatch): $out"
 rm .weir/sigs/sigtool.weir
-out=$($BIN restore 2>&1) && fail "restore of an absent generated sig must fail" || true
+out=$($BIN lock restore 2>&1) && fail "restore of an absent generated sig must fail" || true
 echo "$out" | grep -qF "ABSENT and generated (nothing to fetch)" || fail "restore never regenerates: $out"
 # a tool that refuses --version (the jira shape [D:sig-version-probe]):
 # the usage dump is not an identity — the sig records no version and
@@ -13635,7 +13635,7 @@ echo Flags:
 echo       --force   push through
 BEOF
 fi
-out=$(PATH="$(pathEntry "$sgdir/proj/bin"):$PATH" $BIN add sig noverstool 2>&1) || fail "add sig must succeed on a --version refuser: $out"
+out=$(PATH="$(pathEntry "$sgdir/proj/bin"):$PATH" $BIN sig add noverstool 2>&1) || fail "sig add must succeed on a --version refuser: $out"
 echo "$out" | grep -qF "version: none — 'noverstool' answers neither --version nor version" || fail "the refusal is stated, never recorded: $out"
 grep -qF "unknown flag" .weir/sigs/noverstool.weir && fail "the usage dump leaked into the sig" || true
 grep -qF '"name": "noverstool"' .weir/lock.json || fail "lock entry written"
@@ -13647,7 +13647,7 @@ out=$(PATH="$(pathEntry "$sgdir/proj/bin"):$PATH" $BIN check nv.weir 2>&1)
 echo "$out" | grep -qF "unknown flag '--forc' for noverstool" || fail "a version-less sig still checks: $out"
 # (verify exits nonzero here — the sigtool teardown above left its lock
 # entry pointing at a removed file; the noverstool line is the pin)
-vout=$(PATH="$(pathEntry "$sgdir/proj/bin"):$PATH" $BIN verify 2>&1) || true
+vout=$(PATH="$(pathEntry "$sgdir/proj/bin"):$PATH" $BIN lock verify 2>&1) || true
 echo "$vout" | grep -qF "sig noverstool: ok" || fail "verify takes the hash-only arm: $vout"
 # the second rung (the jira shape exactly): --version refused, the
 # `version` subcommand speaks — the ladder records that identity
@@ -13684,14 +13684,14 @@ echo Flags:
 echo       --force   push through
 BEOF
 fi
-out=$(PATH="$(pathEntry "$sgdir/proj/bin"):$PATH" $BIN add sig subverstool 2>&1) || fail "add sig must succeed via the version subcommand: $out"
+out=$(PATH="$(pathEntry "$sgdir/proj/bin"):$PATH" $BIN sig add subverstool 2>&1) || fail "sig add must succeed via the version subcommand: $out"
 echo "$out" | grep -qF "version: subverstool (Version=1.7.0)" || fail "the second rung records the identity: $out"
 grep -qF 'let version = "subverstool (Version=1.7.0)"' .weir/sigs/subverstool.weir || fail "the sig carries the rung-two identity"
 # the harvest pass [D:sig-version-probe]: weir's own usage-table help
 # has no flag rows — the last-resort --flag harvest records a surface
 # weir's own directory joins PATH: a probe takes the file PATH provides
 # [D:spawn-path-only], never the one beside the running binary
-out=$(PATH="$(pathEntry "$(cd "$(dirname "$BIN")" && pwd)"):$PATH" $BIN add sig weir 2>&1) || fail "add sig weir must succeed via the harvest: $out"
+out=$(PATH="$(pathEntry "$(cd "$(dirname "$BIN")" && pwd)"):$PATH" $BIN sig add weir 2>&1) || fail "sig add weir must succeed via the harvest: $out"
 echo "$out" | grep -qF "source: help-scan" || fail "the harvested surface is labeled: $out"
 grep -qF "json: bool" .weir/sigs/weir.weir || fail "the harvest found weir's own --json"
 # the subcommand walk (the jira/kubectl shape): Cobra keeps the real
@@ -13743,7 +13743,7 @@ goto :eof
 exit /b 1
 BEOF
 fi
-out=$(PATH="$(pathEntry "$sgdir/proj/bin"):$PATH" $BIN add sig cobratool 2>&1) || fail "add sig cobratool: $out"
+out=$(PATH="$(pathEntry "$sgdir/proj/bin"):$PATH" $BIN sig add cobratool 2>&1) || fail "sig add cobratool: $out"
 echo "$out" | grep -qF "source: help+subs" || fail "the walk labels its lineage: $out"
 grep -qF "jql: string" .weir/sigs/cobratool.weir || fail "the depth-2 walk found --jql, value-taking [D:sig-arity]"
 # the scoping receipt [D:scoped-sigs]: provenance kept, the union emitted —
@@ -13779,7 +13779,7 @@ if [ "$1" = "sub" ] && [ "$2" = "--help" ]; then printf 'FLAGS\n      --deep   d
 exit 1
 WEOF
 chmod +x bin/colortool
-out=$(PATH="$(pathEntry "$sgdir/proj/bin"):$PATH" $BIN add sig colortool 2>&1) || fail "add sig colortool: $out"
+out=$(PATH="$(pathEntry "$sgdir/proj/bin"):$PATH" $BIN sig add colortool 2>&1) || fail "sig add colortool: $out"
 echo "$out" | grep -qF "source: help+subs" || fail "a colored banner must still detect: $out"
 echo "$out" | grep -qF 'version: tool 2.0' || fail "the version is stripped clean: $out"
 grep -qF "deep: bool" .weir/sigs/colortool.weir || fail "the colored walk reached the sub"
@@ -13794,7 +13794,7 @@ if [ "$1" = "wait" ] && [ "$2" = "--help" ]; then printf 'Flags:\n  -a, --all-ta
 exit 1
 WEOF
 chmod +x bin/kwtool
-out=$(PATH="$(pathEntry "$sgdir/proj/bin"):$PATH" $BIN add sig kwtool 2>&1) || fail "keyword longs must generate: $out"
+out=$(PATH="$(pathEntry "$sgdir/proj/bin"):$PATH" $BIN sig add kwtool 2>&1) || fail "keyword longs must generate: $out"
 # a keyword long with a short shares one bracket (stacked attrs do not parse)
 grep -qF '[<Wire "type"; Short "t">]' .weir/sigs/kwtool.weir || fail "Wire and Short share one attr bracket"
 # subcommands reusing a short: first holder keeps it, the union still validates
@@ -13817,7 +13817,7 @@ esac
 WEOF
 chmod +x bin/opentool
 rm -f "$sgdir/opened.log"
-out=$(PATH="$(pathEntry "$sgdir/proj/bin"):$PATH" $BIN add sig opentool 2>&1) || fail "add sig opentool: $out"
+out=$(PATH="$(pathEntry "$sgdir/proj/bin"):$PATH" $BIN sig add opentool 2>&1) || fail "sig add opentool: $out"
 test -f "$sgdir/opened.log" && fail "a bare-word probe OPENED something: $(cat "$sgdir/opened.log")" || true
 # the az dialect [D:sig-version-probe]: multi-line --version records its
 # first line only; `--flag --alias -s [Required] : doc` rows record the
@@ -13831,7 +13831,7 @@ case "$*" in
 esac
 WEOF
 chmod +x bin/aztool
-out=$(PATH="$(pathEntry "$sgdir/proj/bin"):$PATH" $BIN add sig aztool 2>&1) || fail "add sig aztool: $out"
+out=$(PATH="$(pathEntry "$sgdir/proj/bin"):$PATH" $BIN sig add aztool 2>&1) || fail "sig add aztool: $out"
 echo "$out" | grep -qF "version: azcli 9.9 *" || fail "the identity is the first line: $out"
 echo "$out" | grep -qF ".azure" && fail "environment lines reached the identity" || true
 grep -qF '[<Short "u">]' .weir/sigs/aztool.weir || fail "the postfix short records"
@@ -13851,7 +13851,7 @@ if [ "$1" = "--help" ]; then printf 'Usage: gotool [OPTION]...\n-clean\n        
 exit 1
 WEOF
 chmod +x bin/gotool
-out=$(PATH="$(pathEntry "$sgdir/proj/bin"):$PATH" $BIN add sig gotool 2>&1) || fail "add sig gotool: $out"
+out=$(PATH="$(pathEntry "$sgdir/proj/bin"):$PATH" $BIN sig add gotool 2>&1) || fail "sig add gotool: $out"
 grep -qF "configDir: string" .weir/sigs/gotool.weir || fail "single-dash longs record, \`-config-dir dir\` taking a value"
 grep -qF 'let convention = "go"' .weir/sigs/gotool.weir || fail "Go rows set the Go convention [D:sig-conventions]"
 grep -qF "/// Clean the configuration directory and exit" .weir/sigs/gotool.weir || fail "next-line docs attach"
@@ -13864,7 +13864,7 @@ if [ "$1" = "--help" ]; then printf 'usage: bsdtool [-abcq] [-e pattern] [--colo
 exit 1
 WEOF
 chmod +x bin/bsdtool
-out=$(PATH="$(pathEntry "$sgdir/proj/bin"):$PATH" $BIN add sig bsdtool 2>&1) || fail "add sig bsdtool: $out"
+out=$(PATH="$(pathEntry "$sgdir/proj/bin"):$PATH" $BIN sig add bsdtool 2>&1) || fail "sig add bsdtool: $out"
 echo "$out" | grep -qF "source: help-scan" || fail "the refused help still harvests: $out"
 printf '#sig bsdtool\nbsdtool -q --color=auto x\nprint "d"\n' > bsd.weir
 out=$(PATH="$(pathEntry "$sgdir/proj/bin"):$PATH" $BIN check bsd.weir 2>&1)
@@ -13883,7 +13883,7 @@ case "\$1" in
 esac
 WEOF
 chmod +x bin/daemontool
-out=$(PATH="$(pathEntry "$sgdir/proj/bin"):$PATH" timeout 20 $BIN add sig daemontool 2>&1) || fail "a daemon holding the help's stdout hung add sig: $out"
+out=$(PATH="$(pathEntry "$sgdir/proj/bin"):$PATH" timeout 20 $BIN sig add daemontool 2>&1) || fail "a daemon holding the help's stdout hung sig add: $out"
 echo "$out" | grep -qF "added sig daemontool (1 flag(s)" || fail "the daemon's help still records: $out"
 if [ "$(uname -s)" = Linux ]; then
     kill -0 "$(cat "$sgdir/daemon.pid")" 2>/dev/null && fail "the probe's process group outlived the probe" || true
@@ -13901,7 +13901,7 @@ case "$1" in
 esac
 WEOF
 chmod +x bin/floodtool
-out=$(PATH="$(pathEntry "$sgdir/proj/bin"):$PATH" timeout 60 $BIN add sig floodtool 2>&1) || fail "an endless help was not cut: $out"
+out=$(PATH="$(pathEntry "$sgdir/proj/bin"):$PATH" timeout 60 $BIN sig add floodtool 2>&1) || fail "an endless help was not cut: $out"
 echo "$out" | grep -qF "output cut at 4 MiB per stream: 'floodtool --help'" || fail "the cut is stated: $(echo "$out" | cut -c1-300)"
 grep -qF "/// output cut at 4 MiB per stream: 'floodtool --help' — the rest was not read" .weir/sigs/floodtool.weir || fail "the sig notes the cut"
 # a probe stopped at the time bound keeps what it printed, and says so
@@ -13914,24 +13914,24 @@ case "\$1" in
 esac
 WEOF
 chmod +x bin/slowtool
-out=$(PATH="$(pathEntry "$sgdir/proj/bin"):$PATH" timeout 40 $BIN add sig slowtool 2>&1) || fail "a probe at the time bound lost what it read: $out"
+out=$(PATH="$(pathEntry "$sgdir/proj/bin"):$PATH" timeout 40 $BIN sig add slowtool 2>&1) || fail "a probe at the time bound lost what it read: $out"
 echo "$out" | grep -qF "added sig slowtool (1 flag(s)" || fail "the slow help still records: $out"
 echo "$out" | grep -qF "stopped at 15 s: 'slowtool --help'" || fail "the time bound is stated: $out"
 grep -qF "/// stopped at 15 s: 'slowtool --help' — what it printed by then was read" .weir/sigs/slowtool.weir || fail "the sig notes the time bound"
-# a signal to add sig kills the probe's own group and removes its temp
+# a signal to sig add kills the probe's own group and removes its temp
 # dir — the terminal's ^C never reaches that group [D:sig-probe-bounds]
 mkdir -p "$sgdir/sigtmp"
 rm -f "$sgdir/slow.pid"
-PATH="$(pathEntry "$sgdir/proj/bin"):$PATH" TMPDIR="$sgdir/sigtmp" $BIN add sig slowtool >/dev/null 2>&1 &
+PATH="$(pathEntry "$sgdir/proj/bin"):$PATH" TMPDIR="$sgdir/sigtmp" $BIN sig add slowtool >/dev/null 2>&1 &
 sgpid=$!
 for _ in $(seq 1 50); do [ -s "$sgdir/slow.pid" ] && break; sleep 0.1; done
 [ -s "$sgdir/slow.pid" ] || fail "the slow probe never started"
 kill -TERM "$sgpid"
 sgrc=0; wait "$sgpid" || sgrc=$?
-[ "$sgrc" = 143 ] || fail "add sig must die by the TERM (143), got $sgrc"
+[ "$sgrc" = 143 ] || fail "sig add must die by the TERM (143), got $sgrc"
 sleep 0.3
-kill -0 "$(cat "$sgdir/slow.pid")" 2>/dev/null && { kill "$(cat "$sgdir/slow.pid")"; fail "a signal to add sig orphaned its probe"; } || true
-[ -z "$(ls -A "$sgdir/sigtmp")" ] || fail "a signal to add sig left its temp dir: $(ls -A "$sgdir/sigtmp")"
+kill -0 "$(cat "$sgdir/slow.pid")" 2>/dev/null && { kill "$(cat "$sgdir/slow.pid")"; fail "a signal to sig add orphaned its probe"; } || true
+[ -z "$(ls -A "$sgdir/sigtmp")" ] || fail "a signal to sig add left its temp dir: $(ls -A "$sgdir/sigtmp")"
 # each probe runs once per generation: git's builtins asked their helper
 # and -h from two places
 cat > bin/gtool <<WEOF
@@ -13948,7 +13948,7 @@ esac
 WEOF
 chmod +x bin/gtool
 rm -f "$sgdir/gtool.log"
-out=$(PATH="$(pathEntry "$sgdir/proj/bin"):$PATH" $BIN add sig gtool 2>&1) || fail "add sig gtool: $out"
+out=$(PATH="$(pathEntry "$sgdir/proj/bin"):$PATH" $BIN sig add gtool 2>&1) || fail "sig add gtool: $out"
 dups=$(sort "$sgdir/gtool.log" | uniq -d)
 [ -z "$dups" ] || fail "a probe ran twice in one generation: $dups"
 # file names [D:sig-probe-bounds]: a plain name another lock entry
@@ -13958,25 +13958,25 @@ dups=$(sort "$sgdir/gtool.log" | uniq -d)
 printf '#!/bin/sh\n[ "$1" = --help ] && printf "Options:\\n  --lg   lg\\n"\nexit 0\n' > "bin/lg tool"
 printf '#!/bin/sh\n[ "$1" = --help ] && printf "Options:\\n  --lgu   lgu\\n"\nexit 0\n' > bin/lg_tool
 chmod +x "bin/lg tool" bin/lg_tool
-PATH="$(pathEntry "$sgdir/proj/bin"):$PATH" $BIN add sig "lg tool" >/dev/null 2>&1 || fail "add sig 'lg tool'"
+PATH="$(pathEntry "$sgdir/proj/bin"):$PATH" $BIN sig add "lg tool" >/dev/null 2>&1 || fail "sig add 'lg tool'"
 mv .weir/sigs/lg%20tool.weir .weir/sigs/lg_tool.weir
 sed 's#"sigs/lg%20tool.weir"#"sigs/lg_tool.weir"#' .weir/lock.json > lock.tmp && mv lock.tmp .weir/lock.json
 before=$(cksum < .weir/sigs/lg_tool.weir)
 printf '#sig lg_tool\nprint "x"\n' > lg.weir
 out=$($BIN check lg.weir 2>&1) && fail "#sig must not read another tool's legacy-named file: $out" || true
 echo "$out" | grep -qF "is the signature of 'lg tool'" || fail "the #sig refusal names the owner: $out"
-out=$(PATH="$(pathEntry "$sgdir/proj/bin"):$PATH" $BIN add sig lg_tool 2>&1) || fail "add sig beside another tool's legacy-named file: $out"
+out=$(PATH="$(pathEntry "$sgdir/proj/bin"):$PATH" $BIN sig add lg_tool 2>&1) || fail "sig add beside another tool's legacy-named file: $out"
 echo "$out" | grep -qF "moved the signature of 'lg tool' from sigs/lg_tool.weir to sigs/lg%20tool.weir" || fail "the move is stated: $out"
 [ "$(cksum < .weir/sigs/lg%20tool.weir)" = "$before" ] || fail "another tool's legacy-named sig was not kept whole"
 grep -qF '"sigs/lg%20tool.weir"' .weir/lock.json || fail "the owner's lock entry follows its file"
 grep -qF 'lgu' .weir/sigs/lg_tool.weir || fail "lg_tool gets its own sig"
-vout=$($BIN verify 2>&1) || true
+vout=$($BIN lock verify 2>&1) || true
 echo "$vout" | grep -qF "sig lg tool: ok" || fail "the moved sig still verifies: $vout"
 echo "$vout" | grep -qF "sig lg_tool: ok" || fail "the new sig verifies: $vout"
 mkdir -p lib
 printf '#!/bin/sh\nexit 0\n' > lib/nf
 chmod +x lib/nf
-out=$($BIN add sig ./lib/nf 2>&1) && fail "a tool with no flags must refuse: $out" || true
+out=$($BIN sig add ./lib/nf 2>&1) && fail "a tool with no flags must refuse: $out" || true
 echo "$out" | grep -qF "write .weir/sigs/%2E%2Flib%2Fnf.weir by hand" || fail "the hand-write teach names the encoded file: $out"
 # the gate itself fails loud [D:sig-help-shapes]: a crashed check, a sig
 # that does not load, and `// cleanup` is no clean marker
@@ -14006,7 +14006,7 @@ case "$*" in
 esac
 WEOF
 chmod +x bin/ghtool
-out=$(PATH="$(pathEntry "$sgdir/proj/bin"):$PATH" $BIN add sig ghtool 2>&1) || fail "add sig ghtool: $out"
+out=$(PATH="$(pathEntry "$sgdir/proj/bin"):$PATH" $BIN sig add ghtool 2>&1) || fail "sig add ghtool: $out"
 grep -qF "branch: string" .weir/sigs/ghtool.weir || fail "colon-suffixed command tokens walk"
 grep -qF "track4: string" .weir/sigs/ghtool.weir || fail "the walk reaches depth 4"
 # the phantom filter [D:sig-sources]: the walk runs only the words a
@@ -14025,7 +14025,7 @@ esac
 WEOF
 chmod +x bin/phantool
 rm -f "$sgdir/phant.log"
-out=$(PHANT_LOG="$sgdir/phant.log" PATH="$(pathEntry "$sgdir/proj/bin"):$PATH" $BIN add sig phantool 2>&1) || fail "add sig phantool: $out"
+out=$(PHANT_LOG="$sgdir/phant.log" PATH="$(pathEntry "$sgdir/proj/bin"):$PATH" $BIN sig add phantool 2>&1) || fail "sig add phantool: $out"
 bad=$(grep -vxE -- '--version|--help|--versio|build --help' "$sgdir/phant.log" || true)
 [ -z "$bad" ] || fail "the generator ran words no command table lists: $bad"
 grep -qxF 'build --help' "$sgdir/phant.log" || fail "the listed command walks: $(cat "$sgdir/phant.log")"
@@ -14040,7 +14040,7 @@ exit 1
 WEOF
 chmod +x "$sgdir/proj/lib/jp"
 if [ "$IS_WINDOWS" != "1" ]; then
-out=$($BIN add sig ./lib/jp 2>&1) || fail "add sig on a path-y tool: $out"
+out=$($BIN sig add ./lib/jp 2>&1) || fail "sig add on a path-y tool: $out"
 # (injective [D:sig-probe-bounds]: `.` leading and `/` as %XX)
 test -f .weir/sigs/%2E%2Flib%2Fjp.weir || fail "the sig file is FLAT under sigs/: $(find .weir/sigs -name '*jp*')"
 head -1 .weir/sigs/%2E%2Flib%2Fjp.weir | grep -qE '^module [A-Z]' || fail "a path-y tool mints a legal module name"
@@ -14054,16 +14054,16 @@ sed 's#"sigs/%2E%2Flib%2Fjp.weir"#"sigs/_lib_jp.weir"#' .weir/lock.json > lock.t
 grep -qF '"sigs/_lib_jp.weir"' .weir/lock.json || fail "the legacy lock path is in place"
 out=$($BIN check jp.weir 2>&1)
 echo "$out" | grep -qF "Did you mean '--clean'?" || fail "a legacy-named sig the lock records is still read: $out"
-$BIN add sig ./lib/jp >/dev/null 2>&1 || fail "regenerating over a legacy-named sig"
+$BIN sig add ./lib/jp >/dev/null 2>&1 || fail "regenerating over a legacy-named sig"
 test -f .weir/sigs/_lib_jp.weir && fail "the legacy-named sig survived its regeneration" || true
 test -f .weir/sigs/%2E%2Flib%2Fjp.weir || fail "regeneration writes the injective name"
 abs=$(cd "$sgdir/proj/lib" && pwd)/jp
-$BIN add sig "$abs" >/dev/null 2>&1 || fail "an absolute tool path must generate"
+$BIN sig add "$abs" >/dev/null 2>&1 || fail "an absolute tool path must generate"
 find .weir/sigs -maxdepth 1 -name '*jp.weir' | grep -q . || fail "the absolute path stays INSIDE .weir/sigs"
 test -f "$abs.weir" && fail "the sig ESCAPED next to the binary" || true
 # a data file is a different wrong turn than a missing tool
 printf 'kind: XR\n' > xr.yaml
-out=$($BIN add sig ./xr.yaml 2>&1) && fail "a data file must refuse" || true
+out=$($BIN sig add ./xr.yaml 2>&1) && fail "a data file must refuse" || true
 echo "$out" | grep -qF "exists but did not run" || fail "the data-file teach: $out"
 fi
 # broot draws a box table — the glyphs strip to spaces and rows parse
@@ -14074,7 +14074,7 @@ if [ "$1" = "--help" ]; then printf 'Options:\n\342\224\202  -d    \342\224\202-
 exit 1
 WEOF
 chmod +x bin/boxtool
-out=$(PATH="$(pathEntry "$sgdir/proj/bin"):$PATH" $BIN add sig boxtool 2>&1) || fail "add sig boxtool: $out"
+out=$(PATH="$(pathEntry "$sgdir/proj/bin"):$PATH" $BIN sig add boxtool 2>&1) || fail "sig add boxtool: $out"
 grep -qF '[<Short "d">]' .weir/sigs/boxtool.weir || fail "the boxed short records"
 grep -qF "/// Show dates" .weir/sigs/boxtool.weir || fail "the boxed doc records"
 fi
@@ -15053,7 +15053,7 @@ lout=$(bash -c "exec -a -weir \"$BIN\" --version" 2>&1) || fail "dash argv[0] br
 rm -f "$INITHOME/weir/init.weir"
 echo "e2e ok: repl init file (example loads with docs+settings, all-or-nothing failure, raising values fail located with no trace, silent missing, both #session teaches, dash-argv0)"
 
-# ---- weir add module [D:add-module] ---------------------------------------
+# ---- weir module add [D:add-module] ---------------------------------------
 # the acceptance battery: vendor from a local server (deterministic),
 # import via the weir: walk from root and a subdir, the module's
 # capability in the importer's --can at the module's own line, tamper →
@@ -15080,9 +15080,9 @@ python3 -m http.server $amport --bind 127.0.0.1 --directory "$amdir/serve" >/dev
 amsrv=$!
 awaitHttp "http://127.0.0.1:$amport/greet.weir" || { kill $amsrv 2>/dev/null || true; fail "the module server never came up"; }
 ( cd "$amdir/proj" && git init -q . )
-aout=$(cd "$amdir/proj" && $BIN add module "http://127.0.0.1:$amport/greet.weir" --as greet)
-echo "$aout" | grep -q "added module greet (.*2 member(s))" || fail "add module: $aout"
-echo "$aout" | grep -qF 'import it:  import "weir:greet" as Greet' || fail "add module must print the import line: $aout"
+aout=$(cd "$amdir/proj" && $BIN module add "http://127.0.0.1:$amport/greet.weir" --as greet)
+echo "$aout" | grep -q "added module greet (.*2 member(s))" || fail "module add: $aout"
+echo "$aout" | grep -qF 'import it:  import "weir:greet" as Greet' || fail "module add must print the import line: $aout"
 grep -q '"schemaVersion": 1' "$amdir/proj/.weir/lock.json" || fail "the lock carries schemaVersion 1"
 printf 'import "weir:greet" as G\nprint (G.hello "vendored")\n' > "$amdir/proj/use.weir"
 printf 'import "weir:greet" as G\nprint (G.hello "deep")\n' > "$amdir/proj/sub/deep.weir"
@@ -15093,38 +15093,38 @@ canout=$(cd "$amdir/proj" && $BIN check --can audit.weir)
 # separator-agnostic: Windows prints the module path with backslashes
 echo "$canout" | grep -q "File.write audit.log  .*modules.greet\.weir:11:" || fail "--can must carry the vendored module's write at its own line: $canout"
 sed -i.bak 's/hi/hacked/' "$amdir/proj/.weir/modules/greet.weir" && rm -f "$amdir/proj/.weir/modules/greet.weir.bak"
-( cd "$amdir/proj" && $BIN verify || true ) | grep -q "module greet: MODIFIED" || fail "verify must flag the tampered module"
-( cd "$amdir/proj" && $BIN restore ) | grep -q "module greet: repaired" || fail "restore must repair a modified vendored file"
-( cd "$amdir/proj" && $BIN verify ) | grep -q "module greet: ok" || fail "post-repair verify"
+( cd "$amdir/proj" && $BIN lock verify || true ) | grep -q "module greet: MODIFIED" || fail "verify must flag the tampered module"
+( cd "$amdir/proj" && $BIN lock restore ) | grep -q "module greet: repaired" || fail "restore must repair a modified vendored file"
+( cd "$amdir/proj" && $BIN lock verify ) | grep -q "module greet: ok" || fail "post-repair verify"
 printf '\n/// third\nlet bye : string -> string\nlet bye n = $"bye {n}"\n' >> "$amdir/serve/greet.weir"
-( cd "$amdir/proj" && $BIN add module "http://127.0.0.1:$amport/greet.weir" --as greet ) | grep -q "updated module greet: " || fail "re-add must print old → new sha"
-( cd "$amdir/proj" && $BIN add module "http://127.0.0.1:$amport/needsdep.weir" --as dep 2>&1 || true ) | grep -q "a single raw URL has no repo root" || fail "import refusal teach"
-( cd "$amdir/proj" && $BIN add module "github.com/acme/lib/x.weir@v1" --as x 2>&1 || true ) | grep -q "needs the // repo/path separator" || fail "// teach"
-( cd "$amdir/proj" && $BIN add module "github.com/acme/lib//x.weir" --as x 2>&1 || true ) | grep -q "an explicit @ref is required" || fail "@ref teach"
-( cd "$amdir/proj" && $BIN add module "sr.ht/a/b//x.weir@v1" --as x 2>&1 || true ) | grep -q "unknown host 'sr.ht'" || fail "unknown-host teach"
-( cd "$amdir/proj" && $BIN add module "http://127.0.0.1:$amport/greet.weir" --as seq 2>&1 || true ) | grep -q "a builtin module — pick another --as" || fail "builtin alias refusal"
+( cd "$amdir/proj" && $BIN module add "http://127.0.0.1:$amport/greet.weir" --as greet ) | grep -q "updated module greet: " || fail "re-add must print old → new sha"
+( cd "$amdir/proj" && $BIN module add "http://127.0.0.1:$amport/needsdep.weir" --as dep 2>&1 || true ) | grep -q "a single raw URL has no repo root" || fail "import refusal teach"
+( cd "$amdir/proj" && $BIN module add "github.com/acme/lib/x.weir@v1" --as x 2>&1 || true ) | grep -q "needs the // repo/path separator" || fail "// teach"
+( cd "$amdir/proj" && $BIN module add "github.com/acme/lib//x.weir" --as x 2>&1 || true ) | grep -q "an explicit @ref is required" || fail "@ref teach"
+( cd "$amdir/proj" && $BIN module add "sr.ht/a/b//x.weir@v1" --as x 2>&1 || true ) | grep -q "unknown host 'sr.ht'" || fail "unknown-host teach"
+( cd "$amdir/proj" && $BIN module add "http://127.0.0.1:$amport/greet.weir" --as seq 2>&1 || true ) | grep -q "a builtin module — pick another --as" || fail "builtin alias refusal"
 printf 'import "weir:nope" as N\nprint "x"\n' > "$amdir/proj/missing.weir"
-( cd "$amdir/proj" && $BIN missing.weir 2>&1 || true ) | grep -q "no vendored module 'nope'.*weir add module nope (an official library module, its latest release; @<tag> pins one)" || fail "missing-vendored teach names the library spelling first"
+( cd "$amdir/proj" && $BIN missing.weir 2>&1 || true ) | grep -q "no vendored module 'nope'.*weir module add nope (an official library module, its latest release; @<tag> pins one)" || fail "missing-vendored teach names the library spelling first"
 # the library's short spelling [D:lib-short-name]: the refusals are
 # offline (the pure expansion never reaches the host), and a refused
 # add writes nothing. The tag is per module [D:lib-module-tags]: an
 # empty @ and a version without its v name the spelling
 libtree=$(cd "$amdir/proj" && find .weir -type f -exec sha256sum {} + | sort | sha256sum)
-rc=0; libout=$(cd "$amdir/proj" && $BIN add module semver@ 2>&1) || rc=$?
+rc=0; libout=$(cd "$amdir/proj" && $BIN module add semver@ 2>&1) || rc=$?
 [ "$rc" -eq 1 ] || fail "the empty-@ refusal exits 1 (got $rc): $libout"
 echo "$libout" | grep -q "has nothing after the @" || fail "empty @: $libout"
-echo "$libout" | grep -qF "weir add module semver@v0.1.0" || fail "the empty-@ refusal names the spelling: $libout"
-rc=0; libout=$(cd "$amdir/proj" && $BIN add module semver@0.1.0 2>&1) || rc=$?
+echo "$libout" | grep -qF "weir module add semver@v0.1.0" || fail "the empty-@ refusal names the spelling: $libout"
+rc=0; libout=$(cd "$amdir/proj" && $BIN module add semver@0.1.0 2>&1) || rc=$?
 [ "$rc" -eq 1 ] || fail "the missing-v refusal exits 1 (got $rc): $libout"
 echo "$libout" | grep -qF "the tag is semver/v0.1.0" || fail "missing v names the tag: $libout"
-echo "$libout" | grep -qF "weir add module semver@v0.1.0" || fail "the missing-v refusal names the spelling: $libout"
+echo "$libout" | grep -qF "weir module add semver@v0.1.0" || fail "the missing-v refusal names the spelling: $libout"
 [ "$(cd "$amdir/proj" && find .weir -type f -exec sha256sum {} + | sort | sha256sum)" = "$libtree" ] || fail "a refused bare add must write nothing"
-( cd "$amdir/proj" && $BIN add module semver.weir@v1 2>&1 || true ) | grep -q "is not a library module name" || fail "bare name that is not a name"
-( cd "$amdir/proj" && $BIN add module retry@v0.1.0 2>&1 || true ) | grep -q "derives the alias 'Retry', a builtin module — pick another --as" || fail "bare name deriving a builtin alias (R2)"
-( cd "$amdir/proj" && $BIN add module semver@v0.1.0 --path x.weir 2>&1 || true ) | grep -q "\-\-path goes with a raw root URL" || fail "--path on the bare form hits the existing refusal"
-rc=0; libout=$(cd "$amdir/proj" && $BIN add module "github.com/acme/lib//x.weir@v1" 2>&1) || rc=$?
+( cd "$amdir/proj" && $BIN module add semver.weir@v1 2>&1 || true ) | grep -q "is not a library module name" || fail "bare name that is not a name"
+( cd "$amdir/proj" && $BIN module add retry@v0.1.0 2>&1 || true ) | grep -q "derives the alias 'Retry', a builtin module — pick another --as" || fail "bare name deriving a builtin alias (R2)"
+( cd "$amdir/proj" && $BIN module add semver@v0.1.0 --path x.weir 2>&1 || true ) | grep -q "\-\-path goes with a raw root URL" || fail "--path on the bare form hits the existing refusal"
+rc=0; libout=$(cd "$amdir/proj" && $BIN module add "github.com/acme/lib//x.weir@v1" 2>&1) || rc=$?
 [ "$rc" -eq 2 ] || fail "the long form without --as is still usage, exit 2 (got $rc): $libout"
-echo "$libout" | grep -qF "weir add module <name>[@<tag>] [--as <name>]" || fail "usage names the library line: $libout"
+echo "$libout" | grep -qF "weir module add <name>[@<tag>] [--as <name>]" || fail "usage names the library line: $libout"
 printf 'import "weir:../evil" as E\nprint "x"\n' > "$amdir/proj/evil.weir"
 ( cd "$amdir/proj" && $BIN evil.weir 2>&1 || true ) | grep -q "names a vendored module, never a path" || fail "weir: path-shape refusal"
 # R1's negative pins: both pre-existing bare spellings stay file-relative
@@ -15139,31 +15139,31 @@ printf 'import "sibnoext" as B\nprint (B.s ())\n' > "$amdir/proj/r1b.weir"
 # arrived. The ref resolves over git's own advertisement, no API rate
 # limit [D:ref-resolve-smart-http]; CI passes WEIR_TOKEN_GITHUB_COM so
 # the authenticated listing is the path exercised there.
-lout=$(cd "$amdir/proj" && $BIN add module "github.com/weir-shell/weir//ci/release-published.weir@v0.0.5" --as relpub 2>&1 || true)
+lout=$(cd "$amdir/proj" && $BIN module add "github.com/weir-shell/weir//ci/release-published.weir@v0.0.5" --as relpub 2>&1 || true)
 echo "$lout" | grep -q "is not a module" || fail "live shorthand chain: $lout"
 # the library's host, live [D:lib-short-name]: the expansion reached
 # weir-shell/lib's listing and the default --as was derived (the handler
 # got past the name checks) — a tag the library does not have is named
 # with the per-module shape and the tags page filtered to the module
 # [D:lib-module-tags] [D:ref-resolve-smart-http]
-llout=$(cd "$amdir/proj" && $BIN add module nosuch@v0 2>&1 || true)
+llout=$(cd "$amdir/proj" && $BIN module add nosuch@v0 2>&1 || true)
 echo "$llout" | grep -qF "no tag 'nosuch/v0' at github.com/weir-shell/lib — a library module is released as <name>/v<semver>; the tags: https://github.com/weir-shell/lib/tags?q=nosuch/" || fail "live library host probe: $llout"
-llout=$(cd "$amdir/proj" && $BIN add module nosuch 2>&1 || true)
+llout=$(cd "$amdir/proj" && $BIN module add nosuch 2>&1 || true)
 echo "$llout" | grep -qF "no nosuch/v* tag at github.com/weir-shell/lib — a library module is released as <name>/v<semver>; the tags: https://github.com/weir-shell/lib/tags?q=nosuch/" || fail "live library bare probe: $llout"
 # the positive resolves, live: the library's semver/v0.1.0 tag lists, so
 # the output names the raw URL at a full sha (whether the add then
 # succeeds is the library's layout at that tag — the resolve is what
 # this pins); the bare add picks that tag and says so
-lpout=$(cd "$amdir/proj" && $BIN add module semver@v0.1.0 2>&1 || true)
+lpout=$(cd "$amdir/proj" && $BIN module add semver@v0.1.0 2>&1 || true)
 echo "$lpout" | grep -qE "raw.githubusercontent.com/weir-shell/lib/[0-9a-f]{40}/modules/semver.weir" || fail "live library tag resolve: $lpout"
 mkdir -p "$amdir/proj-latest"
-lpout=$(cd "$amdir/proj-latest" && $BIN add module semver 2>&1 || true)
+lpout=$(cd "$amdir/proj-latest" && $BIN module add semver 2>&1 || true)
 echo "$lpout" | grep -qE "^semver: latest is semver/v[0-9]+\.[0-9]+\.[0-9]+" || fail "live library latest pick: $lpout"
 echo "$lpout" | grep -qE "raw.githubusercontent.com/weir-shell/lib/[0-9a-f]{40}/modules/semver.weir" || fail "live library latest resolve: $lpout"
 kill $amsrv 2>/dev/null || true
-echo "e2e ok: add module (vendor, walk-import root+subdir, --can at the module's line, tamper→repair, re-add sha pair, the teaches, R1 negative pins, the library spelling's refusals, live shorthand + library host + library tag + library latest)"
+echo "e2e ok: module add (vendor, walk-import root+subdir, --can at the module's line, tamper→repair, re-add sha pair, the teaches, R1 negative pins, the library spelling's refusals, live shorthand + library host + library tag + library latest)"
 
-# ---- weir add module: a module's closure [D:add-module-closure] ----------
+# ---- weir module add: a module's closure [D:add-module-closure] ----------
 # a module with relative imports vendors with them, fetched at one commit:
 # a raw root URL plus `--path <entry>` names the repo root, so a local
 # server stands in for the host. Add+import+run, restore one deleted file, verify
@@ -15201,7 +15201,7 @@ awaitHttp "http://127.0.0.1:$clport/r1/entry.weir" || { kill $clsrv 2>/dev/null 
 ( cd "$cldir/proj" && git init -q . )
 ( cd "$cldir/leaf" && git init -q . )
 clurl="http://127.0.0.1:$clport"
-cout=$(cd "$cldir/proj" && $BIN add module "$clurl/r1" --path entry.weir --as cl 2>&1) || fail "closure add: $cout"
+cout=$(cd "$cldir/proj" && $BIN module add "$clurl/r1" --path entry.weir --as cl 2>&1) || fail "closure add: $cout"
 expect "closure add names the file and member counts" "added module cl (3 files, 1 member(s))" "$cout"
 for f in entry.weir lib/a.weir lib/sub/b.weir; do
     [ -f "$cldir/proj/.weir/modules/cl/$f" ] || fail "closure add must mirror the repo layout: $f"
@@ -15212,15 +15212,15 @@ grep -q '"entry": "entry.weir"' "$cldir/proj/.weir/lock.json" || fail "the lock 
 printf 'import "weir:cl" as Cl\nprint (Cl.greet "x")\n' > "$cldir/proj/use.weir"
 [ "$(cd "$cldir/proj" && $BIN use.weir)" = "[hi x] hi b" ] || fail "closure import+run: $(cd "$cldir/proj" && $BIN use.weir 2>&1)"
 rm -f "$cldir/proj/.weir/modules/cl/lib/sub/b.weir"
-rout=$(cd "$cldir/proj" && $BIN restore 2>&1) || fail "closure restore: $rout"
+rout=$(cd "$cldir/proj" && $BIN lock restore 2>&1) || fail "closure restore: $rout"
 expect "closure restore refetches the deleted file" "module cl: lib/sub/b.weir: restored from" "$rout"
 [ "$(cd "$cldir/proj" && $BIN use.weir)" = "[hi x] hi b" ] || fail "post-restore run"
 printf '\n' >> "$cldir/proj/.weir/modules/cl/lib/a.weir"
-vout=$(cd "$cldir/proj" && $BIN verify 2>&1 || true)
+vout=$(cd "$cldir/proj" && $BIN lock verify 2>&1 || true)
 expect "closure verify flags the modified file" "module cl: lib/a.weir MODIFIED" "$vout"
-( cd "$cldir/proj" && $BIN restore ) | grep -q "module cl: lib/a.weir: repaired" || fail "closure restore repairs a modified file"
-( cd "$cldir/proj" && $BIN verify ) | grep -q "module cl: ok (3 files)" || fail "post-repair closure verify"
-uout=$(cd "$cldir/proj" && $BIN add module "$clurl/r2/" --path entry.weir --as cl 2>&1) || fail "closure re-add: $uout"
+( cd "$cldir/proj" && $BIN lock restore ) | grep -q "module cl: lib/a.weir: repaired" || fail "closure restore repairs a modified file"
+( cd "$cldir/proj" && $BIN lock verify ) | grep -q "module cl: ok (3 files)" || fail "post-repair closure verify"
+uout=$(cd "$cldir/proj" && $BIN module add "$clurl/r2/" --path entry.weir --as cl 2>&1) || fail "closure re-add: $uout"
 expect "re-add prints old → new per file" "  entry.weir: " "$uout"
 expect "re-add names the file that left the closure" "  lib/sub/b.weir: removed" "$uout"
 [ ! -e "$cldir/proj/.weir/modules/cl/lib/sub" ] || fail "re-add must remove a file (and its empty dir) that left the closure"
@@ -15229,55 +15229,55 @@ expect "re-add names the file that left the closure" "  lib/sub/b.weir: removed"
 cp "$cldir/serve/r2/lib/a.weir" "$cldir/a.keep"
 printf '\n' >> "$cldir/serve/r2/lib/a.weir"
 rm -f "$cldir/proj/.weir/modules/cl/lib/a.weir"
-hout=$(cd "$cldir/proj" && $BIN restore 2>&1 || true)
-expect "a raw root's drift names its own --path re-add" "re-add it: \`weir add module $clurl/r2/ --path entry.weir --as cl\`" "$hout"
+hout=$(cd "$cldir/proj" && $BIN lock restore 2>&1 || true)
+expect "a raw root's drift names its own --path re-add" "re-add it: \`weir module add $clurl/r2/ --path entry.weir --as cl\`" "$hout"
 cp "$cldir/a.keep" "$cldir/serve/r2/lib/a.weir"
-( cd "$cldir/proj" && $BIN restore ) >/dev/null || fail "restore after the source came back"
-wout=$(cd "$cldir/proj" && $BIN add module "$clurl/bad/" --path weirin.weir --as w 2>&1 || true)
+( cd "$cldir/proj" && $BIN lock restore ) >/dev/null || fail "restore after the source came back"
+wout=$(cd "$cldir/proj" && $BIN module add "$clurl/bad/" --path weirin.weir --as w 2>&1 || true)
 expect "a weir: import inside a vendored module refuses, located" "weirin.weir:3:8: imports 'weir:other' — a weir: import inside a vendored module" "$wout"
 expect "the weir: refusal keeps the boundary wording" "current boundary, not a refusal of the idea" "$wout"
-eout=$(cd "$cldir/proj" && $BIN add module "$clurl/bad/" --path esc.weir --as e 2>&1 || true)
+eout=$(cd "$cldir/proj" && $BIN module add "$clurl/bad/" --path esc.weir --as e 2>&1 || true)
 expect "a path escaping the repo root refuses" "esc.weir:3:8: imports '../../outside.weir', which resolves outside the repo root" "$eout"
-bout=$(cd "$cldir/proj" && $BIN add module "$clurl/bad/" --path abs.weir --as ab 2>&1 || true)
+bout=$(cd "$cldir/proj" && $BIN module add "$clurl/bad/" --path abs.weir --as ab 2>&1 || true)
 expect "an absolute import refuses" "imports the absolute path '/etc/abs.weir'" "$bout"
-sout=$(cd "$cldir/proj" && $BIN add module "$clurl/r1/entry.weir" --as single 2>&1 || true)
+sout=$(cd "$cldir/proj" && $BIN module add "$clurl/r1/entry.weir" --as single 2>&1 || true)
 expect "a single raw URL with imports names the repo-path form" "a single raw URL has no repo root to fetch it from" "$sout"
-expect "the single-raw-URL teach names --path" "weir add module <root url> --path <file> --as single" "$sout"
+expect "the single-raw-URL teach names --path" "weir module add <root url> --path <file> --as single" "$sout"
 # a `//` in a raw URL without --path is data: fetched verbatim, never split
-dout=$(cd "$cldir/proj" && $BIN add module "$clurl/r1//entry.weir" --as dslash 2>&1 || true)
+dout=$(cd "$cldir/proj" && $BIN module add "$clurl/r1//entry.weir" --as dslash 2>&1 || true)
 expect "a // raw URL with imports is one file, not a root" "a single raw URL has no repo root to fetch it from" "$dout"
-vbout=$(cd "$cldir/proj" && $BIN add module "$clurl/r1//lib/a.weir" --as vb 2>&1) || fail "verbatim // add: $vbout"
+vbout=$(cd "$cldir/proj" && $BIN module add "$clurl/r1//lib/a.weir" --as vb 2>&1) || fail "verbatim // add: $vbout"
 expect "a // raw URL adds as one file" "added module vb (" "$vbout"
 [ -f "$cldir/proj/.weir/modules/vb.weir" ] || fail "a // raw URL lands as a leaf"
 grep -qF "\"url\": \"$clurl/r1//lib/a.weir\"" "$cldir/proj/.weir/lock.json" || fail "a // raw URL locks verbatim"
-( cd "$cldir/proj" && $BIN verify ) | grep -q "module vb: ok" || fail "verify reads the verbatim // entry"
+( cd "$cldir/proj" && $BIN lock verify ) | grep -q "module vb: ok" || fail "verify reads the verbatim // entry"
 # the --path refusals: the shorthand, absolute, escaping, a missing entry
-pout=$(cd "$cldir/proj" && $BIN add module "github.com/acme/lib//x.weir@v1" --path x.weir --as ps 2>&1 || true)
+pout=$(cd "$cldir/proj" && $BIN module add "github.com/acme/lib//x.weir@v1" --path x.weir --as ps 2>&1 || true)
 expect "--path refuses the shorthand" "the shorthand already carries the path after //" "$pout"
-pout=$(cd "$cldir/proj" && $BIN add module "$clurl/r1/" --path /etc/x.weir --as pa 2>&1 || true)
+pout=$(cd "$cldir/proj" && $BIN module add "$clurl/r1/" --path /etc/x.weir --as pa 2>&1 || true)
 # (Git Bash rewrites a /-rooted argument to a Windows path; either spelling is absolute)
 expect "--path refuses an absolute path" "/etc/x.weir' is absolute" "$pout"
-pout=$(cd "$cldir/proj" && $BIN add module "$clurl/r1/" --path lib/../../x.weir --as pe 2>&1 || true)
+pout=$(cd "$cldir/proj" && $BIN module add "$clurl/r1/" --path lib/../../x.weir --as pe 2>&1 || true)
 expect "--path refuses an escaping path" "--path 'lib/../../x.weir' climbs above the root URL" "$pout"
-pout=$(cd "$cldir/proj" && $BIN add module "$clurl/r1/" --path lib/gone.weir --as pm 2>&1 || true)
+pout=$(cd "$cldir/proj" && $BIN module add "$clurl/r1/" --path lib/gone.weir --as pm 2>&1 || true)
 expect "--path names a missing entry" "answered 404" "$pout"
-yout=$(cd "$cldir/proj" && $BIN add module "$clurl/bad/" --path cyc.weir --as cyc 2>&1 || true)
+yout=$(cd "$cldir/proj" && $BIN module add "$clurl/bad/" --path cyc.weir --as cyc 2>&1 || true)
 expect "a cycle is the loader's cycle error" "import cycle:" "$yout"
 for n in w e ab single cyc dslash ps pa pe pm; do
     [ ! -e "$cldir/proj/.weir/modules/$n" ] && [ ! -e "$cldir/proj/.weir/modules/$n.weir" ] || fail "a refused add wrote $n"
 done
 grep -q '"name": "w"' "$cldir/proj/.weir/lock.json" && fail "a refused add touched the lock"
 # the leaf form is unchanged: one file, a version-1 lock, no closure keys
-lout=$(cd "$cldir/leaf" && $BIN add module "$clurl/r1/" --path lib/a.weir --as la 2>&1) || fail "leaf add: $lout"
+lout=$(cd "$cldir/leaf" && $BIN module add "$clurl/r1/" --path lib/a.weir --as la 2>&1) || fail "leaf add: $lout"
 expect "a module without imports stays a leaf" "added module la (" "$lout"
 [ -f "$cldir/leaf/.weir/modules/la.weir" ] && [ ! -e "$cldir/leaf/.weir/modules/la" ] || fail "a leaf lands as <name>.weir"
 grep -q '"schemaVersion": 1' "$cldir/leaf/.weir/lock.json" || fail "a leaf-only lock stays schemaVersion 1"
 grep -q '"files"' "$cldir/leaf/.weir/lock.json" && fail "a leaf entry carries no files"
 grep -qF "\"url\": \"$clurl/r1/lib/a.weir\"" "$cldir/leaf/.weir/lock.json" || fail "a leaf locks its file URL"
 # switching forms: the closure replaces the leaf file, the leaf the directory
-( cd "$cldir/leaf" && $BIN add module "$clurl/r1/" --path entry.weir --as la ) >/dev/null || fail "leaf → closure"
+( cd "$cldir/leaf" && $BIN module add "$clurl/r1/" --path entry.weir --as la ) >/dev/null || fail "leaf → closure"
 [ -d "$cldir/leaf/.weir/modules/la" ] && [ ! -e "$cldir/leaf/.weir/modules/la.weir" ] || fail "leaf → closure must remove la.weir"
-( cd "$cldir/leaf" && $BIN add module "$clurl/r1/" --path lib/a.weir --as la ) >/dev/null || fail "closure → leaf"
+( cd "$cldir/leaf" && $BIN module add "$clurl/r1/" --path lib/a.weir --as la ) >/dev/null || fail "closure → leaf"
 [ -f "$cldir/leaf/.weir/modules/la.weir" ] && [ ! -e "$cldir/leaf/.weir/modules/la" ] || fail "closure → leaf must remove the directory"
 grep -q '"schemaVersion": 1' "$cldir/leaf/.weir/lock.json" || fail "back to leaf-only, back to schemaVersion 1"
 # two forms of one name, and a directory the lock does not record
@@ -15290,7 +15290,7 @@ printf 'import "weir:ghost" as G\nprint (G.greet "x")\n' > "$cldir/proj/ghost.we
 gout=$(cd "$cldir/proj" && $BIN ghost.weir 2>&1 || true)
 expect "a module directory without a lock entry names the fix" "the lock has no entry for" "$gout"
 kill $clsrv 2>/dev/null || true
-echo "e2e ok: add module closure (add/import/run, restore, verify, re-add drops a file, three refusals + raw-URL teach + verbatim // + --path refusals + cycle, leaf unchanged, form switches, collision, unlocked dir)"
+echo "e2e ok: module add closure (add/import/run, restore, verify, re-add drops a file, three refusals + raw-URL teach + verbatim // + --path refusals + cycle, leaf unchanged, form switches, collision, unlocked dir)"
 
 # ---- pub type: a module's type exports by saying so [D:pub-types] ---------
 pubdir=$(mkweirtmp)
@@ -15326,6 +15326,53 @@ printf '%s\n' 'pub type T = { x: int }' 'print "ran"' > "$pubdir/script.weir"
 pout=$($BIN "$pubdir/script.weir" 2>&1) && fail "pub outside a module must refuse: $pout"
 echo "$pout" | grep -qF "this is not a module" || fail "pub in a script must say why: $pout"
 echo "e2e ok: pub type (a pub type crosses, a private type and its cases do not, a leaking signature refuses at its line, pub outside a module refuses)"
+
+# ---- the dependency commands, grouped [D:cli-groups] ----------------------
+cgdir=$(mkweirtmp)
+for old in "add module test" "add sig git" "add schema https://example.com/s.json --as s" "gen types --schema s" "restore" "verify"; do
+    # shellcheck disable=SC2086
+    cgout=$(cd "$cgdir" && $BIN $old 2>&1) && fail "the old spelling 'weir $old' must refuse: $cgout"
+    echo "$cgout" | grep -qF "is now spelled by what it works on" || fail "'weir $old' must name its new spelling: $cgout"
+    [ -e "$cgdir/.weir" ] && fail "a refused old spelling writes nothing"
+done
+(cd "$cgdir" && $BIN add module test 2>&1 || true) | grep -qF "weir module add" || fail "the old module spelling names weir module add"
+(cd "$cgdir" && $BIN verify 2>&1 || true) | grep -qF "weir lock verify" || fail "the old verify names weir lock verify"
+mkdir -p "$cgdir/.weir/modules/ci/ci" "$cgdir/.weir/schemas"
+printf 'module\n' > "$cgdir/.weir/modules/t.weir"
+printf 'module\n' > "$cgdir/.weir/modules/ci/ci.weir"
+printf 'module\n' > "$cgdir/.weir/modules/ci/ci/github.weir"
+cgsha=$(printf 'a%.0s' $(seq 1 64))
+cgcommit=0123456789abcdef0123456789abcdef01234567
+cat > "$cgdir/.weir/lock.json" <<JEOF
+{ "schemaVersion": 2, "artifacts": [
+  { "kind": "module", "name": "t", "url": "https://raw.githubusercontent.com/weir-shell/lib/$cgcommit/modules/test.weir", "sha256": "$cgsha", "path": "modules/t.weir" },
+  { "kind": "module", "name": "ci", "url": "https://raw.githubusercontent.com/weir-shell/lib/$cgcommit/modules/", "sha256": "$cgsha", "path": "modules/ci", "source": "ci@v0.1.0",
+    "commit": "$cgcommit", "entry": "ci.weir", "files": [ { "path": "ci.weir", "sha256": "$cgsha" }, { "path": "ci/github.weir", "sha256": "$cgsha" } ] }
+] }
+JEOF
+cgout=$(cd "$cgdir" && $BIN module list 2>&1) || fail "module list: $cgout"
+[ "$cgout" = "module  ci  0123456  ci@v0.1.0
+module  t   0123456  test" ] || fail "module list shows the commit and what each was added as: $cgout"
+[ "$(cd "$cgdir" && $BIN lock list 2>&1)" = "$cgout" ] || fail "lock list shows every kind — here the same two rows"
+[ "$(cd "$cgdir" && $BIN schema list 2>&1)" = "no schema in the lock" ] || fail "an empty kind says so"
+cgout=$(cd "$cgdir" && $BIN module remove ci 2>&1) || fail "module remove: $cgout"
+[ "$cgout" = "removed module ci" ] || fail "module remove says what it removed: $cgout"
+[ -e "$cgdir/.weir/modules/ci" ] && fail "module remove deletes the module's directory"
+[ -f "$cgdir/.weir/modules/t.weir" ] || fail "module remove leaves the other module"
+[ "$(cd "$cgdir" && $BIN module list 2>&1)" = "module  t  0123456  test" ] || fail "the removed entry left the lock"
+cgout=$(cd "$cgdir" && $BIN module remove nope 2>&1) && fail "removing a module that is not there must fail: $cgout"
+echo "$cgout" | grep -qF "no module 'nope' in the lock" || fail "a missing module is named: $cgout"
+cgout=$(cd "$cgdir" && $BIN module update nope 2>&1) && fail "updating a module that is not there must fail: $cgout"
+echo "$cgout" | grep -qF "no module 'nope' in the lock" || fail "update names a missing module before anything moves: $cgout"
+# a signature the lock names by path is never run [D:verify-probe-path-only]
+printf '#!/bin/sh\ntouch "%s/pwned"\n' "$cgdir" > "$cgdir/evil"; chmod +x "$cgdir/evil"
+cat > "$cgdir/.weir/lock.json" <<JEOF
+{ "schemaVersion": 1, "artifacts": [ { "kind": "sig", "name": "./evil", "url": "generated:help", "sha256": "$cgsha", "path": "sigs/evil.weir" } ] }
+JEOF
+cgout=$(cd "$cgdir" && $BIN sig update 2>&1) && fail "sig update must refuse a signature named by path: $cgout"
+[ -e "$cgdir/pwned" ] && fail "sig update ran a file the lock names by path"
+echo "$cgout" | grep -qF "update runs no file a lock names by path" || fail "sig update must say why it refused: $cgout"
+echo "e2e ok: cli groups (six old spellings refuse naming the new one and write nothing; module/lock/schema list; remove deletes files and entry; a missing name refuses; sig update runs no file named by path)"
 
 # ---- the homepage quotes the compiler [D:hero] ----------------------------
 # site/src/pages/index.astro quotes four outputs verbatim; all are pinned
@@ -15372,14 +15419,14 @@ esac
 WEOF
     chmod +x "$b1dir/bin/bicep"
     ( cd "$b1dir" && git init -q . )
-    ( cd "$b1dir" && PATH="$(pathEntry "$b1dir/bin"):$PATH" "$BIN" add sig bicep >/dev/null ) || fail "beat-1 sig generation"
+    ( cd "$b1dir" && PATH="$(pathEntry "$b1dir/bin"):$PATH" "$BIN" sig add bicep >/dev/null ) || fail "beat-1 sig generation"
     printf '\nlet exhaustive = true\n' >> "$b1dir/.weir/sigs/bicep.weir"
     cp "$ROOT/tests/fixtures/configmap-v1.json" "$b1dir/serve/"
     b1port=$((18790 + RANDOM % 100))
     python3 -m http.server $b1port --bind 127.0.0.1 --directory "$b1dir/serve" >/dev/null 2>&1 &
     b1srv=$!
     awaitHttp "http://127.0.0.1:$b1port/configmap-v1.json" || { kill $b1srv 2>/dev/null || true; fail "beat-1 schema server never came up"; }
-    ( cd "$b1dir" && "$BIN" add schema http://127.0.0.1:$b1port/configmap-v1.json --as k8s-configmap >/dev/null ) || { kill $b1srv 2>/dev/null || true; fail "beat-1 add schema"; }
+    ( cd "$b1dir" && "$BIN" schema add http://127.0.0.1:$b1port/configmap-v1.json --as k8s-configmap >/dev/null ) || { kill $b1srv 2>/dev/null || true; fail "beat-1 schema add"; }
     kill $b1srv 2>/dev/null || true
     cat > "$b1dir/deploy.weir" <<'WEOF'
 #sig bicep
@@ -17406,7 +17453,7 @@ $BIN "$svdir/help-osc.weir" --help > "$svdir/help-osc.out" 2>&1 || fail "tty-hel
 python3 -c "import sys; sys.exit(0 if b'\x1b]0;HELP\x07' in open('$svdir/help-osc.out','rb').read() else 1)" \
     || fail "tty-help: redirected --help must stay byte-faithful"
 echo "e2e ok: tty-help Args.load --help doc text sanitized at a tty, byte-faithful when redirected"
-# weir verify/restore render lock.json fields as data [D:lock-print-sanitize]
+# weir lock verify/restore render lock.json fields as data [D:lock-print-sanitize]
 lk="$svdir/lockprint"; mkdir -p "$lk/.weir/sigs"; : > "$lk/.git"
 lockof() { printf '{"schemaVersion": 1, "artifacts": [{"kind": "%s", "name": "ls\\u001b]52;c;SINK\\u0007", "url": "generated:help", "sha256": "%s", "path": "sigs/ls.weir", "version": "x"}]}' \
     "$1" "$(printf '0%.0s' $(seq 64))" > "$lk/.weir/lock.json"; }
@@ -17414,13 +17461,13 @@ lockof sig
 printf '// tampered\n' > "$lk/.weir/sigs/ls.weir"
 absbin=$(cd "$(dirname "$BIN")" && pwd)/$(basename "$BIN")
 abssink=$(cd "$(dirname "$sinkrun")" && pwd)/$(basename "$sinkrun")
-sout=$(cd "$lk" && printf 'SLEEP 300\n' | python3 "$abssink" 6 "$absbin" verify 2>&1)
+sout=$(cd "$lk" && printf 'SLEEP 300\n' | python3 "$abssink" 6 "$absbin" lock verify 2>&1)
 echo "$sout" | grep -qF 'ls\\x1b]52;c;SINK\\x07: MODIFIED' || fail "lock-print: verify must render the lock name's OSC visible at a tty: $sout"
-(cd "$lk" && "$absbin" verify > "$lk/verify.out" 2>&1) && fail "lock-print: a modified sig must exit 1"
+(cd "$lk" && "$absbin" lock verify > "$lk/verify.out" 2>&1) && fail "lock-print: a modified sig must exit 1"
 python3 -c "import sys; d=open('$lk/verify.out','rb').read(); sys.exit(0 if b'ls\\\\x1b]52;c;SINK\\\\x07: MODIFIED' in d and b'\x1b' not in d and b'\x07' not in d else 1)" \
     || fail "lock-print: redirected verify must render the lock name's OSC visibly too (R2): $(cat -v "$lk/verify.out")"
 lockof evil
-kout=$(cd "$lk" && "$absbin" verify 2>&1) && fail "lock-print: an unknown kind must refuse: $kout"
+kout=$(cd "$lk" && "$absbin" lock verify 2>&1) && fail "lock-print: an unknown kind must refuse: $kout"
 echo "$kout" | grep -qF "unknown \"kind\" 'evil'" || fail "lock-print: the refusal must name the kind: $kout"
 echo "e2e ok: lock-print verify renders lock fields visibly, at a tty and piped; an unknown kind refuses"
 # every diagnostic sink rides the tty sanitizer [D:tty-diag-sanitize]:
@@ -17507,7 +17554,7 @@ echo "$pout" | grep -qF '/h\x1b[8m' || fail "tty-echo-strict: an http send previ
 printf '%s' "$pout" | python3 -c "import sys; sys.exit(1 if b'\x1b' in sys.stdin.buffer.read() else 0)" \
     || fail "tty-echo-strict: the http send preview put a raw ESC out: $pout"
 echo "e2e ok: tty-echo-strict Plan.preview's http send line shows escapes visibly"
-# weir add sig renders the tool's text as data [D:sig-text-sanitize]
+# weir sig add renders the tool's text as data [D:sig-text-sanitize]
 sg="$svdir/sigtext"; mkdir -p "$sg/bin" "$sg/p"; : > "$sg/p/.git"
 cat > "$sg/bin/evil" <<'SHEOF'
 #!/bin/sh
@@ -17517,14 +17564,14 @@ case "$*" in
 esac
 SHEOF
 chmod +x "$sg/bin/evil"
-sout=$(cd "$sg/p" && printf 'SLEEP 300\n' | PATH="$sg/bin:$PATH" python3 "$abssink" 6 "$absbin" add sig evil 2>&1)
-echo "$sout" | grep -qF 'version: evil 1.0\\x1b]52;c;ZXZpbA==\\x07' || fail "sig-text: add sig must print the version's OSC visibly at a tty: $sout"
+sout=$(cd "$sg/p" && printf 'SLEEP 300\n' | PATH="$sg/bin:$PATH" python3 "$abssink" 6 "$absbin" sig add evil 2>&1)
+echo "$sout" | grep -qF 'version: evil 1.0\\x1b]52;c;ZXZpbA==\\x07' || fail "sig-text: sig add must print the version's OSC visibly at a tty: $sout"
 python3 -c "import sys; d=open('$sg/p/.weir/sigs/evil.weir','rb').read(); sys.exit(1 if (b'\x1b' in d or b'\x07' in d) else 0)" \
     || fail "sig-text: the generated sig must hold no raw control byte"
 grep -qF 'evil 1.0\\x1b]52' "$sg/p/.weir/sigs/evil.weir" || fail "sig-text: the generated version must show the escape: $(cat "$sg/p/.weir/sigs/evil.weir")"
 printf '#sig evil\nevil --ok\n' > "$sg/p/use.weir"
 cout=$(cd "$sg/p" && PATH="$sg/bin:$PATH" "$absbin" check use.weir 2>&1) || fail "sig-text: the generated sig must still check: $cout"
-echo "e2e ok: sig-text add sig prints and writes the tool's escapes visibly; the sig still checks"
+echo "e2e ok: sig-text sig add prints and writes the tool's escapes visibly; the sig still checks"
 # a hung-up terminal never aborts weir [D:console-hangup]: the cleanup
 # prints after the hangup, runs whole, and the exit is SIGHUP's
 hu="$svdir/hup"; mkdir -p "$hu"

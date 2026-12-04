@@ -100,7 +100,7 @@ print $"site staleness ok: weir.sh serves {served} == releases/latest"
 // edge-injection probe [D:edge-rewrites]: Cloudflare features (email
 // obfuscation, Rocket Loader, Mirage) rewrite served HTML between the
 // build and the reader, so no source-side gate can see the damage —
-// the guide's `weir add module` example shipped as a mailto decoy for
+// the guide's `weir module add` example shipped as a mailto decoy for
 // as long as obfuscation was on. Any cdn-cgi path in a served page
 // means an edge feature is transforming the site; all are off by
 // intent. Probed on every CI run, like the staleness half above.

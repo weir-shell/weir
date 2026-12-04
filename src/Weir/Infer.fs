@@ -1,7 +1,7 @@
 module Weir.Infer
 
 // The composable core of #infer [D:repl-infer]: a sample value becomes
-// a set of named `type` declarations (the `weir add schema` category).
+// a set of named `type` declarations (the `weir schema add` category).
 // Nothing here evaluates weir or touches the session; a concrete
 // JSON/YAML document is turned into declaration text (the REPL
 // directive is a thin wrapper that also injects). This file is never

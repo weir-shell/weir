@@ -10038,21 +10038,21 @@ let builtinDocs: Lazy<Map<string, BuiltinDoc>> =
                 "Generate draft `type` declarations from a YAML sample and return them as text; this is what `#infer` uses. The top record is named Root and nested records are named automatically. Array elements are merged, and a key missing from some elements becomes an Option. An object used as a dictionary (values of one shape with mostly non-identifier keys, different keys in sibling objects, or an empty {}) becomes seq<string * _>. Notes are added as `//` lines. The draft only covers what the sample contains, so review and edit it. This runs on a sample at runtime; it does not affect type checking."
                 (Some "let sample = <<<\n    name: web\n    port: 8080\nprint (Yaml.inferShape sample)")
                 (Some
-                    "Like `weir add schema`, this turns outside data into a type declaration you paste into your script and own; it does not change how `check` or `from yaml` behave.")
+                    "Like `weir schema add`, this turns outside data into a type declaration you paste into your script and own; it does not change how `check` or `from yaml` behave.")
              |> named [ "lines" ])
             "Json.inferShape",
             (bd
                 "Generate draft `type` declarations from a JSON sample and return them as text; this is what `#infer` uses. The top record is named Root; nested records are named after their field, with array element types in the singular. Array elements are merged, and a key missing from some elements becomes an Option. An object used as a dictionary (values of one shape with mostly non-identifier keys, different keys in sibling objects, or an empty {}) becomes seq<string * _>. Notes are added as `//` lines. The draft only covers what the sample contains, so review and edit it. This runs on a sample at runtime; it does not affect type checking."
                 (Some "print (Json.inferShape [\"{\\\"id\\\": 1, \\\"name\\\": \\\"x\\\"}\"])")
                 (Some
-                    "Like `weir add schema`, this turns outside data into a type declaration you paste into your script and own; it does not change how `check` or `from json` behave.")
+                    "Like `weir schema add`, this turns outside data into a type declaration you paste into your script and own; it does not change how `check` or `from json` behave.")
              |> named [ "lines" ])
             "Table.inferShape",
             (bd
                 "Generate a draft row `type` declaration from a sample of column-aligned output and return it as text; this is what `#infer … from table` uses. Each column's type comes from its values: int if all are ints, otherwise float or bool if they all fit, otherwise string; a column with empty or `<none>` cells becomes an Option, with a note. Headers become field names, with `[<Wire>]` added when the original header cannot be recovered from the name. A note says the result is read as seq<Root>. Review and edit the draft. This runs on a sample at runtime; it does not affect type checking."
                 (Some "print (Table.inferShape [\"NAME   RESTARTS\"; \"web-1  0\"])")
                 (Some
-                    "Like `weir add schema`, this turns outside data into a type declaration you paste into your script and own; it does not change how `check` or `from table` behave.")
+                    "Like `weir schema add`, this turns outside data into a type declaration you paste into your script and own; it does not change how `check` or `from table` behave.")
              |> named [ "lines" ])
             "Table.render",
             (bd

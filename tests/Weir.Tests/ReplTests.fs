@@ -2987,7 +2987,7 @@ let sigTests =
                     Expect.equal d.Severity "error" ""
                     Expect.equal d.Line 1 "at the directive"
                     Expect.stringContains d.Message "ghost.weir" ""
-                    Expect.stringContains d.Message "weir add sig ghost" "names the fix"
+                    Expect.stringContains d.Message "weir sig add ghost" "names the fix"
                 | other -> failtest $"unexpected {other.Length}")
         }
         test
@@ -4787,9 +4787,9 @@ let sweepFindingTests =
     ]
 
 // signature-driven argument completion [D:sig-arg-complete]: the shared
-// completer over sigs `weir add sig` generated from the tests/sigs samples
+// completer over sigs `weir sig add` generated from the tests/sigs samples
 // (snapshots in tests/fixtures/sigs — regenerate with exe/ first on PATH:
-// `weir add sig <sample>`), one per help format
+// `weir sig add <sample>`), one per help format
 let sigCompleteTests =
     let fixtureDir = Path.Combine(__SOURCE_DIRECTORY__, "..", "fixtures", "sigs")
 
@@ -5089,7 +5089,7 @@ let sigCompleteTests =
 // dynamic values from the tool itself [D:sig-dynamic-complete]: the cobra
 // answer parser, git's fixed position table, the trust rule, the
 // `let dynamic` setting, the composition over fake hooks, the bounded
-// child, and `add sig` writing the line
+// child, and `sig add` writing the line
 let sigDynamicTests =
     let sampleDir = Path.GetFullPath(Path.Combine(__SOURCE_DIRECTORY__, "..", "sigs"))
 
@@ -5283,7 +5283,7 @@ let sigDynamicTests =
                     Expect.equal asked.Count 0 "the tool never ran"
                     Expect.equal (tabIn hooks user Map.empty "dyproj g") (Some [ "get" ]) "subcommands stay"
                     Expect.equal notes.Count 1 "one hint"
-                    Expect.stringContains notes[0] "weir add sig --global dyproj" "the hint names the fix"
+                    Expect.stringContains notes[0] "weir sig add --global dyproj" "the hint names the fix"
                     let _ = tabIn hooks user Map.empty "dyproj config "
                     Expect.equal notes.Count 1 "once per session per tool"
 
@@ -5645,7 +5645,7 @@ let sigDynamicTests =
 
                     Weir.DynComplete.clearCache ())
         }
-        test "add sig writes `let dynamic` for cobra and git sources, nothing for others" {
+        test "sig add writes `let dynamic` for cobra and git sources, nothing for others" {
             if not (System.OperatingSystem.IsWindows()) then
                 withTempDir "weir-dyadd" (fun d ->
                     let gen sample =

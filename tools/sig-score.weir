@@ -1,5 +1,5 @@
 #!/usr/bin/env weir
-// The command-signature gate (dev/plans/PLAN-sigs.md): `weir add sig` and the
+// The command-signature gate (dev/plans/PLAN-sigs.md): `weir sig add` and the
 // #sig flag check, scored offline over sample tools.
 //
 //     weir tools/sig-score.weir --bin ./path/to/weir [--only gitfx] [--verbose]
@@ -80,7 +80,7 @@ let marked lines =
 // generate + check + score one tool in the cwd (a fresh project holding
 // lines.weir); returns the verdict line and whether it failed
 let score t =
-    let g = ^$bin add sig $t | complete
+    let g = ^$bin sig add $t | complete
     let c = ^$bin check --json lines.weir | complete
     let gen = Seq.append g.stdout g.stderr |> Str.join " "
     let flags =

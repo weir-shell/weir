@@ -719,10 +719,11 @@ let resolveSchemaFile (path: string) (name: string) : Result<string * string, st
                 | Error _ -> false
 
             if locked then
-                Error $"schema '{name}': no {file} (searched from {weirDir}) — the lock records it; run `weir restore`"
+                Error
+                    $"schema '{name}': no {file} (searched from {weirDir}) — the lock records it; run `weir lock restore`"
             else
                 Error
-                    $"schema '{name}': no {file} (searched from {weirDir}) — add it: weir add schema <url> --as {name}"
+                    $"schema '{name}': no {file} (searched from {weirDir}) — add it: weir schema add <url> --as {name}"
         else
             Ok(weirDir, file)
 

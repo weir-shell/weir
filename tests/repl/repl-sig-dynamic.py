@@ -123,7 +123,7 @@ try:
     # a project sig asking for cobra: the tool never runs, one hint
     start = len(r.out)
     r.send("dyproj get \t")
-    if r.wait_for(r"needs a user-level sig: weir add sig --global dyproj", start, timeout=10) is None:
+    if r.wait_for(r"needs a user-level sig: weir sig add --global dyproj", start, timeout=10) is None:
         failures.append(f"the project cobra sig hints: {r.out[-300:]!r}")
     abandon()
     start = len(r.out)

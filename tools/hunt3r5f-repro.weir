@@ -440,7 +440,7 @@ let fFilesPy = <<<
     print(s.server_address[1], flush=True)
     s.serve_forever()
 
-// serve the schemas, run `weir add schema` + `gen types` per name in its own
+// serve the schemas, run `weir schema add` + `schema types` per name in its own
 // project dir; the body gets (name, (add, gen)) per schema
 let fGen d schemas body =
     Dir.create $"{d}/srv"
@@ -452,8 +452,8 @@ let fGen d schemas body =
             |> Seq.map (fun (n, _) ->
                 let proj = $"{d}/p-{n}"
                 Dir.create proj
-                let add = runIn proj "30" ["add"; "schema"; $"http://127.0.0.1:{port}/{n}.json"; "--as"; n]
-                let gen = runIn proj "30" ["gen"; "types"; "--schema"; n]
+                let add = runIn proj "30" ["schema"; "add"; $"http://127.0.0.1:{port}/{n}.json"; "--as"; n]
+                let gen = runIn proj "30" ["schema"; "types"; n]
                 (n, (add, gen)))
             |> Seq.freeze
         body results)
@@ -1177,17 +1177,17 @@ let ctlEArgsQuoted d =
     let r = runIn d "30" [put d "c.weir" e5Args; "--port"; "abc"]
     codeOf r <> 0 && (errOf r |> Str.contains "abc")
 
-// ---- H3R5-E6: weir add schema stores URL userinfo in the lock ------------------
+// ---- H3R5-E6: weir schema add stores URL userinfo in the lock ------------------
 
 let h3r5e6 d =
     eSrv d (fun port ->
         let proj = $"{d}/p"
         Dir.create proj
         ["x"] |> File.write $"{proj}/.git"
-        let r = runIn proj "30" ["add"; "schema"; $"http://bob:S3cr3t@127.0.0.1:{port}/s.json"; "--as"; "s1"]
+        let r = runIn proj "30" ["schema"; "add"; $"http://bob:S3cr3t@127.0.0.1:{port}/s.json"; "--as"; "s1"]
         let lock = linesOf $"{proj}/.weir/lock.json" |> Str.join "\n"
         let cases = [
-            ($"""weir add schema with a userinfo URL: .weir/lock.json must not hold the credentials (exit {codeOf r}, lock names the host: {lock |> Str.contains $"127.0.0.1:{port}/s.json"}, holds bob/S3cr3t: {(lock |> Str.contains "bob") || (lock |> Str.contains "S3cr3t")})""", codeOf r == 0 && (lock |> Str.contains $"127.0.0.1:{port}/s.json") && not (lock |> Str.contains "bob") && not (lock |> Str.contains "S3cr3t"))
+            ($"""weir schema add with a userinfo URL: .weir/lock.json must not hold the credentials (exit {codeOf r}, lock names the host: {lock |> Str.contains $"127.0.0.1:{port}/s.json"}, holds bob/S3cr3t: {(lock |> Str.contains "bob") || (lock |> Str.contains "S3cr3t")})""", codeOf r == 0 && (lock |> Str.contains $"127.0.0.1:{port}/s.json") && not (lock |> Str.contains "bob") && not (lock |> Str.contains "S3cr3t"))
         ]
         failing cases)
 
@@ -1197,7 +1197,7 @@ let ctlEAddSchemaPlain d =
         let proj = $"{d}/p"
         Dir.create proj
         ["x"] |> File.write $"{proj}/.git"
-        let r = runIn proj "30" ["add"; "schema"; $"http://127.0.0.1:{port}/s.json"; "--as"; "s1"]
+        let r = runIn proj "30" ["schema"; "add"; $"http://127.0.0.1:{port}/s.json"; "--as"; "s1"]
         codeOf r == 0 && (linesOf $"{proj}/.weir/lock.json" |> Seq.exists (Str.contains $"\"http://127.0.0.1:{port}/s.json\"")))
 
 // ---- H3R5-E7: Plan.preview and show of a request print URL userinfo (R5) -------
@@ -1467,7 +1467,7 @@ let sTool proj name ver help =
 
 let sPathOf proj = $"""PATH={proj}/bin:{Env.get "PATH" |> Option.defaultValue "/usr/bin:/bin"}"""
 
-let sAdd proj tool = runEnv proj "60" [sPathOf proj] ["add"; "sig"; tool]
+let sAdd proj tool = runEnv proj "60" [sPathOf proj] ["sig"; "add"; tool]
 
 // `weir check` of a one-line script under `#sig tool`
 let sCheck proj tool k line =
@@ -1488,7 +1488,7 @@ let sDiag r =
 // add the tool's sig, then each line must check clean (rc 0, no unknown flag)
 let sLinesClean proj tool lines =
     let add = sAdd proj tool
-    let addCase = ($"""weir add sig {tool} (exit {codeOf add}: {diagOf add |> oneLine})""", codeOf add == 0)
+    let addCase = ($"""weir sig add {tool} (exit {codeOf add}: {diagOf add |> oneLine})""", codeOf add == 0)
     let lineCases =
         lines
         |> Seq.indexed
@@ -1969,7 +1969,7 @@ let ctlSOldSig d =
     let bad = sCheck ex "curl" 2 "curl --bogus https://x"
     codeOf ok == 0 && not (sFlagged ok) && codeOf bad == 1 && sFlagged bad
 
-// ---- H3R5-E2: a daemon holding the help's stdout hangs `weir add sig` ---------
+// ---- H3R5-E2: a daemon holding the help's stdout hangs `weir sig add` ---------
 
 // --help leaves `sleep <mark>` holding stdout: in weir's group, or setsid'd
 let e2Tool mark detach = [
@@ -1985,7 +1985,7 @@ let e2Run d k detach =
     let proj = sProj d $"hng{k}"
     let mark = markOf 60 (70 + k)
     sChmod (put proj "bin/hng" (e2Tool mark detach))
-    let (ms, r) = msOf (fun () -> runEnv proj "40" [sPathOf proj] ["add"; "sig"; "hng"])
+    let (ms, r) = msOf (fun () -> runEnv proj "40" [sPathOf proj] ["sig"; "add"; "hng"])
     let left = sleepersOf mark |> Seq.length
     reap mark
     (ms, r, left)
@@ -1996,7 +1996,7 @@ let h3r5e2 d =
     |> Seq.collect (fun (detach, (ms, r, left)) ->
         let how = if detach then "a setsid daemon" else "a background child in the tool's group"
         let shown = $"exit {codeOf r} after {ms}ms, {left} left: {diagOf r |> oneLine}"
-        let bounded = ($"--help leaves {how} holding stdout: weir add sig must finish within 30s ({shown})", codeOf r <> 124 && ms <= 30000)
+        let bounded = ($"--help leaves {how} holding stdout: weir sig add must finish within 30s ({shown})", codeOf r <> 124 && ms <= 30000)
         let killed = ($"--help leaves {how}: the probe's process group must be killed ({shown})", left == 0)
         let cases = if detach then [bounded] else [bounded; killed]
         cases)
@@ -2037,7 +2037,7 @@ let h3r5e9 d =
         |> Seq.freeze
     let shown = seen |> Seq.map snd |> joined
     failing [
-        ($"""weir add sig: every probe runs in a fresh temp dir, never $TMPDIR itself (exit {codeOf r}, per probe '{shown}')""", codeOf r == 0 && not (Seq.isEmpty seen) && (seen |> Seq.forall fst))
+        ($"""weir sig add: every probe runs in a fresh temp dir, never $TMPDIR itself (exit {codeOf r}, per probe '{shown}')""", codeOf r == 0 && not (Seq.isEmpty seen) && (seen |> Seq.forall fst))
     ]
 
 // ---- H3R5-E10: sig file names collide ----------------------------------------
@@ -2062,7 +2062,7 @@ let h3r5e10 d =
         match pathOf n with
         | Some p -> linesOf $"{proj}/.weir/{p}" |> Seq.exists (Str.contains $"only{k}")
         | None -> false
-    let addCases = adds |> Seq.map (fun (n, r) -> ($"weir add sig '{n}' (exit {codeOf r}: {diagOf r |> oneLine})", codeOf r == 0)) |> Seq.freeze
+    let addCases = adds |> Seq.map (fun (n, r) -> ($"weir sig add '{n}' (exit {codeOf r}: {diagOf r |> oneLine})", codeOf r == 0)) |> Seq.freeze
     let pairCases =
         e10Pairs
         |> Seq.indexed
@@ -2093,11 +2093,11 @@ let h3r5e11 d =
     let py = put d "rss-s.py" rssPy
     let line =
         within cd proj
-            env $@noProxy $"TMPDIR={proj}" (sPathOf proj) python3 -I $py 120 -- $cli.bin add sig fl | line
+            env $@noProxy $"TMPDIR={proj}" (sPathOf proj) python3 -I $py 120 -- $cli.bin sig add fl | line
     match line with
     | Regex @"ms=(\d+) rss=(\d+) rc=(\S+)" (ms, rss, rc) ->
         failing [
-            ($"weir add sig of a tool printing ~{e11Lines * 200 / 1000000} MB of help: peak RSS {rss} MiB (limit {e11RssLimit}; rc {rc}, {ms}ms)", rc <> "HANG" && Str.toInt rss <= e11RssLimit)
+            ($"weir sig add of a tool printing ~{e11Lines * 200 / 1000000} MB of help: peak RSS {rss} MiB (limit {e11RssLimit}; rc {rc}, {ms}ms)", rc <> "HANG" && Str.toInt rss <= e11RssLimit)
         ]
     | _ -> fail $"the RSS meter said '{line}'"
 
@@ -2218,7 +2218,7 @@ let h3r5b4 d =
         ($"""'name: web<TAB># c' keeps the comment in the value ('{joined lc}', exit {codeOf rc})""", codeOf rc == 0 && Seq.equal lc ["Ok ({ name = \"web\"; port = 8080 })"])
     ]
 
-// ---- H3R5-B5: gen types: required + nullable drafts a plain Option ---------------
+// ---- H3R5-B5: schema types: required + nullable drafts a plain Option ---------------
 
 let b5Schema = """{"type": "object", "properties": {"name": {"type": "string"}, "parent": {"type": ["string", "null"]}, "note": {"anyOf": [{"type": "string"}, {"type": "null"}]}, "legacy": {"type": "string", "nullable": true}}, "required": ["name", "parent", "note", "legacy"]}"""
 
@@ -2355,7 +2355,7 @@ let h3r5f4 d =
         ($"""`|> try` drops the digits of 18446744073709551616 ('{joined ls}', exit {codeOf r})""", ls |> Seq.contains "TRY {\"id\":18446744073709551616}")
     ]
 
-// ---- H3R5-F5: gen types' enum note lists null the enum does not hold -------------
+// ---- H3R5-F5: schema types' enum note lists null the enum does not hold -------------
 
 // kind: [string, null] + enum ["Pod"] (every yannh k8s apiVersion/kind);
 // lvl: string (no null) + enum ["a", "b"]

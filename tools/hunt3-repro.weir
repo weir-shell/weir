@@ -397,7 +397,7 @@ let h3b4 d =
     let whole = codeOf r == 0 && File.exists $"{d}/dst/x"
     failing [ ($"apply ran an op then failed midway (exit {codeOf r}, first.txt written: {first})", whole || (codeOf r == 1 && not first)) ]
 
-// ---- H3-B5..B8: gen types / add schema ---------------------------------------
+// ---- H3-B5..B8: schema types / schema add ---------------------------------------
 
 let b5Schema = ["""{"type":"object","properties":{"port":{"anyOf":[{"type":"integer"},{"type":"string"}],"x-kubernetes-int-or-string":true}}}"""]
 let b6Schema = ["""{"type":"object","required":["level"],"properties":{"level":{"type":"integer","enum":[1,2,3]}}}"""]
@@ -407,7 +407,7 @@ let plainSchema = ["""{"type":"object","properties":{"name":{"type":"string"}}}"
 let b8Schema =
     [Str.replicate 32 "{\"type\":\"object\",\"properties\":{\"c\":" + "{\"type\":\"integer\"}" + Str.replicate 32 "}}"]
 
-// serve the schemas, run `weir add schema` + `gen types` per name in its own
+// serve the schemas, run `weir schema add` + `schema types` per name in its own
 // project dir; the body gets the add/gen results
 let withSchemas d schemas body =
     Dir.create $"{d}/srv"
@@ -419,8 +419,8 @@ let withSchemas d schemas body =
             |> Seq.map (fun (n, _) ->
                 let proj = $"{d}/proj-{n}"
                 Dir.create proj
-                let add = runIn proj "30" ["add"; "schema"; $"http://127.0.0.1:{port}/{n}.json"; "--as"; n]
-                let gen = runIn proj "30" ["gen"; "types"; "--schema"; n]
+                let add = runIn proj "30" ["schema"; "add"; $"http://127.0.0.1:{port}/{n}.json"; "--as"; n]
+                let gen = runIn proj "30" ["schema"; "types"; n]
                 (n, (add, gen)))
             |> Seq.freeze
         body results)
@@ -450,7 +450,7 @@ let h3b6 d =
 let h3b7 d =
     withSchemas d [("b7", b7Schema)] (fun res ->
         let (add, gen) = res |> Seq.head |> snd
-        failing [ ($"add schema over validation keywords (exit {codeOf add}, gen {codeOf gen})", codeOf add == 0 && codeOf gen == 0) ])
+        failing [ ($"schema add over validation keywords (exit {codeOf add}, gen {codeOf gen})", codeOf add == 0 && codeOf gen == 0) ])
 
 // a 65-deep JSON document: read (a Yaml field takes any subtree), or a
 // message naming the depth — never "not valid JSON"
@@ -472,7 +472,7 @@ let h3b8 d =
         let (add, _) = res |> Seq.head |> snd
         failing [
             ($"from json on a valid 65-deep document (exit {codeOf r})", honestDepth r)
-            ($"add schema on a valid 32-level schema (exit {codeOf add})", honestDepth add)
+            ($"schema add on a valid 32-level schema (exit {codeOf add})", honestDepth add)
         ]
     )
 

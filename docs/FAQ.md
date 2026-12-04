@@ -404,14 +404,14 @@ See [`prompt`: your own prompt](repl.md#prompt-your-own-prompt).
 
 ### Does weir complete command arguments, like bash completions?
 
-Yes, for commands that have a signature. `weir add sig git` writes
+Yes, for commands that have a signature. `weir sig add git` writes
 one for the project (`--global` for every directory), and Tab then
 offers git's subcommands and flags, and the values a flag lists.
 Without a signature, arguments complete as paths. Values that only
 the tool knows, such as branch names, aren't completed.
 
 ```text
-weir add sig --global git
+weir sig add --global git
 ```
 
 See [Signatures drive Tab completion](tooling.md#signatures-drive-tab-completion).

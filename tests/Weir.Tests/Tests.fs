@@ -213,6 +213,7 @@ let allTests =
         lockfileConfinementTests
         lockfileSymlinkConfinementTests
         vendorClosureTests
+        cliGroupTests
         libSpecTests
         semverTagTests
         refListingTests

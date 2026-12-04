@@ -1,4 +1,4 @@
-// `weir add sig`: generating a signature by probing the tool. One of the files Script.fs was [D:script-by-concern].
+// `weir sig add`: generating a signature by probing the tool. One of the files Script.fs was [D:script-by-concern].
 namespace Weir
 
 open System
@@ -11,7 +11,7 @@ open Weir.ModuleLoader
 open Weir.Diagnostics
 open Weir.Sigs
 
-// ---- `weir add sig <tool>`: generation [D:command-signatures] --------------
+// ---- `weir sig add <tool>`: generation [D:command-signatures] --------------
 // Sources in fidelity order [D:sig-sources], the chosen one recorded in the
 // provenance comment and the lock's Url slot ("generated:<source>"): a
 // cobra tool's `__complete` endpoint, git's own command list and
@@ -1109,7 +1109,7 @@ module SigGen =
         match Contracts.probeVersionFlag Proc.resolveProg tool with
         | Contracts.ToolAbsent ->
             // a file that exists but would not run is a different wrong
-            // turn than a missing tool — `add sig rooz/v3/xr.yaml` is a
+            // turn than a missing tool — `sig add rooz/v3/xr.yaml` is a
             // data file, not a binary
             if IO.File.Exists tool then
                 Error $"'{tool}' exists but did not run — a signature describes a runnable tool; is this a data file?"
@@ -1871,7 +1871,7 @@ module SigGen =
                 match source with
                 | "cobra-complete" ->
                     line "/// the REPL's Tab asks the tool for values (`__complete`); honored from"
-                    line "/// the user sig dir only (weir add sig --global) — delete to turn off"
+                    line "/// the user sig dir only (weir sig add --global) — delete to turn off"
                     line "let dynamic = \"cobra\""
                 | "git-helper" ->
                     line "/// the REPL's Tab lists refs and remotes (weir's own read-only git"
@@ -2164,6 +2164,7 @@ module SigGen =
                                                 Path = IO.Path.Combine("sigs", sigFileName tool)
                                                 Version = version
                                                 Closure = None
+                                                Source = None
                                             }
 
                                             let others =
