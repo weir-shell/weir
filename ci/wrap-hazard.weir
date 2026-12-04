@@ -7,6 +7,8 @@
 // quote line. Fenced content is exempt. Nothing executes prose, so this
 // class needs its own gate — the fences cannot catch it.
 
+import "weir:ci" as Ci
+
 type St = {
     InFence: bool
     PrevBlank: bool
@@ -22,7 +24,9 @@ let checkFile path =
         let hazard = not st.InFence && not fence && quote && not st.PrevBlank && not st.PrevQuote
 
         if hazard then
-            printerr $"{path}:{n}: a wrapped line starts with '>' mid-paragraph — CommonMark reads it as a blockquote; reflow so the '>' is not at line start"
+            Ci.errorAt
+                { file = path; line = n; col = 1 }
+                "a wrapped line starts with '>' mid-paragraph — CommonMark reads it as a blockquote; reflow so the '>' is not at line start"
 
         { InFence = (if fence then not st.InFence else st.InFence)
           PrevBlank = Str.trim l == ""

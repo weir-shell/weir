@@ -17,36 +17,39 @@
 // version stripped strings with a regex, swallowed real code, and reported
 // 35 false positives.
 
+import "weir:ci" as Ci
+
 let files = Path.glob "src/Weir/*.fs" |> Seq.freeze
 
 let lines =
     files
-    |> Seq.collect (fun f -> File.read f |> Seq.map (fun l -> (f, l)))
+    |> Seq.collect (fun f -> File.read f |> Seq.indexed |> Seq.map (fun (i, l) -> (f, i + 1, l)))
     |> Seq.freeze
 
 // every identifier-shaped token in the tree, counted once
 let counts =
     lines
-    |> Seq.collect (fun p -> Str.rmatchAll @"([A-Za-z_][A-Za-z0-9_']*)" (snd p) |> Seq.map Seq.head)
+    |> Seq.collect (fun (_, _, l) -> Str.rmatchAll @"([A-Za-z_][A-Za-z0-9_']*)" l |> Seq.map Seq.head)
     |> Seq.countBy (fun t -> t)
     |> Map.ofPairs
 
 let defs =
     lines
     |> Seq.choose (function
-        | (f, Regex @"^let (?:rec )?private (?:rec |inline )?([A-Za-z_][A-Za-z0-9_']*)" n) -> Some(f, n)
+        | (f, line, Regex @"^let (?:rec )?private (?:rec |inline )?([A-Za-z_][A-Za-z0-9_']*)" n) -> Some(f, line, n)
         | _ -> None)
     |> Seq.freeze
 
 let dead =
     defs
-    |> Seq.where (fun d -> (counts |> Map.tryGet (snd d) |> Option.defaultValue 0) <= 1)
+    |> Seq.where (fun (_, _, n) -> (counts |> Map.tryGet n |> Option.defaultValue 0) <= 1)
     |> Seq.freeze
 
 print $"private bindings: {defs |> Seq.length}   unreferenced: {dead |> Seq.length}"
 
 if (dead |> Seq.length) > 0 then
-    dead |> Seq.iter (fun d -> printerr $"unreferenced private: {fst d}: {snd d}")
+    for (f, line, n) in dead do
+        Ci.errorAt { file = f; line = line; col = 1 } $"unreferenced private: {n}"
 
     fail
         $"{dead |> Seq.length} unreferenced private binding(s) — delete them, or if one is kept by a ruling, cite the ruling and say so here"

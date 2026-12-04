@@ -1,0 +1,36 @@
+#weir 0.0.108
+/// GitLab CI's log sections and dotenv lines, as text
+module CiGitlab
+
+// a section's header shares a log line with its marker
+let pure oneLine text =
+    text |> Str.rreplace @"[\x00-\x1f\x7f]+" " "
+
+/// A name for a log section: the title's letters, digits, `_`, `.` and
+/// `-`, and a suffix that keeps two sections of one title apart.
+let sectionName: string -> string
+
+let sectionName title =
+    let stem = title |> Str.rreplace @"[^A-Za-z0-9_.-]+" "_"
+    let id = Uuid.v4 () |> Uuid.toString |> Str.sub 0 8
+    $"{stem}_{id}"
+
+/// The line that opens a collapsible section at `seconds` since the epoch.
+let sectionStart: int -> string -> string -> string
+
+let pure sectionStart seconds name title =
+    $"\u{1b}[0Ksection_start:{seconds}:{name}\u{d}\u{1b}[0K{oneLine title}"
+
+/// The line that closes the section.
+let sectionEnd: int -> string -> string
+
+let pure sectionEnd seconds name = $"\u{1b}[0Ksection_end:{seconds}:{name}\u{d}\u{1b}[0K"
+
+/// A dotenv report's line. GitLab takes one line per variable and no
+/// quoting, so a value of several lines is refused.
+let dotenvLine: string -> string -> string
+
+let pure dotenvLine name value =
+    if Str.contains "\n" value || Str.contains "\u{d}" value then
+        fail $"GitLab's dotenv report takes one line per variable, and the value of '{name}' has several"
+    $"{name}={Str.trim value}"

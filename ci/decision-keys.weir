@@ -16,13 +16,25 @@
 //
 // Linux-only in CI: it reads `git ls-files`.
 
-let rowKeys =
-    File.read "docs/DECISIONS.md"
-    |> Seq.choose (function
-        | Regex @"^\| ([a-z0-9-]+) \|" k -> Some k
+import "weir:ci" as Ci
+
+let index = "docs/DECISIONS.md"
+
+// a line of a file, as the place an error is reported at
+let at file line = { file = file; line = line; col = 1 }
+
+// each row's key, with its line in the index
+let rows =
+    File.read index
+    |> Seq.indexed
+    |> Seq.choose (fun (i, l) ->
+        match l with
+        | Regex @"^\| ([a-z0-9-]+) \|" k -> Some(k, i + 1)
         | _ -> None)
-    |> Seq.where (fun k -> k <> "key")
+    |> Seq.where (fun (k, _) -> k <> "key")
     |> Seq.freeze
+
+let rowKeys = rows |> Seq.map fst |> Seq.freeze
 
 let repeated =
     rowKeys
@@ -31,7 +43,9 @@ let repeated =
     |> Seq.freeze
 
 if not (Seq.isEmpty repeated) then
-    repeated |> Seq.iter (fun (k, n) -> printerr $"key '{k}' heads {n} rows")
+    for (k, n) in repeated do
+        for (_, line) in rows |> Seq.where (fun (key, _) -> key == k) do
+            Ci.errorAt (at index line) $"key '{k}' heads {n} rows"
 
     fail
         $"{repeated |> Seq.length} decision key(s) head more than one DECISIONS.md row — keep the current row, delete the others"
@@ -40,17 +54,17 @@ let sources =
     git ls-files
     |> Seq.where (fun f ->
         (Path.extension f == ".fs" && (Str.startsWith "src/" f || Str.startsWith "tests/" f))
-        || f == "docs/DECISIONS.md")
+        || f == index)
     |> Seq.freeze
 
 // in the index itself only row lines count: the header explains the
 // convention using `[D:key]` as an illustration, which is prose about the
 // rule rather than a citation of a decision
 let citedLines f =
-    let lines = File.read f
+    let lines = File.read f |> Seq.indexed |> Seq.map (fun (i, l) -> (i + 1, l))
 
-    if f == "docs/DECISIONS.md" then
-        lines |> Seq.where (Str.startsWith "| ")
+    if f == index then
+        lines |> Seq.where (fun (_, l) -> Str.startsWith "| " l)
     else
         lines
 
@@ -58,23 +72,22 @@ let citations =
     sources
     |> Seq.collect (fun f ->
         citedLines f
-        |> Seq.collect (fun line -> Str.rmatchAll @"\[D:([a-z0-9-]+)\]" line |> Seq.map Seq.head)
-        |> Seq.map (fun k -> (f, k)))
+        |> Seq.collect (fun (n, line) ->
+            Str.rmatchAll @"\[D:([a-z0-9-]+)\]" line |> Seq.map (fun m -> (f, Seq.head m, n))))
     |> Seq.freeze
 
 let dangling =
     citations
-    |> Seq.where (fun c -> not (rowKeys |> Seq.contains (snd c)))
+    |> Seq.where (fun (_, k, _) -> not (rowKeys |> Seq.contains k))
     |> Seq.freeze
 
-print $"rows: {rowKeys |> Seq.length}  citations: {citations |> Seq.length}  distinct keys: {citations |> Seq.map snd |> Seq.distinct |> Seq.length}  files: {sources |> Seq.length}"
+print $"rows: {rowKeys |> Seq.length}  citations: {citations |> Seq.length}  distinct keys: {citations |> Seq.map (fun (_, k, _) -> k) |> Seq.distinct |> Seq.length}  files: {sources |> Seq.length}"
 
 if (dangling |> Seq.length) > 0 then
-    dangling
-    |> Seq.distinct
-    |> Seq.iter (fun c -> printerr $"dangling [D:{snd c}] cited in {fst c}")
+    for (f, k, n) in dangling do
+        Ci.errorAt (at f n) $"dangling [D:{k}]: no row in {index} has this key"
 
     fail
-        $"{dangling |> Seq.map snd |> Seq.distinct |> Seq.length} decision key(s) cited with no DECISIONS.md row — give the decision its own key-column row, or cite the row that owns it"
+        $"{dangling |> Seq.map (fun (_, k, _) -> k) |> Seq.distinct |> Seq.length} decision key(s) cited with no DECISIONS.md row — give the decision its own key-column row, or cite the row that owns it"
 
 print "ok: every [D:key] resolves to a row"
