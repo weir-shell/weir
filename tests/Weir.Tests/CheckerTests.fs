@@ -491,6 +491,58 @@ let typedArgvTests =
             | Ok te -> Expect.equal (formatTy te.Ty) "Cmd" ""
             | Error terr -> failtest (formatError terr)
         }
+        test "an Option of an enum union is a flag; its cases ride the load [D:args-enum-flags]" {
+            let e2 =
+                argvEnv
+                |> declare "type Format = Json | Yaml | Table"
+                |> declare "type Cli = { format: Option<Format>; level: Option<LogLevel>; name: string }"
+                |> declare "type Sub = { out: Option<Format> }"
+                |> declare "type Cmd = Show of Sub | Stop"
+
+            match Weir.Check.typecheck e2 (parse "Args.load Cli") with
+            | Ok {
+                     Kind = Weir.Check.TEArgsLoad(_, enums)
+                 } ->
+                Expect.equal
+                    (Map.toList enums)
+                    [
+                        "Format", [ "Json"; "Yaml"; "Table" ]
+                        "LogLevel", [ "Trace"; "Debug"; "Info"; "Warn"; "Off" ]
+                    ]
+                    "each enum flag's union and its cases, the built-in LogLevel too"
+            | Ok te -> failtestf "not an Args.load: %A" te.Kind
+            | Error terr -> failtest (formatError terr)
+
+            match Weir.Check.typecheck e2 (parse "Args.load Cmd") with
+            | Ok {
+                     Kind = Weir.Check.TEArgsLoad(_, enums)
+                 } ->
+                Expect.equal (Map.toList enums) [ "Format", [ "Json"; "Yaml"; "Table" ] ] "a subcommand's flags too"
+            | Ok te -> failtestf "not an Args.load: %A" te.Kind
+            | Error terr -> failtest (formatError terr)
+
+            let refused decls =
+                let e = decls |> List.fold (fun acc d -> acc |> declare d) argvEnv
+
+                match Weir.Check.typecheck e (parse "Args.load C") with
+                | Error terr -> terr.Message
+                | Ok _ -> failtest "expected rejection"
+
+            Expect.equal
+                (refused [ "type P = A of int | B"; "type C = { p: Option<P> }" ])
+                "'p': a flag's value is one word, so an enum flag needs 0-arity cases; case 'A' of P carries a payload"
+                "a payload case"
+
+            Expect.equal
+                (refused [ "type P = Ab | AB"; "type C = { p: Option<P> }" ])
+                "'p': cases 'Ab' and 'AB' of P both read as 'ab' — a flag's value matches case-insensitively"
+                "two cases one word apart in letter case only"
+
+            Expect.stringContains
+                (refused [ "type C = { p: seq<string> }" ])
+                "an Option of an enum union is a flag that takes a case's name"
+                "the shape refusal names the enum form"
+        }
         test "field-shape rejections" {
             let e2 = argvEnv |> declare "type B1 = { b: Option<bool> }"
 

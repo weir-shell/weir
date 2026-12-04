@@ -53,6 +53,20 @@ let fileKind: UnionDef = {
     Docs = Map.empty
 }
 
+/// the log levels as a type [D:log-set-level], declared from the most
+/// detail to none
+let logLevelDef: UnionDef = {
+    Name = "LogLevel"
+    Params = []
+    Cases = [ "Trace", None; "Debug", None; "Info", None; "Warn", None; "Off", None ]
+    Tag = None
+    CaseWires = Map.empty
+    OtherCase = None
+    Validated = None
+    OrdKey = []
+    Docs = Map.empty
+}
+
 let seqFileRow = TSeq(TNamed(fileRow.Name, []))
 
 /// values in declaration order; the keys come from the def, so a key
@@ -2240,7 +2254,8 @@ let private rangeImpl: Value =
 // the fan-out ceiling [D:tasks-underneath]: 64, stated — well above
 // any core count because arms are I/O-bound by domain; the cap keeps
 // an unbounded fan-out over 10k items from becoming a fork bomb.
-// WEIR_LOG (trace|debug|info|warn|off), read once at startup; it
+// WEIR_LOG (trace|debug|info|warn|off), read once at startup, and
+// Log.setLevel from then on [D:log-set-level]; the level
 // changes what is printed, never what the script computes. There is
 // deliberately no Log.error: an error silenced by WEIR_LOG=off is the
 // one message a user needs — unconditional messages are `printerr`,
@@ -5649,6 +5664,18 @@ let private logMembers: (string * Ty * Value) list =
         "debugWith", TFun(thunk, TUnit), logWithMember 1 "36" "DEBUG"
         "infoWith", TFun(thunk, TUnit), logWithMember 2 "32" "INFO"
         "warnWith", TFun(thunk, TUnit), logWithMember 3 "33" "WARN"
+        // the level, read and set by the script [D:log-set-level]
+        "level",
+        TFun(TUnit, TNamed(logLevelDef.Name, [])),
+        VBuiltin(fun _ -> VUnion(fst logLevelDef.Cases[logThresholdNow ()], None))
+        "setLevel",
+        TFun(TNamed(logLevelDef.Name, []), TUnit),
+        VBuiltin(fun v ->
+            match v with
+            | VUnion(case, None) ->
+                setLogThreshold (logLevelDef.Cases |> List.findIndex (fun (c, _) -> c = case))
+                VUnit
+            | v -> unreachable $"the checker rejects the level {formatValue v}")
     ]
 
 // ---- the filesystem family [D:fs-members] ---------------------------
@@ -9549,6 +9576,19 @@ let builtinDocs: Lazy<Map<string, BuiltinDoc>> =
                 None
              |> named [ "thunk" ])
 
+            "Log.level",
+            (bd
+                "The log level in force, a LogLevel: Trace, Debug, Info, Warn or Off. It starts as WEIR_LOG says, or Info."
+                (Some "Log.level ()")
+                None
+             |> named [ "unit" ])
+            "Log.setLevel",
+            (bd
+                "Set the log level for the rest of the run, whatever WEIR_LOG said: Trace, Debug, Info, Warn or Off. The level belongs to this process; a command the script starts still reads WEIR_LOG."
+                (Some "Log.setLevel Debug")
+                (Some "Keep Log.level () first to put the level back afterwards.")
+             |> named [ "level" ])
+
             // ---- Env ----
             "Env.get",
             (bd "A process environment variable as an Option." (Some "Env.get \"PATH\"") None
@@ -10153,6 +10193,11 @@ let builtinDocs: Lazy<Map<string, BuiltinDoc>> =
             "FileKind",
             bd
                 "What a FileRow's kind says an entry is: Regular, Directory or Symlink. Compare with `f.kind == Directory`."
+                None
+                None
+            "LogLevel",
+            bd
+                "A log level: Trace, Debug, Info, Warn or Off, from the most detail to none. `Log.setLevel` takes one and `Log.level ()` gives the one in force. As an `Env.load` field it reads its name in any letter case."
                 None
                 None
             "Option",
@@ -10957,6 +11002,10 @@ let typeEnv: TypeEnv = {
         |> fun vs ->
             fileKind.Cases
             |> List.fold (fun acc (c, _) -> Map.add c (generalize (TNamed(fileKind.Name, []))) acc) vs
+        // LogLevel's cases, the same way [D:log-set-level]
+        |> fun vs ->
+            logLevelDef.Cases
+            |> List.fold (fun acc (c, _) -> Map.add c (generalize (TNamed(logLevelDef.Name, []))) acc) vs
         |> fun vs ->
             seqSchemeOverrides
             |> List.fold (fun acc (n, sch) -> (if bareAliases.Contains n then Map.add n sch acc else acc)) vs
@@ -10990,6 +11039,7 @@ let typeEnv: TypeEnv = {
         Map [
             fileRow.Name, Record fileRow
             fileKind.Name, Union fileKind
+            logLevelDef.Name, Union logLevelDef
             completedDef.Name, Record completedDef
             envVarDef.Name, Record envVarDef
         ]
@@ -11019,14 +11069,15 @@ let valueEnv: Lazy<Env> =
              moduleTable
              |> List.collect (fun (m, members) -> members |> List.map (fun (n, _, v) -> $"{m}.{n}", v))
 
-         ("Regular", VUnion("Regular", None))
-         :: ("Directory", VUnion("Directory", None))
-         :: ("Symlink", VUnion("Symlink", None))
-         :: ("print", printImpl)
-         :: ("printerr", printerrImpl)
-         :: ("show", showImpl)
-         :: ("|print", printImpl)
-         :: (internalAliases |> List.map (fun (n, _, v) -> n, v))
+         (logLevelDef.Cases |> List.map (fun (c, _) -> c, VUnion(c, None)))
+         @ ("Regular", VUnion("Regular", None))
+           :: ("Directory", VUnion("Directory", None))
+           :: ("Symlink", VUnion("Symlink", None))
+           :: ("print", printImpl)
+           :: ("printerr", printerrImpl)
+           :: ("show", showImpl)
+           :: ("|print", printImpl)
+           :: (internalAliases |> List.map (fun (n, _, v) -> n, v))
          @ flat
          @ mangled
          |> Map.ofList

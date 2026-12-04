@@ -15374,6 +15374,71 @@ cgout=$(cd "$cgdir" && $BIN sig update 2>&1) && fail "sig update must refuse a s
 echo "$cgout" | grep -qF "update runs no file a lock names by path" || fail "sig update must say why it refused: $cgout"
 echo "e2e ok: cli groups (six old spellings refuse naming the new one and write nothing; module/lock/schema list; remove deletes files and entry; a missing name refuses; sig update runs no file named by path)"
 
+# ---- Log.setLevel: a script sets its own level [D:log-set-level] ----------
+lsdir=$(mkweirtmp)
+cat > "$lsdir/l.weir" <<'WEOF'
+type Cfg = { LEVEL: Option<LogLevel> }
+let cfg = Env.load Cfg
+print $"{Log.level ()}"
+Log.debug "hidden"
+Log.setLevel Debug
+Log.debug "shown"
+print $"{Log.level () == Debug}"
+sh -c 'echo "child=${WEIR_LOG:-unset}"'
+let detailed =
+    match Log.level () with
+    | Trace | Debug -> true
+    | Info | Warn | Off -> false
+print $"{detailed}"
+cfg.LEVEL |> Option.iter Log.setLevel
+print $"{Log.level ()}"
+Log.warn "silent"
+print $"{Debug.peek 3}"
+WEOF
+lsout=$(env -u WEIR_LOG NO_COLOR=1 LEVEL=off $BIN "$lsdir/l.weir" 2>&1 | grep -v ': warning: ') || fail "Log.setLevel script failed: $lsout"
+[ "$lsout" = "Info
+DEBUG shown
+true
+child=unset
+true
+Off
+[$lsdir/l.weir:17] 3
+3" ] || fail "Log.setLevel: the level moves for the script, not its children; LogLevel matches whole and loads from the environment; Debug.peek is still the module: $lsout"
+printf 'Log.setLevel "debug"\n' > "$lsdir/s.weir"
+lsout=$($BIN check "$lsdir/s.weir" 2>&1) && fail "a level written as a string must be a check error: $lsout"
+echo "$lsout" | grep -qF "expected LogLevel, got string" || fail "the check names the type: $lsout"
+[ "$(WEIR_LOG=warn $BIN -e 'Log.level ()' 2>&1)" = 'Warn : LogLevel' ] || fail "Log.level starts as WEIR_LOG says"
+echo "e2e ok: Log.setLevel (debug shown after the call and hidden before, the child's WEIR_LOG untouched, LogLevel matched and loaded from the environment, a string level is a check error, Debug.peek still the module)"
+
+# ---- Args.load enum flags [D:args-enum-flags] ------------------------------
+efdir=$(mkweirtmp)
+cat > "$efdir/a.weir" <<'WEOF'
+type Format = Json | Yaml | Table
+type Cli = {
+    /// how much to log
+    logLevel: Option<LogLevel>
+    /// the output shape
+    format: Option<Format>
+    name: string
+}
+let cli = Args.load Cli
+cli.logLevel |> Option.iter Log.setLevel
+Log.debug "debug on"
+print $"{cli.name} {cli.format |> Option.defaultValue Table}"
+WEOF
+efout=$(cd "$efdir" && NO_COLOR=1 $BIN a.weir --help 2>&1) || fail "enum flags: --help: $efout"
+echo "$efout" | grep -qF -- '-l, --log-level <trace|debug|info|warn|off>' || fail "enum flags: --help lists the built-in union's words: $efout"
+echo "$efout" | grep -qF -- '-f, --format <json|yaml|table>' || fail "enum flags: --help lists a declared union's words: $efout"
+efout=$(cd "$efdir" && NO_COLOR=1 $BIN a.weir --name x --log-level DEBUG --format yaml 2>&1) || fail "enum flags: a run failed: $efout"
+[ "$efout" = "DEBUG debug on
+x Yaml" ] || fail "enum flags: a case is read by name in any letter case, and LogLevel sets the level: $efout"
+[ "$(cd "$efdir" && $BIN a.weir --name x 2>&1)" = "x Table" ] || fail "enum flags: an absent flag is None"
+efrc=0
+efout=$(cd "$efdir" && $BIN a.weir --name x --format ymal 2>&1) || efrc=$?
+[ "$efrc" = 2 ] || fail "enum flags: a wrong word is a usage error (exit 2), got $efrc"
+echo "$efout" | grep -qF "a.weir: --format: not a Format: 'ymal' — expected one of: Json, Yaml, Table. Did you mean 'Yaml'?" || fail "enum flags: a wrong word names the choices: $efout"
+echo "e2e ok: Args.load enum flags (--help lists the words, a case reads by name in any letter case, absent is None, a wrong word is a usage error naming the choices)"
+
 # ---- the homepage quotes the compiler [D:hero] ----------------------------
 # site/src/pages/index.astro quotes four outputs verbatim; all are pinned
 # here against live runs so the homepage cannot go stale while green (the

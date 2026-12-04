@@ -14,6 +14,11 @@ Each field becomes a flag:
   `__y` gets none)
 - `bool` is true when the flag is present; `string`, `int` and the
   other scalars are required; `Option` makes a field optional
+- an `Option` of a union whose cases carry nothing is a flag that
+  takes one of the cases by name, in any letter case:
+  `format: Option<Format>` reads `--format yaml` as `Some Yaml`, and
+  `--help` lists the words (`<json|yaml|table>`). A wrong word names
+  the choices. The built-in `LogLevel` works the same way
 - the first line of the field's `///` doc is its `--help` text
 
 ```weir

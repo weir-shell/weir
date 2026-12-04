@@ -13,6 +13,21 @@
   lock now records what each module was added as; for an entry from
   an older weir, a library module is treated as following its latest
   release, and any other needs adding once more.
+- **`Log.setLevel` and `Log.level`.** `Log.setLevel Debug` sets the
+  log level for the rest of the run, whatever `WEIR_LOG` said, and
+  `Log.level ()` reads it. Both use a new built-in type, `LogLevel`
+  (`Trace`, `Debug`, `Info`, `Warn`, `Off`), so a misspelled level is
+  a check error. Before, the level was fixed at startup, so
+  a script could not turn its own debug logging on from a `--verbose`
+  flag or a CI's debug mode. A command the script starts still reads
+  `WEIR_LOG`.
+- **`Args.load` takes enum flags.** An `Option` field of a union
+  whose cases carry nothing is a flag that takes a case's name:
+  with `format: Option<Format>`, `--format yaml` gives `Some Yaml`, in
+  any letter case. `--help` lists the words, and a wrong one names the
+  choices with a did-you-mean. Before, such a field was refused and
+  the script took a string and matched it by hand. A union field that
+  is not optional is still the subcommand slot.
 - **`weir module available`** lists the official library's modules,
   each with its latest release, the weir it needs and a one-line
   description. With a name it lists that module's releases.
