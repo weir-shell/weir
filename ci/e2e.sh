@@ -15377,25 +15377,38 @@ echo "e2e ok: cli groups (six old spellings refuse naming the new one and write 
 # ---- Log.setLevel: a script sets its own level [D:log-set-level] ----------
 lsdir=$(mkweirtmp)
 cat > "$lsdir/l.weir" <<'WEOF'
-print (Log.level ())
+type Cfg = { LEVEL: Option<LogLevel> }
+let cfg = Env.load Cfg
+print $"{Log.level ()}"
 Log.debug "hidden"
-Log.setLevel "DEBUG"
+Log.setLevel Debug
 Log.debug "shown"
-print (Log.level ())
+print $"{Log.level () == Debug}"
 sh -c 'echo "child=${WEIR_LOG:-unset}"'
-let r = Log.setLevel "loud" |> try result
-print $"{r}"
-Log.setLevel "off"
+let detailed =
+    match Log.level () with
+    | Trace | Debug -> true
+    | Info | Warn | Off -> false
+print $"{detailed}"
+cfg.LEVEL |> Option.iter Log.setLevel
+print $"{Log.level ()}"
 Log.warn "silent"
+print $"{Debug.peek 3}"
 WEOF
-lsout=$(env -u WEIR_LOG NO_COLOR=1 $BIN "$lsdir/l.weir" 2>&1) || fail "Log.setLevel script failed: $lsout"
-[ "$lsout" = 'info
+lsout=$(env -u WEIR_LOG NO_COLOR=1 LEVEL=off $BIN "$lsdir/l.weir" 2>&1 | grep -v ': warning: ') || fail "Log.setLevel script failed: $lsout"
+[ "$lsout" = "Info
 DEBUG shown
-debug
+true
 child=unset
-Error "Log.setLevel: unknown log level \"loud\" (one of trace|debug|info|warn|off)"' ] || fail "Log.setLevel: the level moves for the script, not its children, and an unknown level raises: $lsout"
-[ "$(WEIR_LOG=warn $BIN -e 'Log.level ()' 2>&1)" = '"warn" : string' ] || fail "Log.level starts as WEIR_LOG says"
-echo "e2e ok: Log.setLevel (debug shown after the call and hidden before, the child's WEIR_LOG untouched, an unknown level raises, off silences warn, Log.level reads WEIR_LOG)"
+true
+Off
+[$lsdir/l.weir:17] 3
+3" ] || fail "Log.setLevel: the level moves for the script, not its children; LogLevel matches whole and loads from the environment; Debug.peek is still the module: $lsout"
+printf 'Log.setLevel "debug"\n' > "$lsdir/s.weir"
+lsout=$($BIN check "$lsdir/s.weir" 2>&1) && fail "a level written as a string must be a check error: $lsout"
+echo "$lsout" | grep -qF "expected LogLevel, got string" || fail "the check names the type: $lsout"
+[ "$(WEIR_LOG=warn $BIN -e 'Log.level ()' 2>&1)" = 'Warn : LogLevel' ] || fail "Log.level starts as WEIR_LOG says"
+echo "e2e ok: Log.setLevel (debug shown after the call and hidden before, the child's WEIR_LOG untouched, LogLevel matched and loaded from the environment, a string level is a check error, Debug.peek still the module)"
 
 # ---- the homepage quotes the compiler [D:hero] ----------------------------
 # site/src/pages/index.astro quotes four outputs verbatim; all are pinned

@@ -2953,8 +2953,9 @@ print port
 - `Log.trace/debug/info/warn "msg"` — levelled diagnostics, ALWAYS to
   stderr (stdout is data; there is no stream knob). `WEIR_LOG=level`
   selects (`trace|debug|info|warn|off`; default `info`; invalid
-  values error at startup); `Log.setLevel "debug"` sets it for the
-  rest of the run and `Log.level ()` reads it. There is NO `Log.error` — an error
+  values error at startup); `Log.setLevel Debug` sets it for the
+  rest of the run and `Log.level ()` reads it (a `LogLevel`: `Trace |
+  Debug | Info | Warn | Off`). There is NO `Log.error` — an error
   silenced by `WEIR_LOG=off` is the message you needed; unconditional
   messages are `printerr`, stopping is `fail` (never filtered).
   Arguments are EAGER (weir has no lazy positions): in hot loops use
@@ -3047,6 +3048,7 @@ the checker's own environment [D:surface-gate] — same contract as above:
 - type `Completed`: { `ok` `exitCode` `stdout` `stderr` `elapsed` }
 - type `EnvVar`: { `name` `value` }
 - type `FileKind`: `Regular` `Directory` `Symlink`
+- type `LogLevel`: `Trace` `Debug` `Info` `Warn` `Off`
 - type `Raised`: { `message` `at` `callers` }
 - type `RaisedAt`: { `file` `line` `col` }
 - type `FileChunk`: { `lines` `next` }

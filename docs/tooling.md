@@ -1000,9 +1000,12 @@ WEIR_LOG=debug weir script.weir    # turn the detail on
 WEIR_LOG=off weir script.weir      # silence the log
 ```
 
-A script can also set the level itself: `Log.setLevel "debug"`
-applies for the rest of the run, whatever `WEIR_LOG` said, and
-`Log.level ()` reads the level in force. The setting belongs to the
+A script can also set the level itself: `Log.setLevel Debug` applies
+for the rest of the run, whatever `WEIR_LOG` said, and `Log.level ()`
+reads the level in force. Both use the `LogLevel` type (`Trace`,
+`Debug`, `Info`, `Warn`, `Off`), so a misspelled level is a check
+error, and an `Env.load` field of that type reads `LOG_LEVEL=debug`
+in any letter case. The setting belongs to the
 script's own process; a command it starts still reads `WEIR_LOG`.
 
 `printerr` and `fail` always print, whatever the level. There is

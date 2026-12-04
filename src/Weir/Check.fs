@@ -3046,12 +3046,13 @@ let reservedBinderNames: Set<string> ref = ref Set.empty
 
 // the known builtin name that is both a module and a builtin value
 // [D:repl-infer]: `Json` names HttpBody's `Json` constructor and the
-// Json module (Json.inferShape). A constructor value has no record
+// Json module (Json.inferShape); `Debug` names LogLevel's case and the
+// Debug module [D:log-set-level]. A constructor value has no record
 // fields, so `Json.<member>` can only mean the module — but a user
 // union case shadowing a module name must still error ordinarily
 // [D:desugar-capture], so the module preference is scoped to this
 // fixed builtin set, never a general value/module tie-break.
-let moduleValueOverlap: Set<string> = Set [ "Json" ]
+let moduleValueOverlap: Set<string> = Set [ "Json"; "Debug" ]
 
 let rec private isIrrefutablePat (p: Pattern) =
     match p.PKind with
