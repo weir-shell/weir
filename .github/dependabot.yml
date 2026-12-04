@@ -1,7 +1,6 @@
-# Dependabot speaks the commit-area gate [D:dependabot-areas]: each
-# directory's prefix is the area ci/commit-area.weir derives for it, so a
-# bump reads `editors: bump qs from … in /editors/vscode` and passes
-# unexempted. open-pull-requests-limit 0 keeps version updates off — the
+# Each directory's prefix is its area [D:dependabot-areas], so a bump
+# reads `editors: bump qs from … in /editors/vscode`.
+# open-pull-requests-limit 0 keeps version updates off — the
 # entries exist for the security updates, which honour their settings.
 version: 2
 updates:

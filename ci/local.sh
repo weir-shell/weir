@@ -3,10 +3,9 @@
 # .github/workflows/ci.yml's linux job). Post-stage ritual: run this before
 # pushing.
 #
-# Partial coverage, stated rather than implied: the commit-area check is
-# PR-only in ci.yml (it needs a base sha) and is not run here; the
-# release-published and site-staleness checks read the GitHub API and are
-# not run here; the macos and windows jobs have no local mirror at all.
+# Partial coverage, stated rather than implied: the release-published and
+# site-staleness checks read the GitHub API and are not run here; the
+# macos and windows jobs have no local mirror at all.
 #
 # Same configuration as CI [D:repro-gates]: the unit suite in Debug (a
 # Release-only run hides what Debug's larger frames overflow), the
