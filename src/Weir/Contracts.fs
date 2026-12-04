@@ -573,6 +573,19 @@ let findWeirDir (fromDir: string) : Result<string, string> =
 
 // ---- the lockfile ----------------------------------------------------------
 
+/// a lock field as one word of a suggested command line: single-quoted
+/// unless it is plainly safe, so a pasted suggestion runs nothing the
+/// lock smuggled in [D:lock-print-sanitize]
+let shellWord (v: string) : string =
+    if
+        v <> ""
+        && v
+           |> Seq.forall (fun c -> Char.IsAsciiLetterOrDigit c || "-_./=:,+@%".Contains c)
+    then
+        v
+    else
+        "'" + (quoteData v).Replace("'", "'\\''") + "'"
+
 // per artifact: kind, name, source url, sha256 of the file bytes, and
 // the path relative to .weir/. The lockfile is the manifest (a
 // deliberate choice — no ranges means nothing for a separate manifest
@@ -2811,8 +2824,8 @@ let private restoreClosure (weirDir: string) (e: LockEntry) (c: ModuleClosure) :
                             let readd =
                                 match c.Commit with
                                 | None ->
-                                    $"weir module add {quoteData (Http.redactUrl e.Url)} --path {quoteData c.Entry} --as {quoteData e.Name}"
-                                | Some _ -> $"weir module add <src>//<file>@<ref> --as {quoteData e.Name}"
+                                    $"weir module add {shellWord (Http.redactUrl e.Url)} --path {shellWord c.Entry} --as {shellWord e.Name}"
+                                | Some _ -> $"weir module add <src>//<file>@<ref> --as {shellWord e.Name}"
 
                             Error
                                 $"{e.Kind} {e.Name}: {rel}: fetched bytes hash {hash.Substring(0, 12)}… but the lock records {sha.Substring(0, 12)}… — the source changed; if intended, re-add it: `{readd}`"
@@ -2897,7 +2910,7 @@ let restore (weirDir: string) : Result<string list, string> =
                                 // the re-add names the entry's own kind — a module's
                                 // locked url is the raw URL `module add` accepts
                                 let readd =
-                                    $"`weir {e.Kind} add {quoteData (Http.redactUrl e.Url)} --as {quoteData e.Name}`"
+                                    $"`weir {e.Kind} add {shellWord (Http.redactUrl e.Url)} --as {shellWord e.Name}`"
 
                                 if hash <> e.Sha256 then
                                     Error
@@ -2933,8 +2946,11 @@ type VersionProbe =
 
 // ---- what the lock holds, by entry [D:cli-groups] --------------------------
 
-/// record what an entry was asked for, after the add that wrote it
+/// record what an entry was asked for, after the add that wrote it —
+/// without a URL's userinfo, as the entry's own URL [D:lock-no-userinfo]
 let recordSource (weirDir: string) (kind: string) (name: string) (source: string) : unit =
+    let source = Http.stripUserinfo source
+
     AtomicFile.withWeirDirLock weirDir (fun () ->
         readLock weirDir
         |> Result.map (fun entries ->
@@ -3001,7 +3017,7 @@ let listRows (kind: string option) (entries: LockEntry list) : string list =
         |> List.map (fun e ->
             let from =
                 match sourceOf e with
-                | Some s -> s
+                | Some s -> Http.redactUrl s
                 | None when e.Kind = "sig" -> e.Url
                 | None -> Http.redactUrl e.Url
 

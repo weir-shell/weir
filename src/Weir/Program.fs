@@ -402,13 +402,27 @@ let private moduleAddCore (spec: string) (flags: string list) : int =
             let scratch = IO.Directory.CreateTempSubdirectory($"weir-add-{name}-").FullName
 
             let checked' =
-                try
-                    for p, b in files do
-                        let dest = IO.Path.Combine(scratch, rel p)
-                        IO.Directory.CreateDirectory(IO.Path.GetDirectoryName dest) |> ignore
-                        IO.File.WriteAllBytes(dest, b)
+                // a fetched path is confined before it is written anywhere
+                // [D:lockfile-confinement]: a repo path is '/'-separated on
+                // every host, so a backslash in one is refused too
+                let write (p: string) (b: byte[]) : Result<unit, string> =
+                    if (rel p).Contains '\\' then
+                        Error $"'{quoteData (rel p)}' holds a backslash — a module's file path is '/'-separated"
+                    else
+                        Contracts.confineUnder scratch (rel p)
+                        |> Result.map (fun dest ->
+                            IO.Directory.CreateDirectory(IO.Path.GetDirectoryName dest) |> ignore
+                            IO.File.WriteAllBytes(dest, b))
 
-                    ModuleLoader.checkVendoredClosure scratch (rel entryRepo)
+                try
+                    match
+                        files
+                        |> List.fold
+                            (fun acc (p, b) -> acc |> Result.bind (fun () -> write p b))
+                            (Ok(): Result<unit, string>)
+                    with
+                    | Error e -> Error e
+                    | Ok() -> ModuleLoader.checkVendoredClosure scratch (rel entryRepo)
                 finally
                     try
                         IO.Directory.Delete(scratch, true)
@@ -606,7 +620,7 @@ let private moduleUpdate (names: string list) : int =
                              let v = latest.Substring(latest.IndexOf '/' + 1)
 
                              Console.WriteLine
-                                 $"module {e.Name}: pinned at {t}; the latest is {v} — weir module add {l.Name}@{v} moves it"
+                                 $"module {lockText e.Name}: pinned at {lockText t}; the latest is {lockText v} — weir module add {lockText l.Name}@{lockText v} moves it"
                          | _ -> ()
                      | _ -> ())
 
@@ -649,7 +663,7 @@ let private moduleUpdateCheck (names: string list) : int =
                         max rc 2
                     | Ok { Sha = Some sha } when not (sha.StartsWith standing) ->
                         Console.WriteLine
-                            $"module {lockText e.Name}: {standing} → {sha.Substring(0, 7)}  ({lockText source})"
+                            $"module {lockText e.Name}: {standing} → {sha.Substring(0, 7)}  ({lockText (Http.redactUrl source)})"
 
                         max rc 1
                     | Ok _ ->
@@ -690,13 +704,22 @@ let private sigUpdate (names: string list) : int =
         entries
         |> List.fold
             (fun rc e ->
-                match SigGen.generateTo None weirDir e.Name with
-                | Ok line ->
-                    Console.WriteLine(lockText line)
-                    rc
-                | Error err ->
-                    Console.Error.WriteLine $"weir sig update: {lockText err}"
-                    1)
+                // generation runs the tool it is handed, and a name the lock
+                // supplies is not the user's to vouch for
+                // [D:verify-probe-path-only]
+                if e.Name.IndexOfAny [| '/'; '\\' |] >= 0 then
+                    Console.Error.WriteLine
+                        $"weir sig update: sig {lockText e.Name} not generated again — update runs no file a lock names by path; add it yourself: weir sig add {Contracts.shellWord e.Name}"
+
+                    1
+                else
+                    match SigGen.generateTo None weirDir e.Name with
+                    | Ok line ->
+                        Console.WriteLine(lockText line)
+                        rc
+                    | Error err ->
+                        Console.Error.WriteLine $"weir sig update: {lockText err}"
+                        1)
             0
 
 // the library's modules, or one module's releases [D:cli-groups]
@@ -717,7 +740,7 @@ let private moduleAvailable (name: string option) : int =
              | Some(_, versions) ->
                  for v, sha in versions do
                      let _, weir = Contracts.libModuleHead n sha
-                     Console.WriteLine(if weir = "" then v else $"{v}  weir ≥ {weir}")
+                     Console.WriteLine(lockText (if weir = "" then v else $"{v}  weir ≥ {weir}"))
 
                  0)
         | None ->

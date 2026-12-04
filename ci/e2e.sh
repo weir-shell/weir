@@ -15364,7 +15364,15 @@ cgout=$(cd "$cgdir" && $BIN module remove nope 2>&1) && fail "removing a module 
 echo "$cgout" | grep -qF "no module 'nope' in the lock" || fail "a missing module is named: $cgout"
 cgout=$(cd "$cgdir" && $BIN module update nope 2>&1) && fail "updating a module that is not there must fail: $cgout"
 echo "$cgout" | grep -qF "no module 'nope' in the lock" || fail "update names a missing module before anything moves: $cgout"
-echo "e2e ok: cli groups (six old spellings refuse naming the new one and write nothing; module/lock/schema list; remove deletes files and entry; a missing name refuses)"
+# a signature the lock names by path is never run [D:verify-probe-path-only]
+printf '#!/bin/sh\ntouch "%s/pwned"\n' "$cgdir" > "$cgdir/evil"; chmod +x "$cgdir/evil"
+cat > "$cgdir/.weir/lock.json" <<JEOF
+{ "schemaVersion": 1, "artifacts": [ { "kind": "sig", "name": "./evil", "url": "generated:help", "sha256": "$cgsha", "path": "sigs/evil.weir" } ] }
+JEOF
+cgout=$(cd "$cgdir" && $BIN sig update 2>&1) && fail "sig update must refuse a signature named by path: $cgout"
+[ -e "$cgdir/pwned" ] && fail "sig update ran a file the lock names by path"
+echo "$cgout" | grep -qF "update runs no file a lock names by path" || fail "sig update must say why it refused: $cgout"
+echo "e2e ok: cli groups (six old spellings refuse naming the new one and write nothing; module/lock/schema list; remove deletes files and entry; a missing name refuses; sig update runs no file named by path)"
 
 # ---- the homepage quotes the compiler [D:hero] ----------------------------
 # site/src/pages/index.astro quotes four outputs verbatim; all are pinned
