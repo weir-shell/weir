@@ -1638,7 +1638,12 @@ let lspRenameMemberTests =
                 (Error "'Pair' is already a type visible here — pick another name")
                 "a type declared below"
 
-            let m = [ "module"; "pub type T = { f: int }"; "let mk : int -> T"; "let mk n = { f = n }" ]
+            let m = [
+                "module"
+                "pub type T = { f: int }"
+                "let mk : int -> T"
+                "let mk n = { f = n }"
+            ]
 
             Expect.equal
                 (ren "m.weir" m 2 10 "Rec")
@@ -1709,7 +1714,12 @@ let lspRenameMemberTests =
 
             System.IO.File.WriteAllLines(
                 System.IO.Path.Combine(dir, "lib.weir"),
-                [ "module"; "pub type T = { f: int }"; "let mk : int -> T"; "let mk n = { f = n }" ]
+                [
+                    "module"
+                    "pub type T = { f: int }"
+                    "let mk : int -> T"
+                    "let mk n = { f = n }"
+                ]
             )
 
             let main = System.IO.Path.Combine(dir, "main.weir")

@@ -7336,7 +7336,10 @@ let walkCohortTests =
         test "declaring a type an import already provides is an error naming the import [D:dup-type-decl]" {
             let td = tempDir "weir-dupim"
 
-            System.IO.File.WriteAllLines(System.IO.Path.Combine(td, "m.weir"), [| "module M"; "pub type T = { a: int }" |])
+            System.IO.File.WriteAllLines(
+                System.IO.Path.Combine(td, "m.weir"),
+                [| "module M"; "pub type T = { a: int }" |]
+            )
 
             try
                 let entry = [ "import \"./m.weir\" as M"; "type T = { b: int }"; "print \"x\"" ]
