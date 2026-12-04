@@ -89,7 +89,7 @@ const labels = [...scenes.map((scene) => scene.label), insideLabel];
           {scene.steps.map((s) => (
             <div class="demo-step">
               <div class="demo-in"><span class="demo-prompt">{s.prompt}</span><span class="demo-cmd">{s.shell ? s.code : <Code code={s.code} lang={weirGrammar} themes={queilThemes} defaultColor={false} inline />}</span></div>
-              <div class="demo-out">{s.file ? <Code code={s.out} lang={weirGrammar} themes={queilThemes} defaultColor={false} /> : s.out}</div>
+              <div class="demo-out">{s.file ? <Code code={s.out} lang={weirGrammar} themes={queilThemes} defaultColor={false} /> : s.out.split(/(─+)/).map((t) => t.startsWith("─") ? <span class="demo-rule" style={`width:${t.length}ch`}>{t}</span> : t)}</div>
             </div>
           ))}
         </div>
@@ -136,6 +136,7 @@ const labels = [...scenes.map((scene) => scene.label), insideLabel];
   #demo .astro-code { margin: 0; padding: 0; border: none; border-radius: 0; box-shadow: none; font-size: inherit; }
   .demo-prompt { color: var(--accent); }
   .demo-out { color: var(--muted); margin-bottom: 0.35rem; }
+  .demo-rule { display: inline-block; overflow: hidden; vertical-align: bottom; color: transparent; background: linear-gradient(var(--muted), var(--muted)) 0 50% / 100% 1px no-repeat; }
   .demo-label {
     color: var(--muted);
     font-family: "Iosevka Aile", system-ui, -apple-system, "Segoe UI", sans-serif;
