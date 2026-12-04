@@ -351,6 +351,10 @@ let main argv =
         | [ "--repl-doc"; name ] ->
             Console.WriteLine(Weir.Repl.replDocText name)
             0
+        // the Tab finder's preview [D:tab-finder], the same internal seam
+        | [ "--repl-preview"; file; index ] ->
+            Console.WriteLine(Weir.Repl.replPreviewText file index)
+            0
         | [ "--version" ] ->
             // the build stamp [D:masking-mechanized] — <tag>+<hash>; the
             // harness gates read the hash (the part after the last '+') and

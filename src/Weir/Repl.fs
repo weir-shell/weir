@@ -638,6 +638,8 @@ type private ReplConfig = {
     // None = the default under the state home, resolved on first use
     HistoryPath: string option
     FinderFlags: string list
+    // Tab over several candidates opens the finder [D:tab-finder]
+    TabFinder: bool
     // feeds the session echo cap [D:echo-cap]
     EchoElems: int
     // seeds the session's type echo [D:repl-types]
@@ -655,6 +657,7 @@ let private defaultConfig = {
     // state, not config — history is data the REPL produced, not settings
     HistoryPath = None
     FinderFlags = [ "--height"; "40%"; "--reverse" ]
+    TabFinder = true
     EchoElems = 100
     Types = false
 }
@@ -665,6 +668,7 @@ let private configKeys =
         "historyDedup"
         "historyPath"
         "finderFlags"
+        "tabFinder"
         "echoElems"
         "types"
     ]
@@ -700,6 +704,7 @@ let private loadConfig () : ReplConfig =
                     | "" -> defaultConfig.HistoryPath
                     | p -> Some p
                 FinderFlags = Json.strListOr defaultConfig.FinderFlags "finderFlags" root
+                TabFinder = Json.boolOr defaultConfig.TabFinder "tabFinder" root
                 EchoElems = Json.intOr defaultConfig.EchoElems "echoElems" root
                 Types =
                     match root.TryGetProperty "types" with
@@ -1451,6 +1456,81 @@ let private minimalSearch (query0: string) : string option =
 
     Console.Write "\r\x1b[K"
     result
+
+// ---- Tab's finder [D:tab-finder]: several candidates open fzf when it
+// is there, and the listing otherwise [D:repl-quality]. Each candidate
+// carries one preview line, read back by the headless --repl-preview.
+
+/// what each candidate previews as: a kind, a tab, its subject. Set
+/// once the help render exists; until then nothing previews
+let private completionPreviewLines: (string list -> string list) ref =
+    ref (List.map (fun _ -> "none\t"))
+
+let private tabFinderReady () =
+    config.TabFinder
+    && Environment.GetEnvironmentVariable "WEIR_TAB_FINDER" <> "0"
+    && not Console.IsOutputRedirected
+    && not Console.IsInputRedirected
+    && (Contracts.locateTool "fzf").IsSome
+
+let private completionFzf (candidates: string list) : string option =
+    let previews = completionPreviewLines.Value candidates
+    let file = Path.GetTempFileName()
+
+    try
+        try
+            File.WriteAllLines(file, previews)
+            let psi = Diagnostics.ProcessStartInfo((Contracts.locateTool "fzf").Value)
+            // literal matching over code and names, as Ctrl+R [D:repl-quality]
+            psi.ArgumentList.Add "--no-extended"
+
+            if previews |> List.forall (fun p -> p.StartsWith "none\t") then
+                psi.ArgumentList.Add "--preview-window"
+                psi.ArgumentList.Add "hidden"
+
+            let exe =
+                match Environment.ProcessPath with
+                | null -> "weir"
+                | p -> p
+
+            psi.ArgumentList.Add "--preview"
+            psi.ArgumentList.Add("\"" + exe + "\" --repl-preview \"" + file + "\" {n}")
+
+            for f in config.FinderFlags do
+                psi.ArgumentList.Add f
+
+            psi.RedirectStandardInput <- true
+            psi.RedirectStandardOutput <- true
+            psi.UseShellExecute <- false
+            use p = Diagnostics.Process.Start psi
+
+            try
+                for c in candidates do
+                    p.StandardInput.WriteLine c
+
+                p.StandardInput.Close()
+            with :? IO.IOException ->
+                ()
+
+            let sel = p.StandardOutput.ReadToEnd().TrimEnd('\n', '\r')
+            p.WaitForExit()
+
+            // the kitty keyboard pop, as Ctrl+R [D:binary-echo]
+            Console.Out.Write "\x1b[<u"
+            Console.Out.Flush()
+
+            // only a line that was offered is inserted
+            if p.ExitCode = 0 && List.contains sel candidates then
+                Some sel
+            else
+                None
+        with _ ->
+            None
+    finally
+        try
+            File.Delete file
+        with _ ->
+            ()
 
 let private historySearch (query: string) : string option =
     if (Contracts.locateTool "fzf").IsSome then
@@ -2615,24 +2695,44 @@ let private readLineTty () : string option =
                         for n in notes do
                             Console.WriteLine(Types.Color.dim Types.Color.onStdout.Value n))
 
+                let insert (one: string) =
+                    let replaced = text.Substring(0, ws) + one + text.Substring col
+                    cur().Clear().Append(replaced) |> ignore
+                    // a quoted directory completion lands the cursor INSIDE the
+                    // synthesized closing quote [D:repl-path-quote]: the next
+                    // segment then continues the same string literal and a
+                    // re-Tab nests. Past the quote it would start a fresh word
+                    // the quoting branch never re-enters (the trailing `/` marks
+                    // the directory; a quoted file is final, cursor stays after)
+                    col <-
+                        if one.StartsWith "\"" && one.EndsWith "/\"" then
+                            ws + one.Length - 1
+                        else
+                            ws + one.Length
+
+                    redraw ()
+
                 (match suggestions with
                  | [] -> ()
-                 | [ one ] ->
-                     let replaced = text.Substring(0, ws) + one + text.Substring col
-                     cur().Clear().Append(replaced) |> ignore
-                     // a quoted directory completion lands the cursor INSIDE the
-                     // synthesized closing quote [D:repl-path-quote]: the next
-                     // segment then continues the same string literal and a
-                     // re-Tab nests. Past the quote it would start a fresh word
-                     // the quoting branch never re-enters (the trailing `/` marks
-                     // the directory; a quoted file is final, cursor stays after)
-                     col <-
-                         if one.StartsWith "\"" && one.EndsWith "/\"" then
-                             ws + one.Length - 1
-                         else
-                             ws + one.Length
+                 | [ one ] -> insert one
+                 | many when tabFinderReady () ->
+                     // the finder is a second reader of the tty, and takes
+                     // the rows below the buffer, as Ctrl+R does
+                     // [D:tab-finder] [D:repl-bracketed-paste]
+                     bracketedPaste false
+                     let keepRow, keepCol = row, col
+                     toWindowEnd ()
+                     Console.Write "\r\n"
+                     let picked = completionFzf many
+                     Console.Write "\x1b[1A"
+                     row <- keepRow
+                     col <- keepCol
 
-                     redraw ()
+                     (match picked with
+                      | Some one -> insert one
+                      | None -> redraw ())
+
+                     bracketedPaste true
                  | many ->
                      // extend to the common prefix; list on a second Tab-worth
                      let common (xs: string list) =
@@ -3790,6 +3890,108 @@ let private helpDirective (color: bool) (te: TypeEnv) (arg: string) : string =
 /// is the caller; the e2e pin holds the byte equality.
 let replDocText (name: string) : string =
     helpDirective false initial.TypeEnv name
+
+// a candidate's preview line [D:tab-finder]: a name's help text is made
+// here, where the session is; a path and a program are looked at when
+// highlighted
+completionPreviewLines.Value <-
+    let escape (s: string) =
+        s.Replace("\\", "\\\\").Replace("\n", "\\n")
+
+    fun (candidates: string list) ->
+        let te = currentEnv.Value
+        let named = Complete.helpNames te |> Set.ofList
+
+        // a name #help answers: a module, a form, a type, a member
+        let documented (name: string) =
+            named.Contains name
+            || Builtins.builtinDocs.Value.ContainsKey name
+            || (match name.IndexOf '.' with
+                | -1 -> false
+                | dot ->
+                    Map.tryFind (name.Substring(0, dot)) te.Modules
+                    |> Option.exists (Map.containsKey (name.Substring(dot + 1))))
+
+        candidates
+        |> List.map (fun candidate ->
+            let bare = candidate.Trim '"'
+
+            if documented bare then
+                "text\t" + escape (helpDirective false te bare)
+            else
+                match Map.tryFind bare te.Values with
+                | Some sch -> "text\t" + escape $"{bare} : {Types.formatTy sch.Ty}"
+                | None ->
+                    let full =
+                        try
+                            Session.resolve bare
+                        with _ ->
+                            ""
+
+                    if bare <> "" && full <> "" && (File.Exists full || Directory.Exists full) then
+                        "path\t" + full
+                    elif bare <> "" && not (bare.StartsWith "-") && Extern.exists bare then
+                        "prog\t" + bare
+                    else
+                        "none\t")
+
+/// the headless preview [D:tab-finder]: `weir --repl-preview <file> <n>`
+/// prints what line n of the file names — read-only, no user code. The
+/// Tab finder's fzf --preview is the caller
+let replPreviewText (file: string) (index: string) : string =
+    let line =
+        try
+            match Int32.TryParse index with
+            | true, n -> File.ReadAllLines file |> Array.tryItem n |> Option.defaultValue ""
+            | _ -> ""
+        with _ ->
+            ""
+
+    match line.IndexOf '\t' with
+    | -1 -> ""
+    | tab ->
+        let subject = line.Substring(tab + 1)
+
+        match line.Substring(0, tab) with
+        | "text" ->
+            let sb = Text.StringBuilder()
+            let mutable i = 0
+
+            while i < subject.Length do
+                if subject[i] = '\\' && i + 1 < subject.Length then
+                    sb.Append(if subject[i + 1] = 'n' then '\n' else subject[i + 1]) |> ignore
+                    i <- i + 2
+                else
+                    sb.Append subject[i] |> ignore
+                    i <- i + 1
+
+            Eval.sanitizeTtyEcho (sb.ToString())
+        | "prog" -> Contracts.locateTool subject |> Option.defaultValue ""
+        | "path" ->
+            try
+                if Directory.Exists subject then
+                    Directory.EnumerateFileSystemEntries subject
+                    |> Seq.truncate 200
+                    |> Seq.map (fun e -> Path.GetFileName e + (if Directory.Exists e then "/" else ""))
+                    |> Seq.sort
+                    |> Seq.truncate 60
+                    |> Seq.map Eval.sanitizeTtyEcho
+                    |> String.concat "\n"
+                else
+                    use f = File.OpenRead subject
+                    let buf = Array.zeroCreate<byte> 8192
+                    let n = f.Read(buf, 0, buf.Length)
+
+                    if Array.IndexOf(buf, 0uy, 0, n) >= 0 then
+                        $"binary file, {f.Length} bytes"
+                    else
+                        Text.Encoding.UTF8.GetString(buf, 0, n).Split('\n')
+                        |> Seq.truncate 60
+                        |> Seq.map (fun l -> Eval.sanitizeTtyEcho (l.TrimEnd '\r'))
+                        |> String.concat "\n"
+            with _ ->
+                ""
+        | _ -> ""
 
 // the tty help render lives above the eval path (the function-value
 // echo shares it) [D:help-tint] [D:repl-fn-echo]

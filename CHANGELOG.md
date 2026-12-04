@@ -2,6 +2,16 @@
 
 ## v0.0.108
 
+### Added
+
+- **Tab picks from several candidates in fzf.** When more than one
+  completion matches and fzf is installed, Tab opens it over the
+  candidates, where before it listed them. A side pane shows what the
+  highlighted one is: a member's `#help` text, a binding's type, a
+  file's first lines, a directory's entries or a program's path. Esc
+  leaves the line as typed. Without fzf nothing changes, and
+  `"tabFinder": false` in the config keeps the listing.
+
 ### Changed
 
 - **A module's types are private unless they say `pub`.** `pub type
