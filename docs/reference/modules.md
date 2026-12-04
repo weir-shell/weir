@@ -75,7 +75,14 @@ above the implementation.
   above the `module` line document the module itself: `#help modules`
   shows the first line, `#help Name` and the editor's hover show all
   of it.
-- **Types** are always exported.
+- **Types.** `pub type T = …` exports a type; a plain `type` is
+  private to the module. An importer can't name a private type, build
+  it, match on its cases or use it as an adapter shape, and it doesn't
+  show in `#help` or completion. Two rules keep a private type from
+  leaking: a signature that names one is an error, and so is a `pub
+  type` with a field or case payload of one. `pub` is only for a
+  module's types; a script refuses it. Command signature files are
+  not imports, so their types need no `pub`.
 - **Scripts** can't use signatures; types there are always inferred.
 
 ## Qualified access, and what never leaks
@@ -138,7 +145,7 @@ construction: `X.Email "a@b"` is refused, naming `X.Email.create`.
 let langA = <<<
     module
 
-    type LangDefaults = { symbol: string }
+    pub type LangDefaults = { symbol: string }
 
     let make : string -> LangDefaults
 
@@ -147,7 +154,7 @@ let langA = <<<
 let langB = <<<
     module
 
-    type LangDefaults = { symbol: string; style: string }
+    pub type LangDefaults = { symbol: string; style: string }
 
 let root = <<<
     import "./lang-a.weir" as A
@@ -167,12 +174,12 @@ weir use-langs.weir
 let paintA = <<<
     module
 
-    type Paint = Paint of string
+    pub type Paint = Paint of string
 
 let paintB = <<<
     module
 
-    type Paint = Paint of int
+    pub type Paint = Paint of int
 
 let walls = <<<
     import "./paint-a.weir" as A

@@ -562,6 +562,8 @@ let moduleText
             // a note quotes schema keys and values [D:error-data-escape]
             @ (notes |> List.map (fun n -> $"// note: {Weir.Types.quoteData n}"))
 
+        // a generated type is the module's export [D:pub-types]
+        let decls = decls |> List.map (fun d -> "pub " + d)
         let text = String.Join("\n", header) + "\n\n" + String.Join("\n\n", decls) + "\n"
 
         {

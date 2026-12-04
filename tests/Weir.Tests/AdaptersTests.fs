@@ -2939,7 +2939,8 @@ let boundaryTests =
                     "h19.weir"
                     ((cyc.Text.Split '\n'
                       |> List.ofArray
-                      |> List.filter (fun l -> not (l.StartsWith "module ")))
+                      |> List.filter (fun l -> not (l.StartsWith "module "))
+                      |> List.map (fun l -> if l.StartsWith "pub type " then l.Substring 4 else l))
                      @ [
                          "let x = [\"{\\\"name\\\":\\\"a\\\",\\\"items\\\":[{\\\"name\\\":\\\"b\\\"}]}\"] |> from json Props"
                          "print (show x.name)"
@@ -7770,7 +7771,7 @@ let validatedTypeTests =
         "        if not (Str.contains \"@\" s) then fail $\"not an email: {s}\""
     ]
 
-    let emailModule = [ "module Mail" ] @ email
+    let emailModule = [ "module Mail"; "pub " + List.head email ] @ List.tail email
 
     let errs lines = errorMsgsIn "v.weir" lines
 
@@ -8349,7 +8350,7 @@ let validatedTypeTests =
         test "the writer's case table: a validated case and a tagged case of one name refuse; two validated share" {
             let other = [
                 "module Other"
-                "type Email = Email of int"
+                "pub type Email = Email of int"
                 "    validate n = if n <= 0 then fail \"neg\""
             ]
 
@@ -8386,7 +8387,7 @@ let validatedTypeTests =
         test "qualified access from another module; an ambiguous bare create names both spellings" {
             let other = [
                 "module Other"
-                "type Email = Email of int"
+                "pub type Email = Email of int"
                 "    validate n = if n <= 0 then fail \"neg\""
             ]
 
@@ -8395,7 +8396,7 @@ let validatedTypeTests =
                     "mail.weir",
                     emailModule
                     @ [
-                        "type Contact = { name: string; email: Email }"
+                        "pub type Contact = { name: string; email: Email }"
                         "let mk : string -> Email"
                         "let mk s = Email.create s"
                     ]
@@ -8550,9 +8551,9 @@ let qualifiedTypeNameTests =
     let a = [
         "module"
         ""
-        "type LangDefaults = { symbol: string }"
+        "pub type LangDefaults = { symbol: string }"
         ""
-        "type Shape ="
+        "pub type Shape ="
         "    | Circle of int"
         "    | Square of int"
         ""
@@ -8569,9 +8570,9 @@ let qualifiedTypeNameTests =
     let b = [
         "module"
         ""
-        "type LangDefaults = { symbol: string; style: string }"
+        "pub type LangDefaults = { symbol: string; style: string }"
         ""
-        "type Shape ="
+        "pub type Shape ="
         "    | Circle of int"
         "    | Tri of int"
         ""
@@ -8614,8 +8615,8 @@ let qualifiedTypeNameTests =
                     [ "module M" ]
                     @ both
                     @ [
-                        "type Both = { a: A.LangDefaults; b: seq<B.LangDefaults> }"
-                        "type Pick ="
+                        "pub type Both = { a: A.LangDefaults; b: seq<B.LangDefaults> }"
+                        "pub type Pick ="
                         "    | First of A.LangDefaults"
                         "    | Second of B.LangDefaults"
                         "let pair : string -> Both"
@@ -8672,7 +8673,7 @@ let qualifiedTypeNameTests =
                     [ "module S" ]
                     @ both
                     @ [ "let f : LangDefaults -> string"; "let f d = d.symbol" ]
-                    "field.weir", [ "module F" ] @ both @ [ "type W = { d: LangDefaults }" ]
+                    "field.weir", [ "module F" ] @ both @ [ "pub type W = { d: LangDefaults }" ]
                     "load.weir", both @ [ "let e = Env.load LangDefaults"; "print e.symbol" ]
                 ]
                 (fun td ->
@@ -8709,14 +8710,14 @@ let qualifiedTypeNameTests =
                     "a.weir",
                     [
                         "module A"
-                        "type Cfg = { name: string }"
+                        "pub type Cfg = { name: string }"
                         "let mk : string -> Cfg"
                         "let mk s = { name = s }"
                     ]
                     "b.weir",
                     [
                         "module B"
-                        "type Cfg = { name: string }"
+                        "pub type Cfg = { name: string }"
                         "let mk : string -> Cfg"
                         "let mk s = { name = s }"
                     ]
@@ -8762,7 +8763,7 @@ let qualifiedTypeNameTests =
                     [ "module M" ]
                     @ both
                     @ [
-                        "type Both = { a: A.LangDefaults; b: B.LangDefaults }"
+                        "pub type Both = { a: A.LangDefaults; b: B.LangDefaults }"
                         "let pair : string -> Both"
                         "let pair s = { a = A.make s; b = B.make s }"
                     ]
@@ -8819,8 +8820,15 @@ let qualifiedTypeNameTests =
         test "one record name, two wire tables, in one write refuses [D:wire-keys]" {
             withDir
                 [
-                    "a.weir", [ "module A"; "type Cfg = {"; "    [<Wire \"nm\">]"; "    name: string"; "}" ]
-                    "b.weir", [ "module B"; "type Cfg = { name: string }" ]
+                    "a.weir",
+                    [
+                        "module A"
+                        "pub type Cfg = {"
+                        "    [<Wire \"nm\">]"
+                        "    name: string"
+                        "}"
+                    ]
+                    "b.weir", [ "module B"; "pub type Cfg = { name: string }" ]
                     "w.weir",
                     both
                     @ [
@@ -8858,8 +8866,156 @@ let qualifiedTypeNameTests =
 
                 Expect.equal
                     (Weir.Lsp.definitionTarget entry lines 4 12)
-                    (Some(Some(System.IO.Path.Combine(td, "b.weir")), 3, 6, 12))
+                    (Some(Some(System.IO.Path.Combine(td, "b.weir")), 3, 10, 12))
                     "the qualified literal's type jumps to B's declaration")
+        }
+    ]
+
+let pubTypeTests =
+    // a module's type exports with `pub` [D:pub-types]
+    let withFiles (files: (string * string list) list) (f: string -> unit) =
+        withTempDir "weir-pub" (fun td ->
+            for name, lines in files do
+                File.WriteAllLines(Path.Combine(td, name), lines)
+
+            f td)
+
+    let errsAt (td: string) (entry: string) =
+        let path = Path.Combine(td, entry)
+        errorMsgsIn path (List.ofArray (File.ReadAllLines path))
+
+    let says (td: string) (entry: string) (needle: string) label =
+        let es = errsAt td entry
+        Expect.exists es (fun (m: string) -> m.Contains needle) $"{label}: expected '{needle}', got {es}"
+
+    let m = [
+        "module M"
+        "pub type Case = { name: string; n: int }"
+        "type Hidden = { x: int }"
+        "type Mode = Fast | Slow"
+        "pub type Shade = Dark | Light"
+        "let make : string -> Case"
+        "let make name ="
+        "    let h = { x = 3 }"
+        "    let _m = Fast"
+        "    { name = name; n = h.x }"
+        "let shade : unit -> Shade"
+        "let shade () = Dark"
+    ]
+
+    let using (lines: string list) = [ "m.weir", m; "use.weir", "import \"./m.weir\" as M" :: lines ]
+
+    testSequenced
+    <| testList "pub types [D:pub-types]" [
+        test "a pub type crosses whole: named, built, updated, matched, read by an adapter" {
+            withFiles
+                (using [
+                    "let c = M.make \"a\""
+                    "let d = { c with n = 4 }"
+                    "let e = M.Case { name = \"b\"; n = 1 }"
+                    "let f = [\"{\\\"name\\\": \\\"j\\\", \\\"n\\\": 2}\"] |> from json Case"
+                    "let dark ="
+                    "    match M.shade () with"
+                    "    | M.Dark -> true"
+                    "    | M.Light -> false"
+                    "if (d.n, e.name, f.n, dark) <> (4, \"b\", 2, true) then fail \"wrong\""
+                ])
+                (fun td ->
+                    Expect.isEmpty (errsAt td "m.weir") "the module checks"
+                    Expect.isEmpty (errsAt td "use.weir") "the importer checks"
+                    Expect.equal (Weir.Script.run (Path.Combine(td, "use.weir")) []) 0 "and runs")
+        }
+        test "a private type cannot be named, read into or built by an importer" {
+            for line in [ "let h = [\"{}\"] |> from json M.Hidden"; "let h = M.Hidden { x = 1 }" ] do
+                withFiles (using [ line ]) (fun td ->
+                    says
+                        td
+                        "use.weir"
+                        "type 'M.Hidden' is private to its module — write 'pub type Hidden' there to export it"
+                        line)
+
+            withFiles (using [ "let h = [\"{}\"] |> from json Hidden" ]) (fun td ->
+                says td "use.weir" "unknown type 'Hidden'" "the bare name is no type here")
+        }
+        test "a private union's case is not a member, and says which type to export" {
+            withFiles (using [ "let x = M.Fast" ]) (fun td ->
+                says
+                    td
+                    "use.weir"
+                    "'M.Fast' is a case of the private type 'Mode' — write 'pub type Mode' in the module to export it"
+                    "a case")
+        }
+        test "a signature naming a private type refuses at the signature" {
+            withFiles
+                [
+                    "l.weir",
+                    [
+                        "module L"
+                        "type Hidden = { x: int }"
+                        "let make : int -> seq<Option<Hidden>>"
+                        "let make n = [ Some { x = n } ]"
+                    ]
+                ]
+                (fun td ->
+                    let path = Path.Combine(td, "l.weir")
+
+                    match errorsIn path (List.ofArray (File.ReadAllLines path)) with
+                    | d :: _ ->
+                        Expect.equal
+                            d.Message
+                            "the signature of 'make' names the private type 'Hidden' — write 'pub type Hidden' to export it, or keep it out of the signature"
+                            "the teaching"
+
+                        Expect.equal (d.Line, d.Col) (3, 5) "at the member's name"
+                    | [] -> failtest "the signature must refuse")
+        }
+        test "a pub type holding a private type refuses, in a field and in a case payload" {
+            for holder in
+                [
+                    "pub type Outer = { inner: Inner; tags: seq<string> }"
+                    "pub type Outer = Wrap of seq<Inner> | Bare"
+                ] do
+                withFiles [ "l.weir", [ "module L"; "type Inner = { x: int }"; holder ] ] (fun td ->
+                    says
+                        td
+                        "l.weir"
+                        "'pub type Outer' holds the private type 'Inner' — write 'pub type Inner' too"
+                        holder)
+        }
+        test "pub belongs to a module; elsewhere it is a word" {
+            withFiles [ "s.weir", [ "pub type T = { x: int }"; "print \"x\"" ] ] (fun td ->
+                says td "s.weir" "'pub' exports a module's type, and this is not a module — write 'type T'" "a script")
+
+            withFiles
+                [
+                    "w.weir", [ "let pub = 3"; "let type2 = pub + 1"; "print $\"{pub} {type2}\"" ]
+                ]
+                (fun td -> Expect.isEmpty (errsAt td "w.weir") "pub is still a name")
+        }
+        test "an attribute line and a doc sit above pub type" {
+            withFiles
+                [
+                    "k.weir",
+                    [
+                        "module K"
+                        "/// a tagged shape"
+                        "[<Tag \"kind\">]"
+                        "pub type K = A of {| x: int |} | B of {| y: int |}"
+                        "let read : seq<string> -> K"
+                        "let read lines = lines |> from json K"
+                    ]
+                    "use.weir",
+                    [
+                        "import \"./k.weir\" as K"
+                        "match K.read [\"{\\\"kind\\\": \\\"A\\\", \\\"x\\\": 1}\"] with"
+                        "| K.A a -> if a.x <> 1 then fail \"x\""
+                        "| K.B _ -> fail \"b\""
+                    ]
+                ]
+                (fun td ->
+                    Expect.isEmpty (errsAt td "k.weir") "the module checks"
+                    Expect.isEmpty (errsAt td "use.weir") "the importer checks"
+                    Expect.equal (Weir.Script.run (Path.Combine(td, "use.weir")) []) 0 "and runs")
         }
     ]
 

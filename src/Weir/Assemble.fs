@@ -94,6 +94,8 @@ let internal declName (code: string) : (int * int) option =
         identAt (indent + 3)
     elif trimmed.StartsWith "type " then
         identAt (indent + 4)
+    elif trimmed.StartsWith "pub type " then
+        identAt (indent + 8)
     elif trimmed.StartsWith "|" then
         identAt (afterAttrs (indent + 1))
     elif trimmed = "" then
@@ -1772,12 +1774,13 @@ let private bufStartsWith (b: PendBuf) (prefix: string) : bool =
 // district reads through it [D:derived-ord]
 let private bufIsTypeDecl (b: PendBuf) : bool =
     bufStartsWith b "type "
+    || bufStartsWith b "pub type "
     || (bufStartsWith b "[<"
         && (let mutable i = 2
             let mutable found = false
 
             while not found && i < b.Sb.Length do
-                if bufStartsWithAt b i ">] type " then
+                if bufStartsWithAt b i ">] type " || bufStartsWithAt b i ">] pub type " then
                     found <- true
 
                 i <- i + 1
@@ -2322,7 +2325,10 @@ let assembleWith (onMisaligned: int -> int -> unit) (numbered: (int * string) li
                                         // keywords cannot be entries, so a col-0
                                         // let/type bounds a runaway unclosed bracket
                                         | (kind, bline, _) :: _ when
-                                            indent = 0 && (piece.StartsWith "let " || piece.StartsWith "type ")
+                                            indent = 0
+                                            && (piece.StartsWith "let "
+                                                || piece.StartsWith "type "
+                                                || piece.StartsWith "pub type ")
                                             ->
                                             Error
                                                 $"line {lineNo}: statement at column 0 while the '{kind}' opened at line {bline} is still open — close the bracket"

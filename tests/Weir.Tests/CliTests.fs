@@ -1028,7 +1028,7 @@ let vendorClosureTests =
 
                 System.IO.File.WriteAllText(
                     System.IO.Path.Combine(wd, "types", "m.weir"),
-                    "module M\ntype T = { a: int }\n"
+                    "module M\npub type T = { a: int }\n"
                 )
 
                 Expect.exists

@@ -1,5 +1,28 @@
 # Changelog
 
+## v0.0.108
+
+### Changed
+
+- **A module's types are private unless they say `pub`.** `pub type
+  Case = { … }` exports a type; a plain `type` now stays inside the
+  module, where before every type was exported. This breaks existing
+  modules:
+  - A module whose signatures name its own types no longer checks
+    until those types say `pub`. The error is at the signature and
+    names the type to mark.
+  - A `pub type` whose field or case payload is a private type is an
+    error too, so a public value can always be read whole.
+  - An importer that names a module's private type, or a case of a
+    private union, gets an error saying to write `pub type` in the
+    module.
+  - Files written by `weir gen types` before this release need
+    regenerating; it now writes `pub type`.
+
+  Command signature files (`.weir/sigs/*.weir`) are unaffected. `pub`
+  is still an ordinary name everywhere except before `type` at the
+  start of a statement.
+
 ## v0.0.107
 
 ### Changed

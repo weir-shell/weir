@@ -598,14 +598,14 @@ let lspCrossFileTests =
                 "module Lib"
                 ""
                 "/// the context row"
-                "type Ctx = {"
+                "pub type Ctx = {"
                 "    /// the display name"
                 "    Name: string"
                 "    Port: int"
                 "}"
                 ""
                 "/// outcome marker"
-                "type Verdict ="
+                "pub type Verdict ="
                 "    | Good"
                 "    | Bad of int"
                 ""
@@ -1638,14 +1638,19 @@ let lspRenameMemberTests =
                 (Error "'Pair' is already a type visible here — pick another name")
                 "a type declared below"
 
-            let m = [ "module"; "type T = { f: int }"; "let mk : int -> T"; "let mk n = { f = n }" ]
+            let m = [
+                "module"
+                "pub type T = { f: int }"
+                "let mk : int -> T"
+                "let mk n = { f = n }"
+            ]
 
             Expect.equal
-                (ren "m.weir" m 2 6 "Rec")
-                (Ok [ (2, 6, 1); (3, 17, 1) ])
+                (ren "m.weir" m 2 10 "Rec")
+                (Ok [ (2, 10, 1); (3, 17, 1) ])
                 "a module's signature line references the type"
 
-            Expect.equal (ren "m.weir" m 2 12 "g") (Ok [ (2, 12, 1); (4, 14, 1) ]) "a module's field"
+            Expect.equal (ren "m.weir" m 2 16 "g") (Ok [ (2, 16, 1); (4, 14, 1) ]) "a module's field"
         }
         test "an anonymous record's field is no occurrence and does not refuse; a generic record's field" {
             let lines = [
@@ -1709,7 +1714,12 @@ let lspRenameMemberTests =
 
             System.IO.File.WriteAllLines(
                 System.IO.Path.Combine(dir, "lib.weir"),
-                [ "module"; "type T = { f: int }"; "let mk : int -> T"; "let mk n = { f = n }" ]
+                [
+                    "module"
+                    "pub type T = { f: int }"
+                    "let mk : int -> T"
+                    "let mk n = { f = n }"
+                ]
             )
 
             let main = System.IO.Path.Combine(dir, "main.weir")
@@ -2236,9 +2246,9 @@ let lspRenameTests =
                     [
                         "module"
                         ""
-                        "type Pt = { x: int; y: int }"
+                        "pub type Pt = { x: int; y: int }"
                         ""
-                        "type Shape ="
+                        "pub type Shape ="
                         "    | Circle of int"
                         "    | Square of Pt"
                     ]
@@ -2371,13 +2381,13 @@ let lspPolishTests =
             "import \"./lib.weir\" as Lib"
             ""
             "/// the config"
-            "type Cfg = { Host: string; Port: int }"
+            "pub type Cfg = { Host: string; Port: int }"
             ""
-            "type Verdict ="
+            "pub type Verdict ="
             "    | Good"
             "    | Bad of int"
             ""
-            "type Email = Email of string"
+            "pub type Email = Email of string"
             "    validate s ="
             "        if not (Str.contains \"@\" s) then fail \"no\""
             ""

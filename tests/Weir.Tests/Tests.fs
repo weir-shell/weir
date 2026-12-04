@@ -222,6 +222,7 @@ let allTests =
         selfFactTests
         scopeCellTests
         validatedTypeTests
+        pubTypeTests
         scriptTests
         multilineTests
         readProbes

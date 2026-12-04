@@ -4806,7 +4806,7 @@ let distillSession
                     lines
                     |> List.map (fun l -> l.TrimStart())
                     |> List.tryFind (fun l -> l <> "" && not (l.StartsWith "[<"))
-                    |> Option.exists (fun l -> l.StartsWith "type ")
+                    |> Option.exists (fun l -> l.StartsWith "type " || l.StartsWith "pub type ")
 
                 {
                     Key = name

@@ -142,6 +142,9 @@ and LoadedModule = {
     // importer — carried so the import-of-private error can suggest
     // the signature to add (type included)
     PrivateMembers: (string * Scheme) list
+    // a private type's name, or a private union's case -> its type
+    // [D:pub-types]
+    PrivateTypes: (string * string) list
     TypeNames: string list
     // each TypeDefs entry's identity [D:transitive-types]
     TypeOrigins: (string * string) list
@@ -1091,7 +1094,31 @@ let private mergeModule (tenv: TypeEnv) (lm: LoadedModule) : TypeEnv =
                      |> List.map (fun (n, s) -> n, renameScheme subst s)
                      |> Map.ofList)
                     tenv.ModulePrivate
+            ModulePrivateTypes = Map.add lm.Alias (Map.ofList lm.PrivateTypes) tenv.ModulePrivateTypes
     }
+
+// the file's private types a type reaches [D:pub-types]
+let private privateTypesIn (tenv: TypeEnv) (ty: Ty) : string list =
+    let rec walk (ty: Ty) : string list =
+        match ty with
+        | TFun(a, b) -> walk a @ walk b
+        | TSeq t -> walk t
+        | TTuple ts -> List.collect walk ts
+        | TRowVar(_, fields) -> fields |> List.collect (snd >> walk)
+        | TNamed(n, args) ->
+            (match Map.tryFind n tenv.OwnTypes with
+             | Some false -> [ n ]
+             | _ -> [])
+            @ List.collect walk args
+            @ (if n.StartsWith "{|" then
+                   match Map.tryFind n tenv.Types with
+                   | Some(Record rd) -> rd.Fields |> List.collect (snd >> walk)
+                   | _ -> []
+               else
+                   [])
+        | _ -> []
+
+    walk ty |> List.distinct
 
 let rec private checkStatementCore
     (gateExprs: bool)
@@ -1318,20 +1345,53 @@ let rec private checkStatementCore
             // (a script refuses the redeclaration: dup-type-decl)
             match Check.checkDecl (yieldImported decl.Name tenv) decl with
             | Error terr -> Error(typed StmtTag.Type terr)
+            | Ok _ when decl.Pub && sigCtx.IsNone ->
+                Error(
+                    typedAt
+                        StmtTag.Type
+                        decl.Span
+                        $"'pub' exports a module's type, and this is not a module — write 'type {decl.Name}'"
+                )
             | Ok tenv' ->
-                // the `validate` block types against the declared type
-                // [D:validated-types] — its purity is the post-check layer's
-                (match decl.Validate, Types.typeDefFor tenv' decl.Name with
-                 | Some v, Some(Union { Validated = Some id }) ->
-                     Check.typecheckValidator tenv' decl.Name v
-                     |> Result.map (fun te -> Some(id, te))
-                 | _ -> Ok None)
-                |> Result.mapError (typed StmtTag.Type)
-                |> Result.map (fun validator -> {
-                    Kind = KType(decl, validator)
-                    Env = tenv'
-                    Warnings = []
-                })
+                let tenv' = {
+                    tenv' with
+                        OwnTypes = Map.add decl.Name decl.Pub tenv'.OwnTypes
+                }
+
+                let held =
+                    if decl.Pub then
+                        match Types.typeDefFor tenv' decl.Name with
+                        | Some(Record rd) -> rd.Fields |> List.collect (snd >> privateTypesIn tenv')
+                        | Some(Union u) ->
+                            u.Cases
+                            |> List.collect (snd >> Option.toList >> List.collect (privateTypesIn tenv'))
+                        | None -> []
+                    else
+                        []
+
+                match held with
+                | t :: _ ->
+                    Error(
+                        typedAt
+                            StmtTag.Type
+                            decl.Span
+                            $"'pub type {decl.Name}' holds the private type '{t}' — write 'pub type {t}' too, so an importer can read the whole value"
+                    )
+                | [] ->
+
+                    // the `validate` block types against the declared type
+                    // [D:validated-types] — its purity is the post-check layer's
+                    (match decl.Validate, Types.typeDefFor tenv' decl.Name with
+                     | Some v, Some(Union { Validated = Some id }) ->
+                         Check.typecheckValidator tenv' decl.Name v
+                         |> Result.map (fun te -> Some(id, te))
+                     | _ -> Ok None)
+                    |> Result.mapError (typed StmtTag.Type)
+                    |> Result.map (fun validator -> {
+                        Kind = KType(decl, validator)
+                        Env = tenv'
+                        Warnings = []
+                    })
         | Ok(SSig(name, ty, nameSpan)) ->
             let sigErr msg = Error(typedAt StmtTag.Let nameSpan msg)
 
@@ -1355,6 +1415,11 @@ let rec private checkStatementCore
                     else
                         match Check.validateSigTy tenv nameSpan ty with
                         | Error terr -> Error(typed StmtTag.Let terr)
+                        | Ok(tenv', ty) when not (privateTypesIn tenv' ty).IsEmpty ->
+                            let t = privateTypesIn tenv' ty |> List.head
+
+                            sigErr
+                                $"the signature of '{name}' names the private type '{t}' — write 'pub type {t}' to export it, or keep it out of the signature"
                         | Ok(tenv', ty) ->
                             let line, col = translate ll nameSpan.Start.Col
 
@@ -1773,6 +1838,7 @@ let rec private checkStatementCore
                                 Modules = Map.remove lm.Alias tenv.Modules
                                 ModuleTypes = Map.remove lm.Alias tenv.ModuleTypes
                                 ModulePrivate = Map.remove lm.Alias tenv.ModulePrivate
+                                ModulePrivateTypes = Map.remove lm.Alias tenv.ModulePrivateTypes
                         }
                     else
                         tenv

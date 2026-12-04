@@ -7336,7 +7336,10 @@ let walkCohortTests =
         test "declaring a type an import already provides is an error naming the import [D:dup-type-decl]" {
             let td = tempDir "weir-dupim"
 
-            System.IO.File.WriteAllLines(System.IO.Path.Combine(td, "m.weir"), [| "module M"; "type T = { a: int }" |])
+            System.IO.File.WriteAllLines(
+                System.IO.Path.Combine(td, "m.weir"),
+                [| "module M"; "pub type T = { a: int }" |]
+            )
 
             try
                 let entry = [ "import \"./m.weir\" as M"; "type T = { b: int }"; "print \"x\"" ]
@@ -7360,10 +7363,10 @@ let walkCohortTests =
                 System.IO.Path.Combine(td, "e.weir"),
                 [|
                     "module"
-                    "type T = { id: string }"
+                    "pub type T = { id: string }"
                     "let a : unit -> T"
                     "let a () = { id = \"x\" }"
-                    "type T = { id: string; v: int }"
+                    "pub type T = { id: string; v: int }"
                 |]
             )
 
@@ -7463,7 +7466,7 @@ let walkCohortTests =
 
             System.IO.File.WriteAllLines(
                 System.IO.Path.Combine(wd, "types", "x.weir"),
-                [| "module X"; "type T = { a: int }" |]
+                [| "module X"; "pub type T = { a: int }" |]
             )
 
             try
@@ -8768,8 +8771,8 @@ let moduleSignatureTests =
                     "a.weir",
                     [
                         "module A"
-                        "type Verdict = Good of int | Bad"
-                        "type Pt = { x: int; v: Verdict }"
+                        "pub type Verdict = Good of int | Bad"
+                        "pub type Pt = { x: int; v: Verdict }"
                         "let origin : unit -> Pt"
                         "let origin () = { x = 0; v = Bad }"
                     ]
@@ -8799,7 +8802,7 @@ let moduleSignatureTests =
         test "a transitive type yields its name to a local declaration and keeps its values [D:transitive-types]" {
             let a = [
                 "module A"
-                "type Pt = { x: int }"
+                "pub type Pt = { x: int }"
                 "let origin : unit -> Pt"
                 "let origin () = { x = 0 }"
             ]
@@ -8863,7 +8866,7 @@ let moduleSignatureTests =
         test "a transitive union's case never makes a local constructor ambiguous [D:transitive-types]" {
             withDir
                 [
-                    "a.weir", [ "module A"; "type Color ="; "    | Red"; "    | Green" ]
+                    "a.weir", [ "module A"; "pub type Color ="; "    | Red"; "    | Green" ]
                     "b.weir",
                     [
                         "module B"
@@ -8896,7 +8899,7 @@ let moduleSignatureTests =
 
             withDir
                 [
-                    "a.weir", [ "module A"; "type Shape ="; "    | Circle of int"; "    | Square of int" ]
+                    "a.weir", [ "module A"; "pub type Shape ="; "    | Circle of int"; "    | Square of int" ]
                     "m.weir", area [ "    | Circle r -> r * 3"; "    | Square w -> w * w" ]
                     "partial.weir", area [ "    | Circle r -> r * 3" ]
                 ]
@@ -8998,7 +9001,7 @@ let moduleSignatureTests =
                     "k.weir",
                     [
                         "module K"
-                        "type Sh = Circle of int | Sq of int"
+                        "pub type Sh = Circle of int | Sq of int"
                         "let area : Sh -> int"
                         ""
                         "let area s ="
@@ -9009,7 +9012,7 @@ let moduleSignatureTests =
                     "y.weir",
                     [
                         "module Y"
-                        "type Doc = { name: string }"
+                        "pub type Doc = { name: string }"
                         "let render : Doc -> seq<string>"
                         ""
                         "let render d = d |> to yaml"
@@ -9110,7 +9113,7 @@ let moduleSignatureTests =
                     "t.weir",
                     [
                         "module T"
-                        "type Verdict = Good | Bad of int"
+                        "pub type Verdict = Good | Bad of int"
                         "let judge : int -> Verdict"
                         ""
                         "let judge n = if n > 0 then Good else Bad n"

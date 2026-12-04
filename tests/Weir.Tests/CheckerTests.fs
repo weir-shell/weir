@@ -2256,7 +2256,7 @@ let ambiguousCtorTests =
         test "an imported union does not make a local case ambiguous" {
             withTempDir "weir-ambx" (fun dir ->
                 let lib = System.IO.Path.Combine(dir, "lib.weir")
-                System.IO.File.WriteAllLines(lib, [ "module Lib"; "type Status = Ok | Failed" ])
+                System.IO.File.WriteAllLines(lib, [ "module Lib"; "pub type Status = Ok | Failed" ])
                 let main = System.IO.Path.Combine(dir, "main.weir")
 
                 System.IO.File.WriteAllLines(

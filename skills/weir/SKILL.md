@@ -2315,8 +2315,11 @@ conf |> Seq.iter print
   signature's types flow INTO its checking, and a generic sig (`'a ->
   'a`) is honoured — an impl that pins `'a` refuses as less-general.
   The sig precedes its impl; a sig without an impl is a check error.
-  `///` docs live ON the signature line. `type` declarations stay
-  auto-exported. SCRIPTS REFUSE the signature form. An imported type
+  `///` docs live ON the signature line. A type exports with `pub type
+  T = …` [D:pub-types]; a plain `type` is module-PRIVATE (importers
+  cannot name it, build it or match its cases). A signature naming a
+  private type, or a `pub type` holding one, is a check error; `pub`
+  outside a module refuses. SCRIPTS REFUSE the signature form. An imported type
   is `X.Ty` in ANY type position [D:qualified-type-names] — signature,
   field, case payload, the adapter slot (`from json X.Cfg`,
   `seq<X.Cfg>`), `Env.load`/`Args.load`, the literal `X.Cfg { … }` —
@@ -2339,7 +2342,7 @@ conf |> Seq.iter print
 // a module: the signed member exports, the unsigned one is private
 [
     "module Msig"
-    "type Verdict = Good of int | Bad"
+    "pub type Verdict = Good of int | Bad"
     ""
     "let raw n = n + 1"
     ""
@@ -2366,8 +2369,8 @@ print (show (M.raw 1))
 
 ```weir
 // two imports, one type name: each reached qualified [D:qualified-type-names]
-["module"; "type Cfg = { name: string }"] |> File.write "qtn-a.weir"
-["module"; "type Cfg = { name: string; port: int }"] |> File.write "qtn-b.weir"
+["module"; "pub type Cfg = { name: string }"] |> File.write "qtn-a.weir"
+["module"; "pub type Cfg = { name: string; port: int }"] |> File.write "qtn-b.weir"
 ```
 
 ```weir
@@ -2387,8 +2390,8 @@ let c = ["{}"] |> from json Cfg
 
 ```weir
 // an imported case in patterns, bare or qualified [D:qualified-case-patterns]
-["module"; "type Ref = Ref of string"] |> File.write "qcp-a.weir"
-["module"; "type Ref = Ref of int"] |> File.write "qcp-b.weir"
+["module"; "pub type Ref = Ref of string"] |> File.write "qcp-a.weir"
+["module"; "pub type Ref = Ref of int"] |> File.write "qcp-b.weir"
 ```
 
 ```weir

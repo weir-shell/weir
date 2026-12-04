@@ -6784,7 +6784,7 @@ echo "e2e ok: an own-line attribute above a multi-line record body assembles —
 # x imports: a module's ordered type sorts and compares in the importer
 cat > "$oddir/verlib.weir" <<'WEOF'
 module
-type Ver = { [<Ord 1>] major: int; [<Ord 2>] minor: int }
+pub type Ver = { [<Ord 1>] major: int; [<Ord 2>] minor: int }
 let mk : int -> int -> Ver
 let mk a b = { major = a; minor = b }
 WEOF
@@ -9214,7 +9214,7 @@ echo "e2e ok: union-only case-scoped help"
 # is a usage error (exit 2, no location); check warns at the Dir.create
 # and the warning goes once the load moves up; `mode` names `args.mode`
 jdir=$(mkweirtmp)
-printf 'module Contract\ntype Journal = { name: string }\n' > "$jdir/contract.weir"
+printf 'module Contract\npub type Journal = { name: string }\n' > "$jdir/contract.weir"
 printf 'module\nimport "contract.weir"\nlet pub : Journal -> string -> unit\nlet pub j msg = [msg] |> File.append j.name\n' > "$jdir/pub.weir"
 printf 'module\nimport "contract.weir"\nlet sub : Journal -> (string -> unit) -> unit\nlet sub j f = File.read j.name |> Seq.iter f\n' > "$jdir/sub.weir"
 cat > "$jdir/j3.weir" <<'WEOF'
@@ -10059,7 +10059,7 @@ echo "e2e ok: 100k-deep Seq.append / Seq.map / Seq.where / Seq.choose chains enu
 mdir=$(mkweirtmp)
 cat > "$mdir/paths.weir" <<'WEOF'
 module Paths
-type Ctx = { root: string; name: string }
+pub type Ctx = { root: string; name: string }
 let make : string -> string -> Ctx
 let make r n = { root = r; name = n }
 let describe : Ctx -> string
@@ -10231,7 +10231,7 @@ expect "an 18-level double diamond evaluates each module once" "131072" "$out"
 
 # a member named like a builtin is exported, reachable qualified; the bare
 # name stays the builtin [D:module-builtin-names]
-printf 'module Doc\ntype Doc = Text of string | Empty\nlet id : int -> int\nlet id n = n + 100\nlet render : Doc -> string\nlet render d =\n    match d with\n    | Text s -> s\n    | Empty -> ""\n' > "$mdir/bdoc.weir"
+printf 'module Doc\npub type Doc = Text of string | Empty\nlet id : int -> int\nlet id n = n + 100\nlet render : Doc -> string\nlet render d =\n    match d with\n    | Text s -> s\n    | Empty -> ""\n' > "$mdir/bdoc.weir"
 printf 'import "./bdoc.weir"\nprint $"{Doc.render (Doc.Text "hi")} {Doc.id 1} {id 1} {Text "b"}"\n' > "$mdir/bdoc-main.weir"
 out=$($BIN "$mdir/bdoc-main.weir" 2>&1)
 expect "builtin-named members export; the bare name stays the builtin" 'hi 101 1 Text "b"' "$out"
@@ -10239,8 +10239,8 @@ expect "builtin-named members export; the bare name stays the builtin" 'hi 101 1
 # qualified type names [D:qualified-type-names]: two imports declaring one
 # type name each stay reachable qualified; a bare name two imports declare
 # refuses naming both spellings; identity follows the declaring module
-printf 'module\ntype LangDefaults = { symbol: string }\nlet make : string -> LangDefaults\nlet make s = { symbol = s }\n' > "$mdir/qa.weir"
-printf 'module\ntype LangDefaults = { symbol: string; style: string }\nlet make : string -> LangDefaults\nlet make s = { symbol = s; style = "bold" }\n' > "$mdir/qb.weir"
+printf 'module\npub type LangDefaults = { symbol: string }\nlet make : string -> LangDefaults\nlet make s = { symbol = s }\n' > "$mdir/qa.weir"
+printf 'module\npub type LangDefaults = { symbol: string; style: string }\nlet make : string -> LangDefaults\nlet make s = { symbol = s; style = "bold" }\n' > "$mdir/qb.weir"
 printf 'import "./qa.weir" as A\nimport "./qb.weir" as B\nlet x = A.make "a"\nlet y = B.LangDefaults { symbol = "b"; style = "s" }\nlet r = ["{\\"symbol\\": \\"a\\"}"] |> from json A.LangDefaults\nprint $"{x.symbol} {y.style} {x == r}"\ny |> to json |> Seq.iter print\n' > "$mdir/qmain.weir"
 out=$($BIN "$mdir/qmain.weir" 2>&1)
 expect "two imports' same-named types, each reached qualified" 'a s true' "$out"
@@ -10268,8 +10268,8 @@ fi
 # imported and qualified cases in patterns [D:qualified-case-patterns]: an
 # imported case binds in let and parameter patterns; `A.Case` names the
 # import, and a bare case two imports declare names both spellings
-printf 'module Contract\ntype Ghost = Ghost of string\n' > "$mdir/pc-contract.weir"
-printf 'module PcB\ntype Ghost = Ghost of int\n' > "$mdir/pc-b.weir"
+printf 'module Contract\npub type Ghost = Ghost of string\n' > "$mdir/pc-contract.weir"
+printf 'module PcB\npub type Ghost = Ghost of int\n' > "$mdir/pc-b.weir"
 printf 'import "./pc-contract.weir"\nlet g = Contract.Ghost "S"\nlet (Ghost ghost) = g\nlet f (Ghost y) = y\nlet (Contract.Ghost q) = g\nlet m = match g with | Contract.Ghost x -> x\nprint $"{ghost}{f g}{q}{m}"\n' > "$mdir/pc-journal.weir"
 out=$($BIN "$mdir/pc-journal.weir" 2>&1)
 expect "an imported case binds in let/param patterns, qualified too" 'SSSS' "$out"
@@ -10283,7 +10283,7 @@ expect "a wrong qualifier names both types" "'PcB.Ghost' is a case of PcB.Ghost,
 # validated types [D:validated-types]: the case never constructs, T.create
 # is the one gate, and every boundary runs validate — an Args flag and a
 # JSON field refuse a bad value naming the flag / the field path; the REPL
-printf 'module Mail\ntype Email = Email of string\n    validate s = if not (Str.contains "@" s) then fail $"not an email: {s}"\ntype User = { name: string; email: Email }\n' > "$mdir/vt-mail.weir"
+printf 'module Mail\npub type Email = Email of string\n    validate s = if not (Str.contains "@" s) then fail $"not an email: {s}"\npub type User = { name: string; email: Email }\n' > "$mdir/vt-mail.weir"
 printf 'import "./vt-mail.weir"\n/// Sends mail.\ntype Cli = { recipient: Email }\nlet c = Args.load Cli\nlet (Email r) = c.recipient\nprint r\n' > "$mdir/vt-args.weir"
 out=$($BIN "$mdir/vt-args.weir" --recipient A@B 2>&1)
 expect "a validated flag parses and validates, stored exactly as given" "A@B" "$out"
@@ -15359,6 +15359,41 @@ gout=$(cd "$cldir/proj" && $BIN ghost.weir 2>&1 || true)
 expect "a module directory without a lock entry names the fix" "the lock has no entry for" "$gout"
 kill $clsrv 2>/dev/null || true
 echo "e2e ok: add module closure (add/import/run, restore, verify, re-add drops a file, three refusals + raw-URL teach + verbatim // + --path refusals + cycle, leaf unchanged, form switches, collision, unlocked dir)"
+
+# ---- pub type: a module's type exports by saying so [D:pub-types] ---------
+pubdir=$(mkweirtmp)
+cat > "$pubdir/m.weir" <<'WEOF'
+module M
+
+pub type Case = { name: string; n: int }
+type Hidden = { x: int }
+type Mode = Fast | Slow
+
+let make : string -> Case
+
+let make name =
+    let h = { x = 3 }
+    let _m = Fast
+    { name = name; n = h.x }
+WEOF
+printf '%s\n' 'import "./m.weir" as M' 'let c = M.make "a"' 'print $"{c.name} {c.n}"' > "$pubdir/use.weir"
+pout=$($BIN "$pubdir/use.weir" 2>&1) || fail "a pub type must cross: $pout"
+[ "$pout" = "a 3" ] || fail "the importer reads the pub type's fields: $pout"
+printf '%s\n' 'import "./m.weir" as M' 'let h = ["{}"] |> from json M.Hidden' 'print "ran"' > "$pubdir/priv.weir"
+pout=$($BIN "$pubdir/priv.weir" 2>&1) && fail "a private type must not be named by an importer: $pout"
+echo "$pout" | grep -qF "type 'M.Hidden' is private to its module" || fail "naming a private type must teach pub type: $pout"
+echo "$pout" | grep -qF "ran" && fail "the refusal is a check error — nothing runs: $pout"
+printf '%s\n' 'import "./m.weir" as M' 'let x = M.Fast' 'print "ran"' > "$pubdir/case.weir"
+pout=$($BIN check "$pubdir/case.weir" 2>&1) && fail "a private union's case must not cross: $pout"
+echo "$pout" | grep -qF "is a case of the private type 'Mode'" || fail "a private case must name its type: $pout"
+printf '%s\n' 'module L' 'type Hidden = { x: int }' 'let make : int -> Hidden' 'let make n = { x = n }' > "$pubdir/leak.weir"
+pout=$($BIN check "$pubdir/leak.weir" 2>&1) && fail "a signature naming a private type must refuse: $pout"
+echo "$pout" | grep -qF "leak.weir:3:5" || fail "the leak is located at the signature: $pout"
+echo "$pout" | grep -qF "names the private type 'Hidden'" || fail "the leak names the type: $pout"
+printf '%s\n' 'pub type T = { x: int }' 'print "ran"' > "$pubdir/script.weir"
+pout=$($BIN "$pubdir/script.weir" 2>&1) && fail "pub outside a module must refuse: $pout"
+echo "$pout" | grep -qF "this is not a module" || fail "pub in a script must say why: $pout"
+echo "e2e ok: pub type (a pub type crosses, a private type and its cases do not, a leaking signature refuses at its line, pub outside a module refuses)"
 
 # ---- the homepage quotes the compiler [D:hero] ----------------------------
 # site/src/pages/index.astro quotes four outputs verbatim; all are pinned

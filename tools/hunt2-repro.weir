@@ -463,7 +463,7 @@ let h5 d =
 
 let h6Doc = <<<
     module Doc
-    type Node =
+    pub type Node =
         | Text of string
         | Para of string
     let id : int -> int
@@ -750,7 +750,7 @@ let h20 d =
 // ---- H21: a transitively reachable union makes a local constructor ambiguous --
 
 let h21 d =
-    let _a = put d "a.weir" ["module A"; "type Color ="; "    | Red"; "    | Green"]
+    let _a = put d "a.weir" ["module A"; "pub type Color ="; "    | Red"; "    | Green"]
     let _b = put d "b.weir" ["module B"; "import \"./a.weir\" as A"; "let pick : unit -> Color"; "let pick () = A.Red"]
     let r = runAt d "30" (put d "m.weir" ["import \"./b.weir\" as B"; "type Light ="; "    | Red"; "    | Off"; "let x = Red"; "print $\"{x} {B.pick ()}\""])
     failing [ ("a local Red beside B's transitive Color", prints "Red Red" r) ]
@@ -776,7 +776,7 @@ let h22 d =
 // ---- H23: imported union cases can't type an unannotated parameter ------------
 
 let h23 d =
-    let _a = put d "a.weir" ["module A"; "type Shape ="; "    | Circle of int"; "    | Square of int"]
+    let _a = put d "a.weir" ["module A"; "pub type Shape ="; "    | Circle of int"; "    | Square of int"]
     let src = ["import \"./a.weir\" as A"; "let area s ="; "    match s with"; "    | Circle r -> r * 3"; "    | Square w -> w * w"; "print $\"{area (A.Circle 2)}\""]
     let r = runAt d "30" (put d "m.weir" src)
     failing [ ("an imported case types the param", prints "6" r) ]

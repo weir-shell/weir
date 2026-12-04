@@ -86,6 +86,7 @@ let isTyvarTick (s: string) (i: int) : bool =
             j > 0 && rest.StartsWith ":" && not (rest.StartsWith "::")
 
         word "type"
+        || (word "pub" && head.Substring(4).TrimStart().StartsWith "type ")
         || word "and"
         || (word "let" && beforeEq ())
         || (head.StartsWith "|" && pre.Contains " of " && not (pre.Contains "->"))

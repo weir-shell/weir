@@ -669,7 +669,7 @@ let typePositionAt (stmtBefore: string) : bool =
     let s = stmtBefore.TrimStart()
     let t = s.TrimEnd()
 
-    s.StartsWith "type "
+    (s.StartsWith "type " || s.StartsWith "pub type ")
     && not (t.EndsWith "[<")
     && (t.EndsWith ":"
         || t.EndsWith "*"
