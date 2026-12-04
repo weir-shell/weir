@@ -1043,8 +1043,9 @@ type private Adapter() =
         | "next"
         | "stepIn"
         | "stepOut" as command ->
-            toChild (jfields { "do", command }) |> ignore
-
+            // the answer goes out before the script moves: its next stop
+            // is an event, and an event never precedes this response
+            // [D:step-debugger]
             respond
                 request
                 true
@@ -1054,6 +1055,7 @@ type private Adapter() =
                         "allThreadsContinued", true
                 })
 
+            toChild (jfields { "do", command }) |> ignore
             true
         | "pause" ->
             respond request false "a running script stops at its next breakpoint; pause is not supported" ignore
