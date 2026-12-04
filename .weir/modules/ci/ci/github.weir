@@ -1,0 +1,34 @@
+#weir 0.0.108
+/// GitHub Actions' workflow commands and files, as text
+module CiGithub
+
+// a workflow command's message: a line break would end the command
+let pure escaped text =
+    text |> Str.replace "%" "%25" |> Str.replace "\u{d}" "%0D" |> Str.replace "\n" "%0A"
+
+// a property value also ends at ',' and ':'
+let pure property text =
+    escaped text |> Str.replace ":" "%3A" |> Str.replace "," "%2C"
+
+/// A workflow command: its name, its properties and its message.
+let command: string -> seq<string * string> -> string -> string
+
+let pure command name props message =
+    let head =
+        if Seq.isEmpty props then
+            name
+        else
+            let rendered = props |> Seq.map (fun (k, v) -> k + "=" + property v) |> Str.join ","
+            $"{name} {rendered}"
+    $"::{head}::{escaped message}"
+
+/// The lines that give `name` the value in $GITHUB_OUTPUT: a value of
+/// several lines takes the delimiter form.
+let assignment: string -> string -> seq<string>
+
+let assignment name value =
+    if not (Str.contains "\n" value || Str.contains "\u{d}" value) then
+        [$"{name}={value}"]
+    else
+        let mark = $"weir_{Uuid.v4 ()}"
+        [$"{name}<<{mark}"; value; mark]

@@ -1,0 +1,28 @@
+{
+  "schemaVersion": 2,
+  "artifacts": [
+    {
+      "kind": "module",
+      "name": "ci",
+      "url": "https://raw.githubusercontent.com/weir-shell/lib/e85fb708840117ffcc2b68a29a8dbc0d0424fb12/modules/",
+      "sha256": "e78e6be8faf649417f02ef07ad082fc2a7526d6279fa9f9c319e429c516ff20b",
+      "path": "modules/ci",
+      "commit": "e85fb708840117ffcc2b68a29a8dbc0d0424fb12",
+      "entry": "ci.weir",
+      "files": [
+        {
+          "path": "ci.weir",
+          "sha256": "eadacdb454c74b2e1c0dc55a225470d720ac3f44df9657944f568c3340f98388"
+        },
+        {
+          "path": "ci/github.weir",
+          "sha256": "697a094508b2086b1ca593784b073b21d6b3d5ceca00d7349dc0713d78c88e39"
+        },
+        {
+          "path": "ci/gitlab.weir",
+          "sha256": "618c79a7c2a181f816f5200763345c4f89d96eee527e87917ecba6049413d9ea"
+        }
+      ]
+    }
+  ]
+}

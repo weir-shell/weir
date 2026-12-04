@@ -1,0 +1,239 @@
+#weir 0.0.108
+/// CI from a script, whichever CI runs it
+module Ci
+
+import "./ci/github.weir" as Gh
+import "./ci/gitlab.weir" as Gl
+
+/// The CI a script runs under; `Other` is one that only says `CI=true`.
+pub type Provider = GitHub | GitLab | Other
+
+/// What the run says of itself.
+pub type Context = {
+    provider: Provider
+    repository: string
+    sha: string
+    /// the branch or tag, by its short name
+    refName: string
+    /// what started the run: `push`, `pull_request`, `merge_request_event`…
+    event: string
+    runId: string
+    actor: string
+}
+
+type GithubRun = {
+    [<Wire "GITHUB_REPOSITORY">] repository: string
+    [<Wire "GITHUB_SHA">] sha: string
+    [<Wire "GITHUB_REF_NAME">] refName: string
+    [<Wire "GITHUB_EVENT_NAME">] event: string
+    [<Wire "GITHUB_RUN_ID">] runId: string
+    [<Wire "GITHUB_ACTOR">] actor: string
+}
+
+type GitlabRun = {
+    [<Wire "CI_PROJECT_PATH">] repository: string
+    [<Wire "CI_COMMIT_SHA">] sha: string
+    [<Wire "CI_COMMIT_REF_NAME">] refName: string
+    [<Wire "CI_PIPELINE_SOURCE">] event: string
+    [<Wire "CI_PIPELINE_ID">] runId: string
+    [<Wire "GITLAB_USER_LOGIN">] actor: string
+}
+
+/// The CI this script runs under, or None on a laptop.
+let provider: unit -> Option<Provider>
+
+let provider () =
+    if Env.get "GITHUB_ACTIONS" == Some "true" then Some GitHub
+    elif Env.get "GITLAB_CI" == Some "true" then Some GitLab
+    elif Env.get "CI" == Some "true" || Env.get "CI" == Some "1" then Some Other
+    else None
+
+/// True under any CI.
+let isCi: unit -> bool
+
+let isCi () = provider () |> Option.isSome
+
+/// The run's repository, commit, ref, event, run id and actor, where
+/// the CI is one this module knows. A variable the CI did not set is a
+/// raise naming it.
+let context: unit -> Option<Context>
+
+let context () =
+    match provider () with
+    | Some GitHub ->
+        let r = Env.load GithubRun
+        Some { provider = GitHub; repository = r.repository; sha = r.sha; refName = r.refName; event = r.event; runId = r.runId; actor = r.actor }
+    | Some GitLab ->
+        let r = Env.load GitlabRun
+        Some { provider = GitLab; repository = r.repository; sha = r.sha; refName = r.refName; event = r.event; runId = r.runId; actor = r.actor }
+    | _ -> None
+
+// a variable that names a file or a directory; empty is unset
+let named variable =
+    Env.get variable |> Option.bind (fun v -> if Str.isEmpty v then None else Some v)
+
+let annotate level message =
+    match provider () with
+    | Some GitHub -> print (Gh.command level [] message)
+    | _ -> printerr $"{level}: {message}"
+
+/// An error on the run: an annotation where the CI has them, a plain
+/// `error: …` on stderr elsewhere. It does not fail the script: raise
+/// or `exit` for that.
+let error: string -> unit
+
+let error message = annotate "error" message
+
+/// A warning.
+let warning: string -> unit
+
+let warning message = annotate "warning" message
+
+/// A notice.
+let notice: string -> unit
+
+let notice message = annotate "notice" message
+
+// a path as read from the checkout, where the CI says where that is
+let checkoutPath file =
+    let root =
+        match provider () with
+        | Some GitHub -> named "GITHUB_WORKSPACE"
+        | Some GitLab -> named "CI_PROJECT_DIR"
+        | _ -> None
+    match root with
+    | Some dir -> Path.relativeTo dir file
+    | None -> file
+
+let annotateAt level at message =
+    match provider () with
+    | Some GitHub ->
+        let props = [("file", checkoutPath at.file); ("line", $"{at.line}"); ("col", $"{at.col}")]
+        print (Gh.command level props message)
+    | _ -> printerr $"{checkoutPath at.file}:{at.line}:{at.col}: {level}: {message}"
+
+/// An error on a line of a file. `at` is a `try located` failure's
+/// `at`, or any `RaisedAt` you build. GitHub shows it in the pull
+/// request's diff; elsewhere it is a `file:line:col: error: …` line.
+let errorAt: RaisedAt -> string -> unit
+
+let errorAt at message = annotateAt "error" at message
+
+/// A warning on a line of a file.
+let warningAt: RaisedAt -> string -> unit
+
+let warningAt at message = annotateAt "warning" at message
+
+/// A notice on a line of a file.
+let noticeAt: RaisedAt -> string -> unit
+
+let noticeAt at message = annotateAt "notice" at message
+
+let seconds () = Instant.epochMs (Instant.now ()) / 1000
+
+/// Runs `body` inside a collapsible group of the job log, where the CI
+/// has them; elsewhere it is the body.
+let group: string -> (unit -> 'a) -> 'a
+
+let group title body =
+    match provider () with
+    | Some GitHub ->
+        within
+            print (Gh.command "group" [] title)
+            body ()
+        always
+            print (Gh.command "endgroup" [] "")
+    | Some GitLab ->
+        let name = Gl.sectionName title
+        within
+            print (Gl.sectionStart (seconds ()) name title)
+            body ()
+        always
+            print (Gl.sectionEnd (seconds ()) name)
+    | _ -> body ()
+
+/// Gives a later step or job a value. The name is letters, digits and
+/// `_`, starting with a letter or `_`, on every CI. GitHub reads it as
+/// `steps.<id>.outputs.<name>`. GitLab reads a dotenv report: name the
+/// file in `WEIR_CI_DOTENV` and under `artifacts:reports:dotenv`, and
+/// the value must be one line. Elsewhere nothing happens.
+let output: string -> string -> unit
+
+let output name value =
+    if not (Str.isMatch @"^[A-Za-z_][A-Za-z0-9_]*$" name) then
+        fail $"not a name for an output: '{name}' — letters, digits and '_', starting with a letter or '_'"
+    match provider () with
+    | Some GitHub -> named "GITHUB_OUTPUT" |> Option.iter (fun file -> Gh.assignment name value |> File.append file)
+    | Some GitLab ->
+        match named "WEIR_CI_DOTENV" with
+        | Some file -> [Gl.dotenvLine name value] |> File.append file
+        | None -> fail $"GitLab reads an output from a dotenv report: set WEIR_CI_DOTENV to the file listed under artifacts:reports:dotenv (output '{name}')"
+    | _ -> ()
+
+/// Appends Markdown lines to the job's summary page. Only GitHub has
+/// one; elsewhere nothing happens.
+let summary: seq<string> -> unit
+
+let summary lines =
+    match provider () with
+    | Some GitHub -> named "GITHUB_STEP_SUMMARY" |> Option.iter (fun file -> lines |> File.append file)
+    | _ -> ()
+
+/// Hides a secret's value in everything the job logs from here on.
+/// Nothing happens on a laptop. A CI that cannot hide a value while
+/// the job runs is a raise, so a script never believes a secret hidden
+/// when it is not.
+let mask: Secret -> unit
+
+let mask secret =
+    match provider () with
+    | Some GitHub -> print (Gh.command "add-mask" [] (Secret.reveal secret))
+    | Some GitLab -> fail "GitLab cannot hide a value while the job runs: mark the variable masked in the project's CI/CD settings"
+    | Some Other -> fail "this CI is not one the module can mask on: hide the value in the CI's own settings"
+    | None -> ()
+
+// one line of `weir test --json`: a case, a file's own result, or the
+// closing summary (every field the others lack is absent)
+type TestLine = {
+    file: Option<string>
+    name: Option<string>
+    ok: Option<bool>
+    message: Option<string>
+    at: Option<RaisedAt>
+}
+
+// a failing line, with the place to annotate when the line names one
+type Failure = { what: string; at: Option<RaisedAt> }
+
+let pure failure l =
+    if l.ok == Some false then
+        let message = l.message |> Option.defaultValue "failed"
+        let what =
+            match l.name with
+            | Some name -> $"{name}: {message}"
+            | None -> message
+        let at =
+            match l.at with
+            | Some at -> Some at
+            | None -> l.file |> Option.map (fun file -> { file = file; line = 1; col = 1 })
+        Some { what = what; at = at }
+    else
+        None
+
+/// Turns the lines of `weir test --json` into errors, one per failure,
+/// at the failing line when the test reported one. Returns the number
+/// of failures.
+let annotateTests: seq<string> -> int
+
+let annotateTests lines =
+    let failures =
+        lines
+        |> Seq.where Str.nonEmpty
+        |> from jsonl TestLine
+        |> Seq.choose failure
+        |> Seq.freeze
+    for f in failures do
+        match f.at with
+        | Some at -> errorAt at f.what
+        | None -> error f.what
+    failures |> Seq.length
