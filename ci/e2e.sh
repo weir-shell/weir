@@ -444,6 +444,8 @@ pyfix="$PWD/ci/py"
 command -v cygpath >/dev/null 2>&1 && pyfix=$(cygpath -w "$pyfix")
 case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*) pysep=';' ;; *) pysep=':' ;; esac
 export PYTHONPATH="$pyfix${PYTHONPATH:+$pysep$PYTHONPATH}"
+# Tab lists its candidates here, wherever fzf is installed [D:tab-finder]
+export WEIR_TAB_FINDER=0
 
 # macOS ships no GNU timeout — a background-watchdog polyfill (same
 # contract: run the command, kill it after N seconds, nonzero on kill).
