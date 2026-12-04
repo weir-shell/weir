@@ -435,7 +435,7 @@ let resolveSigFile (scriptDir: string) (decl: SigDecl) : Result<string, string> 
                 match (if IO.File.Exists current then ownedByOther () else None) with
                 | Some other ->
                     Error
-                        $"#sig {decl.Tool}: sigs/{sigFileName decl.Tool} is the signature of '{Eval.sanitizeTtyEcho other}' (the lock records it under its legacy name) — regenerate that one, which moves it to its own name: weir add sig '{Eval.sanitizeTtyEcho other}'"
+                        $"#sig {decl.Tool}: sigs/{sigFileName decl.Tool} is the signature of '{Eval.sanitizeTtyEcho other}' (the lock records it under its legacy name) — regenerate that one, which moves it to its own name: weir sig add '{Eval.sanitizeTtyEcho other}'"
                 | None -> Ok current
 
 // the decl's head line carries the TYPE's doc, never a field's or a
@@ -532,7 +532,7 @@ let loadSigs (path: string) (decls: SigDecl list) : Diagnostic list * SigInfo li
                     if locked then
                         "the lock records it; the file should be checked in — restore cannot regenerate a signature"
                     else
-                        $"generate it: weir add sig {quoteData decl.Tool}"
+                        $"generate it: weir sig add {quoteData decl.Tool}"
 
                 diags.Add(
                     mk
@@ -1833,7 +1833,7 @@ module SigLookup =
         Collections.Generic.Dictionary<string, DateTime * SigInfo option>()
 
     /// `$XDG_CONFIG_HOME/weir/sigs` (`~/.config/weir/sigs`; `%APPDATA%`
-    /// on Windows) — `weir add sig --global` writes here
+    /// on Windows) — `weir sig add --global` writes here
     let userDir () : string =
         IO.Path.Combine(Builtins.configDir (), "weir", "sigs")
 
@@ -1892,7 +1892,7 @@ type DynMechanism =
     | DynRefused
 
 /// "git" runs only weir's own fixed git commands, so any sig has it;
-/// "cobra" runs the tool, so only a sig from the user dir (`add sig
+/// "cobra" runs the tool, so only a sig from the user dir (`sig add
 /// --global`) has it — a project's loads unasked
 let dynamicFor (userDir: string) (si: SigInfo) : DynMechanism =
     match si.Dynamic with
@@ -1919,7 +1919,7 @@ let dynamicFor (userDir: string) (si: SigInfo) : DynMechanism =
 /// the hint a refused cobra sig gets, once per session per tool
 let dynamicHint (tool: string) : string =
     let t = Eval.sanitizeTtyEcho tool
-    $"dynamic completion for {t} needs a user-level sig: weir add sig --global {t}"
+    $"dynamic completion for {t} needs a user-level sig: weir sig add --global {t}"
 
 // the tool's own values for the word at the end of `argText` (the text
 // after the head, alias-expanded) [D:sig-dynamic-complete]: None defers to

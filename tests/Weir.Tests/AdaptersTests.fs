@@ -10331,7 +10331,7 @@ let hunt3r4SafetyTests =
         }
     ]
 
-// hunt 3 round 5's safety items; the Http.expect body, add schema and
+// hunt 3 round 5's safety items; the Http.expect body, schema add and
 // Args.load halves are e2e cells
 let hunt3r5SafetyTests =
     testList "hunt-3r5 safety" [
@@ -11697,7 +11697,7 @@ let hunt3r5FormatTests =
                 "declare the field Yaml to keep its digits"
                 "yaml"
         }
-        test "gen types: format uint64 drafts the digit-keeping Yaml node [D:schema-uint64]" {
+        test "schema types: format uint64 drafts the digit-keeping Yaml node [D:schema-uint64]" {
             let g =
                 gen
                     """{ "type": "object", "required": ["n", "k"],
@@ -11710,7 +11710,7 @@ let hunt3r5FormatTests =
             Expect.stringContains g "n: format uint64 — drafted Yaml" "the note"
         }
         test
-            "gen types: a required + nullable field is noted — None writes the key omitted [D:schema-required-nullable]" {
+            "schema types: a required + nullable field is noted — None writes the key omitted [D:schema-required-nullable]" {
             let g =
                 gen
                     """{ "type": "object", "required": ["name", "parent", "note", "legacy"],
@@ -11726,7 +11726,7 @@ let hunt3r5FormatTests =
             Expect.isFalse (g.Contains "name: required") "a required non-null field is plain"
         }
         test
-            "gen types: the enum note lists null only when the enum holds it and the type allows it [D:schema-enum-null]" {
+            "schema types: the enum note lists null only when the enum holds it and the type allows it [D:schema-enum-null]" {
             let g =
                 gen
                     """{ "type": "object",
@@ -11945,7 +11945,7 @@ let hunt3r6FormatTests =
                 (VStr "mode: 0644")
                 "the drafted Yaml field reads its sample and keeps the text"
         }
-        test "gen types escapes wire keys, drops a key a literal cannot spell, quotes notes [D:infer-wire-sanitize]" {
+        test "schema types escapes wire keys, drops a key a literal cannot spell, quotes notes [D:infer-wire-sanitize]" {
             let g =
                 gen
                     "{ \"type\": \"object\", \"additionalProperties\": false, \"properties\": { \"p\\\"q\": { \"type\": \"string\" }, \"r\\\\s\": { \"type\": \"string\" }, \"a\\u001b]52;c;x\\u0007b\": { \"type\": \"string\" }, \"x\": { \"enum\": [\"a\", \"b\\r\"] } } }"
@@ -12003,7 +12003,7 @@ let hunt3r6FormatTests =
                 "{\"200\":\"a\"}"
                 "the key is still the string 200"
         }
-        test "gen types: format uint64 under a nullable anyOf/oneOf drafts Option<Yaml> [D:schema-uint64]" {
+        test "schema types: format uint64 under a nullable anyOf/oneOf drafts Option<Yaml> [D:schema-uint64]" {
             let g =
                 gen
                     """{ "type": "object",
@@ -12017,7 +12017,7 @@ let hunt3r6FormatTests =
 
 let hunt3r7SafetyTests =
     // hunt-3 round 7, safety: userinfo masked through the last @
-    // [D:url-redact], a "" key in gen types and a bidi wire key
+    // [D:url-redact], a "" key in schema types and a bidi wire key
     // [D:infer-wire-escape], the .weir/ writer lock and whole-file
     // replace [D:weir-dir-lock], schema messages escape their data
     // [D:error-data-escape]
@@ -12078,7 +12078,7 @@ let hunt3r7SafetyTests =
 
             Expect.equal (Weir.Http.stripUserinfo "https://h/users/@me") "https://h/users/@me" "a path @ is data"
         }
-        test "gen types drops a \"\" property key with a note, as #infer does [D:infer-wire-escape]" {
+        test "schema types drops a \"\" property key with a note, as #infer does [D:infer-wire-escape]" {
             let t =
                 gen """{"type":"object","properties":{"":{"type":"string"},"ok":{"type":"string"}}}"""
 

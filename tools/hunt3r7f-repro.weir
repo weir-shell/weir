@@ -834,7 +834,7 @@ let bProj d name =
     ["x"] |> File.write $"{proj}/.git"
     proj
 
-let bAddSchema proj port n = runIn proj "30" ["add"; "schema"; $"http://127.0.0.1:{port}/{n}.json"; "--as"; n]
+let bAddSchema proj port n = runIn proj "30" ["schema"; "add"; $"http://127.0.0.1:{port}/{n}.json"; "--as"; n]
 
 // ---- H3R7-T3-1: URL userinfo with a raw / ? # @ leaks ------------------------------
 
@@ -874,8 +874,8 @@ let h3r7t31 d =
             ($"show / a hole / Plan.preview / the 'cannot reach' error of http://deploy:{pw}@127.0.0.1:1/x must never show the password (exit {codeOf r}: {diagOf r |> oneLine})", codeOf r == 0 && not (t31Leaks (diagOf r) (pw, tail))))
         |> Seq.freeze
     let proj = bProj d "p"
-    let add = runIn proj "30" ["add"; "schema"; "http://deploy:Tr0ub/4dorQ5@127.0.0.1:1/s.json"; "--as"; "s"]
-    let addCase = ($"weir add schema of http://deploy:Tr0ub/4dorQ5@…: the error must never show the password (exit {codeOf add}: {diagOf add |> oneLine})", codeOf add <> 0 && not (t31Leaks (diagOf add) ("Tr0ub/4dorQ5", "4dorQ5")))
+    let add = runIn proj "30" ["schema"; "add"; "http://deploy:Tr0ub/4dorQ5@127.0.0.1:1/s.json"; "--as"; "s"]
+    let addCase = ($"weir schema add of http://deploy:Tr0ub/4dorQ5@…: the error must never show the password (exit {codeOf add}: {diagOf add |> oneLine})", codeOf add <> 0 && not (t31Leaks (diagOf add) ("Tr0ub/4dorQ5", "4dorQ5")))
     let send = put d "send.weir" t31Send
     let proxies =
         [("http://u:SEC/RETQ6@h:99999", "RETQ6"); ("http://u:p@ssQ7@h:99999", "ssQ7"); ("//u:hunter2Q8@h:99999", "hunter2Q8")]
@@ -889,13 +889,13 @@ let h3r7t31 d =
 
 // the lockfile racer: WEIRBIN DIR MODE N, against DIR/p/.weir with fake
 // tools t1..t6 in DIR/bin (`--help` lists --only-tN):
-//   one   one `add sig t1` into a fresh project -> `one ok=<0|1> <detail>`
-//   inode `add sig t1`, then `add sig t2` and `add sig t1` again: does each
+//   one   one `sig add t1` into a fresh project -> `one ok=<0|1> <detail>`
+//   inode `sig add t1`, then `sig add t2` and `sig add t1` again: does each
 //         rewrite replace lock.json / sigs/t1.weir (a new inode)? -> `inode
 //         lock=<same|new> sig=<same|new>`
 //   term/kill  N times: an 8 MB lock, SIGTERM/SIGKILL the moment lock.json
 //         changes -> `<mode> torn=<k>/<n> <detail>`
-//   par   N times: six parallel `add sig` into a fresh .weir -> `par
+//   par   N times: six parallel `sig add` into a fresh .weir -> `par
 //         bad=<k>/<n> <detail>` (bad: an entry or sig file lost, or an add
 //         failed)
 let t32Py = <<<
@@ -918,7 +918,7 @@ let t32Py = <<<
         try: return json.loads(data), len(data)
         except Exception: return None, len(data)
     def add(t):
-        return subprocess.Popen([w, "add", "sig", t], cwd=p, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+        return subprocess.Popen([w, "sig", "add", t], cwd=p, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
     def names_in(doc): return sorted(a.get("name") for a in doc.get("artifacts", []))
     def sig(t): return os.path.join(wd, "sigs", t + ".weir")
     bad = 0; detail = {}
@@ -991,9 +991,9 @@ let h3r7t32 d =
     let par = t32Run d "par" 4
     failing [
         ($"a re-add must replace lock.json and the sig file whole (temp + rename: a new inode), never rewrite them in place ({ino})", ino == "inode lock=new sig=new")
-        ($"SIGTERM to weir add sig the moment an 8 MB lock.json changes: the lock must never be torn ({term})", term |> Str.startsWith "term torn=0/")
+        ($"SIGTERM to weir sig add the moment an 8 MB lock.json changes: the lock must never be torn ({term})", term |> Str.startsWith "term torn=0/")
         ($"SIGKILL at the same moment: the lock must never be torn ({killed})", killed |> Str.startsWith "kill torn=0/")
-        ($"six parallel weir add sig into one project: every entry and sig file kept, no add failing ({par})", par |> Str.startsWith "par bad=0/")
+        ($"six parallel weir sig add into one project: every entry and sig file kept, no add failing ({par})", par |> Str.startsWith "par bad=0/")
     ]
 
 // ---- H3R7-T3-3: message sinks pass raw ESC/BEL/CR, piped -----------------------------
@@ -1016,9 +1016,9 @@ let h3r7t33 d =
         let imp = put proj "imp.weir" ["import \"./no" + esc + "cfile.weir\" as M"]
         let cnf = put proj "cnf.weir" ["^ech" + esc + "co hi"]
         let cases = [
-            ("weir gen types <data> (an unexpected argument)", at ["gen"; "types"; t33Data])
-            ("weir gen types --schema <data> (no locked schema)", at ["gen"; "types"; "--schema"; t33Data])
-            ("weir gen types --schema s --as <data>", at ["gen"; "types"; "--schema"; "s"; "--as"; t33Data])
+            ("weir schema types <data> (an unexpected argument)", at ["gen"; "types"; t33Data])
+            ("weir schema types <data> (no locked schema)", at ["schema"; "types"; t33Data])
+            ("weir schema types s --as <data>", at ["schema"; "types"; "s"; "--as"; t33Data])
             ("weir fmt --<data> (an unknown flag)", at ["fmt"; "--" + t33Data])
             ("weir check --<data> (an unknown flag)", at ["check"; "--" + t33Data])
             ("weir check of `grep --co<ESC>c` under #sig grep (the warning's flag quote)", at ["check"; sigf])
@@ -1031,7 +1031,7 @@ let h3r7t33 d =
             |> Seq.freeze
         Seq.append [($"the fixture schema adds (exit {codeOf add}: {diagOf add |> oneLine})", codeOf add == 0)] sinkCases |> failing)
 
-// ---- H3R7-T3-4: add schema quotes a remote $ref raw ----------------------------------
+// ---- H3R7-T3-4: schema add quotes a remote $ref raw ----------------------------------
 
 // an unresolvable plain $ref refuses, naming it
 let ctlBRefPlain d =
@@ -1043,11 +1043,11 @@ let h3r7t34 d =
     bSchemas d [("ref", """{"type":"object","properties":{"e":{"$ref":"#/x\u001b]52;c;QQ==\u0007"}}}""")] (fun port ->
         let r = bAddSchema (bProj d "p") port "ref"
         let cases = [
-            ($"weir add schema of a schema whose unresolvable $ref holds OSC 52, piped: the refusal must escape it (exit {codeOf r}: {visible (diagOf r)})", codeOf r <> 0 && (diagOf r |> Str.contains "$ref") && not (rawCtl (diagOf r)))
+            ($"weir schema add of a schema whose unresolvable $ref holds OSC 52, piped: the refusal must escape it (exit {codeOf r}: {visible (diagOf r)})", codeOf r <> 0 && (diagOf r |> Str.contains "$ref") && not (rawCtl (diagOf r)))
         ]
         failing cases)
 
-// ---- H3R7-T3-5: gen types fails on a "" property key -----------------------------------
+// ---- H3R7-T3-5: schema types fails on a "" property key -----------------------------------
 
 // read one JSON document through the generated type `T` and write it back
 let t35Read proj n ty doc =
@@ -1059,7 +1059,7 @@ let ctlBGenPlain d =
     bSchemas d [("gp", """{"type":"object","properties":{"ok":{"type":"string"}}}""")] (fun port ->
         let proj = bProj d "p"
         let add = bAddSchema proj port "gp"
-        let gen = runIn proj "30" ["gen"; "types"; "--schema"; "gp"]
+        let gen = runIn proj "30" ["schema"; "types"; "gp"]
         let r = t35Read proj "gp" "Gp" """{"ok": "b"}"""
         codeOf add == 0 && codeOf gen == 0 && outOf r == "{\"ok\":\"b\"}")
 
@@ -1067,12 +1067,12 @@ let h3r7t35 d =
     bSchemas d [("k", """{"type":"object","properties":{"":{"type":"string"},"ok":{"type":"string"}}}""")] (fun port ->
         let proj = bProj d "p"
         let add = bAddSchema proj port "k"
-        let gen = runIn proj "30" ["gen"; "types"; "--schema"; "k"]
+        let gen = runIn proj "30" ["schema"; "types"; "k"]
         let t = linesOf $"{proj}/.weir/types/k.weir"
         let note = t |> Seq.exists (fun l -> (l |> Str.trim |> Str.startsWith "// note:") && (l |> Str.toLower |> Str.contains "empty"))
         let r = t35Read proj "k" "K" """{"": "a", "ok": "b"}"""
         let cases = [
-            ($"gen types of a schema with a \"\" property key must drop it with a note, as #infer does (add/gen exit {codeOf add}/{codeOf gen}: {diagOf gen |> oneLine}; note: {note})", codeOf add == 0 && codeOf gen == 0 && not (diagOf gen |> Str.contains "generator bug") && note)
+            ($"schema types of a schema with a \"\" property key must drop it with a note, as #infer does (add/gen exit {codeOf add}/{codeOf gen}: {diagOf gen |> oneLine}; note: {note})", codeOf add == 0 && codeOf gen == 0 && not (diagOf gen |> Str.contains "generator bug") && note)
             ($"the drafted type reads {{\"\": \"a\", \"ok\": \"b\"}} and writes back {{\"ok\":\"b\"}} (exit {codeOf r}: {diagOf r |> oneLine})", codeOf r == 0 && outOf r == "{\"ok\":\"b\"}")
         ]
         failing cases)

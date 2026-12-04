@@ -101,7 +101,7 @@ finding its keys would mean running it. Bind it first (`let d = …`).
 A lazy seq is never read, for the same reason.
 
 **Command arguments from a signature.** With a signature for `git`
-(`weir add sig git`):
+(`weir sig add git`):
 
 - `git com<TAB>` gives `git commit`
 - `git commit --am<TAB>` gives `--amend`
@@ -110,7 +110,7 @@ A lazy seq is never read, for the same reason.
 
 The signature is looked up by command name: the project's
 `.weir/sigs/` first, then `$XDG_CONFIG_HOME/weir/sigs/`, where
-`weir add sig --global git` puts one for every directory. It works
+`weir sig add --global git` puts one for every directory. It works
 after `^`, after `NAME=value` prefixes, in a pipeline stage and after
 `let x =`. A session [alias](#alias-command-head-aliases) completes as
 what it expands to: with `#alias co = git checkout`, `co -<TAB>` offers
@@ -483,7 +483,7 @@ error that tells you to declare the type, and how to draft it with
 `#infer`.
 
 The result is ordinary `type` declarations that you own and can edit.
-Like `weir gen types`, `#infer` generates types once, up front;
+Like `weir schema types`, `#infer` generates types once, up front;
 nothing is inferred at check time (`check` never evaluates anything, and
 `from json` never guesses a shape).
 
@@ -499,7 +499,7 @@ differ between its items. Where the sample doesn't settle a question,
   type, and the note asks you to check it
 
 When the format has a published JSON Schema, generate the types from
-that instead: [`weir gen types`](tooling.md#types-from-a-schema) reads
+that instead: [`weir schema types`](tooling.md#types-from-a-schema) reads
 a locked schema and knows what no sample can, such as which fields
 are required, `additionalProperties`, and the definition names.
 
@@ -905,7 +905,7 @@ instead of cloned. Run `add` in the directory that holds `init.weir`:
 
 ```text
 cd ~/.config/weir
-weir add module github.com/weir-shell/ports//starship/starship.weir@main --as starship
+weir module add github.com/weir-shell/ports//starship/starship.weir@main --as starship
 ```
 
 `add` uses the nearest `.weir/` above the current directory; when

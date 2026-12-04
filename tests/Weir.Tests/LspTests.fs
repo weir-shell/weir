@@ -1356,7 +1356,7 @@ let schemaHoverTests =
                 System.IO.File.WriteAllLines(entry, ll)
 
                 match Weir.Lsp.hoverAt entry ll 1 22 with
-                | Some hv -> Expect.stringContains hv "the lock records it; run `weir restore`" "restore taught"
+                | Some hv -> Expect.stringContains hv "the lock records it; run `weir lock restore`" "restore taught"
                 | None -> failtest "a missing vendored file is exactly when a reader hovers"
 
                 let ln = [
@@ -1369,7 +1369,7 @@ let schemaHoverTests =
                 System.IO.File.WriteAllLines(entry, ln)
 
                 match Weir.Lsp.hoverAt entry ln 1 22 with
-                | Some hv -> Expect.stringContains hv "add it: weir add schema <url> --as never" "add taught"
+                | Some hv -> Expect.stringContains hv "add it: weir schema add <url> --as never" "add taught"
                 | None -> failtest "an undeclared schema must answer")
         }
         test "a corrupt vendored file says not valid JSON — never the district's type" {

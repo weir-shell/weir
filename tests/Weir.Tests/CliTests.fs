@@ -265,7 +265,7 @@ let lockfileConfinementTests =
                 | Error e ->
                     Expect.equal
                         e
-                        $"sig ls: MODIFIED — sha256 {actual.Substring(0, 12)}…, lock records {sha.Substring(0, 12)}… — a generated file is not refetched; restore the checked-in copy, or regenerate deliberately with `weir add sig ls`"
+                        $"sig ls: MODIFIED — sha256 {actual.Substring(0, 12)}…, lock records {sha.Substring(0, 12)}… — a generated file is not refetched; restore the checked-in copy, or regenerate deliberately with `weir sig add ls`"
                         "reported as verify reports it"
             finally
                 System.IO.Directory.Delete(dir, true)
@@ -287,7 +287,7 @@ let lockfileConfinementTests =
             finally
                 System.IO.Directory.Delete(dir, true)
         }
-        test "a module's restore hash mismatch names `weir add module`, not schema (H56)" {
+        test "a module's restore hash mismatch names `weir module add`, not schema (H56)" {
             let dir = tempDir "weir-h56c"
             let l = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0)
             l.Start()
@@ -325,7 +325,7 @@ let lockfileConfinementTests =
 
                 match Weir.Contracts.restore dir with
                 | Ok lines -> failtest $"a hash mismatch must refuse: {lines}"
-                | Error e -> Expect.stringContains e $"weir add module {url} --as m" e
+                | Error e -> Expect.stringContains e $"weir module add {url} --as m" e
             finally
                 l.Stop()
                 System.IO.Directory.Delete(dir, true)
@@ -431,14 +431,14 @@ let libSpecTests =
         test "a trailing empty @ refuses naming both spellings" {
             let e = refuse "semver@"
             Expect.stringContains e "has nothing after the @" "the refusal"
-            Expect.stringContains e "weir add module semver)" "the bare spelling"
-            Expect.stringContains e "weir add module semver@v0.1.0" "the pinned spelling"
+            Expect.stringContains e "weir module add semver)" "the bare spelling"
+            Expect.stringContains e "weir module add semver@v0.1.0" "the pinned spelling"
         }
         test "a version without its v refuses naming the tag" {
             let e = refuse "semver@0.1.0"
             Expect.stringContains e "without its v" "the refusal"
             Expect.stringContains e "the tag is semver/v0.1.0" "the tag"
-            Expect.stringContains e "weir add module semver@v0.1.0" "the spelling"
+            Expect.stringContains e "weir module add semver@v0.1.0" "the spelling"
             Expect.stringContains (refuse "semver@1.0.0-rc.1+b") "semver@v1.0.0-rc.1+b" "a prerelease too"
         }
         test "a name that cannot be a file and an alias refuses" {
@@ -1425,7 +1425,7 @@ let windowsV1Tests =
 
             Expect.stringContains (Weir.Contracts.rawUrlHint "https://example.com/x.json") "use the raw URL" "generic"
         }
-        test "add schema refuses a local path or file:// URL by usage, writing nothing [D:http-url-refused]" {
+        test "schema add refuses a local path or file:// URL by usage, writing nothing [D:http-url-refused]" {
             let dir =
                 System.IO.Path.Combine(System.IO.Path.GetTempPath(), $"weir-add-{System.Guid.NewGuid():N}")
 
@@ -1434,7 +1434,7 @@ let windowsV1Tests =
             for u in [ "/srv/schemas/cm.json"; "file:///srv/schemas/cm.json" ] do
                 Expect.equal
                     (Weir.Contracts.addFetched weirDir "schema" "cm" u)
-                    (Error $"add schema takes an http(s) URL; got '{u}'")
+                    (Error $"schema add takes an http(s) URL; got '{u}'")
                     u
 
             Expect.isFalse (System.IO.Directory.Exists dir) "nothing was written"

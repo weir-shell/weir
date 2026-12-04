@@ -459,7 +459,7 @@ let h3r3e1 d =
         ($"`{label}` at a tty writes the /// doc's OSC 52 raw (usage shown: {shown})", shown && not (out |> Str.contains "<ESC>]52")))
     |> failing
 
-// ---- H3R3-E2 (+F1): weir verify/restore print lock.json fields raw -------------
+// ---- H3R3-E2 (+F1): weir lock verify/restore print lock.json fields raw -------------
 
 // the JSON spelling of an OSC 52 write: a lock file carries it as text
 let jEsc = @"\u001b]52;c;ZXZpbA==\u0007"
@@ -484,27 +484,27 @@ let moduleProj d sub kind name =
 
 let ctlVerifyClean d =
     let proj = moduleProj d "clean" "module" "lib"
-    let o = ttyOf proj ["verify"]
+    let o = ttyOf proj ["lock"; "verify"]
     (o |> Str.contains "lib: ok") && (o |> Str.contains "EXIT 0")
 
 let h3r3e2 d =
     let named = moduleProj d "named" "module" $"lib{jEsc}"
-    let oVerify = ttyOf named ["verify"]
-    let oRestore = ttyOf named ["restore"]
+    let oVerify = ttyOf named ["lock"; "verify"]
+    let oRestore = ttyOf named ["lock"; "restore"]
     let kinded = moduleProj d "kinded" $"bogus{jEsc}" "lib"
-    let oKind = ttyOf kinded ["verify"]
+    let oKind = ttyOf kinded ["lock"; "verify"]
     let sig = $"{d}/sig"
     Dir.create $"{sig}/.weir/sigs"
     ["// sig"] |> File.write $"{sig}/.weir/sigs/ls.weir"
     let ssha = File.sha256 $"{sig}/.weir/sigs/ls.weir"
     writeLock sig [lockEntry "sig" "ls" "generated:help" ssha "sigs/ls.weir" $",\"version\":\"x{jEsc}\""]
-    let oSig = ttyOf sig ["verify"]
+    let oSig = ttyOf sig ["lock"; "verify"]
     let raw o = o |> Str.contains "<ESC>]52"
     failing [
-        ("weir verify at a tty prints a module name's OSC 52 raw", not (raw oVerify) && (oVerify |> Str.contains "EXIT 0"))
-        ("weir restore at a tty prints a module name's OSC 52 raw", not (raw oRestore) && (oRestore |> Str.contains "EXIT 0"))
-        ($"""weir verify accepts an unknown kind (exit 0) or prints it raw ('{oKind |> oneLine}')""", not (raw oKind) && not (oKind |> Str.contains "EXIT 0") && (oKind |> Str.contains "EXIT"))
-        ("weir verify at a tty prints a sig's recorded --version raw", not (raw oSig) && (oSig |> Str.contains "EXIT"))
+        ("weir lock verify at a tty prints a module name's OSC 52 raw", not (raw oVerify) && (oVerify |> Str.contains "EXIT 0"))
+        ("weir lock restore at a tty prints a module name's OSC 52 raw", not (raw oRestore) && (oRestore |> Str.contains "EXIT 0"))
+        ($"""weir lock verify accepts an unknown kind (exit 0) or prints it raw ('{oKind |> oneLine}')""", not (raw oKind) && not (oKind |> Str.contains "EXIT 0") && (oKind |> Str.contains "EXIT"))
+        ("weir lock verify at a tty prints a sig's recorded --version raw", not (raw oSig) && (oSig |> Str.contains "EXIT"))
     ]
 
 // ---- H3R3-E3 (+C3): the serve cut caps a cut handler's always at the drain -----
@@ -1110,13 +1110,13 @@ let h3r3b1 d =
     ]
     failing (Seq.append trips written)
 
-// ---- H3R3-B2 B3: gen types picks a type silently ---------------------------------
+// ---- H3R3-B2 B3: schema types picks a type silently ---------------------------------
 
 let b2Schema = ["""{"type":"object","properties":{"c":{"type":["boolean","string"]},"bn":{"type":["boolean","number"]},"o":{"oneOf":[{"type":"boolean"},{"type":"string"}]}}}"""]
 let b3Schema = ["""{"type":"object","properties":{"m":{"type":["string","array"],"items":{"type":"string"}},"so":{"type":["string","object"],"properties":{"a":{"type":"string"}}}}}"""]
 let nsSchema = ["""{"type":"object","properties":{"q":{"type":["number","string"]}}}"""]
 
-// serve the schemas, run `weir add schema` + `gen types` per name in its own
+// serve the schemas, run `weir schema add` + `schema types` per name in its own
 // project dir; the body gets the add/gen results
 let withSchemas d schemas body =
     Dir.create $"{d}/srv"
@@ -1128,8 +1128,8 @@ let withSchemas d schemas body =
             |> Seq.map (fun (n, _) ->
                 let proj = $"{d}/proj-{n}"
                 Dir.create proj
-                let add = runIn proj "30" ["add"; "schema"; $"http://127.0.0.1:{port}/{n}.json"; "--as"; n]
-                let gen = runIn proj "30" ["gen"; "types"; "--schema"; n]
+                let add = runIn proj "30" ["schema"; "add"; $"http://127.0.0.1:{port}/{n}.json"; "--as"; n]
+                let gen = runIn proj "30" ["schema"; "types"; n]
                 (n, (add, gen)))
             |> Seq.freeze
         body results)

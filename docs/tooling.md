@@ -23,14 +23,14 @@ usage: weir                                    the REPL
        weir test [paths...]                    run the *.test.weir files, one process each
        weir lsp                                language server (stdio)
        weir dap                                debug adapter (stdio), for an editor's debugger
-       weir add sig [--global] <tool>          generate a command signature from the installed binary
-       weir add schema <url> --as <name>       fetch an external contract, lock it
-       weir add module <src>//<file>@<ref> --as <name>  vendor a remote module, lock it
-       weir add module <url> [--path <file>] --as <name>  the raw-URL form (--path: the URL is the root)
-       weir add module <name>[@<tag>] [--as <name>]    an official library module (github.com/weir-shell/lib); no tag = latest
-       weir gen types --schema <name>          generate weir types from a locked schema
-       weir restore                            re-materialize the lock's artifacts
-       weir verify [--probe-paths]             vendored contracts vs the lock
+       weir sig add [--global] <tool>          generate a command signature from the installed binary
+       weir schema add <url> --as <name>       fetch an external contract, lock it
+       weir module add <src>//<file>@<ref> --as <name>  vendor a remote module, lock it
+       weir module add <url> [--path <file>] --as <name>  the raw-URL form (--path: the URL is the root)
+       weir module add <name>[@<tag>] [--as <name>]    an official library module (github.com/weir-shell/lib); no tag = latest
+       weir schema types <name>          generate weir types from a locked schema
+       weir lock restore                            re-materialize the lock's artifacts
+       weir lock verify [--probe-paths]             vendored contracts vs the lock
        weir --version                          the build stamp
 ```
 
@@ -127,17 +127,17 @@ unknown directive, so the lowest version worth writing is `0.0.106`.
 
 These maintain the [`.weir/` tree](#project-layout-weir):
 
-- `weir add sig <tool>` — read the flags of the installed tool and
+- `weir sig add <tool>` — read the flags of the installed tool and
   write `.weir/sigs/<tool>.weir`, plus an entry in the lock
   ([signatures](#command-signatures)). With `--global`, write it to
   your user sig directory instead, with no lock entry
   ([signatures drive Tab](#signatures-drive-tab-completion)).
-- `weir add schema <url> --as <name>` — download a JSON schema into
+- `weir schema add <url> --as <name>` — download a JSON schema into
   `.weir/schemas/` and record it in the lock ([schemas](#yaml-schemas)).
-  The source must be an http(s) URL, as for `add module`; a local path
+  The source must be an http(s) URL, as for `module add`; a local path
   or `file://` is refused
-  (`weir add: add schema takes an http(s) URL; got '<x>'`).
-- `weir add module` — download a copy of a remote module, with the
+  (`weir schema add: schema add takes an http(s) URL; got '<x>'`).
+- `weir module add` — download a copy of a remote module, with the
   files it imports, into `.weir/modules/` and record it in the lock
   ([modules](#remote-modules)):
   - `<src>//<file>@<ref> --as <name>`, from a git host
@@ -146,16 +146,16 @@ These maintain the [`.weir/` tree](#project-layout-weir):
     any other host
   - `<name>`, a module of the official library at its latest release;
     `<name>@v<x.y.z>` at one ([the library](#the-library))
-- `weir gen types --schema <name>` — generate weir `type` declarations
+- `weir schema types <name>` — generate weir `type` declarations
   from a locked schema into `.weir/types/<name>.weir`
   ([types from a schema](#types-from-a-schema)).
-- `weir restore` — bring the downloaded files back in line with the
+- `weir lock restore` — bring the downloaded files back in line with the
   lock, checking each hash. A missing or locally changed file is
   downloaded again. A missing signature can't be restored, because it
   was generated rather than downloaded; `restore` reports it and tells
-  you to run `weir add sig` again. Apart from `add schema` and
-  `add module`, this is the only subcommand that downloads anything.
-- `weir verify` — compare the vendored files against the lock. It
+  you to run `weir sig add` again. Apart from `schema add` and
+  `module add`, this is the only subcommand that downloads anything.
+- `weir lock verify` — compare the vendored files against the lock. It
   reports every missing or modified file, and for signatures a tool
   version mismatch or a missing tool; it exits 1 if there are any.
 
@@ -256,7 +256,7 @@ warning.)
 Generate a signature from the installed tool:
 
 ```text
-weir add sig bicep      # probes the installed binary, writes .weir/sigs/bicep.weir + a lock entry
+weir sig add bicep      # probes the installed binary, writes .weir/sigs/bicep.weir + a lock entry
 ```
 
 Then declare it in each script that should be checked against it.
@@ -272,14 +272,14 @@ The signature records the tool's version: the first line of its
 details), with runs of whitespace collapsed and a trailing list of
 library versions dropped (curl's `libcurl/8.18.0 OpenSSL/3.5.5 …`).
 
-`weir verify` compares it with the installed tool's version and
+`weir lock verify` compares it with the installed tool's version and
 reports any difference at all. It probes only a tool named plainly
 (found on PATH): a signature recorded for a path (`./tools/jp`) keeps
-its hash check, and verify does not run the file. `weir verify
+its hash check, and verify does not run the file. `weir lock verify
 --probe-paths` does: it runs each such file from the project root (the
 directory holding `.weir/`) and compares its version too — for a
 checkout you trust, such as a job that runs the scripts anyway. When the tool updates, run
-`weir add sig` again. If the regenerated file shows no diff, nothing
+`weir sig add` again. If the regenerated file shows no diff, nothing
 that matters to your scripts changed.
 
 ### Signatures drive Tab completion
@@ -318,12 +318,12 @@ name when you press Tab:
 No signature means plain path completion, as before. A signature is
 read once and re-read when its file changes.
 
-`weir add sig --global <tool>` writes to the user directory, so one
+`weir sig add --global <tool>` writes to the user directory, so one
 signature serves the REPL in every directory. It gets no lock entry:
-`weir verify` and `weir restore` only look at the project's lock, so
+`weir lock verify` and `weir lock restore` only look at the project's lock, so
 they never see it, and scripts never read it (a script's `#sig` always
 means the project's file, so the script checks the same way on every
-machine). To update it, run `weir add sig --global <tool>` again.
+machine). To update it, run `weir sig add --global <tool>` again.
 
 #### Values from the tool itself
 
@@ -352,7 +352,7 @@ What `"git"` offers:
 A typed `--`, or `-C`, `-c`, `--git-dir`, `--work-tree` before the
 subcommand, asks nothing.
 
-`weir add sig` writes the line when it read the tool through its Cobra
+`weir sig add` writes the line when it read the tool through its Cobra
 endpoint or git's completion helper; delete it to turn it off.
 
 The tool is asked only for an operand or a flag's value where the
@@ -382,10 +382,10 @@ signature there must never make Tab run a program on its say-so.
 - `"git"` runs only weir's own read-only git commands, never text from
   the signature, so any signature can use it.
 - `"cobra"` runs the tool, so it's honored only from your user
-  directory (`weir add sig --global <tool>`). A project signature
+  directory (`weir sig add --global <tool>`). A project signature
   asking for it still completes subcommands, flags and values, and the
   REPL says once per session: `dynamic completion for kubectl needs a
-  user-level sig: weir add sig --global kubectl`.
+  user-level sig: weir sig add --global kubectl`.
 
 Only the REPL asks. In the editor a script names what it means, not
 whatever branch or pod exists right now, so `weir lsp` stays with the
@@ -399,7 +399,7 @@ incomplete. Once you have checked the flag list by hand, add
 `let exhaustive = true` to the signature file, and unknown flags
 become errors.
 
-`weir add sig` reads the tool's own descriptions of itself, best
+`weir sig add` reads the tool's own descriptions of itself, best
 first:
 
 - a Cobra tool (gh, docker, kubectl, kustomize, yq): its completion
@@ -442,7 +442,7 @@ subcommand:
   (`gh --repo o/r issue view 3`).
 
 A tool without subcommands gets one flat list of flags. If no flags
-are found at all, `weir add sig` says so and names the file to
+are found at all, `weir sig add` says so and names the file to
 write by hand (`.weir/sigs/<tool>.weir` for a plain name), in either
 form; it's an ordinary weir file.
 
@@ -473,7 +473,7 @@ value, and a multi-letter single-dash word like `-fsSL` never read.
 
 - `let bundles = true` — a multi-letter single-dash word is a bundle of
   short flags, checked letter by letter (`tr -dQ` warns on `-Q`).
-  `weir add sig` writes it into every GNU-style signature it generates.
+  `weir sig add` writes it into every GNU-style signature it generates.
 
 - `let convention = "go"` — Go's flag package: `-name`, `--name`
   and `-n` are one flag, never bundled. `"find"` — whole single-dash
@@ -503,8 +503,8 @@ value, and a multi-letter single-dash word like `-fsSL` never read.
   `checkout-index` or `checkout` followed by `index`; this line does.
   Without it every hyphen in a case's name is read as a word break, so
   `checkout-index` would make `checkout` look like a parent with a
-  subcommand `index`. `weir add sig` writes the line; a signature
-  generated before v0.0.106 gains it when you run `add sig` again.
+  subcommand `index`. `weir sig add` writes the line; a signature
+  generated before v0.0.106 gains it when you run `sig add` again.
 
 Unknown flags get a did-you-mean when a known flag is close, short
 forms included (`--H` suggests `-H`); a distant match is never
@@ -517,8 +517,8 @@ signature is a checked-in file that only matters at check time
 ([project layout](#project-layout-weir)). So you can check scripts for
 tools that are only installed in CI, and CI can check them offline.
 Commit the signature file: if it is in the lock but missing on disk,
-`weir restore` can't recreate it, and tells you to regenerate it with
-`weir add sig`.
+`weir lock restore` can't recreate it, and tells you to regenerate it with
+`weir sig add`.
 
 For why you would want a signature, see the short section in the
 [guide](GUIDE.md#declaring-a-tool-command-signatures).
@@ -539,14 +539,14 @@ let svc = yaml schema=k8s-service
 ### Vendoring
 
 ```text
-weir add schema <url> --as <name>    # fetches into .weir/schemas/<name>.json, locks it
+weir schema add <url> --as <name>    # fetches into .weir/schemas/<name>.json, locks it
 ```
 
 The schema file is checked in, recorded in the lock with its hash,
 and only matters at check time ([project layout](#project-layout-weir)).
 `weir check` never downloads anything, so checking works offline and
-in CI. If a schema is in the lock but missing on disk, `weir restore`
-recreates it and verifies its hash. `weir verify` reports missing or
+in CI. If a schema is in the lock but missing on disk, `weir lock restore`
+recreates it and verifies its hash. `weir lock verify` reports missing or
 modified schemas.
 
 For Kubernetes, use the schema files whose names end in
@@ -581,7 +581,7 @@ for you. This is the more reliable counterpart of the REPL's
 [`#infer`](repl.md#infer-draft-types-from-a-sample):
 
 ```text
-weir gen types --schema pod [--as Pod] [--out <path>|-]
+weir schema types pod [--as Pod] [--out <path>|-]
 ```
 
 This reads the vendored `.weir/schemas/pod.json` (never the
@@ -647,7 +647,7 @@ line saying what was chosen, instead of a silent guess.
 
 The generated file is **yours**: edit it freely. Nothing regenerates
 it behind your back (signatures work the same way); running
-`weir gen types` again regenerates it and overwrites your edits.
+`weir schema types` again regenerates it and overwrites your edits.
 
 It's deliberately **not in the lock**: the lock records the files
 `add` downloaded, and this file belongs to you once it's generated. A
@@ -655,7 +655,7 @@ header in the file records the schema name and the lock hash it came
 from instead.
 
 The same locked schema always produces the same output. Before
-writing, `weir gen types` checks the module with the normal checker;
+writing, `weir schema types` checks the module with the normal checker;
 if the schema can't be expressed in weir, the command fails with the
 reason and writes nothing.
 
@@ -679,7 +679,7 @@ your repo. This is not a package manager. There is no registry, no
 dependency resolution and no version ranges.
 
 ```text
-weir add module github.com/org/repo//lib/retry.weir@v1.2.0 --as retry
+weir module add github.com/org/repo//lib/retry.weir@v1.2.0 --as retry
 ```
 
 The source starts with the host. `//` separates the repo from the
@@ -699,7 +699,7 @@ This short form works for `github.com` and `gitlab.com`. For any other
 host, give the full raw URL:
 
 ```text
-weir add module https://raw.githubusercontent.com/org/repo/<sha>/lib/retry.weir --as retry
+weir module add https://raw.githubusercontent.com/org/repo/<sha>/lib/retry.weir --as retry
 ```
 
 A module that imports other files of its repo by relative path
@@ -711,7 +711,7 @@ changes. For example, the starship port's entry imports eight files
 under `lib/`:
 
 ```text
-weir add module github.com/weir-shell/ports//starship/starship.weir@main --as starship
+weir module add github.com/weir-shell/ports//starship/starship.weir@main --as starship
 ```
 
 ```text
@@ -755,7 +755,7 @@ file imports is refused. To vendor imports from any host, give the repo
 root as the URL and the entry file, relative to it, with `--path`:
 
 ```text
-weir add module https://raw.githubusercontent.com/org/repo/<sha>/ --path lib/retry.weir --as retry
+weir module add https://raw.githubusercontent.com/org/repo/<sha>/ --path lib/retry.weir --as retry
 ```
 
 The root gets a trailing `/` if it lacks one; a root with a `?` or
@@ -792,7 +792,7 @@ file per module under `modules/`. A bare name vendors one of them at
 its latest release:
 
 ```text
-weir add module semver
+weir module add semver
 ```
 
 Each module is tagged on its own, `<name>/v<semver>` (`semver/v0.1.0`,
@@ -805,13 +805,13 @@ tag exists), says which on stderr (`semver: latest is semver/v0.1.0`),
 and vendors it. To pin, spell the version with its `v`:
 
 ```text
-weir add module semver@v0.1.0
+weir module add semver@v0.1.0
 ```
 
 That's the same as
-`weir add module github.com/weir-shell/lib//modules/semver.weir@semver/v0.1.0 --as semver`:
+`weir module add github.com/weir-shell/lib//modules/semver.weir@semver/v0.1.0 --as semver`:
 the name is the file and the import alias, and `--as` renames it as
-usual (`weir add module semver --as sv` gives
+usual (`weir module add semver --as sv` gives
 `import "weir:sv" as Sv`).
 
 Everything after resolving the name is the ordinary `add`. The lock
@@ -895,11 +895,11 @@ one directory:
 ```text
 .weir/
   lock.json          # the lock: exact identity + hash for every vendored artifact
-  sigs/<tool>.weir   # command signatures (weir add sig)
-  schemas/<name>.json# JSON schemas (weir add schema)
-  modules/<name>.weir# vendored modules (weir add module)
+  sigs/<tool>.weir   # command signatures (weir sig add)
+  schemas/<name>.json# JSON schemas (weir schema add)
+  modules/<name>.weir# vendored modules (weir module add)
   modules/<name>/    # a vendored module with the files it imports
-  types/<name>.weir  # generated, user-owned type modules (weir gen types — not locked)
+  types/<name>.weir  # generated, user-owned type modules (weir schema types — not locked)
 ```
 
 A script finds its `.weir/` by searching upward from its own
@@ -914,7 +914,7 @@ below it.
 Check in the whole directory, including the lock, signatures and
 schemas. That is the point of vendoring: `weir check` never downloads
 anything, so CI checks against exactly what you committed. If a fresh
-clone is missing a downloaded file, `weir restore` gets it back and
+clone is missing a downloaded file, `weir lock restore` gets it back and
 verifies its hash, but with `.weir/` committed you never need to.
 
 ### How it behaves

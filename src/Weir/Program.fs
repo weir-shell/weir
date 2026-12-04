@@ -251,7 +251,7 @@ let private evalOnce (input: string) : int =
 
                     execAll valueEnv 0 checked'
 
-// `weir verify`/`restore`/`add`/`gen types` lines carry lock.json fields
+// `weir lock verify`/`restore`/`add`/`schema types` lines carry lock.json fields
 // and tool text — messages, so CR, LF and escapes show visibly, piped too
 // [D:lock-print-sanitize]: one line out per line made
 let private lockText (s: string) : string = Types.quoteData s
@@ -261,7 +261,7 @@ let private lockText (s: string) : string = Types.quoteData s
 let private userinfoNote (url: string) : unit =
     if Http.stripUserinfo url <> url then
         Console.Error.WriteLine
-            "weir add: note: the URL's credentials are not written to .weir/lock.json (it is committed) — `weir restore` fetches without them"
+            "weir: note: the URL's credentials are not written to .weir/lock.json (it is committed) — `weir lock restore` fetches without them"
 
 let private weirDirOrLocal () : string =
     Contracts.findWeirDir "."
@@ -422,7 +422,7 @@ let main argv =
         // kind-aware (acquiring differs per kind); `restore`/`verify`
         // operate on the lockfile and are kind-agnostic by construction.
         // All resolve .weir/ from the CWD; check never does any of this.
-        | [ "add"; "schema"; url; "--as"; name ] ->
+        | [ "schema"; "add"; url; "--as"; name ] ->
             let weirDir = weirDirOrLocal ()
 
             // the vendor-name guard at the argv crossing [D:lockfile-confinement]
@@ -431,7 +431,7 @@ let main argv =
             // are fine (k8s-configmap); only path-escaping shapes refuse.
             if not (Contracts.vendorNameSafe name) then
                 Console.Error.WriteLine
-                    $"weir add schema: '--as {quoteData name}' must be a plain file name — no path separators, '..', or leading dot; it becomes the vendored file .weir/schemas/{quoteData name}.json"
+                    $"weir schema add: '--as {quoteData name}' must be a plain file name — no path separators, '..', or leading dot; it becomes the vendored file .weir/schemas/{quoteData name}.json"
 
                 1
             else
@@ -441,10 +441,10 @@ let main argv =
                      userinfoNote url
                      0
                  | Error e ->
-                     Console.Error.WriteLine $"weir add: {lockText e}"
+                     Console.Error.WriteLine $"weir schema add: {lockText e}"
                      1)
-        | [ "add"; "sig"; tool ]
-        | [ "add"; "sig"; "--global"; tool ] when not (tool.StartsWith "-") ->
+        | [ "sig"; "add"; tool ]
+        | [ "sig"; "add"; "--global"; tool ] when not (tool.StartsWith "-") ->
             let weirDir = weirDirOrLocal ()
 
             // --global: the user dir, no lock [D:sig-arg-complete]
@@ -460,14 +460,14 @@ let main argv =
                  Console.WriteLine(lockText line)
                  0
              | Error e ->
-                 Console.Error.WriteLine $"weir add sig: {lockText e}"
+                 Console.Error.WriteLine $"weir sig add: {lockText e}"
                  1)
-        | "add" :: "sig" :: _ ->
+        | "sig" :: _ ->
             Console.Error.WriteLine
-                "usage: weir add sig [--global] <tool>   generate a signature from the installed binary (--global: into the user dir, for the REPL's Tab everywhere)"
+                "usage: weir sig add [--global] <tool>   generate a signature from the installed binary (--global: into the user dir, for the REPL's Tab everywhere)"
 
             2
-        | "add" :: "module" :: spec :: flags when
+        | "module" :: "add" :: spec :: flags when
             (match flags with
              // a bare name derives --as [D:lib-short-name]; the long form
              // keeps requiring it (its path is not a name) and falls to usage
@@ -510,16 +510,16 @@ let main argv =
                     name
 
             if libError.IsSome then
-                Console.Error.WriteLine $"weir add module: {lockText (Option.get libError)}"
+                Console.Error.WriteLine $"weir module add: {lockText (Option.get libError)}"
                 1
             elif not nameOk then
                 Console.Error.WriteLine
-                    $"weir add module: '--as {quoteData name}' must be a plain name (a letter, then letters/digits/_) — it becomes the vendored file and the import alias"
+                    $"weir module add: '--as {quoteData name}' must be a plain name (a letter, then letters/digits/_) — it becomes the vendored file and the import alias"
 
                 1
             elif Map.containsKey derivedAlias Builtins.typeEnvStrict.Modules then
                 Console.Error.WriteLine
-                    $"weir add module: '{name}' derives the alias '{derivedAlias}', a builtin module — pick another --as"
+                    $"weir module add: '{name}' derives the alias '{derivedAlias}', a builtin module — pick another --as"
 
                 1
             else
@@ -556,12 +556,12 @@ let main argv =
                         // the error names the source, not the temp
                         // file validation ran against
                         let e = e.Replace(tmp, quoteData (Http.redactUrl url))
-                        Console.Error.WriteLine $"weir add module: {lockText e}; nothing was written"
+                        Console.Error.WriteLine $"weir module add: {lockText e}; nothing was written"
                         1
                     | Ok memberCount ->
                         match Contracts.vendorFile weirDir "module" name ("modules/" + name + ".weir") url bytes with
                         | Error e ->
-                            Console.Error.WriteLine $"weir add module: {lockText e}"
+                            Console.Error.WriteLine $"weir module add: {lockText e}"
                             1
                         | Ok(hash, prior) ->
                             (match prior with
@@ -608,14 +608,14 @@ let main argv =
                         let e =
                             e.Replace(scratch + string IO.Path.DirectorySeparatorChar, Http.redactUrl baseUrl)
 
-                        Console.Error.WriteLine $"weir add module: {lockText e}; nothing was written"
+                        Console.Error.WriteLine $"weir module add: {lockText e}; nothing was written"
                         1
                     | Ok memberCount ->
                         let relFiles = files |> List.map (fun (p, b) -> rel p, b)
 
                         match Contracts.vendorClosure weirDir name baseUrl src.Sha (rel entryRepo) relFiles with
                         | Error e ->
-                            Console.Error.WriteLine $"weir add module: {lockText e}"
+                            Console.Error.WriteLine $"weir module add: {lockText e}"
                             1
                         | Ok(hash, prior, changes) ->
                             let n = List.length files
@@ -650,7 +650,7 @@ let main argv =
                         | Some h -> Contracts.hintPrivate h e
                         | None -> e
 
-                    Console.Error.WriteLine $"weir add module: {lockText e}; nothing was written"
+                    Console.Error.WriteLine $"weir module add: {lockText e}; nothing was written"
                     1
 
                 let resolved =
@@ -668,7 +668,7 @@ let main argv =
 
                 (match resolved with
                  | Error e ->
-                     Console.Error.WriteLine $"weir add module: {lockText e}"
+                     Console.Error.WriteLine $"weir module add: {lockText e}"
                      1
                  | Ok({ Root = None } as src) ->
                      match Contracts.fetchBytesWith src.FetchHeaders src.Url with
@@ -678,7 +678,7 @@ let main argv =
                          | (l, _, p) :: _ ->
                              // one raw URL has no repo root to fetch an import from
                              Console.Error.WriteLine
-                                 $"weir add module: {quoteData (Http.redactUrl src.Url)} imports '{quoteData p}' (line {l}), and a single raw URL has no repo root to fetch it from — name the root and the entry: weir add module <root url> --path <file> --as {name}, or vendor it as <host>/<org>/<repo>//<file>@<ref>; nothing was written"
+                                 $"weir module add: {quoteData (Http.redactUrl src.Url)} imports '{quoteData p}' (line {l}), and a single raw URL has no repo root to fetch it from — name the root and the entry: weir module add <root url> --path <file> --as {name}, or vendor it as <host>/<org>/<repo>//<file>@<ref>; nothing was written"
 
                              1
                          | [] -> addLeaf src.Url bytes
@@ -690,20 +690,15 @@ let main argv =
                      | Error e -> fetchFail src e
                      | Ok [ (p, bytes) ] -> addLeaf (rawBase + p) bytes
                      | Ok files -> addClosure src rawBase files)
-        | "add" :: "module" :: _ ->
+        | "module" :: _ ->
             Console.Error.WriteLine
-                "usage: weir add module <host>/<org>/<repo>//<file>@<ref> --as <name>   vendor a remote module, lock it\n       weir add module <raw url> --as <name>                           one file, fetched verbatim\n       weir add module <raw root url> --path <file> --as <name>        the entry <file> under the root, with its imports\n       weir add module <name>[@<tag>] [--as <name>]                    an official library module (github.com/weir-shell/lib); no tag = the latest release\n       (an explicit @ref is required on the shorthand)"
+                "usage: weir module add <host>/<org>/<repo>//<file>@<ref> --as <name>   vendor a remote module, lock it\n       weir module add <raw url> --as <name>                           one file, fetched verbatim\n       weir module add <raw root url> --path <file> --as <name>        the entry <file> under the root, with its imports\n       weir module add <name>[@<tag>] [--as <name>]                    an official library module (github.com/weir-shell/lib); no tag = the latest release\n       (an explicit @ref is required on the shorthand)"
 
             2
-        | "add" :: _ ->
-            Console.Error.WriteLine
-                "usage: weir add schema <url> --as <name>   fetch a JSON schema into .weir/schemas/, lock it\n       weir add sig [--global] <tool>      generate a signature from the installed binary\n       weir add module <src>//<file>@<ref> --as <name>   vendor a remote module, lock it\n       weir add module <raw url> [--path <file>] --as <name>   the raw-URL form (--path: the URL is the root)\n       weir add module <name>[@<tag>] [--as <name>]   an official library module (github.com/weir-shell/lib); no tag = the latest release"
-
-            2
-        | [ "restore" ] ->
+        | [ "lock"; "restore" ] ->
             (match Contracts.findWeirDir "." with
              | Error e ->
-                 Console.Error.WriteLine $"weir restore: {lockText e}"
+                 Console.Error.WriteLine $"weir lock restore: {lockText e}"
                  1
              | Ok weirDir ->
                  match Contracts.restore weirDir with
@@ -712,28 +707,30 @@ let main argv =
 
                      0
                  | Error e ->
-                     Console.Error.WriteLine $"weir restore: {lockText e}"
+                     Console.Error.WriteLine $"weir lock restore: {lockText e}"
                      1)
-        | "restore" :: _ ->
-            Console.Error.WriteLine "usage: weir restore — re-materialize everything the lock records (hash-verified)"
+        | "lock" :: "restore" :: _ ->
+            Console.Error.WriteLine
+                "usage: weir lock restore — re-materialize everything the lock records (hash-verified)"
+
             2
-        | "verify" :: ([] | [ "--probe-paths" ] as flags) ->
+        | "lock" :: "verify" :: ([] | [ "--probe-paths" ] as flags) ->
             (match Contracts.findWeirDir "." with
              | Error e ->
-                 Console.Error.WriteLine $"weir verify: {lockText e}"
+                 Console.Error.WriteLine $"weir lock verify: {lockText e}"
                  1
              | Ok weirDir ->
                  match Contracts.verify weirDir (not (List.isEmpty flags)) with
                  | Error e ->
-                     Console.Error.WriteLine $"weir verify: {lockText e}"
+                     Console.Error.WriteLine $"weir lock verify: {lockText e}"
                      1
                  | Ok(lines, findings) ->
                      lines |> List.iter (fun l -> Console.WriteLine(lockText l))
 
                      if List.isEmpty findings then 0 else 1)
-        | "verify" :: _ ->
+        | "lock" :: "verify" :: _ ->
             Console.Error.WriteLine
-                "usage: weir verify [--probe-paths] — vendored contracts against the lock (absent/modified are findings; exit 1); --probe-paths also runs a tool the lock names by path, for its version"
+                "usage: weir lock verify [--probe-paths] — vendored contracts against the lock (absent/modified are findings; exit 1); --probe-paths also runs a tool the lock names by path, for its version"
 
             2
         // the schema→types generator [D:schema-types]: locked schema →
@@ -742,9 +739,11 @@ let main argv =
         // module is deliberately unlocked (user-owned after generation —
         // regeneration is an explicit re-run, as with sigs/restore).
         // Reads only the vendored file: never fetches (the offline rule).
-        | "gen" :: "types" :: rest ->
+        | "schema" :: "types" :: schemaName :: rest when not (schemaName.StartsWith "-") ->
+            let rest = "--schema" :: schemaName :: rest
+
             let usage =
-                "usage: weir gen types --schema <name> [--as <TypeName>] [--out <path>|-]\n       generate weir type declarations from a locked schema (.weir/types/<name>.weir by default)"
+                "usage: weir schema types <name> [--as <TypeName>] [--out <path>|-]\n       generate weir type declarations from a locked schema (.weir/types/<name>.weir by default)"
 
             let rec walk (m: Map<string, string>) rest =
                 match rest with
@@ -755,7 +754,7 @@ let main argv =
 
             (match walk Map.empty rest with
              | Error f ->
-                 Console.Error.WriteLine $"weir gen types: unexpected '{quoteData f}'\n{usage}"
+                 Console.Error.WriteLine $"weir schema types: unexpected '{quoteData f}'\n{usage}"
                  2
              | Ok m when not (Map.containsKey "--schema" m) ->
                  Console.Error.WriteLine usage
@@ -764,11 +763,11 @@ let main argv =
                  let name = m["--schema"]
 
                  let fail1 (msg: string) =
-                     Console.Error.WriteLine $"weir gen types: {lockText msg}"
+                     Console.Error.WriteLine $"weir schema types: {lockText msg}"
                      1
 
                  match Contracts.findWeirDir "." with
-                 | Error e -> fail1 $"{e} — vendor the schema first: weir add schema <url> --as {quoteData name}"
+                 | Error e -> fail1 $"{e} — vendor the schema first: weir schema add <url> --as {quoteData name}"
                  | Ok weirDir ->
                      match Contracts.readLock weirDir with
                      | Error e -> fail1 e
@@ -776,9 +775,9 @@ let main argv =
                          match entries |> List.tryFind (fun e -> e.Kind = "schema" && e.Name = name) with
                          | None ->
                              fail1
-                                 $"no locked schema '{quoteData name}' — add it: weir add schema <url> --as {quoteData name}"
+                                 $"no locked schema '{quoteData name}' — add it: weir schema add <url> --as {quoteData name}"
                          | Some entry ->
-                             // gen types writes weir source, so it is the
+                             // schema types writes weir source, so it is the
                              // highest-value consumer of the lock-read
                              // confinement [D:lockfile-confinement]: resolve the
                              // schema file through entryDest, refusing a hostile
@@ -789,7 +788,7 @@ let main argv =
 
                                  if not (IO.File.Exists file) then
                                      fail1
-                                         $"schema '{quoteData name}': no {quoteData file} — the lock records it; run `weir restore`"
+                                         $"schema '{quoteData name}': no {quoteData file} — the lock records it; run `weir lock restore`"
                                  else
                                      let bytes = IO.File.ReadAllBytes file
                                      let actual = Contracts.sha256Hex bytes
@@ -799,7 +798,7 @@ let main argv =
                                          // a drifted file would stamp a hash the bytes
                                          // do not carry
                                          fail1
-                                             $"schema '{quoteData name}': the vendored file hashes {actual.Substring(0, 12)}… but the lock records {entry.Sha256.Substring(0, 12)}… — `weir restore` repairs it, or re-add"
+                                             $"schema '{quoteData name}': the vendored file hashes {actual.Substring(0, 12)}… but the lock records {entry.Sha256.Substring(0, 12)}… — `weir lock restore` repairs it, or re-add"
                                      else
                                          match Contracts.parseSchema name (Text.Encoding.UTF8.GetString bytes) with
                                          | Error e -> fail1 e
@@ -921,9 +920,31 @@ let main argv =
                                                                      $"read with:  from json {gen.ModuleName}.{gen.TopType} / from yaml {gen.ModuleName}.{gen.TopType}  (or the bare name, while no other import declares it)"
 
                                                                  0)
-        | "gen" :: _ ->
+        | "schema" :: _ ->
             Console.Error.WriteLine
-                "usage: weir gen types --schema <name> [--as <TypeName>] [--out <path>|-]   generate weir types from a locked schema"
+                "usage: weir schema add <url> --as <name>   fetch a JSON schema into .weir/schemas/, lock it\n       weir schema types <name> [--as <TypeName>] [--out <path>|-]   generate weir types from a locked schema"
+
+            2
+        | "lock" :: _ ->
+            Console.Error.WriteLine
+                "usage: weir lock verify [--probe-paths]   vendored files against the lock\n       weir lock restore                 re-create vendored files from the lock"
+
+            2
+        // the commands this grouping replaced [D:cli-groups]: each names
+        // its new spelling
+        | ("add" | "gen" | "restore" | "verify" as old) :: rest ->
+            let now =
+                match old, rest with
+                | "add", "module" :: _ -> "weir module add …"
+                | "add", "sig" :: _ -> "weir sig add …"
+                | "add", "schema" :: _ -> "weir schema add …"
+                | "add", _ -> "weir module add …, weir sig add … or weir schema add …"
+                | "gen", _ -> "weir schema types <name>"
+                | "restore", _ -> "weir lock restore"
+                | _ -> "weir lock verify"
+
+            Console.Error.WriteLine
+                $"weir {old} is now spelled by what it works on: {now} (weir --help lists the groups)"
 
             2
         | [ "dap" ] -> Debugger.runAdapter ()
@@ -965,10 +986,10 @@ let main argv =
                 "fmt"
                 "lsp"
                 "dap"
-                "add"
-                "gen"
-                "restore"
-                "verify"
+                "module"
+                "sig"
+                "schema"
+                "lock"
                 "test"
             ]
 
@@ -982,20 +1003,24 @@ let main argv =
                 + "       weir <script> [args...]                 run a script\n"
                 + "       weir --trace <script> [args...]         run it, each command shown on stderr\n"
                 + "       weir -e <program>                       evaluate a program; the result is its last expression\n"
+                + "\n"
                 + "       weir check [--json] <script>            diagnostics only (no evaluation)\n"
                 + "       weir check --can [--strict] [--json] <script>  the static capability report\n"
                 + "       weir fmt [--check] <script>             canonical formatter\n"
                 + "       weir test [paths...]                    run the *.test.weir files, one process each\n"
+                + "\n"
                 + "       weir lsp                                language server (stdio)\n"
                 + "       weir dap                                debug adapter (stdio), for an editor's debugger\n"
-                + "       weir add sig [--global] <tool>          generate a command signature from the installed binary\n"
-                + "       weir add schema <url> --as <name>       fetch an external contract, lock it\n"
-                + "       weir add module <src>//<file>@<ref> --as <name>  vendor a remote module, lock it\n"
-                + "       weir add module <url> [--path <file>] --as <name>  the raw-URL form (--path: the URL is the root)\n"
-                + "       weir add module <name>[@<tag>] [--as <name>]    an official library module (github.com/weir-shell/lib); no tag = latest\n"
-                + "       weir gen types --schema <name>          generate weir types from a locked schema\n"
-                + "       weir restore                            re-materialize the lock's artifacts\n"
-                + "       weir verify [--probe-paths]             vendored contracts vs the lock\n"
+                + "\n"
+                + "       weir module add <src>//<file>@<ref> --as <name>  vendor a remote module, lock it\n"
+                + "       weir module add <url> [--path <file>] --as <name>  the raw-URL form (--path: the URL is the root)\n"
+                + "       weir module add <name>[@<tag>] [--as <name>]    an official library module (github.com/weir-shell/lib); no tag = latest\n"
+                + "       weir sig add [--global] <tool>          generate a command signature from the installed binary\n"
+                + "       weir schema add <url> --as <name>       fetch an external contract, lock it\n"
+                + "       weir schema types <name>                generate weir types from a locked schema\n"
+                + "       weir lock restore                       re-create vendored files from the lock\n"
+                + "       weir lock verify [--probe-paths]        vendored files vs the lock\n"
+                + "\n"
                 + "       weir --version                          the build stamp"
 
             match args with

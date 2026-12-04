@@ -427,7 +427,7 @@ let fFilesPy = <<<
     print(s.server_address[1], flush=True)
     s.serve_forever()
 
-// serve the schemas, run `weir add schema` + `gen types` per name in its own
+// serve the schemas, run `weir schema add` + `schema types` per name in its own
 // project dir; the body gets (name, (add, gen)) per schema
 let fGen d schemas body =
     Dir.create $"{d}/srv"
@@ -439,8 +439,8 @@ let fGen d schemas body =
             |> Seq.map (fun (n, _) ->
                 let proj = $"{d}/p-{n}"
                 Dir.create proj
-                let add = runIn proj "30" ["add"; "schema"; $"http://127.0.0.1:{port}/{n}.json"; "--as"; n]
-                let gen = runIn proj "30" ["gen"; "types"; "--schema"; n]
+                let add = runIn proj "30" ["schema"; "add"; $"http://127.0.0.1:{port}/{n}.json"; "--as"; n]
+                let gen = runIn proj "30" ["schema"; "types"; n]
                 (n, (add, gen)))
             |> Seq.freeze
         body results)
@@ -1348,23 +1348,23 @@ let e8Proj d name =
     ["x"] |> File.write $"{proj}/.git"
     proj
 
-// a plain add schema reports its URL and locks it
+// a plain schema add reports its URL and locks it
 let ctlBAddSchemaPlain d =
     bSrv d (fun port ->
         let proj = e8Proj d "p"
-        let r = runIn proj "30" ["add"; "schema"; $"http://127.0.0.1:{port}/s.json"; "--as"; "s1"]
+        let r = runIn proj "30" ["schema"; "add"; $"http://127.0.0.1:{port}/s.json"; "--as"; "s1"]
         codeOf r == 0 && (diagOf r |> Str.contains $"127.0.0.1:{port}/s.json") && (linesOf $"{proj}/.weir/lock.json" |> Seq.exists (Str.contains $"\"http://127.0.0.1:{port}/s.json\"")))
 
 let h3r6e8 d =
     bSrv d (fun port ->
         let rp = e8Proj d "restore"
         e8Lock port |> File.write $"{rp}/.weir/lock.json"
-        let rs = runIn rp "30" ["restore"]
+        let rs = runIn rp "30" ["lock"; "restore"]
         let ap = e8Proj d "add"
-        let ad = runIn ap "30" ["add"; "schema"; $"http://127.0.0.1:{port}/s.json?q={e8Data}"; "--as"; "s5"]
+        let ad = runIn ap "30" ["schema"; "add"; $"http://127.0.0.1:{port}/s.json?q={e8Data}"; "--as"; "s5"]
         let cases = [
-            ($"""weir restore of a lock URL carrying ESC/BEL/CR, output piped: its messages must escape them (exit {codeOf rs}, raw: {bRawCtl (diagOf rs)}, names the URL: {diagOf rs |> Str.contains "/nope"})""", (diagOf rs |> Str.contains "/nope") && not (bRawCtl (diagOf rs)))
-            ($"""weir add schema of a URL carrying ESC/BEL/CR, output piped: the "added" line must escape them (exit {codeOf ad}, raw: {bRawCtl (diagOf ad)}: {diagOf ad |> Str.replace esc "<ESC>" |> Str.replace bel "<BEL>" |> Str.replace cr "<CR>" |> oneLine})""", codeOf ad == 0 && not (bRawCtl (diagOf ad)))
+            ($"""weir lock restore of a lock URL carrying ESC/BEL/CR, output piped: its messages must escape them (exit {codeOf rs}, raw: {bRawCtl (diagOf rs)}, names the URL: {diagOf rs |> Str.contains "/nope"})""", (diagOf rs |> Str.contains "/nope") && not (bRawCtl (diagOf rs)))
+            ($"""weir schema add of a URL carrying ESC/BEL/CR, output piped: the "added" line must escape them (exit {codeOf ad}, raw: {bRawCtl (diagOf ad)}: {diagOf ad |> Str.replace esc "<ESC>" |> Str.replace bel "<BEL>" |> Str.replace cr "<CR>" |> oneLine})""", codeOf ad == 0 && not (bRawCtl (diagOf ad)))
         ]
         failing cases)
 
@@ -1528,7 +1528,7 @@ let h3r6e10 d =
         ($"""from xml of a 30000-deep document must refuse at a depth bound, as JSON/YAML do (exit {codeOf r}, Ok: {outOf r}, {ms}ms)""", codeOf r == 0 && outOf r == "false")
     ]
 
-// ---- gen types: fixtures ----------------------------------------------------------
+// ---- schema types: fixtures ----------------------------------------------------------
 
 // does the drafted file hold a raw terminal-driving byte
 let genRaw lines = lines |> Seq.exists bRawCtl
@@ -1542,7 +1542,7 @@ let ctlFGenOptional d =
         let r = fRead d "nb" """{"name": "a"}"""
         codeOf add == 0 && codeOf gen == 0 && fHasField t "p" "Option<string>" && codeOf r == 0 && outOf r == "{\"name\":\"a\"}")
 
-// ---- H3R6-E9: gen types does not escape schema keys / enum values ---------------
+// ---- H3R6-E9: schema types does not escape schema keys / enum values ---------------
 
 let e9Schemas = [
     ("kq", """{"type":"object","additionalProperties":false,"properties":{"p\"q":{"type":"string"}}}""")
@@ -1558,8 +1558,8 @@ let h3r6e9 d =
             |> Seq.collect (fun (n, (add, gen)) ->
                 let t = fText d n
                 let cs = [
-                    ($"gen types of schema {n} (keys/values with quotes, backslashes, CR, ESC/BEL) must succeed (exit {codeOf add}/{codeOf gen}: {diagOf gen |> Str.replace esc "<ESC>" |> Str.replace bel "<BEL>" |> oneLine})", codeOf add == 0 && codeOf gen == 0 && not (diagOf gen |> Str.contains "generator bug"))
-                    ($"gen types of schema {n} must write no raw ESC/BEL/CR into the module or its output (module raw: {genRaw t}, output raw: {bRawCtl (diagOf gen)})", not (Seq.isEmpty t) && not (genRaw t) && not (bRawCtl (diagOf gen)))
+                    ($"schema types of schema {n} (keys/values with quotes, backslashes, CR, ESC/BEL) must succeed (exit {codeOf add}/{codeOf gen}: {diagOf gen |> Str.replace esc "<ESC>" |> Str.replace bel "<BEL>" |> oneLine})", codeOf add == 0 && codeOf gen == 0 && not (diagOf gen |> Str.contains "generator bug"))
+                    ($"schema types of schema {n} must write no raw ESC/BEL/CR into the module or its output (module raw: {genRaw t}, output raw: {bRawCtl (diagOf gen)})", not (Seq.isEmpty t) && not (genRaw t) && not (bRawCtl (diagOf gen)))
                 ]
                 cs)
             |> Seq.freeze
@@ -1674,7 +1674,7 @@ let sTool proj name ver help =
 
 let sPathOf proj = $"""PATH={proj}/bin:{Env.get "PATH" |> Option.defaultValue "/usr/bin:/bin"}"""
 
-let sAdd proj tool = runEnv proj "60" [sPathOf proj] ["add"; "sig"; tool]
+let sAdd proj tool = runEnv proj "60" [sPathOf proj] ["sig"; "add"; tool]
 
 // `weir check` of a one-line script under `#sig tool`
 let sCheck proj tool k line =
@@ -1692,7 +1692,7 @@ let sDiag r =
         |> Seq.freeze
     ls |> Str.join " | "
 
-let sAddCase tool add = ($"""weir add sig {tool} (exit {codeOf add}: {diagOf add |> oneLine})""", codeOf add == 0)
+let sAddCase tool add = ($"""weir sig add {tool} (exit {codeOf add}: {diagOf add |> oneLine})""", codeOf add == 0)
 
 // add the tool's sig, then each line must check clean (rc 0, no unknown flag)
 let sLinesClean proj tool lines =
@@ -2143,14 +2143,14 @@ let h3r6e1 d =
     ["ft 1.0"] |> File.write $"{td}/ft.version"
     e1Help |> File.write $"{td}/ft.help"
     sChmod (put td "ft" sFake)
-    let r = runIn proj "60" ["add"; "sig"; $"{td}/ft"]
+    let r = runIn proj "60" ["sig"; "add"; $"{td}/ft"]
     let names = if Dir.exists $"{proj}/.weir/sigs" then Dir.list $"{proj}/.weir/sigs" |> Seq.map Path.fileName |> Seq.freeze else []
     let longest = names |> Seq.map (fun n -> Bytes.length (Str.toUtf8 n) |> Size.toBytes) |> Seq.fold (fun a b -> if b > a then b else a) 0
     failing [
-        ($"""weir add sig of a tool at a {Str.length td}-char path must succeed with a sig file name under NAME_MAX (exit {codeOf r}, longest name {longest} bytes: {diagOf r |> oneLine |> Str.sub 0 200})""", codeOf r == 0 && not (Seq.isEmpty names) && longest <= 255 && not (diagOf r |> Str.contains "internal error"))
+        ($"""weir sig add of a tool at a {Str.length td}-char path must succeed with a sig file name under NAME_MAX (exit {codeOf r}, longest name {longest} bytes: {diagOf r |> oneLine |> Str.sub 0 200})""", codeOf r == 0 && not (Seq.isEmpty names) && longest <= 255 && not (diagOf r |> Str.contains "internal error"))
     ]
 
-// ---- H3R6-E2: a signal to `weir add sig` orphans the probe ---------------------
+// ---- H3R6-E2: a signal to `weir sig add` orphans the probe ---------------------
 
 // --help prints help, marks the log, then becomes `sleep <mark>`
 let e2Tool log mark = [
@@ -2175,20 +2175,20 @@ let h3r6e2 d =
     let pp = sProj d "pid"
     let mark = markOf 60 81
     sChmod (put pp "bin/hng" (e2Tool $"{pp}/log" mark))
-    let run = sigRunEnv pp [sPathOf pp] ["TERM@log+300"] "15" mark ["add"; "sig"; "hng"]
+    let run = sigRunEnv pp [sPathOf pp] ["TERM@log+300"] "15" mark ["sig"; "add"; "hng"]
     reap mark
     let pidLeft = e2Leftover pp
     let tp = sProj d "tty"
     let tmark = markOf 60 82
     sChmod (put tp "bin/hng" (e2Tool $"{tp}/log" tmark))
-    let trun = ptyRun tp "15" [sPathOf tp; cli.bin; "add"; "sig"; "hng"] ["WAIT probe-armed"; ctrlC; "SLEEP 2000"]
+    let trun = ptyRun tp "15" [sPathOf tp; cli.bin; "sig"; "add"; "hng"] ["WAIT probe-armed"; ctrlC; "SLEEP 2000"]
     Duration.sleep 300ms
     let ttyOrphans = sleepersOf tmark |> Seq.length
     reap tmark
     let ttyLeft = e2Leftover tp
     failing [
-        ($"a pid-directed SIGTERM to weir add sig mid-probe: the probe dies and its temp dir goes ({run.summary}, temp dirs left {pidLeft})", sigExit run.rc 15 && run.left == 0 && pidLeft == 0)
-        ($"a terminal ^C to weir add sig mid-probe: the probe dies and its temp dir goes (EXIT {trun.code}, orphans {ttyOrphans}, temp dirs left {ttyLeft})", sigExit trun.code 2 && ttyOrphans == 0 && ttyLeft == 0)
+        ($"a pid-directed SIGTERM to weir sig add mid-probe: the probe dies and its temp dir goes ({run.summary}, temp dirs left {pidLeft})", sigExit run.rc 15 && run.left == 0 && pidLeft == 0)
+        ($"a terminal ^C to weir sig add mid-probe: the probe dies and its temp dir goes (EXIT {trun.code}, orphans {ttyOrphans}, temp dirs left {ttyLeft})", sigExit trun.code 2 && ttyOrphans == 0 && ttyLeft == 0)
     ]
 
 // ---- H3R6-E3: a probe cut at its bound loses what it read ------------------------
@@ -2204,7 +2204,7 @@ let h3r6e3 d =
     let said = Str.isMatch @"(?i)cut|timed? ?out|time limit|bound|stopped|killed" (diagOf r)
     failing [
         ($"a --help that prints at once then lingers past the probe bound: the sig keeps the flags read (kept: {kept}; exit {codeOf r} after {ms}ms: {diagOf r |> oneLine})", codeOf r == 0 && kept)
-        ($"the same: weir add sig says the probe was cut ({diagOf r |> oneLine})", said && not (diagOf r |> Str.contains "found no flags"))
+        ($"the same: weir sig add says the probe was cut ({diagOf r |> oneLine})", said && not (diagOf r |> Str.contains "found no flags"))
     ]
 
 // ---- H3R6-E4: a legacy-named sig owned by another entry is overwritten ----------
@@ -2230,12 +2230,12 @@ let h3r6e4 d =
         match arts |> Seq.tryFind (fun a -> a.name == n) with
         | Some a -> linesOf $"{proj}/.weir/{a.path}" |> Seq.exists (Str.contains flag)
         | None -> false
-    let verify = runIn proj "30" ["verify"]
+    let verify = runIn proj "30" ["lock"; "verify"]
     let paths = arts |> Seq.map (fun a -> $"{a.name}={a.path}") |> joined
     failing [
-        ($"""weir add sig a_b beside a legacy-named a_b.weir owned by 'a b': 'a b' keeps its own flags (lock '{paths}'; add exit {codeOf add}: {diagOf add |> oneLine})""", holds "a b" "only-aSb")
+        ($"""weir sig add a_b beside a legacy-named a_b.weir owned by 'a b': 'a b' keeps its own flags (lock '{paths}'; add exit {codeOf add}: {diagOf add |> oneLine})""", holds "a b" "only-aSb")
         ($"""the same: a_b gets its own sig (lock '{paths}')""", codeOf add == 0 && holds "a_b" "only-a_b")
-        ($"""the same: weir verify stays clean (exit {codeOf verify}: {diagOf verify |> oneLine})""", codeOf verify == 0)
+        ($"""the same: weir lock verify stays clean (exit {codeOf verify}: {diagOf verify |> oneLine})""", codeOf verify == 0)
     ]
 
 // ---- H3R6-E11: the hand-write hint names the unencoded file ----------------------
@@ -2254,7 +2254,7 @@ let h3r6e11 d =
         failing [
             ($"""the "write … by hand" hint for g++ must name the file #sig g++ reads (hint '{rel}'; a sig written there, check: '{sDiag r}')""", sFlagged r && (diagOf r |> Str.contains "--zz"))
         ]
-    | None -> fail $"weir add sig g++ gave no hand-write hint (exit {codeOf add}: {diagOf add |> oneLine})"
+    | None -> fail $"weir sig add g++ gave no hand-write hint (exit {codeOf add}: {diagOf add |> oneLine})"
 
 // ---- H3R6-S7: sig-score passes on a crashed check, a broken sig, `// cleanup` ----
 

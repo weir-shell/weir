@@ -753,7 +753,7 @@ print $"typed rows: {rows}"
   Splices are checked by type only (a string spliced where the schema
   has a `pattern` or `enum` isn't checked against it), and content
   generated with `for` isn't checked structurally.
-- **External contracts.** `weir add schema <url> --as <name>` saves a
+- **External contracts.** `weir schema add <url> --as <name>` saves a
   schema into your project, version locked. It constrains what the
   checker accepts and does nothing at run time: an F# type provider
   that runs no code and never changes underneath you.\

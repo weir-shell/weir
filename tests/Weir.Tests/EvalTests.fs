@@ -8677,7 +8677,7 @@ let parallelImportTests =
                 Expect.equal
                     (Weir.ModuleLoader.vendoredSplits (Path.Combine(dir, ".weir")))
                     [ "webhook.weir", [ "modules/slack/webhook.weir"; "modules/webhook.weir" ] ]
-                    "the split is named for `weir add module`'s note")
+                    "the split is named for `weir module add`'s note")
         }
 
         test "a vendored copy whose import differs is not the same module [D:vendored-identity]" {

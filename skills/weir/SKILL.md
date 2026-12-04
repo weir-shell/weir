@@ -24,7 +24,7 @@ stops being true fails the build.
 - `#weir 0.0.106` in a file's head (with the `#sig` lines) names the
   OLDEST weir release the file runs on; an older weir refuses it at
   that line — check, run and import alike [D:weir-header].
-- Command signatures: `weir add sig <tool>` probes the installed
+- Command signatures: `weir sig add <tool>` probes the installed
   binary and writes `.weir/sigs/<tool>.weir` (+ lock entry); a script
   opts in with a `#sig <tool>` line at its top, and `weir check` then
   checks that tool's flags (unknown flag = warning; `let exhaustive =
@@ -32,13 +32,13 @@ stops being true fails the build.
   (a field's type is what the flag takes; `[<Positional>]`; `let
   convention`/`abbreviations`/`negatable`/`dashWords`/`stopAtOperand`/
   `unchecked`/`hyphenated`/`dynamic`) is in docs/tooling.md.
-- Vendoring: `weir add module <src>//<file>@<ref> --as <name>` (then
+- Vendoring: `weir module add <src>//<file>@<ref> --as <name>` (then
   `import "weir:<name>" as M`; a file vendored twice is ONE module
   while its copies match, two when they differ [D:vendored-identity];
-  any other host: `weir add module <root
+  any other host: `weir module add <root
   url> --path <file> --as <name>`; an official library module by bare
-  name: `weir add module semver`, `semver@v0.1.0` pins one — `--as`
-  optional), `weir restore` re-materializes the lock's files, `weir
+  name: `weir module add semver`, `semver@v0.1.0` pins one — `--as`
+  optional), `weir lock restore` re-materializes the lock's files, `weir
   verify` diffs them against the lock (exit 1 on drift). See
   docs/tooling.md.
 - The whole file typechecks before ANY line runs. A check error = zero
@@ -2079,8 +2079,8 @@ m |> to json |> Seq.iter print // JSON object keys are strings — show the key 
   See docs/reference/adapters.md, "Editing YAML".
 - The typed-boundary TIERING [D:schema-types]: `#infer`/`inferShape`
   SCAFFOLD from a sample (they see only what the sample had); a
-  published JSON Schema is a CONTRACT — `weir gen types --schema
-  <name>` (CLI, after `weir add schema … --as <name>`) generates a
+  published JSON Schema is a CONTRACT — `weir schema types --schema
+  <name>` (CLI, after `weir schema add … --as <name>`) generates a
   user-owned decl-only module at `.weir/types/<name>.weir`; import it
   with `import "weir:<name>" as X` (the slot takes `X.Name`, or the
   bare name while no other import declares it). Where the schema

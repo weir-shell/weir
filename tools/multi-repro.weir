@@ -324,7 +324,7 @@ let canStrictExit path =
 
 let restoreExit dir =
     within cd dir
-        let r = ^$cli.bin restore | complete
+        let r = ^$cli.bin lock restore | complete
         r.exitCode
 
 let chmodTo mode path =
@@ -363,11 +363,11 @@ let f1Probe d vpath =
         record vpath "control-lock-benign" (verdictOf benignLanded "control OK (restore works)" "*** CONTROL FAILED")
         record vpath "F1" (verdictOf (not escaped) "OK" $"REPRODUCES (bytes landed outside .weir/, restore exit {rc})")
 
-// F14: `add schema --as <name>` must refuse a name that is not a plain name —
-// the rule `add module` already enforces. The control is the plain name, so
+// F14: `schema add --as <name>` must refuse a name that is not a plain name —
+// the rule `module add` already enforces. The control is the plain name, so
 // "nothing escaped" cannot pass by `add` being broken.
 let addSchemaExit dir name =
-    let r = sh -c $"cd '{dir}' && '{cli.bin}' add schema '{schemaUrl}' --as '{name}' >/dev/null 2>&1" | complete
+    let r = sh -c $"cd '{dir}' && '{cli.bin}' schema add '{schemaUrl}' --as '{name}' >/dev/null 2>&1" | complete
     r.exitCode
 
 let f14Probe d vpath =

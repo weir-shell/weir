@@ -23,8 +23,8 @@ open Weir.Types
 // with a base and then used; a hostile or fat-fingered value must not
 // reach a write/read outside `.weir/`. Two guards, one copy each — the
 // confining join (Path.under's lexical core, Session-free so it lives
-// here, before Builtins) and the plain-name validator (`add module`'s
-// rule, shared with `add schema`/`sig`/`gen types`).
+// here, before Builtins) and the plain-name validator (`module add`'s
+// rule, shared with `schema add`/`sig`/`schema types`).
 
 /// absolute/rooted on any platform — refused by shape, the safe
 /// direction (a script must confine identically on Linux and Windows).
@@ -530,7 +530,7 @@ let replaceConfined (root: string) (dest: string) (bytes: byte[]) : Result<unit,
 /// directly inside its kind's directory. Hyphens are allowed (a schema
 /// name like `k8s-configmap` is legitimate); the stricter identifier
 /// rule an import alias needs is `plainName`, layered on top by
-/// `add module`. This is the confinement floor every `--as` shares; the
+/// `module add`. This is the confinement floor every `--as` shares; the
 /// lock-read confinement is the defence in depth behind it.
 let vendorNameSafe (name: string) : bool =
     name.Length > 0
@@ -541,7 +541,7 @@ let vendorNameSafe (name: string) : bool =
        |> Seq.forall (fun c -> System.Char.IsLetterOrDigit c || c = '_' || c = '-' || c = '.')
 
 /// a plain name that can also be an import alias: a letter, then
-/// letters/digits/_ — the rule `add module` enforces (its name becomes a
+/// letters/digits/_ — the rule `module add` enforces (its name becomes a
 /// module alias, so no hyphen, no dot). Stricter than vendorNameSafe.
 let plainName (name: string) : bool =
     name.Length > 0
@@ -576,8 +576,8 @@ let findWeirDir (fromDir: string) : Result<string, string> =
 // per artifact: kind, name, source url, sha256 of the file bytes, and
 // the path relative to .weir/. The lockfile is the manifest (a
 // deliberate choice — no ranges means nothing for a separate manifest
-// to hold): `weir add` writes it, `weir restore` re-materializes from
-// it, `weir verify` checks it. Absent until the first add.
+// to hold): an `add` writes it, `weir lock restore` re-materializes from
+// it, `weir lock verify` checks it. Absent until the first add.
 type LockEntry = {
     Kind: string
     Name: string
@@ -1063,7 +1063,7 @@ let fetchBytesWith (headers: (string * string) list) (url: string) : Result<byte
 
 let fetchBytes (url: string) : Result<byte[] * string option, string> = fetchBytesWith [] url
 
-/// the single most likely user error for `add schema <url>` is a
+/// the single most likely user error for `schema add <url>` is a
 /// GitHub/GitLab file page where the raw URL was meant — recognize the
 /// host and offer the rewritten raw URL, because the fix is a URL edit
 /// the user may not know how to construct [D:add-validates]
@@ -1312,15 +1312,15 @@ let libSpec (spec: string) : Result<LibSpec option, string> =
 
         if not (plainName name) then
             Error
-                $"'{quoteData spec}' is not a library module name — <name>[@<tag>], the name a letter then letters/digits/_: weir add module semver@v0.1.0"
+                $"'{quoteData spec}' is not a library module name — <name>[@<tag>], the name a letter then letters/digits/_: weir module add semver@v0.1.0"
         else
             match tag with
             | Some "" ->
                 Error
-                    $"'{quoteData spec}' has nothing after the @ — leave it off for the latest release (weir add module {quoteData name}) or name one: weir add module {quoteData name}@v0.1.0"
+                    $"'{quoteData spec}' has nothing after the @ — leave it off for the latest release (weir module add {quoteData name}) or name one: weir module add {quoteData name}@v0.1.0"
             | Some t when (semverKey t).IsSome ->
                 Error
-                    $"'{quoteData spec}' spells the version without its v — the tag is {quoteData name}/v{quoteData t}: weir add module {quoteData name}@v{quoteData t}"
+                    $"'{quoteData spec}' spells the version without its v — the tag is {quoteData name}/v{quoteData t}: weir module add {quoteData name}@v{quoteData t}"
             | _ -> Ok(Some { Name = name; Tag = tag })
 
 // ref → sha over git's own ref advertisement [D:ref-resolve-smart-http]:
@@ -1407,7 +1407,7 @@ let private listRefs (host: string) (repo: string) (listUser: string) : Result<(
         |> Result.mapError (fun _ -> $"unexpected answer listing refs at {quoteData url}"))
 
 let private pathNeedsRawRoot =
-    "--path goes with a raw root URL (weir add module https://host/base/ --path lib/x.weir --as <name>); the shorthand already carries the path after // — <host>/<org>/<repo>//<path>@<ref>"
+    "--path goes with a raw root URL (weir module add https://host/base/ --path lib/x.weir --as <name>); the shorthand already carries the path after // — <host>/<org>/<repo>//<path>@<ref>"
 
 let resolveModuleSpec (spec: string) (entryPath: string option) : Result<ResolvedModuleSource, string> =
     if spec.StartsWith "http://" || spec.StartsWith "https://" then
@@ -1518,7 +1518,7 @@ let resolveModuleSpec (spec: string) (entryPath: string option) : Result<Resolve
                                 $"https://gitlab.com/{repo}/-/tags"
                         | h ->
                             Error
-                                $"unknown host '{quoteData h}' — the shorthand knows github.com and gitlab.com; any other host takes the full raw URL: weir add module https://… --as <name>"
+                                $"unknown host '{quoteData h}' — the shorthand knows github.com and gitlab.com; any other host takes the full raw URL: weir module add https://… --as <name>"
 
 /// a library spec resolved [D:lib-module-tags]: a full sha skips the
 /// listing; a version names the tag `<name>/v<ver>`; a bare name takes
@@ -1560,7 +1560,7 @@ let resolveLibSpec (l: LibSpec) (entryPath: string option) : Result<ResolvedModu
                         $"no {l.Name}/v* tag at {libRepo} — a library module is released as <name>/v<semver>; the tags: {tagsUrl}")
 
 /// the credential a re-fetch of a locked module carries — the same
-/// WEIR_TOKEN_<host> header `add module` sent, derived from the locked
+/// WEIR_TOKEN_<host> header `module add` sent, derived from the locked
 /// raw URL (the lock never stores a token). A raw.githubusercontent.com
 /// URL is the github.com shorthand's download, so it reads that host's
 /// token when its own is unset.
@@ -2608,14 +2608,14 @@ let rec anyClosedProps (el: Text.Json.JsonElement) : bool =
 // kind-agnostic by construction — every lock entry is source + hash +
 // path, so they need to know nothing about the artifact.
 
-/// `weir add schema <url> --as <name>`: fetch, write under the kind
+/// `weir schema add <url> --as <name>`: fetch, write under the kind
 /// directory, upsert the lock entry.
 let addFetched (weirDir: string) (kind: string) (name: string) (url: string) : Result<string, string> =
     // a local path or a non-http URL is refused by the command's own
     // usage, never the transport's words [D:http-url-refused]
     match
         (match Http.urlUnsendable url with
-         | Some _ -> Error $"add {kind} takes an http(s) URL; got '{quoteData (Http.redactUrl url)}'"
+         | Some _ -> Error $"{kind} add takes an http(s) URL; got '{quoteData (Http.redactUrl url)}'"
          | None -> fetchBytes url)
     with
     | Error e -> Error e
@@ -2673,7 +2673,7 @@ let addFetched (weirDir: string) (kind: string) (name: string) (url: string) : R
                             if kind = "schema" then
                                 if not (anyClosedProps root) then
                                     Console.Error.WriteLine
-                                        $"weir add: warning: {quoteData name} has no `additionalProperties: false` anywhere — unknown-field checking will NOT fire for it (for k8s, use the -standalone-strict variant)"
+                                        $"weir schema add: warning: {quoteData name} has no `additionalProperties: false` anywhere — unknown-field checking will NOT fire for it (for k8s, use the -standalone-strict variant)"
 
                             // only now touch the disk — the file and the lock entry
                             // land together or not at all
@@ -2743,8 +2743,8 @@ let private restoreClosure (weirDir: string) (e: LockEntry) (c: ModuleClosure) :
                             let readd =
                                 match c.Commit with
                                 | None ->
-                                    $"weir add module {quoteData (Http.redactUrl e.Url)} --path {quoteData c.Entry} --as {quoteData e.Name}"
-                                | Some _ -> $"weir add module <src>//<file>@<ref> --as {quoteData e.Name}"
+                                    $"weir module add {quoteData (Http.redactUrl e.Url)} --path {quoteData c.Entry} --as {quoteData e.Name}"
+                                | Some _ -> $"weir module add <src>//<file>@<ref> --as {quoteData e.Name}"
 
                             Error
                                 $"{e.Kind} {e.Name}: {rel}: fetched bytes hash {hash.Substring(0, 12)}… but the lock records {sha.Substring(0, 12)}… — the source changed; if intended, re-add it: `{readd}`"
@@ -2767,7 +2767,7 @@ let private restoreClosure (weirDir: string) (e: LockEntry) (c: ModuleClosure) :
 let restore (weirDir: string) : Result<string list, string> =
     match readLock weirDir with
     | Error e -> Error e
-    | Ok [] -> Ok [ "the lock records nothing yet — add with: weir add schema <url> --as <name>" ]
+    | Ok [] -> Ok [ "the lock records nothing yet — add with: weir schema add <url> --as <name>" ]
     | Ok entries ->
         let results =
             entries
@@ -2796,7 +2796,7 @@ let restore (weirDir: string) : Result<string list, string> =
                             // it — never `present`; restore cannot refetch it and never
                             // regenerates [D:command-signatures]
                             Error
-                                $"{e.Kind} {e.Name}: MODIFIED — sha256 {actual.Value.Substring(0, 12)}…, lock records {e.Sha256.Substring(0, 12)}… — a generated file is not refetched; restore the checked-in copy, or regenerate deliberately with `weir add sig {e.Name}`"
+                                $"{e.Kind} {e.Name}: MODIFIED — sha256 {actual.Value.Substring(0, 12)}…, lock records {e.Sha256.Substring(0, 12)}… — a generated file is not refetched; restore the checked-in copy, or regenerate deliberately with `weir sig add {e.Name}`"
                         elif e.Url.StartsWith "generated:" then
                             // the ruled restore behaviour for a generated entry
                             // [D:command-signatures]: never regenerate (that would
@@ -2805,9 +2805,9 @@ let restore (weirDir: string) : Result<string list, string> =
                             // pass; absent = it was never checked in, and only
                             // regeneration can recreate it — say so.
                             Error
-                                $"{e.Kind} {e.Name}: ABSENT and generated (nothing to fetch) — the file should be checked in; recreate deliberately with `weir add sig {e.Name}`"
+                                $"{e.Kind} {e.Name}: ABSENT and generated (nothing to fetch) — the file should be checked in; recreate deliberately with `weir sig add {e.Name}`"
                         else
-                            // a module re-fetch carries the host token `add module`
+                            // a module re-fetch carries the host token `module add`
                             // sent, or a private module 404s
                             let fetched =
                                 if e.Kind = "module" then
@@ -2827,9 +2827,9 @@ let restore (weirDir: string) : Result<string list, string> =
                                 let hash = sha256Hex bytes
 
                                 // the re-add names the entry's own kind — a module's
-                                // locked url is the raw URL `add module` accepts
+                                // locked url is the raw URL `module add` accepts
                                 let readd =
-                                    $"`weir add {e.Kind} {quoteData (Http.redactUrl e.Url)} --as {quoteData e.Name}`"
+                                    $"`weir {e.Kind} add {quoteData (Http.redactUrl e.Url)} --as {quoteData e.Name}`"
 
                                 if hash <> e.Sha256 then
                                     Error
@@ -3510,7 +3510,7 @@ let private probeRung (resolve: string -> string) (tool: string) (arg: string) :
 /// single-dash spellings are excluded by ruling (`-v` is verbose on
 /// half the world, and `ls -v` exits 0 with a listing as the
 /// "identity"). Fenced to the two commands allowed to ask the
-/// environment (`weir verify`, `weir add sig`); check/completion
+/// environment (`weir lock verify`, `weir sig add`); check/completion
 /// never call this [D:command-signatures]
 /// `resolve` is the spawn-side PATHEXT resolution (Proc.resolveProg —
 /// this module compiles before it): CreateProcess appends only .exe,
@@ -3531,7 +3531,7 @@ let probeVersionFlag (resolve: string -> string) (tool: string) : VersionProbe =
 
 let probeVersionWord (resolve: string -> string) (tool: string) : VersionProbe = probeRung resolve tool "version"
 
-/// `weir verify`, two arms: the hash arm, and the signature arm —
+/// `weir lock verify`, two arms: the hash arm, and the signature arm —
 /// tool `--version` against the recorded identity
 /// [D:command-signatures].
 type VerifyFinding =
@@ -3592,7 +3592,7 @@ let verify (weirDir: string) (probePaths: bool) : Result<string list * VerifyFin
                         lines.Add refusal
                     | Ok dest when not (File.Exists dest) ->
                         findings.Add(Absent e)
-                        lines.Add $"{e.Kind} {e.Name}: {rel} ABSENT — run `weir restore`"
+                        lines.Add $"{e.Kind} {e.Name}: {rel} ABSENT — run `weir lock restore`"
                     | Ok dest ->
                         let actual = artifactSha dest
 
@@ -3620,9 +3620,9 @@ let verify (weirDir: string) (probePaths: bool) : Result<string list * VerifyFin
                         findings.Add(Absent e)
                         // a sig is generated, never fetched: restore cannot bring it back
                         if e.Kind = "sig" then
-                            lines.Add $"{e.Kind} {e.Name}: ABSENT — regenerate it: weir add sig '{e.Name}'"
+                            lines.Add $"{e.Kind} {e.Name}: ABSENT — regenerate it: weir sig add '{e.Name}'"
                         else
-                            lines.Add $"{e.Kind} {e.Name}: ABSENT — run `weir restore`"
+                            lines.Add $"{e.Kind} {e.Name}: ABSENT — run `weir lock restore`"
                     | _ ->
                         let actual = artifactSha dest
 
@@ -3660,12 +3660,12 @@ let verify (weirDir: string) (probePaths: bool) : Result<string list * VerifyFin
                                     )
 
                                     lines.Add
-                                        $"{e.Kind} {e.Name}: VERSION MISMATCH — the installed tool answers neither --version nor version, the signature records '{recorded.Trim()}' — regenerate: weir add sig {e.Name}"
+                                        $"{e.Kind} {e.Name}: VERSION MISMATCH — the installed tool answers neither --version nor version, the signature records '{recorded.Trim()}' — regenerate: weir sig add {e.Name}"
                                 | ToolVersion actual when versionIdentity actual <> versionIdentity recorded ->
                                     findings.Add(VersionMismatch(e, actual))
 
                                     lines.Add
-                                        $"{e.Kind} {e.Name}: VERSION MISMATCH — installed says '{actual.Trim()}', the signature records '{recorded.Trim()}' — regenerate: weir add sig {e.Name}"
+                                        $"{e.Kind} {e.Name}: VERSION MISMATCH — installed says '{actual.Trim()}', the signature records '{recorded.Trim()}' — regenerate: weir sig add {e.Name}"
                                 | ToolVersion _ -> lines.Add $"{e.Kind} {e.Name}: ok (hash + version)"
                             | None -> lines.Add $"{e.Kind} {e.Name}: ok"
 

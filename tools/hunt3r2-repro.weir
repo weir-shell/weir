@@ -303,7 +303,7 @@ let replRun d steps =
     within env HOME=$h XDG_CONFIG_HOME=$"{h}/.config" XDG_STATE_HOME=$"{h}/.state" XDG_DATA_HOME=$"{h}/.data" XDG_CACHE_HOME=$"{h}/.cache" NO_COLOR=1
         ptyRun d "2" [cli.bin] steps
 
-// ---- H3R2-B1 B2 B7: gen types / add schema ----------------------------------
+// ---- H3R2-B1 B2 B7: schema types / schema add ----------------------------------
 
 let b1Schema = ["""{"type":"object","properties":{"cpu":{"oneOf":[{"type":["string","null"]},{"type":["number","null"]}]},"port":{"type":"string","format":"int-or-string"}}}"""]
 let b2Schema = ["""{"type":"object","required":["on","ratio"],"properties":{"on":{"type":"boolean","enum":[true]},"ratio":{"type":"number","enum":[0.5,1.5]},"mix":{"enum":[1,"a"]}}}"""]
@@ -317,7 +317,7 @@ let b7Schemas = [
     ("b7fmt", ["""{"type":"object","properties":{"when":{"type":"string","format":"date-time"}}}"""], "format")
 ]
 
-// serve the schemas, run `weir add schema` + `gen types` per name in its own
+// serve the schemas, run `weir schema add` + `schema types` per name in its own
 // project dir; the body gets the add/gen results
 let withSchemas d schemas body =
     Dir.create $"{d}/srv"
@@ -329,8 +329,8 @@ let withSchemas d schemas body =
             |> Seq.map (fun (n, _) ->
                 let proj = $"{d}/proj-{n}"
                 Dir.create proj
-                let add = runIn proj "30" ["add"; "schema"; $"http://127.0.0.1:{port}/{n}.json"; "--as"; n]
-                let gen = runIn proj "30" ["gen"; "types"; "--schema"; n]
+                let add = runIn proj "30" ["schema"; "add"; $"http://127.0.0.1:{port}/{n}.json"; "--as"; n]
+                let gen = runIn proj "30" ["schema"; "types"; n]
                 (n, (add, gen)))
             |> Seq.freeze
         body results)
@@ -378,7 +378,7 @@ let h3r2b7 d =
     withSchemas d schemas (fun res ->
         let judge (n, _, kw) =
             let (add, gen) = res |> Seq.find (fun (m, _) -> m == n) |> snd
-            let accepted = ($"add schema over {n} (exit {codeOf add}, gen {codeOf gen})", codeOf add == 0 && codeOf gen == 0)
+            let accepted = ($"schema add over {n} (exit {codeOf add}, gen {codeOf gen})", codeOf add == 0 && codeOf gen == 0)
             let noted = ($"a not-enforced note for {kw}", kw == "" || notesKeyword (genText d n) kw)
             [accepted; noted]
         b7Schemas |> Seq.collect judge |> failing)
@@ -618,16 +618,16 @@ let h3r2e5 d =
             let rTls = runIn d "30" [script; $"http://127.0.0.1:{p}/redir?to=https://localhost:{tp}/x"]
             let proj = $"{d}/proj"
             Dir.create proj
-            let add = runIn proj "30" ["add"; "schema"; $"http://127.0.0.1:{p}/file/s.json"; "--as"; "s"]
+            let add = runIn proj "30" ["schema"; "add"; $"http://127.0.0.1:{p}/file/s.json"; "--as"; "s"]
             ["http://localhost:1/s.json"] |> File.write $"{d}/files/s.json.to"
             if File.exists $"{proj}/.weir/schemas/s.json" then File.delete $"{proj}/.weir/schemas/s.json"
-            let rst = runIn proj "30" ["restore"]
+            let rst = runIn proj "30" ["lock"; "restore"]
             let names r = codeOf r == 1 && (diagOf r |> Str.contains "localhost")
             failing [
                 ($"a refused redirect target (exit {codeOf rRef}: {diagOf rRef |> Str.trim})", names rRef)
                 ($"an untrusted-TLS redirect target (exit {codeOf rTls}: {diagOf rTls |> Str.trim})", names rTls)
-                ($"add schema before the redirect (exit {codeOf add})", codeOf add == 0)
-                ($"weir restore through a failing redirect (exit {codeOf rst}: {diagOf rst |> Str.trim})", codeOf rst <> 0 && (diagOf rst |> Str.contains "localhost"))
+                ($"schema add before the redirect (exit {codeOf add})", codeOf add == 0)
+                ($"weir lock restore through a failing redirect (exit {codeOf rst}: {diagOf rst |> Str.trim})", codeOf rst <> 0 && (diagOf rst |> Str.contains "localhost"))
             ]
         )
     )

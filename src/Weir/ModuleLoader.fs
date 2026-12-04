@@ -75,10 +75,10 @@ let private vendoredDirEntry (weirDir: string) (name: string) : Result<string, s
         | Some({ Closure = Some c } as e) -> Contracts.closureFileDest weirDir e c.Entry
         | Some _ ->
             Error
-                $"'{quoteData dir}' is a vendored module directory, but the lock records module '{quoteData name}' as a single file — re-add it: weir add module <host>/<org>/<repo>//<file>@<ref> --as {quoteData name}"
+                $"'{quoteData dir}' is a vendored module directory, but the lock records module '{quoteData name}' as a single file — re-add it: weir module add <host>/<org>/<repo>//<file>@<ref> --as {quoteData name}"
         | None ->
             Error
-                $"'{quoteData dir}' is a vendored module directory the lock has no entry for, so its entry file is unknown — re-add it (weir add module <host>/<org>/<repo>//<file>@<ref> --as {quoteData name}) or remove the directory"
+                $"'{quoteData dir}' is a vendored module directory the lock has no entry for, so its entry file is unknown — re-add it (weir module add <host>/<org>/<repo>//<file>@<ref> --as {quoteData name}) or remove the directory"
 
 let private resolveImportPathRaw (importingAbsPath: string) (path: string) : string =
     let dir = IO.Path.GetDirectoryName importingAbsPath
@@ -108,7 +108,7 @@ let private resolveImportPathRaw (importingAbsPath: string) (path: string) : str
             else
                 // one namespace, two homes [D:schema-types]: vendored
                 // modules first, then generated types (.weir/types/ —
-                // `weir gen types` output); a name in both is refused at
+                // `weir schema types` output); a name in both is refused at
                 // import (vendoredCollision), a missing name still errors
                 // through the modules path below
                 let typesPath = IO.Path.GetFullPath(IO.Path.Combine(wd, "types", name + ".weir"))
@@ -154,12 +154,12 @@ let private vendoredFault (importingAbsPath: string) (path: string) : string opt
 
             if IO.File.Exists m && hasDir then
                 Some
-                    $"'{quoteData path}' names two vendored forms, {quoteData m} and {quoteData md} — a module is one file or one directory; re-add it (weir add module … --as {quoteData name}) to settle the form, or remove the stale one"
+                    $"'{quoteData path}' names two vendored forms, {quoteData m} and {quoteData md} — a module is one file or one directory; re-add it (weir module add … --as {quoteData name}) to settle the form, or remove the stale one"
             elif (IO.File.Exists m || hasDir) && IO.File.Exists t then
                 let m = if hasDir then md else m
 
                 Some
-                    $"'{quoteData path}' names two vendored files, {quoteData m} and {quoteData t} — a vendored module and a generated types module cannot share a name; regenerate the types under another name (weir gen types --schema <schema> --out .weir/types/<other>.weir) or re-add the module with another --as"
+                    $"'{quoteData path}' names two vendored files, {quoteData m} and {quoteData t} — a vendored module and a generated types module cannot share a name; regenerate the types under another name (weir schema types <schema> --out .weir/types/<other>.weir) or re-add the module with another --as"
             elif hasDir then
                 match vendoredDirEntry wd name with
                 | Error e -> Some e
@@ -688,7 +688,7 @@ let private vendoredTables =
     Collections.Concurrent.ConcurrentDictionary<string, (string * int64 * int64) list * Map<string, string>>()
 
 // file -> identity for one .weir/modules tree, recomputed when a file in
-// it changes (an editor outlives a `weir add`)
+// it changes (an editor outlives a `weir module add`)
 let private vendoredIdsOf (root: string) : Map<string, string> =
     let files =
         IO.Directory.EnumerateFiles(root, "*.weir", IO.SearchOption.AllDirectories)
@@ -730,7 +730,7 @@ let internal moduleKey (absPath: string) : string =
 
 /// vendored files that share a name and differ in content
 /// [D:vendored-identity]: (file name, paths relative to .weir), for the
-/// note `weir add module` prints
+/// note `weir module add` prints
 let vendoredSplits (weirDir: string) : (string * string list) list =
     try
         let root = realPath (IO.Path.Combine(weirDir, "modules"))
@@ -835,7 +835,7 @@ let rec loadModuleCachedWith
                     let n = path.Substring 5
 
                     stmt
-                        $"no vendored module '{quoteData n}' ({quoteData absPath}) — vendor it: weir add module {quoteData n} (an official library module, its latest release; @<tag> pins one), or <host>/<org>/<repo>//<file>@<ref> --as {quoteData n} (a generated types module lands here via: weir gen types --schema {quoteData n})"
+                        $"no vendored module '{quoteData n}' ({quoteData absPath}) — vendor it: weir module add {quoteData n} (an official library module, its latest release; @<tag> pins one), or <host>/<org>/<repo>//<file>@<ref> --as {quoteData n} (a generated types module lands here via: weir schema types {quoteData n})"
                 else
                     stmt $"cannot resolve import: no file at {quoteData absPath}"
             | IUnreadable reason -> stmt $"cannot read import {quoteData absPath}: {quoteData reason}"

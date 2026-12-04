@@ -439,7 +439,7 @@ let h4 d =
         (name, codeOf r == 1 && not (File.exists $"{w}/mark") && not (outOf r |> Str.contains "main")))
     |> failing
 
-// ---- H5: `weir restore` overwrites lock.json -----------------------------------
+// ---- H5: `weir lock restore` overwrites lock.json -----------------------------------
 
 let h5 d =
     let w = $"{d}/p"
@@ -454,7 +454,7 @@ let h5 d =
         let r =
             within serve srv = { port = Some port; maxConcurrent = 4; handler = handler }
                 within cd w
-                    let x = timeout 30 $cli.bin restore | complete
+                    let x = timeout 30 $cli.bin lock restore | complete
                     x
         let after = File.read lockPath |> Str.join "\n"
         failing [ ($"an entry with path lock.json (exit {codeOf r})", after == (lock |> Str.join "\n") && codeOf r == 1) ])
@@ -590,7 +590,7 @@ let lockOf entry = [$"{{\"schemaVersion\":1,\"artifacts\":[{entry}]}}"]
 let lockRun w entry verb =
     let _l = put $"{w}/.weir" "lock.json" (lockOf entry)
     within cd w
-        let r = timeout 30 $cli.bin $verb | complete
+        let r = timeout 30 $cli.bin lock $verb | complete
         r
 
 let h12 d =
@@ -621,7 +621,7 @@ let h12 d =
         ("restore: an empty path is fetched", clean rEmptyR && not (diagOf rEmptyR |> Str.contains "refused the connection"))
     ]
 
-// ---- H13: `weir restore` omits the host token -------------------------------
+// ---- H13: `weir lock restore` omits the host token -------------------------------
 
 let h13 d =
     let w = $"{d}/p"
@@ -640,7 +640,7 @@ let h13 d =
             within serve srv = { port = Some port; maxConcurrent = 4; handler = handler }
                 within cd w
                     within env WEIR_TOKEN_127_0_0_1=tok-h13
-                        let x = timeout 30 $cli.bin restore | complete
+                        let x = timeout 30 $cli.bin lock restore | complete
                         x)
 
     failing [ ($"a private module restores with WEIR_TOKEN_<host> (exit {codeOf r})", codeOf r == 0 && File.exists $"{w}/.weir/modules/h.weir") ]
@@ -710,7 +710,7 @@ let h18 d =
     let sse = serveRun d 7 "sse" |> Str.split "\n" |> Seq.map Str.trim |> Seq.freeze
     failing [ ("a newline in a Stream element forges an event", (sse |> Seq.contains "data: a") && not (sse |> Seq.contains "data: evil")) ]
 
-// ---- H19: gen types from a self-referential schema ---------------------------
+// ---- H19: schema types from a self-referential schema ---------------------------
 
 let h19Schema = <<<
     {"$ref":"#/definitions/Node","definitions":{"Node":{"type":"object","properties":{"name":{"type":"string"},"child":{"$ref":"#/definitions/Node"}},"required":["name"]}}}
@@ -729,7 +729,7 @@ let h19 d =
     let _l = put $"{d}/.weir" "lock.json" lock
     let rGen =
         within cd d
-            let x = timeout 30 $cli.bin gen types --schema node | complete
+            let x = timeout 30 $cli.bin schema types node | complete
             x
     let r = runAt d "30" (put d "main.weir" h19Main)
     failing [ ($"the generated Node reads its own JSON (gen exit {codeOf rGen})", codeOf rGen == 0 && prints "a" r) ]
@@ -1141,13 +1141,13 @@ let h56 d =
             let _l = put $"{w}/.weir" "lock.json" lock
             within serve srv = { port = Some port; maxConcurrent = 4; handler = handler }
                 within cd w
-                    let x = timeout 30 $cli.bin restore | complete
+                    let x = timeout 30 $cli.bin lock restore | complete
                     x)
 
     failing [
         ("`as Some` accepted as an alias", codeOf rSome == 1 && (diagOf rSome |> Str.contains "a.weir:1:"))
         (".weir/modules silently shadows .weir/types", diagOf rShadow |> Str.contains "types")
-        ("restore mismatch says `weir add schema` for a module", codeOf rMis == 1 && (diagOf rMis |> Str.contains "weir add module") && not (diagOf rMis |> Str.contains "weir add schema"))
+        ("restore mismatch says `weir schema add` for a module", codeOf rMis == 1 && (diagOf rMis |> Str.contains "weir module add") && not (diagOf rMis |> Str.contains "weir schema add"))
     ]
 
 // ---- H57: REPL small inconsistencies -----------------------------------------------
@@ -1238,7 +1238,7 @@ let ctlRestorePlain d =
             let _l = put $"{w}/.weir" "lock.json" lock
             within serve srv = { port = Some port; maxConcurrent = 4; handler = handler }
                 within cd w
-                    let x = timeout 30 $cli.bin restore | complete
+                    let x = timeout 30 $cli.bin lock restore | complete
                     x)
     codeOf r == 0 && File.exists $"{w}/.weir/schemas/a.json"
 
