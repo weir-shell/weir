@@ -2479,6 +2479,11 @@ PYEOF
     # source, so the cross-repo half can trust it
     python3 "$(dirname "$0")/grammar-manifest.py" --check || fail "grammar manifest stale"
 
+    # the Fresh pack's grammar [D:fresh-pack] is the TextMate grammar
+    # translated: the committed file must be what the translator writes
+    python3 "$(dirname "$0")/fresh-grammar.py" --check || fail "fresh grammar stale"
+    echo "e2e ok: fresh grammar current (editors/fresh == the tmLanguage translated)"
+
     # depth coverage [D:depth-guard]: every recursive parser cycle
     # routes through deepen — enumerated from the source, not from a
     # remembered list of constructors

@@ -1,0 +1,29 @@
+{
+  "$schema": "https://raw.githubusercontent.com/sinelaw/fresh/main/crates/fresh-editor/plugins/schemas/package.schema.json",
+  "name": "weir",
+  "version": "0.1.0",
+  "description": "weir, the typed shell: syntax highlighting, and diagnostics, hover, completion and navigation via `weir lsp`",
+  "type": "language",
+  "author": "weir-shell",
+  "license": "Apache-2.0",
+  "repository": "https://github.com/weir-shell/weir",
+  "keywords": ["weir", "shell", "scripting"],
+  "fresh": {
+    "grammar": {
+      "file": "grammars/weir.sublime-syntax",
+      "extensions": ["weir"],
+      "firstLine": "^#!.*[ /]weir(?:[ \\t]|$)"
+    },
+    "language": {
+      "commentPrefix": "//",
+      "tabSize": 4,
+      "useTabs": false,
+      "autoIndent": true
+    },
+    "lsp": {
+      "command": "weir",
+      "args": ["lsp"],
+      "autoStart": true
+    }
+  }
+}

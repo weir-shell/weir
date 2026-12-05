@@ -11,6 +11,10 @@
   before, and so is a test file importing a vendored module
   (`weir:name`). The rule follows the file's name, so `weir check` and
   the editor see what `weir test` runs.
+- **A language pack for the Fresh editor.** In Fresh, choose
+  "Package: Install from URL" and enter
+  `https://github.com/weir-shell/weir#editors/fresh`. It colors `.weir`
+  files and weir shebang scripts and starts `weir lsp`.
 
 ## v0.0.110
 

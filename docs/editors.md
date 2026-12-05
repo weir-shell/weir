@@ -370,6 +370,32 @@ Rust toolchain.
 If an install attempt fails, it leaves a stale `grammars/` clone in
 the extension's work directory. Delete it before you try again.
 
+## Fresh
+
+[Fresh](https://github.com/sinelaw/fresh) installs languages as
+packs. The repo ships one,
+[`editors/fresh`](../editors/fresh/README.md): open the command
+palette (`Ctrl+P`), choose **Package: Install from URL**, and enter
+
+```
+https://github.com/weir-shell/weir#editors/fresh
+```
+
+The pack recognizes `.weir` files and weir shebangs, colors them, and
+starts `weir lsp`. There is nothing else to configure.
+
+Fresh colors with Sublime-format grammars, so the pack's grammar is
+generated from the VS Code one and colors the same things: keywords,
+strings and their `{holes}`, types, the names being bound, `$`
+sigils, and `<<<` and `yaml` blocks. Fresh also applies the server's
+semantic tokens over them.
+
+Tested with Fresh 0.5.10: the file opens as `weir`, the status bar
+shows the server ready, and diagnostics and inlay hints appear.
+Go to definition is `F12`, references `Shift+F12`; hover, rename and
+formatting are in the command palette. Fresh has no debugger, so
+`weir dap` isn't used.
+
 ## Troubleshooting
 
 **Server not found.** The editor needs `weir` on its PATH. Run
@@ -399,6 +425,7 @@ Watch your editor's LSP log:
 | Neovim | `:LspLog`, or `:lua vim.cmd.e(vim.lsp.get_log_path())` |
 | Helix | `hx -v` and the Helix log |
 | Mitos | `ms -v` and the Mitos log |
+| Fresh | **View Log** in the `LSP` status-bar popup |
 | Emacs | the `*EGLOT ... events*` buffer |
 
 For more, run the server as `weir lsp --debug`: it logs every LSP
