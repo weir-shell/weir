@@ -4604,41 +4604,29 @@ let helpUxTests =
             Expect.equal (Weir.Repl.replDocText "Option") (Weir.Repl.helpTextForTest "Option") "same bytes"
             Expect.equal (Weir.Repl.replDocText "Seq.collect") (Weir.Repl.helpTextForTest "Seq.collect") "member too"
         }
-        test "the Tab finder's preview reads one line of its file: text, a path, a program, nothing [D:tab-finder]" {
+        test "the Tab finder's preview reads one line of its file: text, a program, nothing [D:tab-finder]" {
             withTempDir "weir-preview" (fun td ->
-                let dir = System.IO.Path.Combine(td, "d")
-
-                System.IO.Directory.CreateDirectory(System.IO.Path.Combine(dir, "sub"))
-                |> ignore
-
-                System.IO.File.WriteAllText(System.IO.Path.Combine(dir, "a.txt"), "x")
                 let text = System.IO.Path.Combine(td, "t.txt")
-                System.IO.File.WriteAllText(text, "one\r\ntwo \x1b[31mred\n")
-                let bin = System.IO.Path.Combine(td, "b.bin")
-                System.IO.File.WriteAllBytes(bin, [| 1uy; 0uy; 2uy |])
+                System.IO.File.WriteAllText(text, "secret-looking content\n")
                 let lines = System.IO.Path.Combine(td, "lines")
 
                 System.IO.File.WriteAllLines(
                     lines,
                     [
-                        "text\tSeq.map : a\\\\b\\nsecond"
-                        "path\t" + dir
+                        "text\tSeq.map : a\\\\b\\nsecond \x1b[31mred"
                         "path\t" + text
-                        "path\t" + bin
-                        "path\t" + System.IO.Path.Combine(td, "gone")
                         "none\t"
                         "odd line"
                     ]
                 )
 
                 let at (n: string) = Weir.Repl.replPreviewText lines n
-                Expect.equal (at "0") "Seq.map : a\\b\nsecond" "text, its escapes undone"
-                Expect.equal (at "1") "a.txt\nsub/" "a directory's entries, directories marked"
-                Expect.isFalse ((at "2").Contains "\x1b") "a file's escape bytes never reach the terminal"
-                Expect.stringStarts (at "2") "one\ntwo " "a file's first lines"
-                Expect.equal (at "3") "binary file, 3 bytes" "a binary file is named, not shown"
+                Expect.stringStarts (at "0") "Seq.map : a\\b\nsecond " "text, its escapes undone"
+                Expect.isFalse ((at "0").Contains "\x1b") "an escape byte never reaches the terminal"
+                // a path is never read [D:tab-finder-paths]
+                Expect.equal (at "1") "" "a path line previews nothing, and its file is not opened"
 
-                for n in [ "4"; "5"; "6"; "7"; "-1"; "x" ] do
+                for n in [ "2"; "3"; "4"; "-1"; "x" ] do
                     Expect.equal (at n) "" $"line {n} previews nothing"
 
                 Expect.equal (Weir.Repl.replPreviewText (System.IO.Path.Combine(td, "missing")) "0") "" "no file")

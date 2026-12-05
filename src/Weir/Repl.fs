@@ -657,7 +657,7 @@ let private defaultConfig = {
     // state, not config — history is data the REPL produced, not settings
     HistoryPath = None
     FinderFlags = [ "--height"; "40%"; "--reverse" ]
-    TabFinder = true
+    TabFinder = false
     EchoElems = 100
     Types = false
 }
@@ -3928,8 +3928,9 @@ completionPreviewLines.Value <-
                         with _ ->
                             ""
 
+                    // a path shows no preview [D:tab-finder-paths]
                     if bare <> "" && full <> "" && (File.Exists full || Directory.Exists full) then
-                        "path\t" + full
+                        "none\t"
                     elif bare <> "" && not (bare.StartsWith "-") && Extern.exists bare then
                         "prog\t" + bare
                     else
@@ -3967,30 +3968,6 @@ let replPreviewText (file: string) (index: string) : string =
 
             Eval.sanitizeTtyEcho (sb.ToString())
         | "prog" -> Contracts.locateTool subject |> Option.defaultValue ""
-        | "path" ->
-            try
-                if Directory.Exists subject then
-                    Directory.EnumerateFileSystemEntries subject
-                    |> Seq.truncate 200
-                    |> Seq.map (fun e -> Path.GetFileName e + (if Directory.Exists e then "/" else ""))
-                    |> Seq.sort
-                    |> Seq.truncate 60
-                    |> Seq.map Eval.sanitizeTtyEcho
-                    |> String.concat "\n"
-                else
-                    use f = File.OpenRead subject
-                    let buf = Array.zeroCreate<byte> 8192
-                    let n = f.Read(buf, 0, buf.Length)
-
-                    if Array.IndexOf(buf, 0uy, 0, n) >= 0 then
-                        $"binary file, {f.Length} bytes"
-                    else
-                        Text.Encoding.UTF8.GetString(buf, 0, n).Split('\n')
-                        |> Seq.truncate 60
-                        |> Seq.map (fun l -> Eval.sanitizeTtyEcho (l.TrimEnd '\r'))
-                        |> String.concat "\n"
-            with _ ->
-                ""
         | _ -> ""
 
 // the tty help render lives above the eval path (the function-value
