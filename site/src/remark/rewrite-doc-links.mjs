@@ -1,16 +1,17 @@
 // Relative-link rewriting [D:site-skeleton] — docs/*.md are written for
 // GitHub (`[x](GUIDE.md#anchor)`, `[y](../SECURITY.md)`) and render here
-// unedited, so the SITE adapts to the files, never the reverse. Three
-// rules, applied to every relative link ending in .md:
+// unedited, so the SITE adapts to the files, never the reverse. The
+// rules, applied to every relative link:
 //   1. a doc this site renders        -> /docs/<slug>/#anchor
 //   2. CHANGELOG.md                   -> /changelog/
 //   3. tests/fidelity/divergences.md  -> /divergences/ (the machine-read
 //      table's readable face — divergences.astro parses the same file)
-//   4. anything else in the repo      -> the GitHub blob URL
+//   4. anything else in the repo      -> the GitHub blob URL (any other
+//      .md, and a file of another kind that exists: an editor config)
 // Rule 4 covers DECISIONS.md (the maintainers' ledger — 557KB of index
 // rows is not a docs page) and SECURITY.md: real files a reader may
 // want, just not site pages.
-import { readdirSync } from "node:fs";
+import { existsSync, readdirSync } from "node:fs";
 import { dirname, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -62,14 +63,19 @@ export function rewriteDocLinks() {
     walk(tree, (node) => {
       if (node.type !== "link" && node.type !== "definition") return;
       const url = node.url ?? "";
-      // absolute URLs, in-page anchors, non-md targets: untouched
-      if (/^[a-z]+:/i.test(url) || url.startsWith("#")) return;
+      // absolute URLs, site paths and in-page anchors: untouched
+      if (/^[a-z]+:/i.test(url) || url.startsWith("#") || url.startsWith("/")) return;
       const [target, anchor] = url.split("#");
-      if (!target.endsWith(".md")) return;
 
       const sourceDir = file?.path ? dirname(file.path) : resolve(repoRoot, "docs");
       const repoPath = relative(repoRoot, resolve(sourceDir, target)).replaceAll("\\", "/");
       const suffix = anchor ? `#${anchor}` : "";
+
+      if (!target.endsWith(".md")) {
+        if (target && !repoPath.startsWith("..") && existsSync(resolve(repoRoot, repoPath)))
+          node.url = `${GITHUB}/${repoPath}${suffix}`;
+        return;
+      }
 
       if (RENDERED.has(repoPath)) {
         node.url = `/docs/${slugOf(repoPath)}/${suffix}`;
