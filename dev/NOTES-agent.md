@@ -6,6 +6,7 @@ weekly: self-correction rate (stranded = failures), fallback ranking
 skill lines and targeted hints).
 
 ## fallbacks
+- 2026-12-05 | ci/fresh-grammar.py -> python3 | the TextMate-to-Sublime grammar translator walks an untyped, recursive JSON tree whose rules have a dozen optional shapes; it sits beside ci/grammar-manifest.py and runs in the same python e2e gate.
 - 2026-11-13 | tests/async/run.sh -> bash | the async-flow fixtures' normalizer is called from ci/e2e.sh, which is bash, per fixture; it must not depend on the weir binary whose transcript it is normalizing.
 - 2026-10-28 | /output/tmp/gcm/bench.py -> python3 | GC-config benchmark: needs each child's peak RSS (os.wait4 rusage); weir exposes no rusage and the container has no /usr/bin/time.
 - 2026-10-19 | ci/storm/repl.py -> python3 | storm.py's sibling for the tty REPL: a pty master typing entries and ^C at timed offsets, closing the master for a hangup, termios reads after exit, and storm.py's judge and /proc scans reused.
