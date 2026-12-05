@@ -247,6 +247,9 @@ grammar repo's `queries/highlights.scm` to
 `hx --health weir` should now show the language server, the parser
 and the highlights all ✓.
 
+The grammar build needs a C++ compiler on PATH as `c++` (or named by
+`CXX`), even though the weir grammar is plain C.
+
 Helix doesn't support LSP semantic tokens, so the grammar is the only
 source of colors.
 
@@ -304,6 +307,10 @@ grammar repo's `queries/highlights.scm` to
 `ms --health weir` shows the language server, the parser and the
 highlights.
 
+The grammar build needs a C++ compiler on PATH as `c++` (or named by
+`CXX`), even though the weir grammar is plain C. Without one the build
+warns `failed to find tool "c++"` and `--health` shows no parser.
+
 Two things go beyond the Helix setup:
 
 - **Semantic tokens.** Mitos applies a server's semantic tokens over
@@ -314,8 +321,8 @@ Two things go beyond the Helix setup:
   give the script's path. The shipped file adds a second template that
   stops at the script's first statement.
 
-This configuration follows Mitos's documented format and hasn't been
-run against a Mitos release yet.
+Tested with Mitos 0.2.1: `ms --health weir` shows the language
+server, the debug adapter, the parser and the highlights.
 
 ## Emacs (eglot)
 
