@@ -2320,7 +2320,11 @@ conf |> Seq.iter print
   T = …` [D:pub-types]; a plain `type` is module-PRIVATE (importers
   cannot name it, build it or match its cases). A signature naming a
   private type, or a `pub type` holding one, is a check error; `pub`
-  outside a module refuses. SCRIPTS REFUSE the signature form. An imported type
+  outside a module refuses. A file named `*.test.weir` sees ALL of a
+  module it imports by path — unsigned members, private types and
+  their cases — so private code is tested without exporting it
+  [D:test-sees-private]; a vendored `weir:` module shows it only its
+  exports. SCRIPTS REFUSE the signature form. An imported type
   is `X.Ty` in ANY type position [D:qualified-type-names] — signature,
   field, case payload, the adapter slot (`from json X.Cfg`,
   `seq<X.Cfg>`), `Env.load`/`Args.load`, the literal `X.Cfg { … }` —

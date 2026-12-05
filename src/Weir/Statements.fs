@@ -159,6 +159,20 @@ and LoadedModule = {
     // a prompt import may take an alias an earlier import holds — the
     // session's reload [D:repl-import]; scripts and -e never set it
     MayRebind: bool
+    // what the export split withheld [D:test-sees-private]
+    Internals: ModuleInternals
+}
+
+// a module's unexported part [D:test-sees-private]: its unsigned members
+// and private cases, its private types, and the imported types only
+// those reach — each shaped as its exported counterpart
+and ModuleInternals = {
+    Members: (string * Scheme) list
+    TypeNames: string list
+    TypeDefs: (string * TypeDef) list
+    TypeOrigins: (string * string) list
+    // each unsigned member's /// doc, read from its `let`
+    MemberDocs: Map<string, string list>
 }
 
 // an import failure [D:modules-v1]. File=Some for a module-content error —
@@ -1096,6 +1110,26 @@ let private mergeModule (tenv: TypeEnv) (lm: LoadedModule) : TypeEnv =
                     tenv.ModulePrivate
             ModulePrivateTypes = Map.add lm.Alias (Map.ofList lm.PrivateTypes) tenv.ModulePrivateTypes
     }
+
+/// a module as its own test file sees it [D:test-sees-private]: the
+/// internals join the exports, and nothing is left private
+let withInternals (lm: LoadedModule) : LoadedModule = {
+    lm with
+        Members = lm.Members @ lm.Internals.Members
+        TypeNames = lm.TypeNames @ lm.Internals.TypeNames
+        TypeDefs = lm.TypeDefs @ lm.Internals.TypeDefs
+        TypeOrigins = lm.TypeOrigins @ lm.Internals.TypeOrigins
+        PrivateMembers = []
+        PrivateTypes = []
+        MemberDocs = lm.Internals.MemberDocs |> Map.fold (fun m n d -> Map.add n d m) lm.MemberDocs
+        Internals = {
+            Members = []
+            TypeNames = []
+            TypeDefs = []
+            TypeOrigins = []
+            MemberDocs = Map.empty
+        }
+}
 
 // the file's private types a type reaches [D:pub-types]
 let private privateTypesIn (tenv: TypeEnv) (ty: Ty) : string list =

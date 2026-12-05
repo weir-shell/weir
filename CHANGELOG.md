@@ -1,5 +1,17 @@
 # Changelog
 
+## v0.0.111
+
+### Added
+
+- **A test file sees a module's private members and types.** A file
+  named `*.test.weir` that imports a module by path can call its
+  unsigned members and use its types without `pub`, so a private
+  helper is tested without exporting it. Any other file is refused as
+  before, and so is a test file importing a vendored module
+  (`weir:name`). The rule follows the file's name, so `weir check` and
+  the editor see what `weir test` runs.
+
 ## v0.0.110
 
 ### Changed

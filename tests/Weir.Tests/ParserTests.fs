@@ -8734,6 +8734,68 @@ let moduleSignatureTests =
                             "the migration teaching, inferred type included"
                     | [] -> failtest "the private member must refuse")
         }
+        test "a test file sees a module's private members and types; any other file does not [D:test-sees-private]" {
+            let m = [
+                "module M"
+                "type Shape = Dot | Box of int"
+                "type P = { x: int }"
+                "let pure area s ="
+                "    match s with"
+                "    | Dot -> 0"
+                "    | Box n -> n * n"
+                "let pure px p = p.x + area Dot"
+                "let total : int -> int"
+                "let total n = area (Box n) + px { x = 0 }"
+            ]
+
+            let body = [
+                "import \"./m.weir\" as M"
+                "let p = [\"{}\"] |> from json M.P"
+                "print $\"{M.area (M.Box 3)} {M.px p} {M.px { x = 5 }}\""
+                "match M.Dot with"
+                "| M.Dot -> print \"dot\""
+                "| M.Box n -> print $\"{n}\""
+            ]
+
+            withDir
+                [
+                    "m.weir", m
+                    "m.test.weir", body
+                    "use.weir", body
+                    "v.test.weir", [ "import \"weir:v\" as V"; "print $\"{V.hid 1}\"" ]
+                ]
+                (fun td ->
+                    let vendored = System.IO.Path.Combine(td, ".weir", "modules")
+                    System.IO.Directory.CreateDirectory vendored |> ignore
+
+                    System.IO.Directory.CreateDirectory(System.IO.Path.Combine(td, ".git"))
+                    |> ignore
+
+                    System.IO.File.WriteAllLines(
+                        System.IO.Path.Combine(vendored, "v.weir"),
+                        [
+                            "module V"
+                            "let pure hid n = n + 1"
+                            "let shown : int -> int"
+                            "let shown n = hid n"
+                        ]
+                    )
+
+                    Expect.isEmpty (diagsOf td "m.test.weir") "the test file reaches the internals"
+
+                    let refused = diagsOf td "use.weir" |> List.map (fun d -> d.Message)
+
+                    Expect.exists
+                        refused
+                        (fun m -> m.Contains "'M.area' is module-private")
+                        "the same text under another name refuses the member"
+
+                    Expect.exists refused (fun m -> m.Contains "type 'M.P' is private to its module") "and the type"
+
+                    match diagsOf td "v.test.weir" with
+                    | d :: _ -> Expect.stringContains d.Message "module-private" "a vendored module keeps its privates"
+                    | [] -> failtest "a vendored module's private member must refuse, test file or not")
+        }
         test "the private-member suggestion spells a writable signature: vars normalized, no row type" {
             withDir
                 [

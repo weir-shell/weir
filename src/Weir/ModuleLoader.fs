@@ -1100,6 +1100,7 @@ let rec loadModuleCachedWith
                                         (hidden |> List.map (fun (n, _) -> n, n)) @ casesOf hidden
 
                                     let allCtorNames = casesOf typeDefs |> List.map fst |> Set.ofList
+                                    let hiddenDefs = typeDefs |> List.filter (fun (n, _) -> not (pubTypes.Contains n))
                                     let typeDefs = typeDefs |> List.filter (fun (n, _) -> pubTypes.Contains n)
                                     let ctorNames = casesOf typeDefs |> List.map fst |> Set.ofList
 
@@ -1134,7 +1135,10 @@ let rec loadModuleCachedWith
                                     // compare the values it receives; it is not this
                                     // module's type (TypeNames: no qualified literal, no
                                     // re-export under this alias) [D:transitive-types]
-                                    let reachableDefs =
+                                    let reachableFrom
+                                        (members: (string * Scheme) list)
+                                        (typeDefs: (string * TypeDef) list)
+                                        =
                                         let own = typeDefs |> List.map fst |> Set.ofList
                                         let seen = System.Collections.Generic.HashSet<string>(own)
 
@@ -1177,6 +1181,36 @@ let rec loadModuleCachedWith
                                         |> List.choose (fun n ->
                                             Map.tryFind n finalTenv.Types |> Option.map (fun d -> n, d))
 
+                                    let reachableDefs = reachableFrom members typeDefs
+
+                                    let hiddenMembers =
+                                        (privateMembers |> List.filter (fun (n, _) -> not (privateCtors.Contains n)))
+                                        @ (finalTenv.Values
+                                           |> Map.toList
+                                           |> List.filter (fun (n, _) -> privateCtors.Contains n))
+
+                                    // the imported types only the internals reach
+                                    let hiddenReachable =
+                                        let shown = reachableDefs |> List.map fst |> Set.ofList
+
+                                        reachableFrom (members @ hiddenMembers) (typeDefs @ hiddenDefs)
+                                        |> List.filter (fun (n, _) -> not (shown.Contains n))
+
+                                    let ownOrigin n =
+                                        $"{natural |> Option.defaultValue alias}.{n}@{absPath}"
+
+                                    let originsOf (own: (string * TypeDef) list) (reached: (string * TypeDef) list) =
+                                        (own |> List.map (fun (n, _) -> n, ownOrigin n))
+                                        @ (reached
+                                           // an anonymous shape carries no origin: same-shape
+                                           // anonymous types are one type, from any module
+                                           // [D:anon-literals]
+                                           |> List.filter (fun (n, _) -> not (n.StartsWith "{|"))
+                                           |> List.map (fun (n, _) ->
+                                               n,
+                                               Map.tryFind n finalTenv.TypeOrigins
+                                               |> Option.defaultValue (ownOrigin n)))
+
                                     let loaded = {
                                         Alias = alias
                                         NaturalName = natural |> Option.defaultValue alias
@@ -1199,26 +1233,33 @@ let rec loadModuleCachedWith
                                             |> Map.ofList
                                         ModuleDoc = moduleDocOf rawLines
                                         TypeNames = typeDefs |> List.map fst
-                                        TypeOrigins =
-                                            let ownOrigin n =
-                                                $"{natural |> Option.defaultValue alias}.{n}@{absPath}"
-
-                                            (typeDefs |> List.map (fun (n, _) -> n, ownOrigin n))
-                                            @ (reachableDefs
-                                               // an anonymous shape carries no origin: same-shape
-                                               // anonymous types are one type, from any module
-                                               // [D:anon-literals]
-                                               |> List.filter (fun (n, _) -> not (n.StartsWith "{|"))
-                                               |> List.map (fun (n, _) ->
-                                                   n,
-                                                   Map.tryFind n finalTenv.TypeOrigins
-                                                   |> Option.defaultValue (ownOrigin n)))
+                                        TypeOrigins = originsOf typeDefs reachableDefs
                                         Body =
                                             (if dropModuleBodies && not sigContract then
                                                  []
                                              else
                                                  moduleBody)
                                         MayRebind = false
+                                        Internals = {
+                                            Members = hiddenMembers
+                                            TypeNames = hiddenDefs |> List.map fst
+                                            TypeDefs = hiddenDefs @ hiddenReachable
+                                            TypeOrigins = originsOf hiddenDefs hiddenReachable
+                                            MemberDocs =
+                                                let hidden = hiddenMembers |> List.map fst |> Set.ofList
+
+                                                let lineOf =
+                                                    moduleBody
+                                                    |> List.choose (function
+                                                        | ll, CLet(n, _) when hidden.Contains n -> Some(ll.Head, n)
+                                                        | _ -> None)
+                                                    |> Map.ofList
+
+                                                docAttachments rawLines
+                                                |> List.choose (fun d ->
+                                                    Map.tryFind d.Line lineOf |> Option.map (fun n -> n, d.Doc))
+                                                |> Map.ofList
+                                        }
                                     }
 
                                     Ok loaded
@@ -1563,9 +1604,20 @@ let fileImportLoader (mkR: TypeEnv -> Parser.Resolver) (importingAbsPath: string
     // script with no imports pays nothing [D:parallel-imports]
     let discovered = lazy (discoverImports mkR loads importingAbsPath)
 
+    // a test file sees the whole of a module it imports by path, never of
+    // a vendored one [D:test-sees-private]
+    let isTest = (IO.Path.GetFileName importingAbsPath).EndsWith ".test.weir"
+
     fun p _ alias ->
         discovered.Force()
-        loadModuleCachedWith false mkR loads [ importingAbsPath ] importingAbsPath p alias
+
+        let lm =
+            loadModuleCachedWith false mkR loads [ importingAbsPath ] importingAbsPath p alias
+
+        if isTest && not (p.StartsWith "weir:") then
+            lm |> Result.map withInternals
+        else
+            lm
 
 // the session import loader [D:repl-import]: the prompt and -e resolve an
 // import against the session cwd at the moment it runs — a phantom
