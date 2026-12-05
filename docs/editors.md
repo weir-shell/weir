@@ -247,6 +247,9 @@ grammar repo's `queries/highlights.scm` to
 `hx --health weir` should now show the language server, the parser
 and the highlights all ✓.
 
+The grammar build needs a C++ compiler on PATH as `c++` (or named by
+`CXX`), even though the weir grammar is plain C.
+
 Helix doesn't support LSP semantic tokens, so the grammar is the only
 source of colors.
 
@@ -303,6 +306,10 @@ grammar repo's `queries/highlights.scm` to
 `~/.config/mitos/runtime/queries/weir/highlights.scm`.
 `ms --health weir` shows the language server, the parser and the
 highlights.
+
+The grammar build needs a C++ compiler on PATH as `c++` (or named by
+`CXX`), even though the weir grammar is plain C. Without one the build
+warns `failed to find tool "c++"` and `--health` shows no parser.
 
 Two things go beyond the Helix setup:
 
