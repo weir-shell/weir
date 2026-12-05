@@ -18,11 +18,14 @@
 
 ### Fixed
 
-- **`ls -l /usr/bin/c++` says to write `^ls`.** At the prompt `ls` and
-  `pwd` are weir's own values, and giving them shell arguments is
-  answered with the `^ls …` escape. An argument weir could not read as
-  code, such as one ending in `+`, got a list of expected tokens
-  instead. It now gets the same answer, with the whole line to type.
+- **`ls -la` at the prompt gets a short answer.** `ls` and `pwd` are
+  weir's own values, so shell arguments after them are an error. That
+  error is now one line, `'ls' is weir's seq<FileRow> value, not the ls
+  program — run that with ^ls`, and the prompt adds the lasting fix:
+  `#alias ls = ls` in `init.weir` makes `ls` the program. Before, the
+  error and its hint ran to four lines. An argument weir could not read
+  as code, such as `/usr/bin/c++`, printed a list of expected tokens;
+  it now gets the same answer.
 
 ## v0.0.110
 

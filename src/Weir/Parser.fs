@@ -6401,15 +6401,14 @@ let private dumpTeach (r: Resolver) (input: string) (idx: int) (msg: string) : s
             | None -> lastIdent.Value, wordAt rest
 
         Some
-            $"'{w}' is a weir name here, so {path} is read as weir code — a path argument is a string (\"{path}\"); to run the {w} program, write ^{w} {path}"
+            $"'{w}' is a weir name here, so {path} is read as weir code — quote the path (\"{path}\"), or run the program: ^{w} {path}"
     elif (rx @"^\s*(ls|pwd)\s+[-\w./~*]" input).IsSome then
         // a command-name builtin with shell arguments [D:ls-command-teach]:
         // an argument weir cannot read as code (`c++`) fails here, before
         // the checker's own teaching can
         let w = (rx @"^\s*(ls|pwd)\s+[-\w./~*]" input).Value
 
-        Some
-            $"'{w}' is a weir name here, so its arguments are read as weir code — to run the {w} program, write ^{input.Trim()}"
+        Some $"'{w}' is a weir name here, so its arguments are read as weir code — run the program with ^{input.Trim()}"
     elif
         lines |> Array.exists (fun l -> l.Trim() = "Expecting: end of input")
         && rest.Trim() <> ""

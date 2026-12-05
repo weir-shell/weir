@@ -3798,7 +3798,7 @@ let lsCommandTeachTests =
     testList "ls/pwd command teaching [D:ls-command-teach]" [
         test "a command-name value applied to args points at ^ls, not a bare type error" {
             let m = (checkErr "ls -la").Message
-            Expect.stringContains m "not the shell command" "names the confusion"
+            Expect.equal m "'ls' is weir's seq<FileRow> value, not the ls program — run that with ^ls" "one short line"
             Expect.stringContains m "^ls" "points at the force-external escape"
             // a user value applied to a flag keeps the generic message
             let g = (checkErr "let xs = [1; 2] in xs -5").Message
@@ -3813,7 +3813,7 @@ let lsCommandTeachTests =
             | [ d ] ->
                 Expect.equal
                     d.Message
-                    "'ls' is bound here to a string value, not the shell command — to run the external 'ls' with arguments, force it external: ^ls …"
+                    "'ls' is bound here to a string value, not the ls program — run that with ^ls"
                     "no 'weir's typed', no #alias in a script"
             | other -> failtest $"expected one error, got {other}"
         }
