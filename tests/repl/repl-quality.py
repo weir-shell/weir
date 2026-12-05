@@ -166,6 +166,10 @@ with open(d2d + "/bin/fzf", "w") as f:
             '[ -n "$p" ] && sh -c "$(printf \'%s\' "$p" | sed "s/{n}/${FZF_STUB_PREVIEW:-0}/")" > "$d/preview.txt" 2>&1\n'
             'sed -n 2p "$d/stdin.txt"\n')
 os.chmod(d2d + "/bin/fzf", 0o755)
+# the finder is opt-in: this config turns it on
+os.makedirs(d2d + "/cfg/weir")
+with open(d2d + "/cfg/weir/config.json", "w") as f:
+    f.write('{"tabFinder": true}')
 env2d = {"XDG_STATE_HOME": d2d + "/state", "XDG_CONFIG_HOME": d2d + "/cfg",
          "PATH": d2d + "/bin:" + os.environ["PATH"], "WEIR_TAB_FINDER": "1"}
 here = os.getcwd()
@@ -187,26 +191,26 @@ try:
     if fed and fed[0] not in stub("preview.txt"):
         failures.append(f"a member previews as its #help text: {stub('preview.txt')[:200]!r}")
 
-    # a path candidate previews the file's first lines
+    # path candidates show no preview: the pane is hidden and no file is read
     run_repl(dict(env2d, FZF_STUB_PREVIEW="1"), [('cat no\t', 1.5), ('\x03', 0.3), ('#quit\r', 0.3)])
     if stub("stdin.txt").split() != ["nope.md", "notes.txt"]:
         failures.append(f"path candidates must reach the finder: {stub('stdin.txt')!r}")
-    if "first line of notes" not in stub("preview.txt"):
-        failures.append(f"a path previews its first lines: {stub('preview.txt')[:200]!r}")
+    if "--preview-window hidden" not in stub("argv.txt"):
+        failures.append(f"path candidates must hide the preview pane: {stub('argv.txt')}")
+    if "first line of notes" in stub("preview.txt"):
+        failures.append(f"a path's content must not be previewed: {stub('preview.txt')[:200]!r}")
 
     # a cancel leaves the buffer as typed
     out2dc = run_repl(dict(env2d, FZF_STUB_CANCEL="1"), [('Seq.ma\t', 1.5), (' // kept\r', 0.4), ('#quit\r', 0.3)])
     if "Seq.ma // kept" not in out2dc:
         failures.append(f"a cancelled finder must leave the word as typed: {out2dc[-300:]!r}")
 
-    # off by the config, and off without fzf: the listing
+    # off unless the config asks, and off without fzf: the listing
     os.makedirs(d2d + "/cfgoff/weir")
-    with open(d2d + "/cfgoff/weir/config.json", "w") as f:
-        f.write('{"tabFinder": false}')
     os.remove(d2d + "/bin/argv.txt")
     out2do = run_repl(dict(env2d, XDG_CONFIG_HOME=d2d + "/cfgoff"), [('Seq.ma\t\t', 0.8), ('\x03', 0.3), ('#quit\r', 0.3)])
     if os.path.exists(d2d + "/bin/argv.txt") or "Seq.maxBy" not in out2do:
-        failures.append(f"tabFinder false must list the candidates and never start fzf: {out2do[-300:]!r}")
+        failures.append(f"without tabFinder in the config Tab must list the candidates and never start fzf: {out2do[-300:]!r}")
     out2dn = run_repl(dict(env2d, PATH="/usr/bin:/bin"), [('Seq.ma\t\t', 0.8), ('\x03', 0.3), ('#quit\r', 0.3)])
     if "Seq.maxBy" not in out2dn:
         failures.append(f"without fzf Tab must list the candidates: {out2dn[-300:]!r}")
@@ -241,4 +245,4 @@ if failures:
     for f in failures:
         print("repl-quality FAIL:", f)
     sys.exit(1)
-print("repl-quality: history (XDG/erasedups keep-last/load-dedup/0600/invalid-UTF-8 kept raw), Ctrl+R fzf-stub + minimal fallback, #find fzf-stub (--no-extended + --repl-doc preview), Tab finder (feed, select, preview, cancel, off), let-RHS head Tab (alias inserts at the RHS and the statement head) hold")
+print("repl-quality: history (XDG/erasedups keep-last/load-dedup/0600/invalid-UTF-8 kept raw), Ctrl+R fzf-stub + minimal fallback, #find fzf-stub (--no-extended + --repl-doc preview), Tab finder (opt-in, feed, select, member preview, no path preview, cancel), let-RHS head Tab (alias inserts at the RHS and the statement head) hold")

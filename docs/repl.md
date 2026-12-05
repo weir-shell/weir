@@ -123,16 +123,17 @@ scope: `az … --location $l<TAB>` offers every binding starting with
 parameter or a `let` in the same block. An argument without `$`
 completes paths only.
 
-**Several candidates.** With [fzf](#weir-and-fzf) installed, Tab opens it over
-the candidates: type to narrow them, Enter inserts the one you picked,
-Esc leaves the line as it was. The side pane shows what the highlighted
-candidate is: a member's `#help` text, a binding's type, the first
-lines of a file, a directory's entries, or where a program lives.
-Flags and the values a tool supplies have no preview yet. Set
-`tabFinder` to `false` in the [config](tooling.md#configuration) to
-keep the plain listing.
+**Several candidates.** Tab extends the word as far as the candidates
+agree and then lists them. With `"tabFinder": true` in the
+[config](tooling.md#configuration) and [fzf](#weir-and-fzf)
+installed, Tab opens fzf over the candidates instead: type to narrow
+them, Enter inserts the one you picked, Esc leaves the line as it
+was. A side pane shows what the highlighted candidate is: a member's
+`#help` text, a binding's type, or where a program lives. Files and
+directories show no pane, and nor do flags or the values a tool
+supplies.
 
-**Long lists.** Without fzf, Tab extends the word as far as the
+**Long lists.** Without the finder, Tab extends the word as far as the
 candidates agree and then lists them all in
 columns that fit the terminal; past 200 it counts the rest. At the
 start of a command the candidates are colored as they would be once
@@ -1091,8 +1092,9 @@ PATH:
   minimal reverse substring search).
 - **`#find`** is fuzzy help search with a live doc preview
   (fallback: a substring filter over the same candidate lines).
-- **Tab** over several candidates picks one in fzf, with a preview
-  (fallback: the candidate listing).
+- **Tab** over several candidates picks one in fzf, when
+  `tabFinder` is on in the config (off by default; fallback: the
+  candidate listing).
 - **fzf and similar tools work in ordinary pipelines.** An
   interactive picker draws on /dev/tty while its input and output are
   piped, so `git branch | fzf` just works. When you need both the
