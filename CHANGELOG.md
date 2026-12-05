@@ -1,5 +1,17 @@
 # Changelog
 
+## v0.0.110
+
+### Changed
+
+- **Tab's fzf picker is off unless you turn it on, and shows nothing
+  for paths.** v0.0.108 opened fzf on every Tab with several
+  candidates. It now needs `"tabFinder": true` in the config; without
+  it Tab lists the candidates as before. When it is on, a file or
+  directory candidate no longer shows a preview pane with the file's
+  first lines or the directory's entries. Members, bindings and
+  programs still show theirs.
+
 ## v0.0.109
 
 ### Added
@@ -41,13 +53,6 @@
 
 ### Changed
 
-- **Tab's fzf picker is off unless you turn it on, and shows nothing
-  for paths.** v0.0.108 opened fzf on every Tab with several
-  candidates. It now needs `"tabFinder": true` in the config; without
-  it Tab lists the candidates as before. When it is on, a file or
-  directory candidate no longer shows a preview pane with the file's
-  first lines or the directory's entries. Members, bindings and
-  programs still show theirs.
 - **The dependency commands are grouped by what they work on.** This
   breaks every script and habit that used the old spellings:
 
