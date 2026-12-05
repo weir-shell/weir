@@ -6395,11 +6395,21 @@ let private dumpTeach (r: Resolver) (input: string) (idx: int) (msg: string) : s
     then
         let w, path =
             match pathAfterWord with
+            // the error may land inside the word (`c++`): name all of it
+            | Some(w, p) when before = beforeT -> w, p + wordAt rest
             | Some wp -> wp
             | None -> lastIdent.Value, wordAt rest
 
         Some
             $"'{w}' is a weir name here, so {path} is read as weir code — a path argument is a string (\"{path}\"); to run the {w} program, write ^{w} {path}"
+    elif (rx @"^\s*(ls|pwd)\s+[-\w./~*]" input).IsSome then
+        // a command-name builtin with shell arguments [D:ls-command-teach]:
+        // an argument weir cannot read as code (`c++`) fails here, before
+        // the checker's own teaching can
+        let w = (rx @"^\s*(ls|pwd)\s+[-\w./~*]" input).Value
+
+        Some
+            $"'{w}' is a weir name here, so its arguments are read as weir code — to run the {w} program, write ^{input.Trim()}"
     elif
         lines |> Array.exists (fun l -> l.Trim() = "Expecting: end of input")
         && rest.Trim() <> ""

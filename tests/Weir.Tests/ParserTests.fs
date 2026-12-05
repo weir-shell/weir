@@ -7577,6 +7577,18 @@ let dumpTeachTests =
                     1,
                     5,
                     "'ls' is a weir name here, so / is read as weir code — a path argument is a string (\"/\"); to run the ls program, write ^ls /"
+                    [ "ls /usr/bin/c++ /tmp" ],
+                    1,
+                    15,
+                    "'ls' is a weir name here, so /usr/bin/c++ is read as weir code — a path argument is a string (\"/usr/bin/c++\"); to run the ls program, write ^ls /usr/bin/c++"
+                    [ "ls -l /usr/bin/c++ /usr/bin/g++" ],
+                    1,
+                    18,
+                    "'ls' is a weir name here, so its arguments are read as weir code — to run the ls program, write ^ls -l /usr/bin/c++ /usr/bin/g++"
+                    [ "pwd -P +" ],
+                    1,
+                    9,
+                    "'pwd' is a weir name here, so its arguments are read as weir code — to run the pwd program, write ^pwd -P +"
                     [ "let x = 1"; "let y = 1 + ~x" ],
                     2,
                     13,

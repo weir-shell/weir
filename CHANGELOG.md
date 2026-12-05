@@ -16,6 +16,14 @@
   `https://github.com/weir-shell/weir#editors/fresh`. It colors `.weir`
   files and weir shebang scripts and starts `weir lsp`.
 
+### Fixed
+
+- **`ls -l /usr/bin/c++` says to write `^ls`.** At the prompt `ls` and
+  `pwd` are weir's own values, and giving them shell arguments is
+  answered with the `^ls …` escape. An argument weir could not read as
+  code, such as one ending in `+`, got a list of expected tokens
+  instead. It now gets the same answer, with the whole line to type.
+
 ## v0.0.110
 
 ### Changed
