@@ -15327,6 +15327,49 @@ pout=$($BIN "$pubdir/script.weir" 2>&1) && fail "pub outside a module must refus
 echo "$pout" | grep -qF "this is not a module" || fail "pub in a script must say why: $pout"
 echo "e2e ok: pub type (a pub type crosses, a private type and its cases do not, a leaking signature refuses at its line, pub outside a module refuses)"
 
+# ---- a test file sees its module's internals [D:test-sees-private] --------
+tpdir=$(mkweirtmp)
+cat > "$tpdir/m.weir" <<'WEOF'
+module M
+
+type Shape = Dot | Box of int
+type P = { x: int }
+
+let pure area s =
+    match s with
+    | Dot -> 0
+    | Box n -> n * n
+
+let pure px p = p.x + area Dot
+
+let total : int -> int
+let total n = area (Box n) + px { x = 0 }
+WEOF
+cat > "$tpdir/m.test.weir" <<'WEOF'
+import "./m.weir" as M
+
+let p = ["{\"x\": 4}"] |> from json M.P
+print $"{M.area (M.Box 3)} {M.px p} {M.px { x = 5 }} {M.total 2}"
+match M.Dot with
+| M.Dot -> print "dot"
+| M.Box n -> print $"{n}"
+WEOF
+cp "$tpdir/m.test.weir" "$tpdir/use.weir"
+tpout=$($BIN "$tpdir/m.test.weir" 2>&1) || fail "a test file must reach its module's private members and types: $tpout"
+[ "$tpout" = "9 4 5 4
+dot" ] || fail "the private members run under the test file: $tpout"
+tpout=$(cd "$tpdir" && $BIN test 2>&1) || fail "weir test runs the file that reads internals: $tpout"
+tprc=0; tpout=$($BIN check "$tpdir/use.weir" 2>&1) || tprc=$?
+[ "$tprc" -ne 0 ] || fail "the same text under another name must refuse: $tpout"
+expect "outside a test file a private member still teaches the signature" "'M.area' is module-private (no signature)" "$tpout"
+mkdir -p "$tpdir/.weir/modules" "$tpdir/.git"
+printf '%s\n' 'module V' 'let pure hid n = n + 1' 'let shown : int -> int' 'let shown n = hid n' > "$tpdir/.weir/modules/v.weir"
+printf '%s\n' 'import "weir:v" as V' 'print $"{V.hid 1}"' > "$tpdir/v.test.weir"
+tprc=0; tpout=$($BIN check "$tpdir/v.test.weir" 2>&1) || tprc=$?
+[ "$tprc" -ne 0 ] || fail "a vendored module keeps its privates from a test file: $tpout"
+expect "a vendored module's private member refuses in a test file too" "'V.hid' is module-private" "$tpout"
+echo "e2e ok: test files see internals (private members, types and cases by a relative import; not under another name; not a vendored module)"
+
 # ---- the dependency commands, grouped [D:cli-groups] ----------------------
 cgdir=$(mkweirtmp)
 for old in "add module test" "add sig git" "add schema https://example.com/s.json --as s" "gen types --schema s" "restore" "verify"; do

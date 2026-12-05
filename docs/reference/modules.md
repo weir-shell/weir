@@ -84,6 +84,9 @@ above the implementation.
   module's types; a script refuses it. Command signature files are
   not imports, so their types need no `pub`.
 - **Scripts** can't use signatures; types there are always inferred.
+- **Tests.** A file named `*.test.weir` sees a module's private
+  members and types too, when it imports the module by path. See
+  [`weir test`](../tooling.md).
 
 ## Qualified access, and what never leaks
 

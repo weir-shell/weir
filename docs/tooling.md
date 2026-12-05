@@ -255,6 +255,15 @@ Directories whose name starts with a dot are skipped, so vendored
 modules under `.weir/` are never run. `--list` prints the files and
 runs nothing.
 
+**What a test file sees.** A file named `*.test.weir` sees everything
+in a module it imports by path: the unsigned members, the types without
+`pub` and their cases, as well as the exports. So a private helper is
+tested directly, with no need to export it. This comes from the file's
+name, not from `weir test`, so `weir check` and the editor agree with
+the run. A vendored module (`weir:name`) shows a test file only its
+exports, like any importer. A private member that only a test uses is
+still unused in its module, and the module's check still says so.
+
 **One process per file.** An `exit`, a crash or a hang in one file
 can't affect another. Files run in parallel (`--jobs <n>`, default the
 number of processors, at most 8) and are reported in a fixed order. A
