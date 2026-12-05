@@ -26,7 +26,7 @@ root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 source = f"{root}/editors/vscode/syntaxes/weir.tmLanguage.json"
 target = f"{root}/editors/fresh/grammars/weir.sublime-syntax"
 
-tm = json.load(open(source))
+tm = json.load(open(source, encoding="utf-8"))
 
 
 def die(msg):
@@ -175,12 +175,12 @@ for key, r in tm["repository"].items():
 rendered = "\n".join(out) + "\n"
 
 if "--check" in sys.argv:
-    current = open(target).read() if os.path.exists(target) else ""
+    current = open(target, encoding="utf-8").read() if os.path.exists(target) else ""
     if current != rendered:
         print("editors/fresh/grammars/weir.sublime-syntax is STALE — regenerate: python3 ci/fresh-grammar.py")
         sys.exit(1)
     print(f"fresh grammar current ({len(tm['repository'])} rules)")
 else:
     os.makedirs(os.path.dirname(target), exist_ok=True)
-    open(target, "w").write(rendered)
+    open(target, "w", encoding="utf-8", newline="\n").write(rendered)
     print(f"wrote {target}")
