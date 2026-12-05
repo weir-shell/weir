@@ -321,8 +321,8 @@ Two things go beyond the Helix setup:
   give the script's path. The shipped file adds a second template that
   stops at the script's first statement.
 
-This configuration follows Mitos's documented format and hasn't been
-run against a Mitos release yet.
+Tested with Mitos 0.2.1: `ms --health weir` shows the language
+server, the debug adapter, the parser and the highlights.
 
 ## Emacs (eglot)
 
