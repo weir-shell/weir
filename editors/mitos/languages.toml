@@ -1,0 +1,47 @@
+# weir for Mitos (https://github.com/mitos-editor/mitos).
+#
+# Copy these blocks into ~/.config/mitos/languages.toml
+# (%AppData%\mitos\languages.toml on Windows), or into
+# .mitos/languages.toml for one project. Then:
+#
+#   ms --grammar fetch && ms --grammar build
+#
+# and copy queries/highlights.scm from the grammar repository to
+# ~/.config/mitos/runtime/queries/weir/highlights.scm.
+# `ms --health weir` shows what is in place.
+
+[language-server.weir]
+command = "weir"
+args = ["lsp"]
+
+[[language]]
+name = "weir"
+scope = "source.weir"
+file-types = ["weir"]
+shebangs = ["weir"]
+comment-token = "//"
+indent = { tab-width = 4, unit = "    " }
+language-servers = ["weir"]
+
+# the step debugger: Space x l, then the script to run
+[language.debugger]
+name = "weir"
+transport = "stdio"
+command = "weir"
+args = ["dap"]
+
+[[language.debugger.templates]]
+name = "script"
+request = "launch"
+completion = [{ name = "script", completion = "filename" }]
+args = { program = "{0}" }
+
+[[language.debugger.templates]]
+name = "script (stop at the first statement)"
+request = "launch"
+completion = [{ name = "script", completion = "filename" }]
+args = { program = "{0}", stopOnEntry = true }
+
+[[grammar]]
+name = "weir"
+source = { git = "https://github.com/weir-shell/tree-sitter-weir", rev = "main" }

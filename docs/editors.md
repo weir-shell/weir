@@ -238,7 +238,7 @@ and build it:
 # languages.toml, alongside the blocks above
 [[grammar]]
 name = "weir"
-source = { git = "https://github.com/weir-shell/tree-sitter-weir" }
+source = { git = "https://github.com/weir-shell/tree-sitter-weir", rev = "main" }
 ```
 
 Then run `hx --grammar fetch && hx --grammar build`, and copy the
@@ -256,6 +256,66 @@ buffer to `weir fmt`'s output, and `gd` goes to the definition.
 `.weir` files and weir shebangs are recognized. Keywords, strings,
 types, the names being bound, and the `$`/`$@`/`!` sigils each get
 their own color.
+
+## Mitos
+
+[Mitos](https://github.com/mitos-editor/mitos) is a fork of Helix and
+keeps its `languages.toml`, so the setup is Helix's with Mitos's paths
+and its `ms` binary. The repo ships the whole configuration as
+[`editors/mitos/languages.toml`](../editors/mitos/languages.toml).
+Copy its blocks into `~/.config/mitos/languages.toml`
+(`%AppData%\mitos\languages.toml` on Windows), or into
+`.mitos/languages.toml` for one project:
+
+```toml
+[language-server.weir]
+command = "weir"
+args = ["lsp"]
+
+[[language]]
+name = "weir"
+scope = "source.weir"
+file-types = ["weir"]
+shebangs = ["weir"]
+comment-token = "//"
+indent = { tab-width = 4, unit = "    " }
+language-servers = ["weir"]
+
+[language.debugger]
+name = "weir"
+transport = "stdio"
+command = "weir"
+args = ["dap"]
+
+[[language.debugger.templates]]
+name = "script"
+request = "launch"
+completion = [{ name = "script", completion = "filename" }]
+args = { program = "{0}" }
+
+[[grammar]]
+name = "weir"
+source = { git = "https://github.com/weir-shell/tree-sitter-weir", rev = "main" }
+```
+
+Then run `ms --grammar fetch && ms --grammar build`, and copy the
+grammar repo's `queries/highlights.scm` to
+`~/.config/mitos/runtime/queries/weir/highlights.scm`.
+`ms --health weir` shows the language server, the parser and the
+highlights.
+
+Two things go beyond the Helix setup:
+
+- **Semantic tokens.** Mitos applies a server's semantic tokens over
+  the grammar's colors, and they are on by default. So commands, their
+  arguments and `$` splices get the colors `weir lsp` gives them.
+- **The debugger.** The `[language.debugger]` block starts `weir dap`.
+  Toggle a breakpoint with `Space x b`, start with `Space x l`, and
+  give the script's path. The shipped file adds a second template that
+  stops at the script's first statement.
+
+This configuration follows Mitos's documented format and hasn't been
+run against a Mitos release yet.
 
 ## Emacs (eglot)
 
@@ -331,6 +391,7 @@ Watch your editor's LSP log:
 |---|---|
 | Neovim | `:LspLog`, or `:lua vim.cmd.e(vim.lsp.get_log_path())` |
 | Helix | `hx -v` and the Helix log |
+| Mitos | `ms -v` and the Mitos log |
 | Emacs | the `*EGLOT ... events*` buffer |
 
 For more, run the server as `weir lsp --debug`: it logs every LSP
