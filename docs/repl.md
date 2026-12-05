@@ -973,6 +973,11 @@ where they are in scope, and `#alias` at the prompt refuses a name that
 a session binding already holds. An alias over a builtin command
 (`#alias ls = ls --color`) is fine.
 
+`ls` and `pwd` are weir values at the prompt, so `ls -la` is an error
+that points at `^ls -la`. To make them the programs for good, alias
+each to itself: `#alias ls = ls`, `#alias pwd = pwd`. `Dir.stat "."`
+still gives the typed rows.
+
 Aliases are looked up **before PATH**, and a `^` prefix skips them:
 with `#alias ls = ls --color`, `ls x` runs `ls --color x` and `^ls x`
 runs the real `ls x`.

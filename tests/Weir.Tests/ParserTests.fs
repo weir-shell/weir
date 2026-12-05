@@ -7576,7 +7576,19 @@ let dumpTeachTests =
                     [ "ls /" ],
                     1,
                     5,
-                    "'ls' is a weir name here, so / is read as weir code — a path argument is a string (\"/\"); to run the ls program, write ^ls /"
+                    "'ls' is a weir name here, so / is read as weir code — quote the path (\"/\"), or run the program: ^ls /"
+                    [ "ls /usr/bin/c++ /tmp" ],
+                    1,
+                    15,
+                    "'ls' is a weir name here, so /usr/bin/c++ is read as weir code — quote the path (\"/usr/bin/c++\"), or run the program: ^ls /usr/bin/c++"
+                    [ "ls -l /usr/bin/c++ /usr/bin/g++" ],
+                    1,
+                    18,
+                    "'ls' is a weir name here, so its arguments are read as weir code — run the program with ^ls -l /usr/bin/c++ /usr/bin/g++"
+                    [ "pwd -P +" ],
+                    1,
+                    9,
+                    "'pwd' is a weir name here, so its arguments are read as weir code — run the program with ^pwd -P +"
                     [ "let x = 1"; "let y = 1 + ~x" ],
                     2,
                     13,
@@ -7652,7 +7664,7 @@ let dumpTeachTests =
         test "run words them the same (the run resolver)" {
             for src, needle in
                 [
-                    "ls /", "a path argument is a string"
+                    "ls /", "quote the path"
                     "print (echo a | line)", "bind it first"
                     "let x = $e(pwd)", "$(…) runs a program"
                     "print (show (3--1))", "'--' is not an operator"

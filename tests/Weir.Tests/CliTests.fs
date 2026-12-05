@@ -25,7 +25,7 @@ let diagnoseTests =
                 Weir.Diagnose.hint (fun n -> Map.containsKey n env.Values) (fun _ -> false) (fun _ -> true) "ls -la"
             with
             | Some h ->
-                Expect.stringContains h "'ls' is a weir binding" ""
+                Expect.equal h "'ls' is a weir name here — for the program, write ^ls -la" ""
                 Expect.stringContains h "^ls -la" ""
             | None -> failtest "expected a hint"
         }
@@ -34,7 +34,7 @@ let diagnoseTests =
             let isExternal n = n = "git"
 
             match Weir.Diagnose.hint isKnown (fun _ -> false) isExternal "git status" with
-            | Some h -> Expect.stringContains h "'git' is a weir binding" ""
+            | Some h -> Expect.stringContains h "'git' is a weir name here" ""
             | None -> failtest "expected a hint"
         }
         test "plain unbound tail without PATH presence stays quiet" {

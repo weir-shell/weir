@@ -16,6 +16,17 @@
   `https://github.com/weir-shell/weir#editors/fresh`. It colors `.weir`
   files and weir shebang scripts and starts `weir lsp`.
 
+### Fixed
+
+- **`ls -la` at the prompt gets a short answer.** `ls` and `pwd` are
+  weir's own values, so shell arguments after them are an error. That
+  error is now one line, `'ls' is weir's seq<FileRow> value, not the ls
+  program — run that with ^ls`, and the prompt adds the lasting fix:
+  `#alias ls = ls` in `init.weir` makes `ls` the program. Before, the
+  error and its hint ran to four lines. An argument weir could not read
+  as code, such as `/usr/bin/c++`, printed a list of expected tokens;
+  it now gets the same answer.
+
 ## v0.0.110
 
 ### Changed

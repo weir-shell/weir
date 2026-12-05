@@ -3235,7 +3235,7 @@ let private checkWith (importer: Statements.ImportLoader) (st: State) (ll: Assem
 let private diagLine (s: string) =
     Console.WriteLine(Eval.sanitizeIfTty Console.IsOutputRedirected s)
 
-let private hintFor (state: State) (line: string) =
+let private hintFor (state: State) (shown: string) (line: string) =
     Diagnose.hint
         (fun n ->
             Map.containsKey n state.TypeEnv.Values
@@ -3243,9 +3243,19 @@ let private hintFor (state: State) (line: string) =
         Builtins.commandCallable.Contains
         Extern.exists
         line
+    |> Option.map (fun h ->
+        // the prompt's lasting repair is the alias [D:ls-alias-teach];
+        // it stands alone when the error already names `^ls`
+        match line.TrimStart().Split([| ' '; '\t' |], 2)[0] with
+        | ("ls" | "pwd") as head when Map.tryFind head state.TypeEnv.Values = Map.tryFind head Builtins.typeEnv.Values ->
+            let alias =
+                $"`#alias {head} = {head}` in init.weir makes {head} the program at the prompt"
 
-let private printHint (state: State) (line: string) =
-    hintFor state line |> Option.iter (fun h -> diagLine $"hint: {h}")
+            if shown.Contains $"^{head}" then alias else $"{h}; {alias}"
+        | _ -> h)
+
+let private printHint (state: State) (shown: string) (line: string) =
+    hintFor state shown line |> Option.iter (fun h -> diagLine $"hint: {h}")
 
 // The last-result binding [D:repl-it], FSI parity: expressions and
 // commands rebind `it` — always, unit included (a streamed bare
@@ -5473,7 +5483,7 @@ let rec private loop (state: State) =
                 // a shell reflex over a weir name (`find .`) is named, not
                 // answered with the grammar's expectation list
                 // [D:directive-diagnostic]
-                match hintFor state line with
+                match hintFor state d.Message line with
                 | Some h when d.Message.StartsWith "Expecting:" -> diagLine $"parse error: {h}"
                 | h ->
                     diagLine $"parse error: {d.Message}"
@@ -5514,7 +5524,7 @@ let rec private loop (state: State) =
                 // type/binder-pattern errors stay bare
                 (match d.Tag with
                  | Some(Statements.StmtTag.Let | Statements.StmtTag.Expr | Statements.StmtTag.Cmd) when d.Span.IsSome ->
-                     printHint state line
+                     printHint state d.Message line
                  | _ -> ())
 
                 state

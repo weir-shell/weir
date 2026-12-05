@@ -7858,12 +7858,12 @@ and private checkSpineOn
                             return!
                                 err
                                     head.Span
-                                    $"'{name}' is weir's typed {formatTy (finalTy ctx thead.Ty)} value, not the shell command — to run the external '{name}' with arguments, force it external: ^{name} … (or alias it: #alias x = {name} …)"
+                                    $"'{name}' is weir's {formatTy (finalTy ctx thead.Ty)} value, not the {name} program — run that with ^{name}"
                         else
                             return!
                                 err
                                     head.Span
-                                    $"'{name}' is bound here to a {formatTy (finalTy ctx thead.Ty)} value, not the shell command — to run the external '{name}' with arguments, force it external: ^{name} …"
+                                    $"'{name}' is bound here to a {formatTy (finalTy ctx thead.Ty)} value, not the {name} program — run that with ^{name}"
                     | _ ->
                         return!
                             err

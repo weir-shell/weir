@@ -101,8 +101,7 @@ let private headHint
                 tail.Length > 0 && System.Char.IsLetter tail[0] && isExternal head
 
             if flagLike || pathLike || barewordLike then
-                Some
-                    $"'{head}' is a weir binding, so this line is expression mode. For the external command use '^{trimmed}'; to use the binding, pipe it ('{head} |> ...') or quote string arguments."
+                Some $"'{head}' is a weir name here — for the program, write ^{trimmed}"
             else
                 None
 
