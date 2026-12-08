@@ -15603,7 +15603,7 @@ done
 printf 'let steamroot = Self.scriptPath |> Path.dir\nrm -rf $steamroot/*\n' > "$herodir/steam.weir"
 herr=$(cd "$herodir" && "$BIN" check steam.weir 2>&1) && fail "the steam snippet must refuse"
 echo "$herr" | grep -qF "steam.weir:2:18: error [parse]: argv words do not concatenate" || fail "concat refusal framing drifted: $herr"
-echo "$herr" | grep -qF "filesystem path" || fail "concat refusal tail drifted: $herr"
+echo "$herr" | grep -qF "or quote" || fail "concat refusal tail drifted: $herr"
 # the --can quote — relative path, as the homepage shows it
 hcan=$(cd "$ROOT" && "$BIN" check --can tools/fuzz.weir 2>&1) || fail "hero --can run failed: $hcan"
 for line in \
