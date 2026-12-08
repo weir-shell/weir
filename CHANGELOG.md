@@ -26,6 +26,12 @@
   error and its hint ran to four lines. An argument weir could not read
   as code, such as `/usr/bin/c++`, printed a list of expected tokens;
   it now gets the same answer.
+- **A pasted `-o jsonpath='…'` is told how to write it.** weir does
+  not join a quoted piece to the word before it, and said so in six
+  lines about other cases. For a quote glued to a plain prefix the
+  error is now the fix, with your own text:
+  `argv words do not concatenate — quote the whole word: 'jsonpath={…}'`.
+  The refusal for other glued shapes is one sentence.
 
 ## v0.0.110
 

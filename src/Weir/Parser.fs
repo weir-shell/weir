@@ -4755,14 +4755,73 @@ let private wordHasPathSep: Parser<bool, unit> =
 // A piece may start only after whitespace, `|`, an opener, or the
 // sibling sentinel; the `$`-starting pieces keep notMidWord's more
 // specific teach (this guard passes `$` through to them).
+// a quoted piece glued to a plain prefix (`jsonpath='…'`, `--flag="v"`)
+// is the pasted-command shape of the refusal below [D:glued-quote-repair]:
+// the whole word, quoted, is the repair, so the stream's own text builds
+// it. None when either side is anything but plain text, or the piece is
+// glued on its far side too
+let private gluedQuoteRepair: Parser<string option, unit> =
+    fun stream ->
+        let eos = FParsec.CharStream.EndOfStreamChar
+
+        let edge (c: char) =
+            c = eos || System.Char.IsWhiteSpace c || c = sibSep
+
+        let q = stream.Peek()
+
+        if q <> '\'' && q <> '"' then
+            Reply None
+        else
+            let prefix = System.Text.StringBuilder()
+            let mutable off = -1
+
+            while not (edge (stream.Peek off)) && stream.Peek off <> '|' && stream.Peek off <> '(' do
+                prefix.Insert(0, stream.Peek off) |> ignore
+                off <- off - 1
+
+            let body = System.Text.StringBuilder()
+            let mutable i = 1
+            let mutable closed = false
+
+            while not closed && stream.Peek i <> eos && stream.Peek i <> '\n' do
+                let c = stream.Peek i
+
+                if c = q then
+                    closed <- true
+                elif c = '\\' && q = '"' && stream.Peek(i + 1) <> eos then
+                    body.Append(c).Append(stream.Peek(i + 1)) |> ignore
+                    i <- i + 2
+                else
+                    body.Append c |> ignore
+                    i <- i + 1
+
+            let after = stream.Peek(i + 1)
+            let plain = prefix.ToString() |> Seq.forall (fun c -> not ("'\"$\\(){}".Contains c))
+
+            if
+                closed
+                && plain
+                && prefix.Length > 0
+                && (edge after || after = '|' || after = ')')
+            then
+                Reply(Some $"{q}{prefix}{body}{q}")
+            else
+                Reply None
+
 let private notGluedPiece: Parser<unit, unit> =
     (previousCharSatisfiesNot (fun c -> System.Char.IsWhiteSpace c || c = '|' || c = '(' || c = sibSep)
      >>. getPosition
      >>= fun at ->
-         anyChar
-         >>. failFatallyAt
-                 at
-                 "argv words do not concatenate — adjacent pieces would each become their OWN argument (`$root/*` would pass `/*` separately; `--flag=\"v\"` would pass `--flag=` separately). Build one word with an interpolated arg (`$\"{root}/*\"`, `$\"--flag={v}\"`), quote the whole word, or use `Path.under dir name` for a filesystem path (it refuses a result that escapes dir, where `Path.combine` would follow it)")
+         gluedQuoteRepair
+         >>= function
+             | Some word ->
+                 anyChar
+                 >>. failFatallyAt at $"argv words do not concatenate — quote the whole word: {word}"
+             | None ->
+                 anyChar
+                 >>. failFatallyAt
+                         at
+                         "argv words do not concatenate — the glued piece would be its own argument; build one word (`$\"{root}/*\"`, or `Path.under dir name` for a path) or quote the whole word")
     <|> preturn ()
 
 let private spliceVar =
