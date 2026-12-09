@@ -2928,6 +2928,25 @@ let hunt5CheckerTests =
                 ] do
                 errorsCleanIn $"in-{name}.weir" lines $"`in` is argv: {name}"
         }
+        test "a cd statement is legal in every block position [D:cd-block-statement]" {
+            for name, lines in
+                [
+                    "if-else", [ "if 1 == 1 then"; "    cd \"/\""; "    print pwd"; "else"; "    cd \"/tmp\"" ]
+                    "if-tail", [ "if 1 == 1 then"; "    print \"x\""; "    cd \"/\"" ]
+                    "one-line-if", [ "if 1 == 1 then cd \"/\"" ]
+                    "for", [ "for d in [\"/\"] do"; "    cd d"; "    print pwd" ]
+                    "for-only", [ "for d in [\"/\"] do"; "    cd $d" ]
+                    "pfor", [ "pfor d in [\"/\"] do"; "    cd d"; "    print d" ]
+                    "fn", [ "let f () ="; "    cd \"/\""; "    print pwd"; "f ()" ]
+                    "lambda", [ "[\"/\"] |> Seq.iter (fun d -> cd d)" ]
+                    "lambda-block", [ "[\"/\"] |> Seq.iter (fun d ->"; "    cd d"; "    print d)" ]
+                    "within", [ "within cd \"/tmp\""; "    cd \"/\""; "    print pwd" ]
+                    "arm", [ "match 1 with"; "| 1 -> cd \"/\""; "| _ -> print \"no\"" ]
+                    "value", [ "let d = cd \"/\""; "print d" ]
+                    "fn-value", [ "let g () ="; "    cd \"/\""; "print (g ())" ]
+                ] do
+                errorsCleanIn $"cd-{name}.weir" lines $"cd is a statement: {name}"
+        }
         test "a bare cd statement is an expression, never a streamed command (H5-X1) [D:cd-silent-statement]" {
             let _, stmts, _, _, _ =
                 Weir.Analyze.analyzeLines "x1.weir" [ "cd /tmp"; "print \"after\"" ]

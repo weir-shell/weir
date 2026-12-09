@@ -34,6 +34,12 @@
   unbound afterwards. A command line now keeps the word in every
   position. `let x = cmd … in body` on one line reads as before: a
   `let` takes an `in` written on its own line.
+- **`cd "dir"` is a statement inside a block.** It was a type error
+  ("a sequenced expression must be unit; this one is string") in an
+  `if`, `for`, function, lambda, `within` or match-arm body, and as the
+  only line of a `for` body it printed the directory. It now moves and
+  prints nothing, as at top level. `let d = cd "dir"` still gives the
+  directory.
 - **`ls -la` at the prompt gets a short answer.** `ls` and `pwd` are
   weir's own values, so shell arguments after them are an error. That
   error is now one line, `'ls' is weir's seq<FileRow> value, not the ls

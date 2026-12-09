@@ -3047,6 +3047,45 @@ if [ "$IS_WINDOWS" != "1" ]; then
     rm -rf "$tldir"
 fi
 echo "e2e ok: a typed ~ is home in a command line — argv and head; quoted, spliced, mid-word and ~user stay literal; cd takes its string literally"
+# a cd statement is legal and silent in every block [D:cd-block-statement];
+# as a block's value it still returns its directory
+if [ "$IS_WINDOWS" != "1" ]; then
+    cbdir=$(mkweirtmp)
+    mkdir -p "$cbdir/sub/a"
+    cat > "$cbdir/cdblocks.weir" <<'WEOF'
+let start = pwd
+let here () = Path.fileName pwd
+if true then
+    cd "sub"
+    print (here ())
+else
+    cd "/"
+for d in ["a"] do
+    cd $d
+print (here ())
+let f () =
+    cd ".."
+    print (here ())
+f ()
+["a"] |> Seq.iter (fun d -> cd d)
+print (here ())
+within cd ".."
+    cd "a"
+    print (here ())
+match 1 with
+| 1 -> cd start
+| _ -> print "no"
+print (pwd == start)
+if true then cd "sub"
+print (here ())
+let d = cd "a"
+print (Path.fileName d)
+WEOF
+    out=$(cd "$cbdir" && $BIN cdblocks.weir 2>&1) || fail "cd must be a statement in every block: $out"
+    [ "$out" = "$(printf 'sub\na\nsub\na\na\ntrue\nsub\na')" ] || fail "cd in blocks drifted: $out"
+    rm -rf "$cbdir"
+    echo "e2e ok: a cd statement is legal and silent in if, for, function, lambda, within and match bodies; its value is still its directory"
+fi
 # HOME verbatim [D:home-verbatim]: a set HOME is home even when the dir is
 # missing (bash), unset falls back to the OS lookup, empty raises rather
 # than expanding `~/x` to `/x`. POSIX only: Windows reads the profile API
