@@ -684,11 +684,11 @@ let inferRules =
                 "if not (Str.contains \"\\\"labels\\\":{\\\"k8s-app\\\":\\\"w\\\"\" out) then fail $\"the mapping did not write as an object: {out}\""
                 "let rt = [out] |> from json Meta"
                 "if (rt.labels |> Seq.length) <> 2 then fail \"the roundtrip lost pairs\""
-                // the empty mapping writes [] and reads back empty —
-                // the writer's own empty spelling, tolerated on read
+                // the empty mapping writes {} and reads back empty
+                // [D:json-empty-mapping]
                 "let e = [\"{\\\"name\\\": \\\"x\\\", \\\"labels\\\": {}}\"] |> from json Meta"
                 "let eout = e |> to json |> Seq.exactlyOne"
-                "if not (Str.contains \"\\\"labels\\\":[]\" eout) then fail $\"empty mapping spelling moved: {eout}\""
+                "if not (Str.contains \"\\\"labels\\\":{}\" eout) then fail $\"empty mapping spelling moved: {eout}\""
                 "let ert = [eout] |> from json Meta"
                 "if not (ert.labels |> Seq.isEmpty) then fail \"the empty roundtrip broke\""
             ]

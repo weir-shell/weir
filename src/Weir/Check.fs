@@ -210,9 +210,9 @@ and TypedKind =
         unions: Map<string, WireCase> *
         // `to yaml stream` [D:yaml-seq-doc]: one document per element
         stream: bool *
-        // the yaml writer's type guide [D:yaml-empty-typed]: the
-        // to-side's shape of one document (None when it has no read
-        // shape, and for json)
+        // the writer's type guide [D:yaml-empty-typed]
+        // [D:json-empty-mapping]: the to-side's shape of one document
+        // (None when yaml has no read shape for it, and for csv)
         yamlShape: Yaml.Shape option
     | TEList of items: TypedExpr list
     | TECmd of head: TCmdHead * args: TypedExpr list * env: TypedExpr option
@@ -2743,6 +2743,32 @@ let private unionWriteTable (span: Span) (env: TypeEnv) (ty: Ty) : Result<Map<st
             span
             $"'{k1}' and '{k2}' share a declared name but not their wire keys or codecs, and both are reachable from this type — the writer keys records by that name; rename one"
     | None -> go Map.empty Map.empty entries
+
+// the json writer's type guide [D:json-empty-mapping]: an empty seq
+// carries no evidence of its element, so the to-side's type says which
+// empty seqs are mappings. Total over an admitted type (finite by the
+// cycle refusal); `SPairs` stands for both keyed forms, a leaf for
+// everything the writer needs no guidance on
+let rec private jsonGuide (env: TypeEnv) (ty: Ty) : Yaml.Shape =
+    match ty with
+    | TNamed("Option", [ inner ]) -> Yaml.SOpt(jsonGuide env inner)
+    | TSeq(TTuple [ TStr; v ])
+    | TNamed("Map", [ TStr; v ]) -> Yaml.SPairs(jsonGuide env v)
+    | TSeq elem -> Yaml.SSeq(jsonGuide env elem)
+    | TNamed(n, []) ->
+        match typeDefFor env n with
+        | Some(Record def) ->
+            Yaml.SRec(def.Name, def.Fields |> List.map (fun (f, fty) -> f, wireName def f, jsonGuide env fty))
+        | Some(Union udef) when udef.Tag.IsSome ->
+            let cases =
+                udef.Cases
+                |> List.map (fun (c, payload) -> c, caseWire udef c, payload |> Option.map (jsonGuide env))
+
+            Yaml.SUnion(n, udef.Tag.Value, cases, None)
+        | Some(Union({ Cases = [ (_, Some pty) ] } as udef)) when udef.Validated.IsSome ->
+            Yaml.SValid(n, udef.Validated.Value, jsonGuide env pty)
+        | _ -> Yaml.SStr
+    | _ -> Yaml.SStr
 
 // ---- the yaml tree law [D:yaml-v1] — richer than json's flat-row law
 // because YAML is a document format, not a row stream: scalars, nested
@@ -6054,13 +6080,13 @@ let rec private infer (ctx: Ctx) (env: TypeEnv) (expr: Expr) : Result<TypedExpr,
                 do! jsonableElem false toExpr.Span wenv wty
 
                 let! unions = unionWriteTable toExpr.Span wenv wty
-                return piped wenv wty unions false None
+                return piped wenv wty unions false (Some(jsonGuide wenv wty))
             | "jsonl", TSeq elem ->
                 let wty, wenv = wireMono ctx env targ.Ty
                 let welem, _ = wireMono ctx env elem
                 do! jsonableElem false toExpr.Span wenv welem
                 let! unions = unionWriteTable toExpr.Span wenv wty
-                return piped wenv wty unions false None
+                return piped wenv wty unions false (Some(jsonGuide wenv welem))
             | "jsonl", ty ->
                 return!
                     err
@@ -7668,7 +7694,7 @@ and private jsonPayload (ctx: Ctx) (env: TypeEnv) (arg: Expr) : Result<TypedExpr
         let! unions = unionWriteTable arg.Span wenv wty
 
         let tto = {
-            Kind = TETo("json", wireRenamesOf wenv wty, wireCodecsOf wenv wty, unions, false, None)
+            Kind = TETo("json", wireRenamesOf wenv wty, wireCodecsOf wenv wty, unions, false, Some(jsonGuide wenv wty))
             Ty = TFun(targ.Ty, TSeq TStr)
             Span = arg.Span
         }

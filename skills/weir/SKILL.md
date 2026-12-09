@@ -1982,7 +1982,8 @@ type Bad = C of int
   fields are all admitted, a `seq` of an admitted type, a
   `seq<string * T>` mapping (an object whose keys are DATA — k8s
   `data`/`labels`: reads as pairs in document order, writes back as
-  ONE object), a `Map<string, T>` of one, or an opaque `Yaml` node —
+  ONE object, an empty one `{}` [D:json-empty-mapping]), a
+  `Map<string, T>` of one, or an opaque `Yaml` node —
   any subtree read whole and written back as the JSON it denotes
   [D:json-yaml-field]. AT THE WIRE a `Map`'s keys are strings ONLY (a
   `Map<int, …>` field, slot or `to json` teaches the conversion). The

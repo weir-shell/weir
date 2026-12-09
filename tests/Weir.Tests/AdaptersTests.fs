@@ -10913,6 +10913,44 @@ let hunt3BehaviorTests =
                 "it reads back"
         }
         test
+            "to json writes an empty seq<string * T> as {}, any other empty seq as []; both read back [D:json-empty-mapping]" {
+            let jenv =
+                henv
+                |> declare "type JM = { name: string; labels: seq<string * string> }"
+                |> declare
+                    "type JD = { o: Option<seq<string * int>>; m: Map<string, seq<string * int>>; xs: seq<seq<string * int>>; ys: seq<int>; meta: JM }"
+
+            Expect.equal
+                (runUnder jenv "{ name = \"web\"; labels = [] } |> to json" |> text)
+                """{"name":"web","labels":{}}"""
+                "an empty mapping field is the empty object, as one pair is an object"
+
+            let e = "([(\"a\", 1)] |> where (fun _ -> false))"
+
+            Expect.equal
+                (runUnder
+                    jenv
+                    $"{{ o = Some {e}; m = Map.ofPairs [(\"k\", {e})]; xs = [{e}]; ys = []; meta = {{ name = \"n\"; labels = [] }} }} |> to json"
+                 |> text)
+                """{"o":{},"m":{"k":{}},"xs":[{}],"ys":[],"meta":{"name":"n","labels":{}}}"""
+                "under Option, a Map value, a seq element and a nested record; a plain seq stays []"
+
+            Expect.equal (runUnder jenv $"{e} |> to json" |> text) "{}" "the top level"
+
+            Expect.equal
+                (runUnder jenv "[{ name = \"web\"; labels = [] }] |> to jsonl" |> text)
+                """{"name":"web","labels":{}}"""
+                "to jsonl"
+
+            for written in [ "{}"; "[]" ] do
+                let src = doc ("""{"name":"a","labels":""" + written + "}")
+
+                Expect.equal
+                    (runUnder jenv $"{src} |> from json JM |> to json" |> text)
+                    """{"name":"a","labels":{}}"""
+                    $"{written} reads as the empty mapping"
+        }
+        test
             "schema drafting: int-or-string is Yaml, an integer enum is int [D:schema-int-or-string][D:schema-int-enum]" {
             let g =
                 gen

@@ -3434,12 +3434,17 @@ let private refuseDupKeys (who: string) (keys: string seq) =
 
 let private jsonSegment = 1 <<< 24
 
-let private jsonLine (renames: Map<string, Map<string, string>>) (unions: Map<string, WireCase>) (v: Value) : string =
+let private jsonLine
+    (renames: Map<string, Map<string, string>>)
+    (unions: Map<string, WireCase>)
+    (guide: Yaml.Shape option)
+    (v: Value)
+    : string =
     let buffer = new System.Buffers.ArrayBufferWriter<byte>()
     // the CLI's encoder, not the HTML-safe default [D:json-raw-user]
     use writer = new System.Text.Json.Utf8JsonWriter(buffer, rawJsonWriterOptions.Value)
 
-    let rec write (v: Value) =
+    let rec write (guide: Yaml.Shape option) (v: Value) =
         match v with
         | VInt n -> writer.WriteNumberValue n
         // the show shape [D:floats-boundaries]: 1.0 emits as 1.0 (a
@@ -3468,11 +3473,21 @@ let private jsonLine (renames: Map<string, Map<string, string>>) (unions: Map<st
         // Option [D:json-option]: Some writes its scalar; a bare None
         // at the element level is a null line (a None field is
         // omitted, below)
-        | VUnion("Some", Some inner) -> write inner
+        | VUnion("Some", Some inner) ->
+            write
+                (match guide with
+                 | Some(Yaml.SOpt g) -> Some g
+                 | _ -> None)
+                inner
         | VUnion("None", None) -> writer.WriteNullValue()
         // a validated case writes its payload — the value is already
         // valid [D:validated-types]
-        | VUnion(c, Some payload) when Map.tryFind c unions = Some WireValidated -> write payload
+        | VUnion(c, Some payload) when Map.tryFind c unions = Some WireValidated ->
+            write
+                (match guide with
+                 | Some(Yaml.SValid(_, _, g)) -> Some g
+                 | g -> g)
+                payload
         // a tagged case writes its payload with the tag reinserted
         // first [D:wire-unions] (k8s's own convention); the [<Other>]
         // case holds what was not understood, so nothing faithful can
@@ -3491,8 +3506,14 @@ let private jsonLine (renames: Map<string, Map<string, string>>) (unions: Map<st
             writer.WritePropertyName tagField
             writer.WriteStringValue tagValue
 
+            let caseGuide =
+                match guide with
+                | Some(Yaml.SUnion(_, _, cases, _)) ->
+                    cases |> List.tryPick (fun (n, _, p) -> if n = c then p else None)
+                | _ -> None
+
             (match payload with
-             | Some(VRecord(rname, fields)) -> writeFields rname fields
+             | Some(VRecord(rname, fields)) -> writeFields rname fields caseGuide
              | None -> ()
              | Some v -> unreachable $"the declaration law rejects a tagged payload of {formatValue v}")
 
@@ -3503,9 +3524,15 @@ let private jsonLine (renames: Map<string, Map<string, string>>) (unions: Map<st
             // a nested array [D:recursive-fields] — elements recurse;
             // an Option element writes null for None (an array slot
             // cannot be omitted; null reads back as None). An empty
-            // mapping writes [] — value-directed, matching the yaml
-            // writer.
+            // seq has no pair to show: the type says whether it is the
+            // empty object [D:json-empty-mapping].
             let items = List.ofSeq items
+
+            let itemGuide, valueGuide =
+                match guide with
+                | Some(Yaml.SSeq g) -> Some g, None
+                | Some(Yaml.SPairs g) -> None, Some g
+                | _ -> None, None
 
             let asPairs =
                 items
@@ -3521,12 +3548,15 @@ let private jsonLine (renames: Map<string, Map<string, string>>) (unions: Map<st
 
                 for (k, v) in pairs do
                     writer.WritePropertyName k
-                    write v
+                    write valueGuide v
 
+                writer.WriteEndObject()
+            elif items.IsEmpty && valueGuide.IsSome then
+                writer.WriteStartObject()
                 writer.WriteEndObject()
             else
                 writer.WriteStartArray()
-                items |> Seq.iter write
+                items |> Seq.iter (write itemGuide)
                 writer.WriteEndArray()
         | VMap entries ->
             // an object, keys sorted by construction [D:map-string] —
@@ -3538,12 +3568,16 @@ let private jsonLine (renames: Map<string, Map<string, string>>) (unions: Map<st
                 | VStr k -> writer.WritePropertyName k
                 | k -> unreachable $"the checker admits only string Map keys at the wire, got {formatValue k}"
 
-                write kv.Value
+                write
+                    (match guide with
+                     | Some(Yaml.SPairs g) -> Some g
+                     | _ -> None)
+                    kv.Value
 
             writer.WriteEndObject()
         | VRecord(rname, fields) ->
             writer.WriteStartObject()
-            writeFields rname fields
+            writeFields rname fields guide
             writer.WriteEndObject()
         // a `Yaml` node writes as the JSON it denotes [D:json-yaml-field]
         // — after the tagged arm, which owns any user case names
@@ -3560,23 +3594,23 @@ let private jsonLine (renames: Map<string, Map<string, string>>) (unions: Map<st
                 match e with
                 | VTuple [ VStr k; v ] ->
                     writer.WritePropertyName k
-                    write v
+                    write None v
                 | v -> unreachable $"a YMap entry is a pair, not {formatValue v}"
 
             writer.WriteEndObject()
         | VUnion("YSeq", Some(VSeq items)) ->
             writer.WriteStartArray()
-            items |> Seq.iter write
+            items |> Seq.iter (write None)
             writer.WriteEndArray()
         | VUnion("YFloat", _) when (yamlBigIntText v).IsSome -> writer.WriteRawValue((yamlBigIntText v).Value)
-        | VUnion(("YStr" | "YInt" | "YFloat" | "YBool"), Some scalar) -> write scalar
+        | VUnion(("YStr" | "YInt" | "YFloat" | "YBool"), Some scalar) -> write None scalar
         | VUnion("YNull", None) -> writer.WriteNullValue()
         | v -> unreachable $"the checker rejects 'to json' on {formatValue v}"
 
     // the field loop, shared by records and tagged payloads
     // [D:wire-unions] — the tag comes first, the payload's fields
     // follow
-    and writeFields (rname: string) (fields: (string * Value) list) =
+    and writeFields (rname: string) (fields: (string * Value) list) (guide: Yaml.Shape option) =
         // the wire key comes back on write [D:wire-keys] — the
         // roundtrip's other half; the rename table rides the TETo
         // node (attrs never reach values)
@@ -3591,12 +3625,18 @@ let private jsonLine (renames: Map<string, Map<string, string>>) (unions: Map<st
             | VUnion("None", None) -> ()
             | _ ->
                 writer.WritePropertyName(Map.tryFind (fst kv) rens |> Option.defaultValue (fst kv))
-                write (snd kv)
+
+                write
+                    (match guide with
+                     | Some(Yaml.SRec(_, fs)) ->
+                         fs |> List.tryPick (fun (n, _, sh) -> if n = fst kv then Some sh else None)
+                     | _ -> None)
+                    (snd kv)
 
     // a line past the string ceiling is refused in weir's words, sized
     // when known [D:int-narrowing] — never the runtime's text
     guardStrBuild "to json" (fun () ->
-        write v
+        write guide v
         writer.Flush()
         let chars = int64 (System.Text.Encoding.UTF8.GetCharCount buffer.WrittenSpan)
 
@@ -3760,10 +3800,8 @@ let private jsonDocRead
             // the open mapping (yaml's seq<string * _> rule at the
             // json boundary [D:repl-infer]): a JSON object whose keys
             // are data reads as pairs in document order. An empty
-            // array is the empty mapping — the writer's own empty
-            // spelling (a pair-seq with no pairs has no object
-            // evidence), so the roundtrip holds; a populated array
-            // still refuses.
+            // array reads as the empty mapping too
+            // [D:json-empty-mapping]; a populated array still refuses.
             if
                 prop.ValueKind = System.Text.Json.JsonValueKind.Array
                 && prop.GetArrayLength() = 0
@@ -8203,10 +8241,14 @@ and private evalNode (env: Scope) (te: TypedExpr) : Value =
         // coded fields become plain values first [D:wire-codecs]
         let render = yamlToImpl renames unions stream guide
         drainsWhole (VBuiltin(fun v -> apply render (encodeTree "yaml" codecs v)))
-    | TETo("jsonl", renames, codecs, unions, _, _) ->
+    | TETo("jsonl", renames, codecs, unions, _, guide) ->
         VBuiltin(fun v ->
             match v with
-            | VSeq items -> VSeq(items |> Seq.map (encodeTree "jsonl" codecs >> jsonLine renames unions >> VStr))
+            | VSeq items ->
+                VSeq(
+                    items
+                    |> Seq.map (encodeTree "jsonl" codecs >> jsonLine renames unions guide >> VStr)
+                )
             | v -> unreachable $"the checker rejects 'to jsonl' on {formatValue v}")
     | TETo("csv", renames, codecs, unions, _, _) ->
         // a header and a record per element [D:csv-adapter], lazily
@@ -8214,11 +8256,11 @@ and private evalNode (env: Scope) (te: TypedExpr) : Value =
             match v with
             | VSeq rows -> VSeq(csvLines renames codecs unions rows)
             | v -> unreachable $"the checker rejects 'to csv' on {formatValue v}")
-    | TETo(fmt, renames, codecs, unions, _, _) ->
+    | TETo(fmt, renames, codecs, unions, _, guide) ->
         // one document [D:to-jsonl] — the whole value through the same
         // renderer, once; an array document forces its seq (one line
         // cannot stream)
-        drainsWhole (VBuiltin(fun v -> VSeq [ VStr(jsonLine renames unions (encodeTree fmt codecs v)) ]))
+        drainsWhole (VBuiltin(fun v -> VSeq [ VStr(jsonLine renames unions guide (encodeTree fmt codecs v)) ]))
     | TEMatch(scrutinee, arms) -> armMatch (fun e t -> evalIn e t) (fun arms v -> matchView arms v) env scrutinee arms
     | TEArgsLoad(target, enums) ->
         argvEnums <- enums

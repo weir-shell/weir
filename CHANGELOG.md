@@ -18,6 +18,12 @@
 
 ### Fixed
 
+- **`to json` writes an empty `seq<string * T>` mapping as `{}`.** A
+  labels field with one pair wrote `{"app":"web"}` and with none wrote
+  `[]`, so a consumer expecting an object got an array. It is now `{}`
+  at the top level, in nested fields and in `to jsonl`, as `to yaml`
+  already wrote. `from json` reads both `{}` and `[]` into such a field
+  as the empty seq, so files written before still read.
 - **YAML written in flow style at the start of a line is refused, as
   it already was after a key.** `{name: web}` on a line of its own read
   as a key named `{name` with the value `web}`, so a typed read
