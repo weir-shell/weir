@@ -10293,6 +10293,46 @@ let tomlTests =
             raises [ "r = inf" ] "{| r: float |}" "weir floats are finite"
             raises [ "[t]"; "[t]" ] "{| t: {| x: Option<int> |} |}" "defined twice"
         }
+        test "from toml refuses a number or boolean into a string field; a string still reads [D:toml-string-strict]" {
+            let raises (lines: string list) (shape: string) (needle: string) =
+                let src = VSeq(lines |> List.map VStr |> List.toSeq)
+
+                try
+                    runWith [ "src", src ] $"src |> from toml {shape}" |> ignore
+                    failtest $"expected a raise: {lines}"
+                with ex ->
+                    Expect.stringContains ex.Message needle needle
+
+            let number = "expected string, got a number"
+
+            raises [ "mode = 0o644" ] "{| mode: string |}" $"from toml: line 1: {number}"
+            raises [ "a = \"x\""; "n = 1_000" ] "{| a: string; n: string |}" $"from toml: line 2: {number}"
+            raises [ "ver = 1.10" ] "{| ver: Option<string> |}" number
+            raises [ "xs = [1, 2]" ] "{| xs: seq<string> |}" number
+            raises [ "t = { k = 1 }" ] "{| t: seq<string * string> |}" number
+            raises [ "on = true" ] "{| on: string |}" "from toml: line 1: expected string, got a boolean"
+            raises [ "token = 12345" ] "{| token: Secret |}" "from toml: line 1:"
+
+            let src =
+                VSeq(
+                    [
+                        "mode = \"0o644\""
+                        "ver = '1.10'"
+                        "on = \"true\""
+                        "d = 1979-05-27"
+                        "xs = [\"1\"]"
+                    ]
+                    |> List.map VStr
+                    |> List.toSeq
+                )
+
+            Expect.equal
+                (runWith
+                    [ "src", src ]
+                    "src |> from toml {| mode: string; ver: string; on: string; d: string; xs: seq<string> |} |> fun r -> [r.mode; r.ver; r.on; r.d; Str.join \",\" r.xs] |> Str.join \" \"")
+                (VStr "0o644 1.10 true 1979-05-27 1")
+                "a TOML string keeps its text, and a date still reads as text"
+        }
         test "from toml refuses a seq, stream or Map top level" {
             Expect.stringContains
                 (checkErr "[\"a = 1\"] |> from toml seq<{| a: int |}>").Message

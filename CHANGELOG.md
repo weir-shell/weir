@@ -16,6 +16,18 @@
   `https://github.com/weir-shell/weir#editors/fresh`. It colors `.weir`
   files and weir shebang scripts and starts `weir lsp`.
 
+### Changed
+
+- **`from toml` refuses a number or boolean in a `string` field.**
+  `mode = 0o644` read into `mode: string` gave `"420"`, and `n = 1_000`
+  gave `"1000"`: the number was rewritten and handed over as text. It
+  is now an error, `from toml: line 1: expected string, got a number`,
+  as `from json` already answers. The same holds for a `Secret` field
+  and for an array of numbers read into `seq<string>`. A script that
+  relied on reading a TOML number as text must quote the value in the
+  file (`mode = "0o644"`) or declare the field `int`. Quoted strings
+  and dates read as before.
+
 ### Fixed
 
 - **`to json` writes an empty `seq<string * T>` mapping as `{}`.** A

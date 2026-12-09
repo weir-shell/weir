@@ -2130,7 +2130,9 @@ doc |> Yaml.merge p |> to yaml |> Seq.iter print
   ONE document (TOML 1.1, so 1.0 too) into a record or tagged union —
   the YAML field law (records, seqs, `Option`, `[<Wire "key">]`,
   codecs); `seq`/`stream`/`Map` tops refuse (the document is a table).
-  Arrays of tables (`[[bin]]`) are `seq<record>`. A date/time reads as
+  Arrays of tables (`[[bin]]`) are `seq<record>`. A `string` field
+  takes a TOML STRING only: a number or boolean there refuses
+  [D:toml-string-strict]. A date/time reads as
   its TEXT (`[<Iso8601>]` takes an offset date-time into `Instant`; a
   local date-time, date or time has no offset and refuses there);
   `inf`/`nan` parse but refuse into a `float` field. Duplicate keys and

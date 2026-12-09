@@ -244,6 +244,11 @@ key that isn't a weir name (`requires-python`).
   `int`.
 - `inf` and `nan` parse, but are an error in a `float` field (weir
   floats are finite).
+- A `string` (or `Secret`) field takes a TOML string. A number or
+  boolean there is an error, `expected string, got a number`, as in
+  `from json`: `mode = 0o644` is the integer 420, so quote it
+  (`mode = "0o644"`) to keep the text. This is where TOML differs from
+  YAML, whose unquoted scalars read into a string field as written.
 - A date or time reads as its text. An offset date-time
   (`2024-03-01T10:00:00Z`; lowercase `t`/`z` and TOML 1.1's
   seconds-less `10:00Z` included) reads into an `[<Iso8601>]` `Instant`

@@ -5118,8 +5118,15 @@ let private yamlLocated (who: string) (f: unit -> Value) : Value =
 
 // `localDate line raw`: is this scalar an offset-less TOML datetime
 // [D:toml-local-instant] — false for every yaml read
-let rec private yamlConvertWith (localDate: int -> string -> bool) (shape: Yaml.Shape) (node: Yaml.Node) : Value =
-    let yamlConvert = yamlConvertWith localDate
+// `typedScalars`: the document's scalars carry their type (TOML) — an
+// unquoted one is a number or boolean, never text [D:toml-string-strict]
+let rec private yamlConvertWith
+    (localDate: int -> string -> bool)
+    (typedScalars: bool)
+    (shape: Yaml.Shape)
+    (node: Yaml.Node)
+    : Value =
+    let yamlConvert = yamlConvertWith localDate typedScalars
 
     match shape, node with
     // a validated type reads its payload, then runs `create`
@@ -5183,6 +5190,15 @@ let rec private yamlConvertWith (localDate: int -> string -> bool) (shape: Yaml.
                 | Ok f when yamlLeadingZero raw -> yamlLeadingZeroRefusal line raw false
                 | Ok f -> VFloat f
                 | Error _ -> failwith $"from yaml: line {line}: expected float, got '{quoteData raw}'"
+    | (Yaml.SStr | Yaml.SSecret), Yaml.NScalar(raw, false, line) when typedScalars ->
+        let got =
+            if raw = "true" || raw = "false" then
+                "a boolean"
+            else
+                "a number"
+
+        failwith
+            $"from yaml: line {line}: expected string, got {got} — a TOML string is quoted; quote the value, or declare the field's own type"
     | Yaml.SStr, Yaml.NScalar(raw, _, _) -> VStr raw
     | Yaml.SSecret, Yaml.NScalar(raw, _, _) -> VSecret raw
     | Yaml.SCodec Iso8601, Yaml.NScalar(raw, _, line) when localDate line raw ->
@@ -5309,7 +5325,7 @@ let rec private yamlConvertWith (localDate: int -> string -> bool) (shape: Yaml.
 
         failwith $"from yaml: line {Yaml.nodeLine node}: expected {want}, got {got}"
 
-let private yamlConvert = yamlConvertWith (fun _ _ -> false)
+let private yamlConvert = yamlConvertWith (fun _ _ -> false) false
 
 /// does a yaml/toml shape hold a Secret anywhere [D:from-secret-excerpt]
 let rec private shapeHoldsSecret (shape: Yaml.Shape) : bool =
@@ -5389,7 +5405,7 @@ and private tomlFromRaw (shape: Yaml.Shape) : Value =
             | Ok doc ->
                 try
                     yamlLocated "from toml" (fun () ->
-                        yamlConvertWith (fun line raw -> doc.LocalDates.Contains((line, raw))) shape doc.Root)
+                        yamlConvertWith (fun line raw -> doc.LocalDates.Contains((line, raw))) true shape doc.Root)
                 with Failure msg when msg.StartsWith "from yaml: " ->
                     failwith (
                         "from toml: "
