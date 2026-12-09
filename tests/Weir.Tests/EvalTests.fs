@@ -2918,6 +2918,33 @@ let fsMemberTests =
             let ex4 = Expect.throwsC (fun () -> run $"Dir.deleteAll \"{d}\"" |> ignore) id
             Expect.stringContains ex4.Message "no such directory:" "absent asserts"
         }
+        test "a listing sorts names by code point, as Seq.sort does [D:str-order-code-points]" {
+            let d =
+                match run "Path.newTempDir ()" with
+                | VStr s -> weirPath s
+                | v -> failtest $"unexpected {v}"
+
+            // U+FF5E is one unit above the surrogates; U+1F600 is a pair
+            let bmp, astral = "\uFF5E.txt", "\U0001F600.txt"
+
+            for n in [ astral; bmp ] do
+                System.IO.File.WriteAllText(System.IO.Path.Combine(d, n), "")
+
+            let names (e: string) =
+                match run $"{e} |> Seq.freeze" with
+                | VSeq items ->
+                    items
+                    |> Seq.map (function
+                        | VStr s -> s
+                        | v -> failtest $"unexpected {v}")
+                    |> List.ofSeq
+                | v -> failtest $"unexpected {v}"
+
+            Expect.equal (names $"Dir.list \"{d}\" |> Seq.map Path.fileName") [ bmp; astral ] "Dir.list"
+            Expect.equal (names $"Dir.stat \"{d}\" |> Seq.map (fun f -> f.name)") [ bmp; astral ] "Dir.stat"
+            Expect.equal (names $"Path.glob \"{d}/*.txt\" |> Seq.map Path.fileName") [ bmp; astral ] "Path.glob"
+            run $"Dir.deleteAll \"{d}\"" |> ignore
+        }
         test "Dir.create is the idempotent exception; Dir.list is full-path sorted both-kinds" {
             let d =
                 match run "Path.newTempDir ()" with
