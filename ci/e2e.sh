@@ -6291,6 +6291,18 @@ print $"{y}"
 rp_case reified "reified.weir:1:9: error: command failed with exit code 2" 'let t = sh -c "exit 2" | text
 print t
 '
+# a command fed by a value, a text block or another command fails where
+# it is written, not where its lines are read [D:chain-blame]
+rp_case valuehead "valuehead.weir:1:17: error: command failed with exit code 5" 'let b = ["x"] | sh -c "cat >/dev/null; exit 5"
+print "mid"
+
+print $"{b |> Seq.length}"
+'
+rp_case cmdchain "cmdchain.weir:1:26: error: command failed with exit code 5" 'let b = sh -c "echo x" | sh -c "cat >/dev/null; exit 5"
+print "mid"
+
+print $"{b |> Seq.length}"
+'
 rm -rf "$rpdir"
 
 # --- runner missing-command diagnosis (2026-07-21: FParsec's primary

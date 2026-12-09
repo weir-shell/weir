@@ -65,6 +65,11 @@
   longer exists: /path`. `within cd` refuses a directory it cannot
   enter before running its block, and `ls` in a deleted directory no
   longer shows a .NET exception message.
+- **A failing pipeline is reported where it is written.** For
+  `let b = xs | cmd` (or a text block or another command feeding
+  `cmd`), the failure was located at the later line that first read
+  `b`, both in the error and in `try located`. It is now located at
+  the command, as for `let a = cmd`.
 - **`ls -la` at the prompt gets a short answer.** `ls` and `pwd` are
   weir's own values, so shell arguments after them are an error. That
   error is now one line, `'ls' is weir's seq<FileRow> value, not the ls
