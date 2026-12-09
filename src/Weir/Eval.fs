@@ -7987,13 +7987,13 @@ and private evalNode (env: Scope) (te: TypedExpr) : Value =
 
         VUnit
     | TEApp(fn, arg) -> callAt env fn arg
-    | TEPipe(arg, ({ Kind = TECmd(chead, cargs, cenvO) } as c)) ->
+    | TEPipe(arg, { Kind = TECmd(chead, cargs, cenvO) }) ->
         // collect the command chain left of this hop [D:byte-pipes]: a
         // command feeding a command is a raw byte hop (a hop makes no
         // value — [D:colour-inherit]'s rationale, completed); only the
         // chain's far-left value head (if any) is a text edge
         let specs = chainSpecs env arg chead cargs cenvO
-        chainSeq false (box c) specs
+        chainSeq false (box te) specs
     // the armed statement command inherits at a tty [D:armed-inherit]:
     // a command statement — top level or in a block body — arms as
     // `cmd |print`, and get the bare statement's terminal
@@ -8037,12 +8037,12 @@ and private evalNode (env: Scope) (te: TypedExpr) : Value =
         let f = evalIn env fn
         callAtWith fn f (commandLines true env c head args cenvO)
     | TEPipe({
-                 Kind = TEPipe(arg, ({ Kind = TECmd(chead, cargs, cenvO) } as c))
-             },
+                 Kind = TEPipe(arg, { Kind = TECmd(chead, cargs, cenvO) })
+             } as chain,
              ({ Kind = TEVar "|print" } as fn)) ->
         let f = evalIn env fn
         let specs = chainSpecs env arg chead cargs cenvO
-        callAtWith fn f (chainSeq true (box c) specs)
+        callAtWith fn f (chainSeq true (box chain) specs)
     | TEPipe(arg, fn) -> callAt env fn arg
     | TEField(target, field) -> armField (fun e t -> evalIn e t) (fun f t -> fieldOf f t) env target field
     | TESlice(target, lo, hi, on, loFromEnd, hiFromEnd) ->
@@ -9228,8 +9228,8 @@ and private chainSeq (statement: bool) (node: obj) (specs: Proc.Spec list) : Val
         else
             Proc.chainLinesOf
 
-    // the chain's command takes the blame wherever it is read
-    // [D:runtime-position], as a lone command does
+    // the chain takes the blame wherever it is read [D:chain-blame],
+    // as a lone command does
     let blocking = Seq.delay (fun () -> lines specs) |> Seq.map VStr |> blameOn node
 
     if Session.pipesSuspend && not specs.IsEmpty then
@@ -10055,8 +10055,8 @@ and [<System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices
                         RunPos.Exact <- false
                         VUnit
                     | TEPipe({
-                                 Kind = TEPipe(arg, ({ Kind = TECmd(chead, cargs, cenvO) } as c))
-                             },
+                                 Kind = TEPipe(arg, { Kind = TECmd(chead, cargs, cenvO) })
+                             } as chain,
                              ({ Kind = TEVar "|print" } as fn)) when Session.pipesSuspend ->
                         enterNode env te
 
@@ -10076,7 +10076,7 @@ and [<System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices
                             let f = evalIn env fn
                             let specs = chainSpecs env arg chead cargs cenvO
                             callPos fn
-                            let r = awaitFrame flow (applyAsync flow f (chainSeq true (box c) specs))
+                            let r = awaitFrame flow (applyAsync flow f (chainSeq true (box chain) specs))
                             RunPos.Exact <- false
                             r
                     | TEPipe(arg, fn) when
