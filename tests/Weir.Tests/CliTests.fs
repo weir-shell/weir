@@ -2947,6 +2947,49 @@ let hunt5CheckerTests =
                 ] do
                 errorsCleanIn $"cd-{name}.weir" lines $"cd is a statement: {name}"
         }
+        test "a head only a program can be named is a command whether or not it is installed [D:program-only-head]" {
+            for name, line, prog in
+                [
+                    "dotted", "no-such-tool3.99 --version", "no-such-tool3.99"
+                    "plus", "nosuchtool++ --version", "nosuchtool++"
+                    "forced", "^nosuchtool++ -c x", "nosuchtool++"
+                    "alone", "no-such-tool3.99", "no-such-tool3.99"
+                ] do
+                let diags = diagsIn $"po-{name}.weir" [ line ]
+
+                Expect.isEmpty
+                    (diags |> List.filter (fun d -> d.Severity = "error"))
+                    $"{name}: no error — {diags |> List.map _.Message}"
+
+                Expect.isTrue
+                    (diags
+                     |> List.exists (fun d ->
+                         d.Severity = "warning"
+                         && d.Message.Contains $"command not found on PATH: {prog}"))
+                    $"{name}: cmd-not-found warns — {diags |> List.map _.Message}"
+
+            mustSayIn
+                "po-block.weir"
+                [ "if 1 == 1 then"; "    no-such-tool3.99 --version" ]
+                "command not found on PATH: no-such-tool3.99"
+                "in a block too"
+
+            // a head that is an expression stays one
+            errorsCleanIn "po-float.weir" [ "let x = 1.5"; "let y = 3.5 + x"; "print $\"{y}\"" ] "a float"
+
+            errorsCleanIn
+                "po-field.weir"
+                [ "let x = {| y = fun n -> n + 1 |}"; "let v = x.y 2"; "print $\"{v}\"" ]
+                "a bound name's field"
+
+            errorsCleanIn "po-range.weir" [ "let lo = 1"; "let r = [lo..5]"; "print $\"{r}\"" ] "a range"
+
+            mustSayIn
+                "po-unbound.weir"
+                [ "let n = usr.name"; "print n" ]
+                "unbound variable 'usr'"
+                "a mistyped record stays an error"
+        }
         test "a bare cd statement is an expression, never a streamed command (H5-X1) [D:cd-silent-statement]" {
             let _, stmts, _, _, _ =
                 Weir.Analyze.analyzeLines "x1.weir" [ "cd /tmp"; "print \"after\"" ]

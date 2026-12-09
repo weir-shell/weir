@@ -40,6 +40,13 @@
   only line of a `for` body it printed the directory. It now moves and
   prints nothing, as at top level. `let d = cd "dir"` still gives the
   directory.
+- **`weir check` reads `python3.12 -V` and `g++ -c x.c` the same
+  whether or not the program is installed.** A missing program whose
+  name holds a `++`, or a point before a digit, was a parse error
+  ("float literals need a digit before the point", or a list of
+  expected tokens). It now gets the `cmd-not-found` warning and exit 0,
+  like any other missing program, and running the script names the
+  missing command. `^g++` is covered too.
 - **`ls -la` at the prompt gets a short answer.** `ls` and `pwd` are
   weir's own values, so shell arguments after them are an error. That
   error is now one line, `'ls' is weir's seq<FileRow> value, not the ls

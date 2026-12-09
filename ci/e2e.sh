@@ -6210,6 +6210,21 @@ echo "$errout" | grep -qF "Expecting:" && fail "FParsec dump must not appear for
 echo "$errout" | grep -qF '^$tool' || fail "diagnosis must teach the dynamic head: $errout"
 echo "e2e ok: runner names the missing command, no parser dump"
 
+# a head only a program can be named — a `++`, a point before a digit — is
+# a command whether or not it is installed [D:program-only-head]
+for head in 'not-a-real-tool3.99' 'not-a-real-tool++' '^not-a-real-tool++'; do
+    printf '%s --version\n' "$head" > "$mdir/po.weir"
+    name=${head#^}
+    rc=0; errout=$($BIN check "$mdir/po.weir" 2>&1) || rc=$?
+    [ $rc -eq 0 ] || fail "check must not depend on what is installed ($head, rc=$rc): $errout"
+    echo "$errout" | grep -qF "warning [cmd-not-found]: command not found on PATH: $name" || fail "check warns cmd-not-found for $head: $errout"
+    rc=0; errout=$($BIN "$mdir/po.weir" 2>&1) || rc=$?
+    [ $rc -eq 1 ] || fail "a missing $head must fail the runner (rc=$rc)"
+    echo "$errout" | grep -qF "unknown command '$name'" || fail "the runner names $head: $errout"
+    echo "$errout" | grep -qF "Expecting" && fail "no parser dump for $head: $errout"
+done
+echo "e2e ok: a program-only head (name3.99, name++, ^name++) is a command when missing — check warns and exits 0, the runner names it"
+
 printf 'git status | and echo x | success\n' > "$mdir/r.weir"
 rc=0; errout=$($BIN "$mdir/r.weir" 2>&1) || rc=$?
 echo "$errout" | grep -qF "Did you mean the reifier 'succeeds'?" || fail "a misspelled reifier must be suggested (rc=$rc): $errout"

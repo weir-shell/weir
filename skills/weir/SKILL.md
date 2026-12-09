@@ -2580,7 +2580,9 @@ print $"{fixed} {Path.isName fixed}"
   `weir check --json file.weir` (structured: file/line/col/code/
   severity) BEFORE running — no evaluation happens, by construction.
   check WARNS on commands missing from PATH (cmd-not-found, exit 0)
-  where run ERRORS — scripts for uninstalled tools stay editable. A path
+  where run ERRORS — scripts for uninstalled tools stay editable. A head
+  only a program can be named warns the same way whether or not it is
+  installed (`python3.12 -V`, `g++ -c x.c`) [D:program-only-head]. A path
   head (`./gen.sh`) that does not exist yet warns the same way
   [D:path-head-warn]; to run a script the same run creates, bind the
   path (`let tool = "./gen.sh"` then `^$tool`).
