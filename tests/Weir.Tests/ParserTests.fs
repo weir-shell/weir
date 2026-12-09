@@ -7201,6 +7201,107 @@ let matchPipeOffsideTests =
             | Error e -> Expect.stringContains e "left of the arm body" "the error explains both fixes"
             | Ok lls -> failtest $"a |> left of a dangling body must reject, assembled {lls}"
         }
+        test "a |> at the arm column closes a match that is not at the head of its line [D:match-pipe-inline]" {
+            match
+                assemble [
+                    "let g t = match t with"
+                    "          | 1 -> 10"
+                    "          | _ -> 0"
+                    "          |> inc"
+                    "          |> show"
+                ]
+            with
+            | Ok [ ll ] ->
+                Expect.equal
+                    ll.Text
+                    "let g t = (match t with | 1 -> 10 | _ -> 0) |> inc |> show"
+                    "the match alone is wrapped"
+            | other -> failtest $"expected one wrapped logical line, got {other}"
+
+            // the arms may sit left of the keyword, and a head match's arms right of it
+            match assemble [ "let g t = match t with"; "    | 1 -> 10"; "    | _ -> 0"; "    |> inc" ] with
+            | Ok [ ll ] ->
+                Expect.equal ll.Text "let g t = (match t with | 1 -> 10 | _ -> 0) |> inc" "arms left of the keyword"
+            | other -> failtest $"expected one wrapped logical line, got {other}"
+
+            match
+                assemble [
+                    "let g t ="
+                    "    match t with"
+                    "      | 1 -> 10"
+                    "      | _ -> 0"
+                    "      |> inc"
+                ]
+            with
+            | Ok [ ll ] ->
+                Expect.equal ll.Text "let g t = (match t with | 1 -> 10 | _ -> 0) |> inc" "arms right of a head match"
+            | other -> failtest $"expected one wrapped logical line, got {other}"
+        }
+        test "a closing |> wraps the match it sits under: after an arrow, an if, inside a paren [D:match-pipe-inline]" {
+            match
+                assemble [
+                    "let z = match t with"
+                    "        | 1 -> match u with"
+                    "               | 1 -> 100"
+                    "               | _ -> 200"
+                    "               |> inc"
+                    "        | _ -> 0"
+                    "        |> inc"
+                ]
+            with
+            | Ok [ ll ] ->
+                Expect.equal
+                    ll.Text
+                    "let z = (match t with | 1 -> (match u with | 1 -> 100 | _ -> 200) |> inc | _ -> 0) |> inc"
+                    "each pipe closes its own match"
+            | other -> failtest $"expected one logical line, got {other}"
+
+            match
+                assemble [
+                    "let w = if c then match u with"
+                    "                  | 1 -> 1"
+                    "                  | _ -> 2"
+                    "                  |> inc"
+                    "        else 5"
+                ]
+            with
+            | Ok [ ll ] ->
+                Expect.equal
+                    ll.Text
+                    "let w = if c then (match u with | 1 -> 1 | _ -> 2) |> inc else 5"
+                    "the then-branch match"
+            | other -> failtest $"expected one logical line, got {other}"
+
+            match
+                assemble [
+                    "let k = (match t with"
+                    "         | 1 -> 1"
+                    "         | _ -> 2"
+                    "         |> inc)"
+                ]
+            with
+            | Ok [ ll ] ->
+                Expect.equal ll.Text "let k = ((match t with | 1 -> 1 | _ -> 2) |> inc)" "inside the user's paren"
+            | other -> failtest $"expected one logical line, got {other}"
+
+            // a `match` inside a string heads nothing
+            match assemble [ "let s = match \"match t with\" with"; "        | _ -> 7"; "        |> inc" ] with
+            | Ok [ ll ] ->
+                Expect.equal ll.Text "let s = (match \"match t with\" with | _ -> 7) |> inc" "the real keyword"
+            | other -> failtest $"expected one logical line, got {other}"
+        }
+        test "a |> under an inline match's arm body still extends the arm [D:match-pipe-inline]" {
+            match
+                assemble [
+                    "let y = match t with"
+                    "        | 1 -> 10"
+                    "        | _ -> 20"
+                    "               |> inc"
+                ]
+            with
+            | Ok [ ll ] -> Expect.equal ll.Text "let y = match t with | 1 -> 10 | _ -> 20 |> inc" "no wrap"
+            | other -> failtest $"expected one logical line, got {other}"
+        }
         test "a plain multi-line pipeline is NOT wrapped (no spurious close)" {
             match assemble [ "xs"; "|> Seq.sum"; "|> print" ] with
             | Ok [ ll ] -> Expect.isFalse (ll.Text.Contains "(xs") "a pipeline head stays unwrapped"

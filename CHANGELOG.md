@@ -18,6 +18,15 @@
 
 ### Fixed
 
+- **A `|>` under the arms pipes the whole `match` wherever the `match`
+  sits.** With `let r = match t with` and the arms below it, a `|>`
+  line at the arms' column piped only the last arm, so every other arm
+  skipped the function and the script ran with a wrong value. It now
+  pipes the whole match, as it always did when `match` started its own
+  line. The same holds for a `match` after `->` or `then`, and for arms
+  indented past a `match` that starts its line. `weir fmt` refused such
+  a file ("indented off its siblings", exit 3); it now formats it and
+  keeps the `|>` with the arms.
 - **`ls -la` at the prompt gets a short answer.** `ls` and `pwd` are
   weir's own values, so shell arguments after them are an error. That
   error is now one line, `'ls' is weir's seq<FileRow> value, not the ls

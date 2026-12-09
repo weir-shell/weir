@@ -1616,6 +1616,10 @@ type private Pend = {
     // drop below it ends the group — `(match … | _ -> x)` leaves no arm
     // group behind [D:compound-paren-prune]
     PipeGroups: (int * int * bool * int) list
+    // (groupCol, textStart) of the `match` a bare arm group belongs to,
+    // innermost first; textStart is -1 when the head line holds none
+    // [D:match-pipe-inline]
+    ArmOwners: (int * int) list
     LastWasPipe: bool
     District: District option
     // (headIndent, textStart, parenDepthAtOpen) [D:compound-paren-prune]
@@ -1736,6 +1740,62 @@ let private bufLastNonWsChar (b: PendBuf) : char = b.Sb[b.LastNonWs]
 
 // does the buffer, from index `at`, start with `prefix`? (the within-tail
 // wrap check, O(prefix) with no Substring allocation)
+// where the `match` whose arms the next line opens starts: the last `match`
+// word of the newest segment, outside strings, that no bracket of its own
+// line has closed; -1 when there is none [D:match-pipe-inline]
+let private bufArmOwner (b: PendBuf) : int =
+    match b.Segments with
+    | [] -> -1
+    | (js, _, _) :: _ ->
+        let sb = b.Sb
+
+        let isWord c =
+            System.Char.IsLetterOrDigit c || c = '_'
+
+        let mutable depth = 0
+        let mutable inStr = false
+        let mutable found = -1
+        let mutable foundDepth = 0
+        let mutable i = js
+
+        while i < sb.Length do
+            let c = sb[i]
+
+            if inStr then
+                if c = '\\' then
+                    i <- i + 1
+                elif c = '"' then
+                    inStr <- false
+            else
+                match c with
+                | '"' -> inStr <- true
+                | '('
+                | '['
+                | '{' -> depth <- depth + 1
+                | ')'
+                | ']'
+                | '}' ->
+                    depth <- depth - 1
+
+                    if found >= 0 && depth < foundDepth then
+                        found <- -1
+                | 'm' when
+                    (i = 0 || not (isWord sb[i - 1] || sb[i - 1] = '.'))
+                    && i + 5 <= sb.Length
+                    && sb[i + 1] = 'a'
+                    && sb[i + 2] = 't'
+                    && sb[i + 3] = 'c'
+                    && sb[i + 4] = 'h'
+                    && (i + 5 = sb.Length || sb[i + 5] = ' ')
+                    ->
+                    found <- i
+                    foundDepth <- depth
+                | _ -> ()
+
+            i <- i + 1
+
+        found
+
 let private bufStartsWithAt (b: PendBuf) (at: int) (prefix: string) : bool =
     let sb = b.Sb
 
@@ -2850,6 +2910,28 @@ let assembleWith (onMisaligned: int -> int -> unit) (numbered: (int * string) li
                                                                 Error
                                                                     $"line {lineNo}: this line (column {indent}) is indented off its siblings — align the group exactly"
 
+                                                    // the `match` a bare arm group opened on this
+                                                    // line belongs to [D:match-pipe-inline]
+                                                    let owners =
+                                                        let live =
+                                                            p.ArmOwners |> List.skipWhile (fun (g, _) -> g > indent)
+
+                                                        if
+                                                            cls.Kind = PieceKind.PipeHead
+                                                            && not isFwd
+                                                            && (not p.LastWasPipe || p.PrevDangles)
+                                                        then
+                                                            match live, groups with
+                                                            | (g, _) :: _, (g2, _, false, _) :: _ when
+                                                                g = indent && g2 = indent
+                                                                ->
+                                                                live
+                                                            | _ ->
+                                                                (indent, bufArmOwner p.Buf)
+                                                                :: (live |> List.filter (fun (g, _) -> g <> indent))
+                                                        else
+                                                            live
+
                                                     match aligned with
                                                     | Error e -> Error e
                                                     | Ok(closes, groups) ->
@@ -2877,6 +2959,24 @@ let assembleWith (onMisaligned: int -> int -> unit) (numbered: (int * string) li
                                                             | _ -> b, compounds
 
                                                         let buf, compounds = closeDeeper p.Buf p.Compounds
+
+                                                        // a closing `|>` wraps the match its arm group
+                                                        // belongs to wherever that match sits on its
+                                                        // line [D:match-pipe-inline]; a compound wrap
+                                                        // above that took the match with it leaves no
+                                                        // `match` at the recorded start
+                                                        let buf, compounds, owners =
+                                                            match owners with
+                                                            | (g, ts) :: rest when closes && g = indent ->
+                                                                if ts >= 0 && bufStartsWithAt buf ts "match" then
+                                                                    wrapFrom buf ts,
+                                                                    compounds
+                                                                    |> List.filter (fun (_, cs, _) -> cs < ts),
+                                                                    rest
+                                                                else
+                                                                    buf, compounds, rest
+                                                            | _ -> buf, compounds, owners
+
                                                         let depth = p.ParenDepth + parenDelta piece
 
                                                         let poppedL, keptL =
@@ -2941,6 +3041,7 @@ let assembleWith (onMisaligned: int -> int -> unit) (numbered: (int * string) li
                                                                     // group so a following `|>` aligns
                                                                     // as a pipeline [D:match-pipe-offside]
                                                                     PipeGroups = pipeGroups
+                                                                    ArmOwners = owners
                                                                     // a group this line's `)` closed ends the
                                                                     // pipe run: the next pipe opens afresh
                                                                     LastWasPipe =
@@ -3119,6 +3220,9 @@ let assembleWith (onMisaligned: int -> int -> unit) (numbered: (int * string) li
                                                                     Lambdas = lambdas
                                                                     Brackets = brackets
                                                                     ParenDepth = depth
+                                                                    ArmOwners =
+                                                                        p.ArmOwners
+                                                                        |> List.skipWhile (fun (g, _) -> g >= indent)
                                                                     PipeGroups =
                                                                         // the first body line of a
                                                                         // dangling arm resolves its body
@@ -3198,6 +3302,7 @@ let assembleWith (onMisaligned: int -> int -> unit) (numbered: (int * string) li
                                              else
                                                  [])
                                         PipeGroups = []
+                                        ArmOwners = []
                                         LastWasPipe = false
                                         Brackets = brackets
                                         // a head line's dangling lambda arrow inside its

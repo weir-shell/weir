@@ -274,6 +274,58 @@ let fmtBracketShiftTests =
                 "print r"
             ]
         }
+        test "a |> closing a match stays at the arm column wherever the match sits [D:match-pipe-inline]" {
+            keeps [
+                "let g t = match t with"
+                "          | 1 -> 10"
+                "          | _ -> 0"
+                "          |> (fun v -> v + 1)"
+                "          |> show"
+                "print (g 1)"
+            ]
+
+            fmtTo [
+                "let g t = match t with"
+                "    | 1 -> 10"
+                "    | _ -> 0"
+                "    |> (fun v -> v + 1)"
+                "print (g 1)"
+            ] [
+                "let g t = match t with"
+                "          | 1 -> 10"
+                "          | _ -> 0"
+                "          |> (fun v -> v + 1)"
+                "print (g 1)"
+            ]
+
+            fmtTo [
+                "let g t ="
+                "    match t with"
+                "      | 1 -> 10"
+                "      | _ -> 0"
+                "      |> (fun v -> v + 1)"
+                "print (g 1)"
+            ] [
+                "let g t ="
+                "    match t with"
+                "    | 1 -> 10"
+                "    | _ -> 0"
+                "    |> (fun v -> v + 1)"
+                "print (g 1)"
+            ]
+
+            // an outer arm after a nested match's closing pipe returns to its own set
+            keeps [
+                "let z t u = match t with"
+                "            | 1 -> match u with"
+                "                   | 1 -> 100"
+                "                   | _ -> 200"
+                "                   |> (fun v -> v + 1)"
+                "            | _ -> 0"
+                "            |> (fun v -> v + 1)"
+                "print (z 1 1)"
+            ]
+        }
         test "a re-indented arm carries its |> continuations with its body [D:fmt-arm-pipe]" {
             fmtTo [
                 "let f v ="

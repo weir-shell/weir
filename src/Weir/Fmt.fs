@@ -435,9 +435,22 @@ let private formatLinesCore (lineOffset: int) (body: string list) : Result<strin
                             // a match closes at the offside boundary:
                             // strictly-shallower lines pop for arms too;
                             // same-indent non-arm lines pop as siblings
+                            // a pipe line left of an arm set is past that
+                            // match [D:match-pipe-inline]
+                            let leftOfArms =
+                                piece.StartsWith "|"
+                                && not (piece.StartsWith "||")
+                                && not (piece.StartsWith "|}")
+
                             matches <-
                                 matches
-                                |> List.skipWhile (fun (mi, _, _) -> mi > indent || (mi >= indent && not isPipe))
+                                |> List.skipWhile (fun (mi, _, arms) ->
+                                    mi > indent
+                                    || (mi >= indent && not isPipe)
+                                    || (leftOfArms
+                                        && (match arms with
+                                            | Some ai -> ai > indent
+                                            | None -> false)))
 
                             if isPipe then
                                 match matches with
@@ -470,12 +483,22 @@ let private formatLinesCore (lineOffset: int) (body: string list) : Result<strin
 
                                 Some col
                             | None ->
-                                match armBody with
-                                | Some(_, ob, nb) when piece.StartsWith "|>" && indent >= ob -> Some(nb + indent - ob)
-                                | Some(ai, _, _) when indent <= ai ->
+                                match armBody, matches with
+                                // a `|>` at the arm column closes the match
+                                // and pipes the whole: it stays with the arms
+                                // [D:match-pipe-inline]
+                                | _, (_, col, Some armIndent) :: _ when piece.StartsWith "|>" && indent = armIndent ->
                                     armBody <- None
-                                    None
-                                | _ -> None
+                                    Some col
+                                | _ ->
+
+                                    match armBody with
+                                    | Some(_, ob, nb) when piece.StartsWith "|>" && indent >= ob ->
+                                        Some(nb + indent - ob)
+                                    | Some(ai, _, _) when indent <= ai ->
+                                        armBody <- None
+                                        None
+                                    | _ -> None
 
                         // `|}` closes an anonymous record — the one closer
                         // that starts with a pipe [D:anon-literals]

@@ -137,6 +137,10 @@ an error. The error tells you the body's column and suggests either
 moving back to the `|` (to pipe the whole match) or under the body (to
 continue the arm). weir does not guess which one you meant.
 
+The rule is the same for a `match` that does not start its line
+(`let r = match x with`, `if c then match x with`, `| p -> match y
+with`): a `|>` at its arms' column pipes that whole match.
+
 ## `if` / `elif` / `else`
 
 `if` is an expression. `else` is optional only when the then-branch
