@@ -5037,6 +5037,16 @@ let agentFindingsTests =
                 | Ok s -> failtest $"{src} must refuse, parsed {s}"
                 | Error msg -> Expect.stringContains msg "duplicate parameter 'a'" src
         }
+        test "a bare `_` parameter repeats freely, a named one still refuses [D:pattern-binds-once]" {
+            expectValue "(fun _ _ -> 7) 1 2" (VInt 7L)
+            expectValue "let f _ _ = 7 in f 1 2" (VInt 7L)
+            expectValue "let f _ (_, _) _ = 7 in f 1 (2, 3) 4" (VInt 7L)
+
+            for src in [ "fun x x -> 1"; "let f _ x _ x = 1 in f 1 2 3 4" ] do
+                match Weir.Parser.parseExpr src with
+                | Ok s -> failtest $"{src} must refuse, parsed {s}"
+                | Error msg -> Expect.stringContains msg "duplicate parameter 'x'" src
+        }
         test "a reifier word that does not fit says why [D:reifier-stage-teach]" {
             let says (src: string) (needle: string) =
                 let got = errorMsgsIn "rs.weir" [ src ]

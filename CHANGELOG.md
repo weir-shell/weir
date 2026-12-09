@@ -32,6 +32,10 @@
   error is now the fix, with your own text:
   `argv words do not concatenate — quote the whole word: 'jsonpath={…}'`.
   The refusal for other glued shapes is one sentence.
+- **`fun _ _ -> …` is accepted.** A function that ignores two or more
+  parameters with a bare `_` — `fun _ _ -> 0`, `let f _ _ = 1` — was
+  refused with `duplicate parameter '_'`. `_` is not a name and repeats
+  freely; a repeated name (`fun x x -> …`) is still refused.
 
 ## v0.0.110
 
