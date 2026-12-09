@@ -1081,8 +1081,12 @@ with `|>` lines), so a pasted or scripted block runs as one statement.
 
 A blank line ends the statement even if it's unfinished, as an empty
 last line does in the editor: the error is shown and the lines after
-it still run. Input with one statement per line works as usual, and a
-directive is always a single line.
+it still run. So does a line that starts a statement of its own at
+column 0, as in a script: after `let y = 1 +`, a line `2` is not the
+rest of the sum. Indent the continuation (`  2`) to carry on; a `|>`
+line, an `else`, a `match` arm or a closing bracket continues at
+column 0 as it does in a file. Input with one statement per line works
+as usual, and a directive is always a single line.
 
 An entry whose indented line continues a command with what looks like
 a second command (`echo a` above `    echo b`) is refused before any of

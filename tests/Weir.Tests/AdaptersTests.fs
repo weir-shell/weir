@@ -1991,6 +1991,23 @@ let boundaryTests =
             Expect.isFalse (Weir.Assemble.pipedAttaches [ "1 + 1" ] "let y = yaml") "nor does a yaml opener"
         }
 
+        test "piped REPL: a column-0 line ends an unfinished statement, as in a script [D:piped-column-zero]" {
+            let starts = Weir.Repl.pipedStartsStatement
+
+            Expect.isTrue (starts [ "let y = 1 +" ] "2") "a dangling operator, then a column-0 line"
+            Expect.isTrue (starts [ "echo hi |" ] "\"marker\"") "a dangling pipe"
+            Expect.isTrue (starts [ "let f x =" ] "print 1") "a binding with no value yet"
+            Expect.isTrue (starts [ "let y = (1 +" ] "2)") "an open paren does not hold a column-0 line either"
+            Expect.isFalse (starts [ "let y = 1 +" ] "  2") "an indented line continues"
+            Expect.isFalse (starts [ "let y = 1 +" ] "") "a blank line is the blank-line rule's"
+            Expect.isFalse (starts [ "let y = 1 +" ] "// c") "a comment is not a statement"
+            Expect.isFalse (starts [ "let r = {"; "    a = 1" ] "}") "a closing bracket at column 0 continues"
+            Expect.isFalse (starts [ "match 1 with" ] "| 1 -> 2") "a match arm at column 0 continues"
+            Expect.isFalse (starts [ "[1]" ] "|> Seq.map id") "a |> tail continues"
+            Expect.isFalse (starts [ "if true then"; "    print 1" ] "else") "an else continues"
+            Expect.isFalse (starts [ "  let y = 1 +" ] "    2") "an indented entry is judged dedented"
+        }
+
         test "block scalars read: | and |- chomp semantically; content is bytes [D:block-scalars]" {
             let blockText d =
                 match d with

@@ -2264,6 +2264,18 @@ expect "destructuring: the second binding's value" 'b : string = "s"' "$out"
 out=$(printf 'let x = [1;\n\nprint (Str.toUpper "after")\nprint (Str.toUpper "later")\n' | $BIN 2>&1)
 expect "piped: a blank line ends an incomplete entry" "AFTER" "$out"
 expect "…and the next line still runs" "LATER" "$out"
+# a column-0 line ends an unfinished statement, as in a script: its error
+# shows and the lines after it run; an indented line still continues
+# [D:piped-column-zero]
+out=$(printf 'let y = 1 +\n2\nprint (Str.toUpper "after")\nprint (Str.toUpper "later")\n' | $BIN 2>&1)
+expect "piped: a dangling operator errors alone" "parse error" "$out"
+expect "piped: the column-0 line after a dangling operator runs" "2 : int" "$out"
+expect "…and the lines after it" "AFTER" "$out"
+expect "…to the end of the input" "LATER" "$out"
+out=$(printf 'echo hi |\nprint (Str.toUpper "after")\n' | $BIN 2>&1)
+expect "piped: the line after a dangling pipe runs" "AFTER" "$out"
+out=$(printf 'let y = 1 +\n  2\ny\n' | $BIN 2>&1)
+expect "piped: an indented line continues the statement" "y : int = 3" "$out"
 echo "e2e ok: piped REPL assembles multi-line statements; single-line lines each still echo"
 
 stmtdir=$(mkweirtmp)

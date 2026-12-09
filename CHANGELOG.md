@@ -66,6 +66,14 @@
   parameter, a `let` inside a block, and a name bound by a `match` arm
   or a `for` are now kept as written wherever they are in scope, across
   the lines of a multi-line definition too.
+- **Piped into the REPL, a line that ends in a dangling operator no
+  longer swallows the lines after it.** `printf 'let y = 1 +\n2\n"marker"\n' | weir`
+  printed one parse error and ran nothing else, and `echo hi |` or
+  `let f x =` did the same. A line at column 0 that starts its own
+  statement now ends the unfinished one, as it does in a script: the
+  error is shown for that statement and the following lines run. An
+  indented line still continues the statement, and so do a `|>` line,
+  an `else`, a `match` arm and a closing bracket at column 0.
 
 ## v0.0.110
 
