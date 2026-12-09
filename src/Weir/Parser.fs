@@ -5153,9 +5153,10 @@ let private commandSegment
             if w[0] = '[' then
                 // '[' never heads a command [D:bracket-heads-expression]: a line-head
                 // string list would otherwise resolve to /usr/bin/[. The
-                // external is still reachable as cmd "[" [...].
+                // external is still reachable by a dynamic head.
                 if forced.IsSome then
-                    failFatally "'[' cannot begin a command; use cmd \"[\" [...] to run the external"
+                    failFatally
+                        "'[' cannot begin a command — run `test` (the same program, with no closing `]`), or bind the name and run it: `let bracket = \"[\"` then `^$bracket … \"]\"`"
                 else
                     // [D:value-headed-pipe] this fail is discarded at statement
                     // level (the expression grammar takes the list); it only

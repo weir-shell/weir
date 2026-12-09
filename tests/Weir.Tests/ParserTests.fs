@@ -4468,7 +4468,10 @@ let unitPrintTests =
             | other -> failtest $"'[' must not head a command even with /usr/bin/[ on PATH, got {other}"
 
             match Weir.Parser.parseLine realResolver "^[ -f x ]" with
-            | Error msg -> Expect.stringContains msg "cannot begin a command" "forced [ is a hard error"
+            | Error msg ->
+                Expect.stringContains msg "cannot begin a command" "forced [ is a hard error"
+                Expect.stringContains msg "^$bracket" "the hint is a spelling that exists"
+                Expect.isFalse (msg.Contains "cmd \"[\"") "no `cmd` builtin is offered"
             | other -> failtest $"expected a parse error for forced [, got {other}"
         }
         test "discard gate: unit passes, values are named, seq<unit> hints iter" {
