@@ -325,10 +325,9 @@ type T = { [<Shrot "c">] A: int } // unknown attribute: did you mean 'Short'?
   job, `Email.create (Str.toLower input)`. The case then NEVER
   constructs (declaring module included): the one way in is the
   derived `T.create : payload -> T` — `Email.create "a@b"`,
-  `Mail.Email.create` across a module (a validated type named like a
-  builtin module owns `create` in the file that declares it: with a
-  validated `type Dir`, `Dir.create` builds a `Dir`
-  [D:validated-create-shadows]). A refusal makes `create` RAISE
+  `Mail.Email.create` across a module (a validated `type Dir` owns
+  `Dir.create` in its own file [D:validated-create-shadows]). A
+  refusal makes `create` RAISE
   validate's message, located at the call: `Email.create s |> try
   result` is `Error "not an email: x"`. No `tryCreate`. Patterns READ
   it anywhere, bare or qualified (`let (Email raw) = e`). `validate`
@@ -2456,11 +2455,10 @@ if clean then sh -c "echo acting"
   interiors, where a command-shaped RHS teaches `$()`. The bare
   single-line `let ... in` is NOT one — `let n = echo a b in n` runs
   the command, the bareword `in` ending its argv
-  [D:let-in-commands]; quote `"in"` to pass it. Only a `let` written
-  earlier on the SAME line takes the `in`: on any other command line
-  — at top level or in any block, a function body or a `let`'s
-  indented body included — `in` is an ordinary argv word
-  (`echo building in release mode`) [D:argv-in].
+  [D:let-in-commands]; quote `"in"` to pass it. Only a `let` earlier
+  on the SAME line takes the `in`: on any other command line, in any
+  block, `in` is an argv word (`echo building in release mode`)
+  [D:argv-in].
 
 ```weir
 [1] |> Seq.iter (fun _ ->
