@@ -5441,7 +5441,8 @@ let private renderString (s: string) : Rendered =
         |> Seq.forall (fun c ->
             (not (System.Char.IsControl c) || c = '\n' || c = '\t')
             && c <> '\u2028'
-            && c <> '\u2029')
+            && c <> '\u2029'
+            && not (Yaml.isNonchar c))
 
     // multiple trailing newlines have no block form in the subset (`|+`
     // is rejected) — they fall back to the quoted-with-escapes spelling:

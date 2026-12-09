@@ -11730,6 +11730,23 @@ let hunt3r5FormatTests =
                 (VStr "a|---|\"...\"|---|b")
                 "no stream element lost"
         }
+        test "to yaml escapes U+FFFE and U+FFFF, which YAML's printable set excludes [D:yaml-nonchar-escape]" {
+            Expect.equal
+                (run "{| s = \"a\\u{FFFE}b\"; t = \"\\u{FFFF}\" |} |> to yaml" |> text)
+                "s: \"a\\uFFFEb\"\nt: \"\\uFFFF\""
+                "double-quoted escapes, as a control character gets"
+
+            for v in [ "\"a\\u{FFFE}b\""; "\"\\u{FFFF}\""; "\"x\\ny\\u{FFFF}\""; "\"\\u{FFFD}\"" ] do
+                let out = run $"{{| s = {v} |}} |> to yaml" |> text
+                Expect.isFalse (out.Contains "\uFFFE" || out.Contains "\uFFFF") $"never raw: {out}"
+
+                Expect.equal
+                    (run $"{{| s = {v} |}} |> to yaml |> from yaml {{| s: string |}} |> fun b -> b.s == {v}")
+                    (VBool true)
+                    $"reads back equal: {out}"
+
+            Expect.equal (run "\"\\u{FFFE}\" |> fun k -> [(k, 1)] |> to yaml" |> text) "\"\\uFFFE\": 1" "a key too"
+        }
         test
             "yaml: a block-scalar line starting with % is content; a column-0 directive still refuses [D:block-scalars]" {
             Expect.equal

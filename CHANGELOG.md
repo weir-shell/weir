@@ -30,6 +30,11 @@
 
 ### Fixed
 
+- **`to yaml` escapes U+FFFE and U+FFFF.** YAML does not allow these
+  two characters in a document, and a string holding one was written
+  raw, so PyYAML rejected the file. They are now written as `"\uFFFE"`
+  and `"\uFFFF"` inside double quotes, as control characters already
+  were, and read back as the same string.
 - **`to json` writes an empty `seq<string * T>` mapping as `{}`.** A
   labels field with one pair wrote `{"app":"web"}` and with none wrote
   `[]`, so a consumer expecting an object got an array. It is now `{}`
