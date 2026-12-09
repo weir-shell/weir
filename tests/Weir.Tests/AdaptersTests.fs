@@ -7953,6 +7953,29 @@ let validatedTypeTests =
                         Expect.isEmpty (errsAt td entry) $"{entry}: {errsAt td entry}"
                         Expect.equal (Weir.Script.run (Path.Combine(td, entry)) []) 0 $"{entry} runs clean")
         }
+        test "importing a file whose module name is lowercase reports the name, as checking the file does" {
+            withFiles
+                [
+                    "low.weir", [ "module lower"; "let a : int"; "let a = 1" ]
+                    "use.weir", [ "import \"./low.weir\" as L"; "print $\"{L.a}\"" ]
+                ]
+                (fun td ->
+                    Expect.exists
+                        (errsAt td "low.weir")
+                        (fun m -> m.Contains "a module name must be uppercase")
+                        "the file itself"
+
+                    let got = errsAt td "use.weir"
+
+                    Expect.exists
+                        got
+                        (fun m -> m.Contains "a module name must be uppercase")
+                        $"the import says the same: {got}"
+
+                    Expect.isFalse
+                        (got |> List.exists (fun m -> m.Contains "is not a module"))
+                        "never 'is not a module' for a file that has a module line")
+        }
         test "validate belongs to a single-case union with a payload — elsewhere a teaching error" {
             says
                 [ "type R = { a: int }"; "    validate r = ()" ]

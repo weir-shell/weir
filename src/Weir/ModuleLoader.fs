@@ -1264,6 +1264,17 @@ let rec loadModuleCachedWith
 
                                     Ok loaded
                     | Ok _ -> notAModule
+                    // a `module` line with a misspelled name is a module with
+                    // a fault of its own, said as checking the file says it
+                    | Error f when Text.RegularExpressions.Regex.IsMatch(first.Text, @"^\s*module\s+[^A-Z\s]") ->
+                        let l, c = translate first (defaultArg f.Col 1)
+
+                        Error {
+                            File = Some absPath
+                            Line = l
+                            Col = c
+                            Message = cleanParseDump first f.Message
+                        }
                     | Error _ -> notAModule)
 
 // the module-body replayer [D:modules-v1]: evaluate a checked module's Body

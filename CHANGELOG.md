@@ -82,6 +82,10 @@
   `constructor patterns need a scrutinee whose type is already known`.
   It now says `unknown constructor 'Sme'. Did you mean 'Some'?`, as a
   typo in a later arm already did.
+- **Importing a file whose `module` name is lowercase says so.** The
+  import reported that the file `is not a module; add module at the
+  top`, though it had one. It now reports `a module name must be
+  uppercase`, at the name, as checking that file does.
 
 ## v0.0.110
 
