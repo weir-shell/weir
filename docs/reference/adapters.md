@@ -393,6 +393,13 @@ pods |> Seq.iter (fun p -> print $"{p.name}: {p.status} ({show p.restarts} resta
   running).
 - A missing column is an error listing the headers found; a bad cell
   is reported with its row and column.
+- A row must sit under its header. If unbroken text runs across the
+  position where a column starts — a right-aligned number, or a value
+  wider than its column, as `df` and `ps` print — and a field reads
+  the column on either side, the row is an error naming the line, the
+  column and the text; it is never cut in two. Text that ends at a
+  column's start, values with spaces, and a last column of any width
+  are fine. Split such output on whitespace instead (`Str.words`).
 - The result is already a seq of rows: no `seq`/`stream`/`Map` around
   the type. There is no `to table`.
 

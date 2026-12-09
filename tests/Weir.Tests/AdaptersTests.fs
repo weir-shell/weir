@@ -9774,6 +9774,72 @@ let fromTableTests =
             // a per-column whole-line scan took ~60s here; one walk takes milliseconds
             Expect.isTrue (sw.ElapsedMilliseconds < 5000L) $"200 rows took {sw.ElapsedMilliseconds}ms"
         }
+        test
+            "a cell running across a read column's start refuses, located; aligned rows still read [D:from-table-straddle]" {
+            let fenv =
+                env
+                |> declare "type TFs = { filesystem: string; blocks: string; used: string; available: string }"
+                |> declare "type TFsUsed = { used: int }"
+                |> declare
+                    "type TFsOpt = { filesystem: string; blocks: Option<string>; used: Option<string>; available: Option<string> }"
+                |> declare "type TFsName = { filesystem: string }"
+
+            let run1 (ty: string) (rows: string list) =
+                let src = VSeq("Filesystem     Blocks  Used  Available" :: rows |> List.map VStr)
+
+                match typecheck fenv (parse $"src |> from table {ty}") with
+                | Ok te -> fun () -> eval (Map.add "src" src valueEnv) te |> forceSeq
+                | Error terr -> failtest (formatError terr)
+
+            let wide = "/dev/sda1    10268767  5120       9200"
+
+            Expect.equal
+                (Expect.throwsC (fun () -> run1 "TFs" [ wide ] () |> ignore) id).Message
+                "from table: line 2, col 16: '10268767' runs across the start of column 'Blocks' — columns are cut at the header's offsets, so it would be split between 'Filesystem' and 'Blocks'; this row is not aligned under its header (right-aligned or overflowing text)"
+                "never filesystem = '/dev/sda1    10', blocks = '268767'"
+
+            Expect.stringContains
+                (Expect.throwsC (fun () -> run1 "TFs" [ "tmpfs          100     0     100"; ""; wide ] () |> ignore) id)
+                    .Message
+                "from table: line 4, col 16:"
+                "the row's own line, blank lines counted"
+
+            Expect.stringContains
+                (Expect.throwsC (fun () -> run1 "TFsName" [ wide ] () |> ignore) id).Message
+                "runs across the start of column 'Blocks'"
+                "the column left of the cut is damaged too"
+
+            Expect.equal
+                (run1 "TFsUsed" [ wide ] ())
+                [ VRecord("TFsUsed", [ "used", VInt 5120L ]) ]
+                "a crossing between columns no field reads is ignored, as extra columns are"
+
+            Expect.equal
+                (run1
+                    "TFsOpt"
+                    [
+                        "tmpfs          100     0     100 and more"
+                        "fifteen-chars-x 7"
+                        "a b            c d"
+                        "x"
+                    ]
+                    ()
+                 |> List.map (function
+                     | VRecord(_, fs) -> fs |> List.map (snd >> formatValue)
+                     | v -> failtest $"{v}"))
+                [
+                    [ "\"tmpfs\""; "Some \"100\""; "Some \"0\""; "Some \"100 and more\"" ]
+                    [ "\"fifteen-chars-x\""; "Some \"7\""; "None"; "None" ]
+                    [ "\"a b\""; "Some \"c d\""; "None"; "None" ]
+                    [ "\"x\""; "None"; "None"; "None" ]
+                ]
+                "a spaced last column, text ending where the next column starts, a spaced cell and a short line all read"
+
+            Expect.equal
+                (Weir.Table.straddles (Weir.Table.columns "A    B") "a\U0001F600   b\U0001F600c")
+                []
+                "offsets count code points, as the cut does [D:str-code-points]"
+        }
         test "az `-o table` dashes separator under the header is skipped, never a garbage row [D:from-table-az]" {
             // az (and tabulate-style tools) draw `----  ----` between the
             // header and the data; it must not parse as a data row. The

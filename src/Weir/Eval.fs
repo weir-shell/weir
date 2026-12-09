@@ -4599,9 +4599,22 @@ let private tableRows (who: string) (def: RecordDef) (lines: string list) : Valu
                 else
                     scalar t raw
 
+        // a cell that runs across a column's start would be cut in two
+        // [D:from-table-straddle]; only the columns a field reads matter
+        let lineArr = List.toArray lines
+        let readCols = fieldCols |> List.map (fun (_, _, i) -> i) |> Set.ofList
+
+        let refuseStraddle (n: int) =
+            Table.straddles cols lineArr[n - 1]
+            |> List.tryFind (fun (i, _) -> readCols.Contains i || readCols.Contains(i - 1))
+            |> Option.iter (fun (i, run) ->
+                failwith
+                    $"{who}: line {n}, col {colArr[i].Start + 1}: '{quoteData run}' runs across the start of column '{colArr[i].Header}' — columns are cut at the header's offsets, so it would be split between '{colArr[i - 1].Header}' and '{colArr[i].Header}'; this row is not aligned under its header (right-aligned or overflowing text)")
+
         VSeq(
             rows
             |> List.map (fun (n, cs) ->
+                refuseStraddle n
                 let cellArr = List.toArray cs
 
                 VRecord(

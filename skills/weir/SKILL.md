@@ -2217,7 +2217,9 @@ type P = { a: int; b: int }
   (`kubectl get po |> from table Pod`). Columns slice at HEADER
   OFFSETS, never whitespace runs, so a spaced value (`Up 2 hours`)
   survives; a header boundary is a run of 2+ SPACES (`CONTAINER ID`
-  is ONE column). A field matches its header by normalized name,
+  is ONE column). A row whose text RUNS ACROSS the start of a column a
+  field reads (right-aligned `df`/`ps` output) is REFUSED, never cut
+  in two [D:from-table-straddle]. A field matches its header by normalized name,
   case-insensitively on the alphanumerics (`podTemplateHash` reads
   `POD-TEMPLATE-HASH`); `[<Wire "HEADER">]` matches a raw header
   verbatim. Cells trim and type by the field —

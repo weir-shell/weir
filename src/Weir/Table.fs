@@ -59,10 +59,10 @@ let columns (header: string) : Column list =
 /// slice one data line by the header's columns [D:from-table]: column i
 /// spans [start_i, start_{i+1}), the last column runs to end of line; a
 /// line shorter than a column's start yields the empty cell. Cells trim.
-let cells (cols: Column list) (line: string) : string list =
-    let arr = List.toArray cols
-    // column starts increase, so one resumed walk converts them all —
-    // linear in the line, not one scan per column
+// each column's start in the line, in UTF-16 units: column starts
+// increase, so one resumed walk converts them all — linear in the line,
+// not one scan per column
+let private offsets (arr: Column[]) (line: string) : int[] =
     let offs = Array.zeroCreate arr.Length
     let mutable u = 0
     let mutable c = 0
@@ -72,11 +72,47 @@ let cells (cols: Column list) (line: string) : string list =
         c <- arr[i].Start
         offs[i] <- u
 
+    offs
+
+let cells (cols: Column list) (line: string) : string list =
+    let arr = List.toArray cols
+    let offs = offsets arr line
+
     arr
     |> Array.mapi (fun i _ ->
         let e = if i + 1 < arr.Length then offs[i + 1] else line.Length
         line.Substring(offs[i], max 0 (e - offs[i])).Trim())
     |> Array.toList
+
+/// the columns whose start a run of non-space text crosses
+/// [D:from-table-straddle], each with that run: slicing there would cut
+/// one cell in two. The first column has no left neighbour, and a line
+/// that ends before a column's start crosses nothing
+let straddles (cols: Column list) (line: string) : (int * string) list =
+    let arr = List.toArray cols
+    let offs = offsets arr line
+
+    [
+        for i in 1 .. arr.Length - 1 do
+            let o = offs[i]
+
+            if
+                o > 0
+                && o < line.Length
+                && not (Char.IsWhiteSpace line[o])
+                && not (Char.IsWhiteSpace line[o - 1])
+            then
+                let mutable a = o
+                let mutable b = o
+
+                while a > 0 && not (Char.IsWhiteSpace line[a - 1]) do
+                    a <- a - 1
+
+                while b < line.Length && not (Char.IsWhiteSpace line[b]) do
+                    b <- b + 1
+
+                yield i, line.Substring(a, b - a)
+    ]
 
 /// the read-side match key: keep the alphanumerics, lowercased — header
 /// `POD-TEMPLATE-HASH` and field `podTemplateHash` both key

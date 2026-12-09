@@ -18,6 +18,16 @@
 
 ### Changed
 
+- **`from table` refuses a row that does not sit under its header.**
+  Columns are cut at the header's positions. A value that ran across
+  one, such as a right-aligned number in `df` output, was cut in two
+  without complaint: `/dev/sda1    10268767` became the filesystem
+  `/dev/sda1    10` and `268767` blocks. Such a row is now an error
+  naming the line, the column and the text. kubectl and docker output
+  reads as before, and so does a crossing between two columns the
+  record does not read. A script that read such a table and happened
+  to use only the damaged columns' intact parts now fails; split that
+  output on whitespace instead.
 - **`from toml` refuses a number or boolean in a `string` field.**
   `mode = 0o644` read into `mode: string` gave `"420"`, and `n = 1_000`
   gave `"1000"`: the number was rewritten and handed over as text. It
