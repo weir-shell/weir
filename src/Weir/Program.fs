@@ -1273,6 +1273,11 @@ let main argv =
                 "usage: weir --trace <script> [args...] — run a script, telling stderr each command it starts"
 
             2
+        | "--trace" :: next :: _ ->
+            Console.Error.WriteLine
+                $"weir --trace runs a script file, and '{quoteData next}' is not one — usage: weir --trace <script> [args...]"
+
+            2
         // teaching arms, not dumps [D:windows-v1]: a mistyped option gets a
         // did-you-mean; a mis-quoted -e gets its arity named (on Windows a
         // one-expression intent often arrives shell-split into many argv)

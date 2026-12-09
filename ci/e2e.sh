@@ -18673,6 +18673,12 @@ grep -qF "+ t.weir:3: git rev-parse" "$dbgdir/err2" || fail "WEIR_TRACE=1 must t
 (cd "$dbgdir" && "$BIN" t.weir 2>"$dbgdir/err3" >/dev/null) || fail "the untraced run failed"
 [ ! -s "$dbgdir/err3" ] || fail "an untraced run writes no trace: $(cat "$dbgdir/err3")"
 echo "e2e ok: command trace (file:line, words bounded, Secret masked, stdout untouched, WEIR_TRACE) [D:command-trace]"
+# --trace before another option names what --trace takes — never a
+# did-you-mean for the option that was typed [D:trace-takes-script]
+rc=0; out=$("$BIN" --trace -e 1 2>&1) || rc=$?
+[ "$rc" = "2" ] || fail "--trace -e exits 2, got $rc: $out"
+case "$out" in *"Did you mean"*) fail "--trace -e must not suggest --trace: $out" ;; esac
+expect "--trace -e says --trace runs a script" "weir --trace runs a script file, and '-e' is not one — usage: weir --trace <script> [args...]" "$out"
 # Debug.peek hands its value on and shows it at its line; Debug.break
 # without a terminal is skipped with a note; check warns at both
 cat > "$dbgdir/p.weir" <<'WEOF'

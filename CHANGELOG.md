@@ -45,6 +45,10 @@
   the lock", and `weir sig add` crashed. Every command that reads the
   lock now says `malformed lockfile — it is a directory; a lock is a
   regular file` and exits 1.
+- **`weir --trace -e 1` says what `--trace` takes.** It printed
+  `unknown option '--trace'. Did you mean '--trace'?`. `--trace` runs a
+  script file, so anything else after it now gets `weir --trace runs a
+  script file, and '-e' is not one`, with the usage line.
 
 ## v0.0.110
 
