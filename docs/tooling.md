@@ -98,7 +98,8 @@ writes nothing and exits nonzero if the file isn't formatted, which is
 what you want in CI.
 
 - A shebang line is left exactly as written, and a formatted file ends
-  in one newline.
+  in one newline. A file of only blank lines becomes that one newline;
+  an empty file stays empty.
 - A file that doesn't parse isn't touched; the error names its line.
 - Line breaks are read as check reads them (LF, CRLF or a bare CR).
 - In an init file, every `#session` field is seated at column 4.

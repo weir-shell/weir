@@ -55,6 +55,10 @@
   loop. Linked directories are still followed, but a directory already
   visited is not entered again and a file reached by two paths runs
   once, under the first path that reached it. `--list` shows the same.
+- **`weir fmt` leaves a file of only blank lines one newline.** It
+  wrote zero bytes, while the editor's format command left a newline
+  for the same text. Both now leave one newline, and that file passes
+  `weir fmt --check`. An empty file is still left empty.
 
 ## v0.0.110
 

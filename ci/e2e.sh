@@ -1729,6 +1729,15 @@ printf 'print "a"\n\n\n' > "$fmtdir/tail.weir"
 $BIN fmt "$fmtdir/tail.weir" 2>/dev/null || fail "fmt tail.weir"
 printf 'print "a"\n' | cmp -s - "$fmtdir/tail.weir" || fail "fmt must leave exactly one final newline: $(od -c "$fmtdir/tail.weir")"
 $BIN fmt --check "$fmtdir/tail.weir" 2>/dev/null || fail "one final newline is canonical"
+# a blank-only file is one newline too, and an empty file stays empty
+# [D:fmt-blank-file]
+printf '\n\n' > "$fmtdir/blank.weir"
+$BIN fmt "$fmtdir/blank.weir" 2>/dev/null || fail "fmt blank.weir"
+printf '\n' | cmp -s - "$fmtdir/blank.weir" || fail "fmt leaves a blank-only file one newline: $(od -c "$fmtdir/blank.weir")"
+$BIN fmt --check "$fmtdir/blank.weir" 2>/dev/null || fail "a file of one newline is canonical"
+: > "$fmtdir/empty.weir"
+$BIN fmt --check "$fmtdir/empty.weir" 2>/dev/null || fail "an empty file is canonical"
+echo "e2e ok: fmt leaves a blank-only file one newline; an empty file is canonical [D:fmt-blank-file]"
 # fmt keeps the file's line ending: a CRLF file reformats as CRLF, an LF
 # file as LF on every OS (the LF cell above pins Windows' half)
 printf 'if true then\r\n  print "a"\r\n' > "$fmtdir/crlf.weir"

@@ -930,7 +930,19 @@ let formatSource (path: string) (text: string) : Result<string list * bool, stri
                 | _ -> formattedBody
 
             let result = header @ trimmed
-            Ok(result, (result <> lines || not finalNewline)))
+
+            // a file of one line break is the canonical blank file: it
+            // formats to itself [D:fmt-blank-file]
+            let oneBreak = List.isEmpty result && lines = [ "" ]
+            Ok(result, not oneBreak && (result <> lines || not finalNewline)))
+
+/// the text a formatted file holds — what `weir fmt` writes and the
+/// language server's edit carries [D:lsp-requests]: the lines in the
+/// file's own line ending (CRLF reads as LF, so the platform newline would
+/// turn an LF file CRLF on Windows), ending in exactly one
+let formattedText (text: string) (lines: string list) : string =
+    let nl = if text.Contains "\r\n" then "\r\n" else "\n"
+    String.concat nl lines + nl
 
 let private rewriteUses (replacementOf: string -> string option) (uses: (Span * string) list) (line: string) : string =
     uses
@@ -1078,18 +1090,7 @@ let formatFile (checkOnly: bool) (path: string) : int =
                         let head = Array.zeroCreate<byte> 3
                         f.Read(head, 0, 3) = 3 && head = [| 0xEFuy; 0xBBuy; 0xBFuy |]
 
-                    // the file's own line ending is kept: CRLF reads as LF, so
-                    // writing the platform newline would turn an LF file CRLF on
-                    // Windows (churn fmt --check never asked for)
-                    let nl = if text.Contains "\r\n" then "\r\n" else "\n"
-
-                    let out =
-                        if List.isEmpty result then
-                            ""
-                        else
-                            String.concat nl result + nl
-
-                    System.IO.File.WriteAllText(path, out, System.Text.UTF8Encoding(bom))
+                    System.IO.File.WriteAllText(path, formattedText text result, System.Text.UTF8Encoding(bom))
                     System.Console.Error.WriteLine $"weir fmt: formatted {Weir.Types.quoteData path}"
                     0
                 with
