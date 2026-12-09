@@ -219,6 +219,13 @@ print $"{-5} {2 * -3}"
 Spaced the same on both sides, it subtracts: `x-1` and `x - 1` both
 mean x minus 1. (So `x -1` is not subtraction — it passes −1 to `x`.)
 
+Before a call, the minus negates the call's result: `-f x` is
+`-(f x)`.
+
+```weir
+print $"{-Seq.head [3; 4]}"
+```
+
 `-x` negates in `x`'s type: int, float, `Duration` or `Size`. One gap:
 a lambda parameter whose type isn't known yet (`fun x -> -x`) is typed
 as an int.

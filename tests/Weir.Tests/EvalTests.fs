@@ -54,6 +54,30 @@ let evalTests =
             expectValue "1 - 2" (VInt -1)
             expectValue "1-2" (VInt -1)
         }
+        test "prefix minus at the head of an application negates the result: -f x is -(f x) [D:prefix-minus-app]" {
+            expectValue "let f x = x + 1 in -f 2" (VInt -3)
+            expectValue "-Seq.head [3; 4]" (VInt -3)
+            expectValue "-Str.length \"abc\"" (VInt -3)
+            expectValue "let g a b = a * 10 + b in -g 1 2" (VInt -12)
+            expectValue "let f x = x + 1 in -f 2 + 1" (VInt -2)
+            expectValue "let f x = x + 1 in 1 - -f 2" (VInt 4)
+            expectValue "let f x = x + 1 in -f 2 |> f" (VInt -2)
+            expectValue "-Float.abs 2.0" (VFloat -2.0)
+            Expect.equal (show (parse "-f x y")) "(let |neg ((f x) y) (- (- |neg |neg) |neg))" "one operand, bound once"
+        }
+        test "prefix minus as an argument stays the argument; a literal head is no function [D:prefix-minus-app]" {
+            expectValue "let g a b = a * 10 + b in let x = 7 in g -x 1" (VInt -69)
+            expectValue "let g a b = a * 10 + b in 7 |> g -1" (VInt -3)
+            expectValue "let xs = [3; 4] in -xs[1] + -xs[0]" (VInt -7)
+            expectValue "let r = {| f = 5 |} in -r.f" (VInt -5)
+            expectValue "let x = 7 in (-x) + 1" (VInt -6)
+            Expect.stringContains (checkErr "-3 4").Message "not a function" "a negative literal applied"
+
+            Expect.stringContains
+                (checkErr "let x = 3 in (-x) 4").Message
+                "not a function"
+                "a parenthesized negation applied"
+        }
         test "prefix minus needs adjacency: '- 5' is not an operand" {
             match Weir.Parser.parseExpr "(- 5)" with
             | Error _ -> ()

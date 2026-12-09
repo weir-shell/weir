@@ -205,6 +205,45 @@ let curryParams (ps: Pattern list) (value: Expr) : Expr =
         ps
         value
 
+// an application chain's fold; a chain that starts with a prefix minus
+// over a non-literal negates the whole application, `-f x` is `-(f x)`
+// [D:prefix-minus-app] — the operand is still bound once
+// [D:prefix-minus-typed]
+let appChainOf (negHead: bool) (head: Expr) (args: Expr list) : Expr =
+    let app (f: Expr) (xs: Expr list) =
+        xs
+        |> List.fold
+            (fun (f: Expr) (a: Expr) -> {
+                Kind = EApp(f, a)
+                Span = Span.union f.Span a.Span
+            })
+            f
+
+    match head.Kind, args with
+    | ELet("|neg", _, operand, _), _ :: _ when negHead ->
+        let applied = app operand args
+
+        let span = {
+            Start = head.Span.Start
+            End = applied.Span.End
+        }
+
+        let v = {
+            Kind = EVar "|neg"
+            Span = applied.Span
+        }
+
+        let sub a b = {
+            Kind = EBinOp("-", a, b)
+            Span = span
+        }
+
+        {
+            Kind = ELet("|neg", applied.Span, applied, sub (sub v v) v)
+            Span = span
+        }
+    | _ -> app head args
+
 let private itemDesugar (fn: string) (target: Expr) (idx: Expr) (endPos: Pos) : Expr =
     let span = {
         Start = target.Span.Start

@@ -2590,7 +2590,9 @@ print $"{fixed} {Path.isName fixed}"
   record and number them with `[<Ord n>]`. Records remain the spelling
   for anything with NAMES. Prefix minus
   follows F#'s adjacency rule: `-n`, `2 * -3`, and `f -1` (passes -1
-  as the ARGUMENT) are prefix; `x-1` and `x - 1` are subtraction —
+  as the ARGUMENT) are prefix, and at the head of an application it
+  negates the RESULT: `-f x` is `-(f x)`, `-Seq.head xs` works
+  [D:prefix-minus-app]; `x-1` and `x - 1` are subtraction —
   with `x` bound, `x-1` is never the program named `x-1`, to check and
   run alike (`^x-1` forces it) [D:dash-binding]. `-x`
   negates in x's own type (float, Duration, Size too)

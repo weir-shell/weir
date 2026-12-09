@@ -2116,21 +2116,13 @@ let private blockArgGuard: Parser<unit, unit> =
 // after the atoms return, off the recursion path; the guard's no-op
 // error never merges into the chain's
 [<System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)>]
-let private finishAppChain (stream: CharStream<unit>) (reply: Reply<Expr list>) : Reply<Expr> =
+let private finishAppChain (stream: CharStream<unit>) (negHead: bool) (reply: Reply<Expr list>) : Reply<Expr> =
     let guard = blockArgGuard stream
 
     if guard.Status <> ReplyStatus.Ok then
         Reply(guard.Status, guard.Error)
     else
-        Reply(
-            ReplyStatus.Ok,
-            reply.Result
-            |> List.reduce (fun f a -> {
-                Kind = EApp(f, a)
-                Span = Span.union f.Span a.Span
-            }),
-            reply.Error
-        )
+        Reply(ReplyStatus.Ok, Desugar.appChainOf negHead (List.head reply.Result) (List.tail reply.Result), reply.Error)
 
 let private appChain: Parser<Expr, unit> =
     let atoms =
@@ -2166,10 +2158,11 @@ let private appChain: Parser<Expr, unit> =
                 many postfixAtom |>> fun rest -> head :: rest
 
     fun stream ->
+        let negHead = stream.Peek() = '-'
         let reply = atoms stream
 
         if reply.Status = ReplyStatus.Ok then
-            finishAppChain stream reply
+            finishAppChain stream negHead reply
         else
             Reply(reply.Status, reply.Error)
 

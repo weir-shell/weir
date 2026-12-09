@@ -59,6 +59,12 @@
   construct the infinite type`, and so were `Tree.walk` and
   `Graph.reach` in the same order, while `tree |> Tree.fold …` worked.
   The documented order now checks too.
+- **`-f x` negates the result of `f x`.** A minus sign written against
+  the head of a call was applied to the function alone, so
+  `-Seq.head xs` and `-Str.length s` were type errors, one of them
+  `expected seq<'a> -> 'a, got seq<'b> -> 'b`. It now reads as
+  `-(f x)`, as in F#. `f -1` still passes -1 as the argument, and
+  `x - 1`, `x-1`, `-x`, `-xs[0]` and `-r.f` read as before.
 
 ## v0.0.110
 
