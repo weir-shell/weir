@@ -165,6 +165,14 @@ let fieldSep = '\u001D'
 
 let fieldSepStr = System.String(fieldSep, 1)
 
+// the argv `in` mark [D:argv-in]: the assembler writes a TAB for the
+// space before a bareword `in` that no `let`/`for` of its own physical
+// line awaits, and a space for any other tab before an `in` — so a tab
+// there says "argv word", and a command's argv keeps the word where a
+// let's `in` would otherwise end it. Whitespace to every reader.
+[<Literal>]
+let argvIn = '\t'
+
 let mkExpr (kind, span) = { Kind = kind; Span = span }
 
 let binOp op l r = {

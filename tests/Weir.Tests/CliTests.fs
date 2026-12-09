@@ -2906,6 +2906,28 @@ let hunt5CheckerTests =
                 [ "if 1 == 1 then"; "    let _z = echo in.txt | line"; "    print \"y\"" ]
                 "in.txt too"
         }
+        test "a bareword `in` is an argv word on a command line in every block position [D:argv-in]" {
+            for name, lines in
+                [
+                    "if", [ "if 1 == 1 then"; "    echo building in release mode" ]
+                    "within", [ "within cd \"/tmp\""; "    echo building in release mode" ]
+                    "arm", [ "match 1 with"; "| 1 -> echo arm in match"; "| _ -> echo other" ]
+                    "lambda", [ "[\"a\"] |> Seq.iter (fun x -> echo lambda $x in body)" ]
+                    "for", [ "for x in [\"p\"] do"; "    echo for $x in loop" ]
+                    "fn", [ "let f () ="; "    echo building in release mode"; "f () |> Seq.iter print" ]
+                    "fn-let",
+                    [
+                        "let report dir ="
+                        "    let n = 3"
+                        "    echo found $n files in $dir"
+                        "report \"src\" |> Seq.iter print"
+                    ]
+                    "let-rhs", [ "let xs ="; "    echo a in b"; "xs |> Seq.iter print" ]
+                    "piped", [ "if 1 == 1 then"; "    [\"v\"] | echo piped in block" ]
+                    "let-in", [ "let r = (let w = echo single in w)"; "r |> Seq.iter print" ]
+                ] do
+                errorsCleanIn $"in-{name}.weir" lines $"`in` is argv: {name}"
+        }
         test "a bare cd statement is an expression, never a streamed command (H5-X1) [D:cd-silent-statement]" {
             let _, stmts, _, _, _ =
                 Weir.Analyze.analyzeLines "x1.weir" [ "cd /tmp"; "print \"after\"" ]

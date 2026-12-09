@@ -2438,7 +2438,11 @@ if clean then sh -c "echo acting"
   interiors, where a command-shaped RHS teaches `$()`. The bare
   single-line `let ... in` is NOT one — `let n = echo a b in n` runs
   the command, the bareword `in` ending its argv
-  [D:let-in-commands]; quote `"in"` to pass it.
+  [D:let-in-commands]; quote `"in"` to pass it. Only a `let` written
+  earlier on the SAME line takes the `in`: on any other command line
+  — at top level or in any block, a function body or a `let`'s
+  indented body included — `in` is an ordinary argv word
+  (`echo building in release mode`) [D:argv-in].
 
 ```weir
 [1] |> Seq.iter (fun _ ->

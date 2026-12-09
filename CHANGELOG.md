@@ -27,6 +27,13 @@
   indented past a `match` that starts its line. `weir fmt` refused such
   a file ("indented off its siblings", exit 3); it now formats it and
   keeps the `|>` with the arms.
+- **The word `in` is an ordinary argument on a command line inside a
+  block.** `echo building in release mode` ran at top level but was a
+  parse error in an `if`, `within`, match-arm or lambda body, and in a
+  function body the `in` cut the definition short, so the function was
+  unbound afterwards. A command line now keeps the word in every
+  position. `let x = cmd … in body` on one line reads as before: a
+  `let` takes an `in` written on its own line.
 - **`ls -la` at the prompt gets a short answer.** `ls` and `pwd` are
   weir's own values, so shell arguments after them are an error. That
   error is now one line, `'ls' is weir's seq<FileRow> value, not the ls

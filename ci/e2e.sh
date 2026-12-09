@@ -705,6 +705,35 @@ WEOF
     [ "$out" = "$(printf 'a\nd\nf-done')" ] || fail "| and cd / | or cd inside blocks must run in order: $out"
     echo "e2e ok: | and / | or take a builtin operand inside blocks"
 
+    # a bareword `in` is an argv word on a command line in every block
+    # position [D:argv-in]; a let on the same line still takes its `in`
+    cat > "$blkdir/argvin.weir" <<'WEOF'
+echo top in level
+if true then
+    echo if in body
+within cd "d"
+    echo within in body
+match 1 with
+| 1 -> echo arm in match
+| _ -> echo other
+["a"] |> Seq.iter (fun x -> echo lambda $x in body)
+for x in ["p"] do
+    echo for $x in loop
+let f () =
+    echo fn in body
+f () |> Seq.iter print
+let report dir =
+    let n = 3
+    echo found $n files in $dir
+report "src" |> Seq.iter print
+let r = (let w = echo single in w)
+r |> Seq.iter print
+WEOF
+    out=$(cd "$blkdir" && $BIN argvin.weir 2>&1) || fail "a bareword in must be argv in every block: $out"
+    [ "$out" = "$(printf 'top in level\nif in body\nwithin in body\narm in match\nlambda a in body\nfor p in loop\nfn in body\nfound 3 files in src\nsingle')" ] || fail "argv in drifted: $out"
+    $BIN fmt --check "$blkdir/argvin.weir" >/dev/null 2>&1 || fail "fmt --check must accept the argv-in script"
+    echo "e2e ok: a bareword in is an argv word on a command line in every block position; a same-line let keeps its in"
+
     cat > "$blkdir/letloop.weir" <<'WEOF'
 let n = retry attempts=1 delay=0ms
     echo first

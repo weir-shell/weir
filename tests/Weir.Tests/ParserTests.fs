@@ -4797,6 +4797,17 @@ let depthGuardTests =
                 Expect.isSome (Weir.Fast.tryStmt r stmt) $"the fast parser takes: {stmt}"
                 Expect.isNone (Weir.Parser.parseOracle r stmt) $"the oracle agrees on: {stmt}"
 
+            // the marked argv `in` [D:argv-in]: a tab before the word
+            for stmt in
+                [
+                    "if c then git log a\tin b"
+                    "let f x = git add $x\tin place"
+                    "let f x = let r = git log a\tin b in r"
+                    "let f x = let ok = git log\tin x | succeeds in ok"
+                ] do
+                Expect.isSome (Weir.Fast.tryStmt r stmt) $"the fast parser takes: {stmt}"
+                Expect.isNone (Weir.Parser.parseOracle r stmt) $"the oracle agrees on: {stmt}"
+
             // a refused command line takes back the shapes its argv pushed
             Weir.Types.drainAnonDefs () |> ignore
 
@@ -7301,6 +7312,55 @@ let matchPipeOffsideTests =
             with
             | Ok [ ll ] -> Expect.equal ll.Text "let y = match t with | 1 -> 10 | _ -> 20 |> inc" "no wrap"
             | other -> failtest $"expected one logical line, got {other}"
+        }
+        test "a bareword `in` no let or for of its own line awaits is marked as argv [D:argv-in]" {
+            let texts lines =
+                match assemble lines with
+                | Ok lls -> lls |> List.map (fun ll -> ll.Text)
+                | Error e -> failtest e
+
+            Expect.equal
+                (texts [ "if c then"; "    echo building in release mode" ])
+                [ "if c then echo building\tin release mode" ]
+                "a block's command line"
+
+            Expect.equal
+                (texts [ "let f d ="; "    let n = 3"; "    count $n files in $d" ])
+                [ "let f d = let n = 3 in count $n files\tin $d" ]
+                "the let's own join stays the let's"
+
+            Expect.equal (texts [ "echo building in release mode" ]) [ "echo building\tin release mode" ] "top level"
+
+            for line in
+                [
+                    "let n = echo a b in n"
+                    "for x in xs do print x"
+                    "let ys = [for x in xs -> x]"
+                    "let q = if c then (let z = 1 in z) else 2"
+                    "print \"a in b\""
+                    "print $\"{x} in {y}\""
+                    "echo in-scope in.txt"
+                ] do
+                Expect.equal (texts [ line ]) [ line ] $"unmarked: {line}"
+
+            Expect.equal
+                (texts [ "let a = echo one in echo two in three" ])
+                [ "let a = echo one in echo two\tin three" ]
+                "one let awaits one in"
+
+            Expect.equal
+                (texts [ "let u = (let v = echo tab\tin v)" ])
+                [ "let u = (let v = echo tab in v)" ]
+                "a source tab before a let's in is a space"
+
+            match assemble [ "let t = <<<"; "    built in release"; "print t" ] with
+            | Ok(ll :: _) -> Expect.isFalse (ll.Text.Contains '\t') "heredoc content is bytes"
+            | other -> failtest $"{other}"
+
+            Expect.equal
+                (Weir.Assemble.singleLine "if c then echo a in b").Text
+                "if c then echo a\tin b"
+                "the one-line spelling too"
         }
         test "a plain multi-line pipeline is NOT wrapped (no spurious close)" {
             match assemble [ "xs"; "|> Seq.sum"; "|> print" ] with

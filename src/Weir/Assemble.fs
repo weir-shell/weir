@@ -1078,9 +1078,114 @@ type LogicalLine = {
     override this.GetHashCode() =
         hash (this.Text, this.Head, this.Segments)
 
+// The argv `in` mark [D:argv-in]: on each physical line of code, a
+// bareword `in` that no `let`/`for`/`pfor` earlier on that same line
+// awaits can end no binding of its own line — it is a command's word,
+// and the space before it becomes the mark (a tab), so the text keeps
+// its length. A tab the source put before any other `in` becomes a space.
+// A `let`/`for` counts where a binding can start: at the line's start,
+// after an opener, `;`, `=`, an arrow, or `in`/`then`/`else`/`do`.
+// `content` names the lines that are district bytes.
+let private markArgvIn (text: string) (segs: (int * int * int) list) (ends: int[]) (content: int list) : string =
+    if
+        text.IndexOf(" in", System.StringComparison.Ordinal) < 0
+        && text.IndexOf("\tin", System.StringComparison.Ordinal) < 0
+    then
+        text
+    else
+        let isId c =
+            System.Char.IsLetterOrDigit c || c = '_'
+
+        let isGap c = c = ' ' || c = Parser.argvIn
+        // (index, is argv)
+        let marks = System.Collections.Generic.List<struct (int * bool)>()
+        let contentLines = System.Collections.Generic.HashSet<int> content
+        let mutable state = stringStart
+
+        segs
+        |> List.iteri (fun k (js, line, _) ->
+            let e =
+                if k < ends.Length then
+                    min ends[k] text.Length
+                else
+                    text.Length
+
+            if e > js && not (contentLines.Contains line) then
+                let chunk = text.Substring(js, e - js)
+                let n = chunk.Length
+                let outside = Array.zeroCreate<bool> n
+
+                let struct ((), st) =
+                    Scan.foldOutsideStringsFrom
+                        state
+                        (fun () i _ ->
+                            if i > 0 then
+                                outside[i - 1] <- true)
+                        ()
+                        ("\n" + chunk)
+
+                state <- st
+
+                let mutable awaited = 0
+                let mutable prevWord = ""
+                let mutable prevSig = '\000'
+                let mutable i = 0
+
+                while i < n do
+                    if outside[i] && isId chunk[i] && (i = 0 || not (isId chunk[i - 1])) then
+                        let mutable j = i
+
+                        while j < n && isId chunk[j] do
+                            j <- j + 1
+
+                        let w = chunk.Substring(i, j - i)
+                        let gapAfter = j < n && isGap chunk[j]
+
+                        let opens =
+                            prevSig = '\000'
+                            || (prevWord = "" && "([{;=>".Contains prevSig)
+                            || prevWord = "in"
+                            || prevWord = "then"
+                            || prevWord = "else"
+                            || prevWord = "do"
+
+                        match w with
+                        | "let"
+                        | "for"
+                        | "pfor" when gapAfter && opens -> awaited <- awaited + 1
+                        | "in" when i > 0 && isGap chunk[i - 1] && outside[i - 1] && (j = n || gapAfter) ->
+                            if awaited > 0 then
+                                awaited <- awaited - 1
+
+                                if chunk[i - 1] = Parser.argvIn then
+                                    marks.Add(struct (js + i - 1, false))
+                            elif chunk[i - 1] = ' ' then
+                                marks.Add(struct (js + i - 1, true))
+                        | _ -> ()
+
+                        prevWord <- w
+                        prevSig <- chunk[j - 1]
+                        i <- j
+                    else
+                        if not (isGap chunk[i]) then
+                            prevSig <- chunk[i]
+                            prevWord <- ""
+
+                        i <- i + 1)
+
+        if marks.Count = 0 then
+            text
+        else
+            let sb = System.Text.StringBuilder(text)
+
+            for struct (m, argv) in marks do
+                sb[m] <- (if argv then Parser.argvIn else ' ')
+
+            sb.ToString()
+
 // a one-physical-line LogicalLine — the REPL's and -e's spelling
 let singleLine (text: string) : LogicalLine = {
-    Text = text
+    Text = markArgvIn text [ (0, 1, 0) ] [| text.Length |] []
     Head = 1
     Segments = [ (0, 1, 0) ]
     Ends = [||]
@@ -1552,6 +1657,8 @@ type private PendBuf = {
     // where each segment's own text ends (aligned with Segments): the
     // synthetic join text after it is no physical column
     Ends: int list
+    // the lines joined as district content, which is bytes [D:argv-in]
+    Content: int list
     // index of the last non-whitespace char in Sb, or -1
     LastNonWs: int
     // index just past the last sibling sentinel (Parser.sibSep) in Sb, or 0
@@ -1869,13 +1976,17 @@ let private bufEndsInEnvHead (b: PendBuf) : bool = bufIsHead b 2
 
 // materialize a LogicalLine from a finished pending buffer (segments are
 // reversed at the boundary exactly as before)
-let private bufToLL (b: PendBuf) : LogicalLine = {
-    Text = b.Sb.ToString()
-    Head = b.Head
-    Segments = List.rev b.Segments
-    Ends = List.rev b.Ends |> List.toArray
-    PosIndex = null
-}
+let private bufToLL (b: PendBuf) : LogicalLine =
+    let segments = List.rev b.Segments
+    let ends = List.rev b.Ends |> List.toArray
+
+    {
+        Text = markArgvIn (b.Sb.ToString()) segments ends b.Content
+        Head = b.Head
+        Segments = segments
+        Ends = ends
+        PosIndex = null
+    }
 
 // a line's segments re-pointed at the physical indents in `indents`
 // (line -> leading spaces): assembly recovery re-indents a misaligned
@@ -1903,6 +2014,7 @@ let private bufNew (text: string) (lineNo: int) (indent: int) : PendBuf =
         Head = lineNo
         Segments = [ (0, lineNo, indent) ]
         Ends = [ text.Length ]
+        Content = []
         LastNonWs = nonWs
         LastSegStart = segStart
         Heads = HeadTrack()
@@ -1999,6 +2111,10 @@ let private applyJoin (j: Join) (b: PendBuf) (piece: string) (lineNo: int) (inde
         b with
             Segments = (joinedStart, lineNo, indent) :: b.Segments
             Ends = pieceEnd :: b.Ends
+            Content =
+                (match j with
+                 | JYamlLine _ -> lineNo :: b.Content
+                 | _ -> b.Content)
     }
 
 // onMisaligned (line, siblings' column) fires before a sibling-alignment
