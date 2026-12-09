@@ -3076,6 +3076,27 @@ let assembleWith (onMisaligned: int -> int -> unit) (numbered: (int * string) li
 
                                                         let buf, compounds = closeDeeper p.Buf p.Compounds
 
+                                                        // a returning arm closes each match whose arms
+                                                        // sit deeper and that does not head its line,
+                                                        // innermost first [D:match-arm-inline]
+                                                        let buf, compounds =
+                                                            if cls.Kind = PieceKind.PipeHead && not isFwd then
+                                                                p.ArmOwners
+                                                                |> List.takeWhile (fun (g, _) -> g > indent)
+                                                                |> List.fold
+                                                                    (fun (b, cs) (_, ts) ->
+                                                                        if
+                                                                            ts >= 0 && bufStartsWithAt b ts "match"
+                                                                        then
+                                                                            wrapFrom b ts,
+                                                                            cs
+                                                                            |> List.filter (fun (_, c, _) -> c < ts)
+                                                                        else
+                                                                            b, cs)
+                                                                    (buf, compounds)
+                                                            else
+                                                                buf, compounds
+
                                                         // a closing `|>` wraps the match its arm group
                                                         // belongs to wherever that match sits on its
                                                         // line [D:match-pipe-inline]; a compound wrap

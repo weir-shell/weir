@@ -29,6 +29,11 @@
 
 ### Fixed
 
+- **An arm after a nested inline `match` belongs to the outer match.**
+  With `| 1 -> match u with` and its arms indented under it, an arm back
+  at the outer column was read as one more arm of the inner match. It
+  usually failed with "the arm below is unreachable"; now the columns
+  decide, as they do when the inner `match` is on its own line.
 - **A `|>` under the arms pipes the whole `match` wherever the `match`
   sits.** With `let r = match t with` and the arms below it, a `|>`
   line at the arms' column piped only the last arm, so every other arm

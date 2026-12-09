@@ -7215,6 +7215,46 @@ let matchPipeOffsideTests =
             | Error e -> Expect.stringContains e "left of the arm body" "the error explains both fixes"
             | Ok lls -> failtest $"a |> left of a dangling body must reject, assembled {lls}"
         }
+        test "an outer arm closes the inline match in the arm before it [D:match-arm-inline]" {
+            match
+                assemble [
+                    "let h u ="
+                    "    match u with"
+                    "    | 1 -> match u with"
+                    "           | 1 -> 100"
+                    "           | _ -> 200"
+                    "    | 2 -> match u with"
+                    "           | 2 -> 7"
+                    "           | _ -> 8"
+                    "    | _ -> 0"
+                ]
+            with
+            | Ok [ ll ] ->
+                Expect.equal
+                    ll.Text
+                    "let h u = match u with | 1 -> (match u with | 1 -> 100 | _ -> 200) | 2 -> (match u with | 2 -> 7 | _ -> 8) | _ -> 0"
+                    "each inner match is closed where its arms end"
+            | other -> failtest $"expected one logical line, got {other}"
+
+            // three deep: the innermost closes first
+            match
+                assemble [
+                    "let h a = match a with"
+                    "          | 1 -> match a with"
+                    "                 | 1 -> match a with"
+                    "                        | 1 -> 1"
+                    "                        | _ -> 2"
+                    "                 | _ -> 3"
+                    "          | _ -> 4"
+                ]
+            with
+            | Ok [ ll ] ->
+                Expect.equal
+                    ll.Text
+                    "let h a = match a with | 1 -> (match a with | 1 -> (match a with | 1 -> 1 | _ -> 2) | _ -> 3) | _ -> 4"
+                    "nested closes, innermost first"
+            | other -> failtest $"expected one logical line, got {other}"
+        }
         test "a |> at the arm column closes a match that is not at the head of its line [D:match-pipe-inline]" {
             match
                 assemble [
