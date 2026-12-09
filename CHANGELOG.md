@@ -36,6 +36,12 @@
   parameters with a bare `_` — `fun _ _ -> 0`, `let f _ _ = 1` — was
   refused with `duplicate parameter '_'`. `_` is not a name and repeats
   freely; a repeated name (`fun x x -> …`) is still refused.
+- **"called from" names the call, not the function's own line.** When
+  a named function was passed to `Seq.map`, `Seq.iter`, `Seq.fold` and
+  the like without a lambda, and failed on an element after the first,
+  the trace said `called from` a line inside that function, and
+  `try located` returned the same line in `callers`. Both now name the
+  line that applies the function.
 
 ## v0.0.110
 

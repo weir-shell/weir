@@ -7023,6 +7023,51 @@ let pendingMonoTests =
         }
     ]
 
+// sequenced: the run's same-statement test is one per process, and a
+// script run beside this one would answer for it
+let callSiteTests =
+    testSequenced
+    <| testList "call sites [D:call-site-restored]" [
+        test
+            "a named function a builtin applies is called from the builtin's line on every element [D:call-site-restored]" {
+            withTempDir "weir-call-site" (fun dir ->
+                let entry = Path.Combine(dir, "t.weir")
+
+                File.WriteAllLines(
+                    entry,
+                    [
+                        "let check n ="
+                        "    if n > 1 then fail $\"bad {n}\""
+                        "    n"
+                        "let keep n ="
+                        "    if n > 1 then fail $\"bad {n}\""
+                        "    true"
+                        "let add acc n ="
+                        "    if n > 1 then fail $\"bad {n}\""
+                        "    acc + n"
+                        "let each n ="
+                        "    if n > 1 then fail $\"bad {n}\""
+                        "let line r ="
+                        "    match r with"
+                        "    | Ok _ -> 0"
+                        "    | Error e -> (e.callers |> Seq.head).line"
+                        "let got = ["
+                        "    line ([1; 2] |> Seq.map check |> Seq.sum |> try located)"
+                        "    line ([1; 2] |> Seq.iter each |> try located)"
+                        "    line ([1; 2] |> Seq.where keep |> Seq.length |> try located)"
+                        "    line ([1; 2] |> Seq.fold add 0 |> try located)"
+                        "    line ([1; 2; 3] |> Seq.sortBy check |> Seq.length |> try located)"
+                        "    line ([1; 2] |> Seq.pmap check |> Seq.sum |> try located)"
+                        "]"
+                        "let shown = got |> Seq.map (fun n -> $\"{n}\") |> Str.join \",\""
+                        "if shown <> \"17,18,19,20,21,22\" then fail shown"
+                    ]
+                )
+
+                Expect.equal (Weir.Script.run entry []) 0 "every call site is its own line")
+        }
+    ]
+
 let tryTests =
     testList "|> try [D:try-form]" [
         test "the form types as Option, or Result with a string error" {

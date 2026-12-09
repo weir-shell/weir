@@ -6066,6 +6066,14 @@ in: $out"
 }
 rp_frames fncall "  called from fncall.weir:6:5"
 rp_frames pfirst "  called from pfirst.weir:4:1"
+# a named function a builtin applies per element is called from the
+# line that applies it, on every element [D:call-site-restored]
+rp_case pointfree "pointfree.weir:2:19: error: bad 2" 'let check n =
+    if n > 1 then fail $"bad {n}"
+    n
+[1; 2] |> Seq.map check |> Seq.iter print
+'
+rp_frames pointfree "  called from pointfree.weir:4:1"
 rp_case nested "nested.weir:3:5: error: deep" 'let inner () =
     print "i"
     fail "deep"
