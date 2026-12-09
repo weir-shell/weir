@@ -59,6 +59,13 @@
   wrote zero bytes, while the editor's format command left a newline
   for the same text. Both now leave one newline, and that file passes
   `weir fmt --check`. An empty file is still left empty.
+- **`#save` leaves your own names alone when they match a short
+  builtin name.** `let m = [[1; 2]] |> Seq.map (fun head -> head)` was
+  saved as `(fun head -> Seq.head)`, and `let f map = map + 1` was
+  dropped with everything that used it. A lambda or function
+  parameter, a `let` inside a block, and a name bound by a `match` arm
+  or a `for` are now kept as written wherever they are in scope, across
+  the lines of a multi-line definition too.
 
 ## v0.0.110
 

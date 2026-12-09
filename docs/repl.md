@@ -589,7 +589,10 @@ The file gets:
 
 Expressions that were only echoed are left out. Short unqualified
 names are replaced with qualified ones (`map` → `Seq.map`,
-`startsWith` → `Str.startsWith`), and the result is formatted.
+`startsWith` → `Str.startsWith`), and the result is formatted. A name
+of your own is left alone wherever it is in scope: the parameter in
+`fun head -> head`, a `let` inside a block, a name a `match` arm or a
+`for` binds.
 
 The file always passes `weir check`:
 

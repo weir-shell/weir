@@ -4967,13 +4967,13 @@ let distillSession
     // qualify bare module aliases, then desugar command-head aliases (both
     // per physical line, span-based; a multi-line heredoc/type keeps its
     // real newlines)
-    let rewrite (bound: Set<string>) (line: string) =
+    let rewrite (bound: Set<string>) (lines: string list) =
         let aliasOf n =
             if bound.Contains n then None else aliasOf n
 
-        line
-        |> Fmt.qualifyBareAliasesExcept bound r
-        |> Fmt.desugarAliasHeads (desugarR aliasOf) aliasOf
+        lines
+        |> Fmt.qualifyBareAliasesIn bound r
+        |> List.map (Fmt.desugarAliasHeads (desugarR aliasOf) aliasOf)
 
     let boundBefore =
         entries
@@ -4988,7 +4988,7 @@ let distillSession
         for e, bound in List.zip entries (List.take entries.Length boundBefore) ->
             match e with
             | SaveDef(name, physText, _) ->
-                let lines = physText.Split '\n' |> Array.toList |> List.map (rewrite bound)
+                let lines = physText.Split '\n' |> Array.toList |> rewrite bound
 
                 // a type decl, past any attribute lines above it
                 let isType =
