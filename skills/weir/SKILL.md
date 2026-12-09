@@ -325,7 +325,10 @@ type T = { [<Shrot "c">] A: int } // unknown attribute: did you mean 'Short'?
   job, `Email.create (Str.toLower input)`. The case then NEVER
   constructs (declaring module included): the one way in is the
   derived `T.create : payload -> T` — `Email.create "a@b"`,
-  `Mail.Email.create` across a module. A refusal makes `create` RAISE
+  `Mail.Email.create` across a module (a validated type named like a
+  builtin module owns `create` in the file that declares it: with a
+  validated `type Dir`, `Dir.create` builds a `Dir`
+  [D:validated-create-shadows]). A refusal makes `create` RAISE
   validate's message, located at the call: `Email.create s |> try
   result` is `Error "not an email: x"`. No `tryCreate`. Patterns READ
   it anywhere, bare or qualified (`let (Email raw) = e`). `validate`

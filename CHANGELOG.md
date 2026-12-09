@@ -26,6 +26,15 @@
   refused with `type names must start with an uppercase letter`, for
   `type` and `pub type`, in scripts, modules and the REPL. A script
   that declares a lowercase type needs the name capitalised.
+- **A validated type named like a built-in module can be built.** With
+  `type Dir = Dir of string` and a `validate` block, `Dir.create "x"`
+  was refused with a message telling you to build the value with
+  `Dir.create`. In the file that declares the type, `Dir.create` is
+  now the type's constructor. If the type's case had another name
+  (`type Dir = D of string`), `Dir.create` there used to make a
+  directory; it now builds a `Dir`, and the built-in has no spelling
+  in that file. A type with no `validate`, and a validated type that
+  comes from an import (`M.Dir.create`), leave the built-in alone.
 
 ### Fixed
 

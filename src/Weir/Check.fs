@@ -6341,11 +6341,14 @@ let rec private infer (ctx: Ctx) (env: TypeEnv) (expr: Expr) : Result<TypedExpr,
                 }
             | _ -> return! err fnExpr.Span "the right side of a pipe must be a function"
         }
-    // `T.create` [D:validated-types]: the type's own namespace — a module
-    // member of the same name wins (the module was named first)
+    // `T.create` [D:validated-types]: the type's own namespace — an
+    // import's member of the same name wins (the module was named first);
+    // a type this file declares shadows a builtin module's member
+    // [D:validated-create-shadows]
     | EField({ Kind = EVar n }, "create", _) when
-        not (Map.containsKey n env.Modules && env.Modules[n].ContainsKey "create")
-        && (validatedType env n).IsSome
+        (validatedType env n).IsSome
+        && (not (Map.containsKey n env.Modules && env.Modules[n].ContainsKey "create")
+            || (not (Map.containsKey n env.ModuleTypes) && not (isImportedType env n)))
         ->
         createRef env expr.Span n
     | EField({
