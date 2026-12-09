@@ -924,6 +924,10 @@ let private wordCharAt (st: St) (k: int) =
 let private stopWordAt (st: St) (w: string) =
     matches st w && not (wordCharAt st w.Length)
 
+// a let's `in`, never the marked argv word [D:argv-in]
+let private inStopAt (st: St) =
+    stopWordAt st "in" && not (st.I > 0 && st.Text[st.I - 1] = argvIn)
+
 // reifierEnd: what may follow a reifier marker
 let private reifierEndAhead (st: St) : bool =
     let c = peek st
@@ -933,7 +937,7 @@ let private reifierEndAhead (st: St) : bool =
     || c = ')'
     || c = ';'
     || c = sibSep
-    || (st.LetCmd && stopWordAt st "in")
+    || (st.LetCmd && inStopAt st)
     || (st.IfCond && stopWordAt st "then")
     || (st.IfBody && (stopWordAt st "else" || stopWordAt st "elif"))
 
@@ -3042,7 +3046,7 @@ and private cmdArgs (st: St) (stops: int) : Expr list =
                 if glued () then
                     refuse st
                 elif
-                    ((stops &&& StopIn) <> 0 && stopWordAt st "in")
+                    ((stops &&& StopIn) <> 0 && inStopAt st)
                     || ((stops &&& StopElse) <> 0 && (stopWordAt st "else" || stopWordAt st "elif"))
                     || ((stops &&& StopThen) <> 0 && stopWordAt st "then")
                 then

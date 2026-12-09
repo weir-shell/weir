@@ -138,6 +138,8 @@ let private lsEnumerate (cwd: string) : seq<Value> =
             DirectoryInfo(cwd).GetFileSystemInfos()
         with
         | :? System.UnauthorizedAccessException -> failwith $"ls: permission denied: {quoteData cwd}"
+        | :? System.IO.DirectoryNotFoundException ->
+            failwith $"ls: the working directory no longer exists: {quoteData cwd}"
         | :? System.IO.IOException as e -> failwith $"ls: cannot access {quoteData cwd} — {quoteData e.Message}"
 
     // sorted by name, by code point [D:ls-sort]

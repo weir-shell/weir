@@ -7640,11 +7640,26 @@ let inline private armScoped
     (release: unit -> unit)
     (body: TypedExpr)
     : Value =
+    // a release that fails while the body's own raise unwinds is a note
+    // on stderr, as an `always` cleanup's is [D:within-tmp-cleanup-error]
+    let mutable completed = false
+
     try
         let r = ev env' body
+        completed <- true
         r
     finally
-        Session.releaseFrame frame release
+        if completed then
+            Session.releaseFrame frame release
+        else
+            try
+                Session.releaseFrame frame release
+            with
+            | :? ExitRequest -> reraise ()
+            | ce ->
+                eprintfn
+                    "within/always: the cleanup ALSO failed — %s (the original error wins)"
+                    (sanitizeIfTty System.Console.IsErrorRedirected ce.Message)
 
 let inline private armServe
     ([<InlineIfLambda>] ev: Scope -> TypedExpr -> Value)
@@ -8067,7 +8082,7 @@ and private evalNode (env: Scope) (te: TypedExpr) : Value =
         // value — [D:colour-inherit]'s rationale, completed); only the
         // chain's far-left value head (if any) is a text edge
         let specs = chainSpecs env arg chead cargs cenvO
-        chainSeq false specs
+        chainSeq false (box te) specs
     // the armed statement command inherits at a tty [D:armed-inherit]:
     // a command statement — top level or in a block body — arms as
     // `cmd |print`, and get the bare statement's terminal
@@ -8112,11 +8127,11 @@ and private evalNode (env: Scope) (te: TypedExpr) : Value =
         callAtWith fn f (commandLines true env c head args cenvO)
     | TEPipe({
                  Kind = TEPipe(arg, { Kind = TECmd(chead, cargs, cenvO) })
-             },
+             } as chain,
              ({ Kind = TEVar "|print" } as fn)) ->
         let f = evalIn env fn
         let specs = chainSpecs env arg chead cargs cenvO
-        callAtWith fn f (chainSeq true specs)
+        callAtWith fn f (chainSeq true (box chain) specs)
     | TEPipe(arg, fn) -> callAt env fn arg
     | TEField(target, field) -> armField (fun e t -> evalIn e t) (fun f t -> fieldOf f t) env target field
     | TESlice(target, lo, hi, on, loFromEnd, hiFromEnd) ->
@@ -9001,6 +9016,11 @@ and private withinScope
         if not (System.IO.Directory.Exists resolved) then
             failwith $"within cd: no such directory: {quoteData resolved}"
 
+        // a directory no child could start in is refused here, before
+        // the block runs [D:cwd-start-failure]
+        if (Proc.cwdRefusal resolved).IsSome then
+            failwith $"within cd: permission denied: {quoteData resolved} — the directory cannot be entered"
+
         let saved = Session.Cwd()
         Session.setCwd resolved
         Session.enterWithinCd ()
@@ -9082,8 +9102,7 @@ and private withinScope
         // kind tmp [D:within-scopes]: a fresh unique directory,
         // bound as the binder for the block; removed on every
         // exit, normal and raise alike (the raise path is the
-        // important guarantee). The delete is best-effort (a
-        // vanished dir is fine).
+        // important guarantee).
         let binderName = binderOf "tmp"
 
         let dir =
@@ -9097,9 +9116,22 @@ and private withinScope
         // [D:plan-within-tmp]
         PlanMode.noteTmp dir
 
+        // a directory that is gone is fine; one that could not be
+        // removed is an error naming it [D:within-tmp-cleanup-error]
         let release () =
-            deleteTreeQuiet dir
+            let failure =
+                try
+                    System.IO.Directory.Delete(dir, true)
+                    None
+                with
+                | :? System.IO.DirectoryNotFoundException -> None
+                | _ when not (System.IO.Directory.Exists dir) -> None
+                | :? System.UnauthorizedAccessException ->
+                    Some $"within tmp: permission denied: {quoteData dir} — the directory could not be removed"
+                | e -> Some $"within tmp: cannot remove {quoteData dir} — {quoteData e.Message}"
+
             Session.deregisterTmpDir dir
+            failure |> Option.iter failwith
 
         struct (env.Add(binderName, (VStr dir)), release)
     | _ -> unreachable "withinScope takes the lock, cd, env, proc and tmp kinds"
@@ -9282,17 +9314,19 @@ and private retryCtl
         Cts = cts
     }
 
-and private chainSeq (statement: bool) (specs: Proc.Spec list) : Value =
+and private chainSeq (statement: bool) (node: obj) (specs: Proc.Spec list) : Value =
     let lines =
         if statement then
             Proc.chainStatementLinesOf
         else
             Proc.chainLinesOf
 
-    let blocking = Seq.delay (fun () -> lines specs) |> Seq.map VStr
+    // the chain takes the blame wherever it is read [D:chain-blame],
+    // as a lone command does
+    let blocking = Seq.delay (fun () -> lines specs) |> Seq.map VStr |> blameOn node
 
     if Session.pipesSuspend && not specs.IsEmpty then
-        VSeq(CommandSeq(blocking, statement, specs, null))
+        VSeq(CommandSeq(blocking, statement, specs, node))
     else
         VSeq blocking
 
@@ -10121,7 +10155,7 @@ and [<System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices
                         VUnit
                     | TEPipe({
                                  Kind = TEPipe(arg, { Kind = TECmd(chead, cargs, cenvO) })
-                             },
+                             } as chain,
                              ({ Kind = TEVar "|print" } as fn)) when Session.pipesSuspend ->
                         enterNode env te
 
@@ -10141,7 +10175,7 @@ and [<System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices
                             let f = evalIn env fn
                             let specs = chainSpecs env arg chead cargs cenvO
                             callPos fn
-                            let r = awaitFrame flow (applyAsync flow f (chainSeq true specs))
+                            let r = awaitFrame flow (applyAsync flow f (chainSeq true (box chain) specs))
                             RunPos.Exact <- false
                             r
                     | TEPipe(arg, fn) when

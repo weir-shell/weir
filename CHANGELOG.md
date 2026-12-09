@@ -72,6 +72,14 @@
   directory; it now builds a `Dir`, and the built-in has no spelling
   in that file. A type with no `validate`, and a validated type that
   comes from an import (`M.Dir.create`), leave the built-in alone.
+- **`within tmp` fails when it cannot remove its directory.** A
+  directory with a read-only subtree was left behind in the temp
+  folder, and the script went on with exit 0 and no message. The scope
+  now raises `within tmp: permission denied: /tmp/weir-tmp-…`, so a
+  script that leaked such a directory now stops there. If the block is
+  already failing, its own error is the one reported and the cleanup
+  failure is a note on stderr. A directory the block removed itself is
+  still fine.
 
 ### Fixed
 
@@ -108,6 +116,52 @@
   document won. A lone `xlink:href` still reads into `href`. Two
   prefixed attributes with the same local name and no unprefixed one
   are now an error naming both.
+- **An arm after a nested inline `match` belongs to the outer match.**
+  With `| 1 -> match u with` and its arms indented under it, an arm back
+  at the outer column was read as one more arm of the inner match. It
+  usually failed with "the arm below is unreachable"; now the columns
+  decide, as they do when the inner `match` is on its own line.
+- **A `|>` under the arms pipes the whole `match` wherever the `match`
+  sits.** With `let r = match t with` and the arms below it, a `|>`
+  line at the arms' column piped only the last arm, so every other arm
+  skipped the function and the script ran with a wrong value. It now
+  pipes the whole match, as it always did when `match` started its own
+  line. The same holds for a `match` after `->` or `then`, and for arms
+  indented past a `match` that starts its line. `weir fmt` refused such
+  a file ("indented off its siblings", exit 3); it now formats it and
+  keeps the `|>` with the arms.
+- **The word `in` is an ordinary argument on a command line inside a
+  block.** `echo building in release mode` ran at top level but was a
+  parse error in an `if`, `within`, match-arm or lambda body, and in a
+  function body the `in` cut the definition short, so the function was
+  unbound afterwards. A command line now keeps the word in every
+  position. `let x = cmd … in body` on one line reads as before: a
+  `let` takes an `in` written on its own line.
+- **`cd "dir"` is a statement inside a block.** It was a type error
+  ("a sequenced expression must be unit; this one is string") in an
+  `if`, `for`, function, lambda, `within` or match-arm body, and as the
+  only line of a `for` body it printed the directory. It now moves and
+  prints nothing, as at top level. `let d = cd "dir"` still gives the
+  directory.
+- **`weir check` reads `python3.12 -V` and `g++ -c x.c` the same
+  whether or not the program is installed.** A missing program whose
+  name holds a `++`, or a point before a digit, was a parse error
+  ("float literals need a digit before the point", or a list of
+  expected tokens). It now gets the `cmd-not-found` warning and exit 0,
+  like any other missing program, and running the script names the
+  missing command. `^g++` is covered too.
+- **A command whose working directory is gone says so.** After the
+  current directory was deleted, or made unenterable, every command
+  failed with `command not found or not executable: sh`. The error now
+  names the directory: `cannot start sh: the working directory no
+  longer exists: /path`. `within cd` refuses a directory it cannot
+  enter before running its block, and `ls` in a deleted directory no
+  longer shows a .NET exception message.
+- **A failing pipeline is reported where it is written.** For
+  `let b = xs | cmd` (or a text block or another command feeding
+  `cmd`), the failure was located at the later line that first read
+  `b`, both in the error and in `try located`. It is now located where
+  the pipeline starts, as for `let a = cmd`.
 - **`ls -la` at the prompt gets a short answer.** `ls` and `pwd` are
   weir's own values, so shell arguments after them are an error. That
   error is now one line, `'ls' is weir's seq<FileRow> value, not the ls

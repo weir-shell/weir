@@ -927,7 +927,12 @@ until stopped
   stderr. ANY kind takes a trailing `always` too [D:within-always-any]
   (`within tmp d` + body + `always` + cleanup): the cleanup runs
   INSIDE the scope while the resource is held, the binder in scope,
-  and the release follows.
+  and the release follows. A kind's own release follows the same rule:
+  `within tmp d` RAISES when its directory cannot be removed
+  (`within tmp: permission denied: …`; a directory already gone is
+  fine) [D:within-tmp-cleanup-error], and `within cd` refuses, before
+  the block runs, a directory that is missing or cannot be entered
+  [D:cwd-start-failure].
 - `until stopped` after ANY `within`'s block (bare included, where it
   replaces the required `always`) HOLDS the scope [D:held-scope]: the
   block runs, then the scope waits for the stop request — the first
@@ -2451,7 +2456,11 @@ if clean then sh -c "echo acting"
   interiors, where a command-shaped RHS teaches `$()`. The bare
   single-line `let ... in` is NOT one — `let n = echo a b in n` runs
   the command, the bareword `in` ending its argv
-  [D:let-in-commands]; quote `"in"` to pass it.
+  [D:let-in-commands]; quote `"in"` to pass it. Only a `let` written
+  earlier on the SAME line takes the `in`: on any other command line
+  — at top level or in any block, a function body or a `let`'s
+  indented body included — `in` is an ordinary argv word
+  (`echo building in release mode`) [D:argv-in].
 
 ```weir
 [1] |> Seq.iter (fun _ ->
@@ -2589,7 +2598,9 @@ print $"{fixed} {Path.isName fixed}"
   `weir check --json file.weir` (structured: file/line/col/code/
   severity) BEFORE running — no evaluation happens, by construction.
   check WARNS on commands missing from PATH (cmd-not-found, exit 0)
-  where run ERRORS — scripts for uninstalled tools stay editable. A path
+  where run ERRORS — scripts for uninstalled tools stay editable. A head
+  only a program can be named warns the same way whether or not it is
+  installed (`python3.12 -V`, `g++ -c x.c`) [D:program-only-head]. A path
   head (`./gen.sh`) that does not exist yet warns the same way
   [D:path-head-warn]; to run a script the same run creates, bind the
   path (`let tool = "./gen.sh"` then `^$tool`).
@@ -3046,7 +3057,7 @@ not the teaching.
 - `Reply`: `empty` `events` `header` `html` `json` `rawJson` `redirect` `stream` `text` — `evs |> Reply.events 200` is `stream` with an id on each event; a handler's responses: `Reply.text 200 "ok"`, `Reply.json 200 {| ok = true |}` (the value, as `Json` takes it; rendered lines are `Reply.rawJson 200 lines`), `Reply.html 200 page`, `Reply.redirect 302 "/login"`, `events |> Reply.stream 200`; `resp |> Reply.header "k" "v"` adds a header; each an ordinary `HttpServerResponse`
 - `Result`: `bind` `defaultValue` `isOk` `map` `mapError` `toOption` — what `e |> try result` gives (`Ok v` / `Error msg`)
 - `Option`: `bind` `defaultValue` `defaultWith` `flatten` `isNone` `isSome` `iter` `map` `orElse` `orElseWith`
-- `Path`: `cacheHome` `combine` `configHome` `dir` `extension` `fileName` `glob` `globPattern` `home` `isName` `newTempDir` `normalize` `relativeTo` `stateHome` `stem` `tempRoot` `toName` `under` `which` — `which name : Option<string>` is the full path of the program a command head would run, found as the spawn finds it (a `within env` PATH overlay included) [D:path-which]; `home`/`configHome`/`stateHome`/`cacheHome` (each `unit -> string`) are home in an EXPRESSION (`File.read $"{Path.home ()}/.bashrc"`); in a COMMAND LINE an unquoted word-leading `~`/`~/…` expands to home at run time [D:tilde] (`cat ~/.bashrc`, `~/bin/tool`) — quoted `"~/x"`, `$"…"` and spliced values stay literal, `~user` too. The working directory is `pwd`, a `string` read where it is used [D:pwd-string]; `cd dir` returns the absolute directory it moved to (a bare `cd` statement in a script prints nothing [D:cd-silent-statement])
+- `Path`: `cacheHome` `combine` `configHome` `dir` `extension` `fileName` `glob` `globPattern` `home` `isName` `newTempDir` `normalize` `relativeTo` `stateHome` `stem` `tempRoot` `toName` `under` `which` — `which name : Option<string>` is the full path of the program a command head would run, found as the spawn finds it (a `within env` PATH overlay included) [D:path-which]; `home`/`configHome`/`stateHome`/`cacheHome` (each `unit -> string`) are home in an EXPRESSION (`File.read $"{Path.home ()}/.bashrc"`); in a COMMAND LINE an unquoted word-leading `~`/`~/…` expands to home at run time [D:tilde] (`cat ~/.bashrc`, `~/bin/tool`) — quoted `"~/x"`, `$"…"` and spliced values stay literal, `~user` too. The working directory is `pwd`, a `string` read where it is used [D:pwd-string]; `cd dir` returns the absolute directory it moved to (a bare `cd` statement in a script prints nothing [D:cd-silent-statement], at top level and in every block — an if/for/function/lambda/`within` body or a match arm [D:cd-block-statement]; inside a block write its argument as an expression: `cd "/tmp"`, `cd dir`)
 - `Poll`: `defaults`
 - `Plan`: `apply` `isEmpty` `ops` `preview`
 - `Proc`: `pid` `running` `stop` `tail` `wait`

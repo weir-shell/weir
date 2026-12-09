@@ -3046,6 +3046,119 @@ let hunt5CheckerTests =
                 [ "if 1 == 1 then"; "    let _z = echo in.txt | line"; "    print \"y\"" ]
                 "in.txt too"
         }
+        test "a bareword `in` is an argv word on a command line in every block position [D:argv-in]" {
+            for name, lines in
+                [
+                    "if", [ "if 1 == 1 then"; "    echo building in release mode" ]
+                    "within", [ "within cd \"/tmp\""; "    echo building in release mode" ]
+                    "arm", [ "match 1 with"; "| 1 -> echo arm in match"; "| _ -> echo other" ]
+                    "lambda", [ "[\"a\"] |> Seq.iter (fun x -> echo lambda $x in body)" ]
+                    "for", [ "for x in [\"p\"] do"; "    echo for $x in loop" ]
+                    "fn", [ "let f () ="; "    echo building in release mode"; "f () |> Seq.iter print" ]
+                    "fn-let",
+                    [
+                        "let report dir ="
+                        "    let n = 3"
+                        "    echo found $n files in $dir"
+                        "report \"src\" |> Seq.iter print"
+                    ]
+                    "let-rhs", [ "let xs ="; "    echo a in b"; "xs |> Seq.iter print" ]
+                    "piped", [ "if 1 == 1 then"; "    [\"v\"] | echo piped in block" ]
+                    "let-in", [ "let r = (let w = echo single in w)"; "r |> Seq.iter print" ]
+                ] do
+                errorsCleanIn $"in-{name}.weir" lines $"`in` is argv: {name}"
+        }
+        test "a cd statement is legal in every block position [D:cd-block-statement]" {
+            for name, lines in
+                [
+                    "if-else", [ "if 1 == 1 then"; "    cd \"/\""; "    print pwd"; "else"; "    cd \"/tmp\"" ]
+                    "if-tail", [ "if 1 == 1 then"; "    print \"x\""; "    cd \"/\"" ]
+                    "one-line-if", [ "if 1 == 1 then cd \"/\"" ]
+                    "for", [ "for d in [\"/\"] do"; "    cd d"; "    print pwd" ]
+                    "for-only", [ "for d in [\"/\"] do"; "    cd $d" ]
+                    "pfor", [ "pfor d in [\"/\"] do"; "    cd d"; "    print d" ]
+                    "fn", [ "let f () ="; "    cd \"/\""; "    print pwd"; "f ()" ]
+                    "lambda", [ "[\"/\"] |> Seq.iter (fun d -> cd d)" ]
+                    "lambda-block", [ "[\"/\"] |> Seq.iter (fun d ->"; "    cd d"; "    print d)" ]
+                    "within", [ "within cd \"/tmp\""; "    cd \"/\""; "    print pwd" ]
+                    "arm", [ "match 1 with"; "| 1 -> cd \"/\""; "| _ -> print \"no\"" ]
+                    "value", [ "let d = cd \"/\""; "print d" ]
+                    "fn-value", [ "let g () ="; "    cd \"/\""; "print (g ())" ]
+                ] do
+                errorsCleanIn $"cd-{name}.weir" lines $"cd is a statement: {name}"
+        }
+        test "a head only a program can be named is a command whether or not it is installed [D:program-only-head]" {
+            for name, line, prog in
+                [
+                    "dotted", "no-such-tool3.99 --version", "no-such-tool3.99"
+                    "plus", "nosuchtool++ --version", "nosuchtool++"
+                    "forced", "^nosuchtool++ -c x", "nosuchtool++"
+                    "alone", "no-such-tool3.99", "no-such-tool3.99"
+                ] do
+                let diags = diagsIn $"po-{name}.weir" [ line ]
+
+                Expect.isEmpty
+                    (diags |> List.filter (fun d -> d.Severity = "error"))
+                    $"{name}: no error — {diags |> List.map _.Message}"
+
+                Expect.isTrue
+                    (diags
+                     |> List.exists (fun d ->
+                         d.Severity = "warning"
+                         && d.Message.Contains $"command not found on PATH: {prog}"))
+                    $"{name}: cmd-not-found warns — {diags |> List.map _.Message}"
+
+            mustSayIn
+                "po-block.weir"
+                [ "if 1 == 1 then"; "    no-such-tool3.99 --version" ]
+                "command not found on PATH: no-such-tool3.99"
+                "in a block too"
+
+            // a head that is an expression stays one
+            errorsCleanIn "po-float.weir" [ "let x = 1.5"; "let y = 3.5 + x"; "print $\"{y}\"" ] "a float"
+
+            errorsCleanIn
+                "po-field.weir"
+                [ "let x = {| y = fun n -> n + 1 |}"; "let v = x.y 2"; "print $\"{v}\"" ]
+                "a bound name's field"
+
+            errorsCleanIn "po-range.weir" [ "let lo = 1"; "let r = [lo..5]"; "print $\"{r}\"" ] "a range"
+
+            mustSayIn
+                "po-unbound.weir"
+                [ "let n = usr.name"; "print n" ]
+                "unbound variable 'usr'"
+                "a mistyped record stays an error"
+        }
+        test "a start failure blames a working directory that is gone or closed [D:cwd-start-failure]" {
+            let gone = tempPath "weir-cwd-gone"
+
+            match Weir.Proc.cwdRefusal gone with
+            | Some m -> Expect.stringContains m $"the working directory no longer exists: {gone}" "a vanished directory"
+            | None -> failtest "a vanished directory must be refused"
+
+            withTempDir "weir-cwd-ok" (fun d -> Expect.isNone (Weir.Proc.cwdRefusal d) "a usable directory")
+
+            if
+                not (System.OperatingSystem.IsWindows())
+                && System.Environment.UserName <> "root"
+            then
+                withTempDir "weir-cwd-closed" (fun d ->
+                    let closed = Path.Combine(d, "nox")
+                    Directory.CreateDirectory closed |> ignore
+                    File.SetUnixFileMode(closed, UnixFileMode.UserRead ||| UnixFileMode.UserWrite)
+
+                    try
+                        match Weir.Proc.cwdRefusal closed with
+                        | Some m ->
+                            Expect.stringContains m "cannot be entered (permission denied)" "no search permission"
+                        | None -> failtest "a directory with no search permission must be refused"
+                    finally
+                        File.SetUnixFileMode(
+                            closed,
+                            UnixFileMode.UserRead ||| UnixFileMode.UserWrite ||| UnixFileMode.UserExecute
+                        ))
+        }
         test "a bare cd statement is an expression, never a streamed command (H5-X1) [D:cd-silent-statement]" {
             let _, stmts, _, _, _ =
                 Weir.Analyze.analyzeLines "x1.weir" [ "cd /tmp"; "print \"after\"" ]

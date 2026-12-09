@@ -1078,9 +1078,114 @@ type LogicalLine = {
     override this.GetHashCode() =
         hash (this.Text, this.Head, this.Segments)
 
+// The argv `in` mark [D:argv-in]: on each physical line of code, a
+// bareword `in` that no `let`/`for`/`pfor` earlier on that same line
+// awaits can end no binding of its own line — it is a command's word,
+// and the space before it becomes the mark (a tab), so the text keeps
+// its length. A tab the source put before any other `in` becomes a space.
+// A `let`/`for` counts where a binding can start: at the line's start,
+// after an opener, `;`, `=`, an arrow, or `in`/`then`/`else`/`do`.
+// `content` names the lines that are district bytes.
+let private markArgvIn (text: string) (segs: (int * int * int) list) (ends: int[]) (content: int list) : string =
+    if
+        text.IndexOf(" in", System.StringComparison.Ordinal) < 0
+        && text.IndexOf("\tin", System.StringComparison.Ordinal) < 0
+    then
+        text
+    else
+        let isId c =
+            System.Char.IsLetterOrDigit c || c = '_'
+
+        let isGap c = c = ' ' || c = Parser.argvIn
+        // (index, is argv)
+        let marks = System.Collections.Generic.List<struct (int * bool)>()
+        let contentLines = System.Collections.Generic.HashSet<int> content
+        let mutable state = stringStart
+
+        segs
+        |> List.iteri (fun k (js, line, _) ->
+            let e =
+                if k < ends.Length then
+                    min ends[k] text.Length
+                else
+                    text.Length
+
+            if e > js && not (contentLines.Contains line) then
+                let chunk = text.Substring(js, e - js)
+                let n = chunk.Length
+                let outside = Array.zeroCreate<bool> n
+
+                let struct ((), st) =
+                    Scan.foldOutsideStringsFrom
+                        state
+                        (fun () i _ ->
+                            if i > 0 then
+                                outside[i - 1] <- true)
+                        ()
+                        ("\n" + chunk)
+
+                state <- st
+
+                let mutable awaited = 0
+                let mutable prevWord = ""
+                let mutable prevSig = '\000'
+                let mutable i = 0
+
+                while i < n do
+                    if outside[i] && isId chunk[i] && (i = 0 || not (isId chunk[i - 1])) then
+                        let mutable j = i
+
+                        while j < n && isId chunk[j] do
+                            j <- j + 1
+
+                        let w = chunk.Substring(i, j - i)
+                        let gapAfter = j < n && isGap chunk[j]
+
+                        let opens =
+                            prevSig = '\000'
+                            || (prevWord = "" && "([{;=>".Contains prevSig)
+                            || prevWord = "in"
+                            || prevWord = "then"
+                            || prevWord = "else"
+                            || prevWord = "do"
+
+                        match w with
+                        | "let"
+                        | "for"
+                        | "pfor" when gapAfter && opens -> awaited <- awaited + 1
+                        | "in" when i > 0 && isGap chunk[i - 1] && outside[i - 1] && (j = n || gapAfter) ->
+                            if awaited > 0 then
+                                awaited <- awaited - 1
+
+                                if chunk[i - 1] = Parser.argvIn then
+                                    marks.Add(struct (js + i - 1, false))
+                            elif chunk[i - 1] = ' ' then
+                                marks.Add(struct (js + i - 1, true))
+                        | _ -> ()
+
+                        prevWord <- w
+                        prevSig <- chunk[j - 1]
+                        i <- j
+                    else
+                        if not (isGap chunk[i]) then
+                            prevSig <- chunk[i]
+                            prevWord <- ""
+
+                        i <- i + 1)
+
+        if marks.Count = 0 then
+            text
+        else
+            let sb = System.Text.StringBuilder(text)
+
+            for struct (m, argv) in marks do
+                sb[m] <- (if argv then Parser.argvIn else ' ')
+
+            sb.ToString()
+
 // a one-physical-line LogicalLine — the REPL's and -e's spelling
 let singleLine (text: string) : LogicalLine = {
-    Text = text
+    Text = markArgvIn text [ (0, 1, 0) ] [| text.Length |] []
     Head = 1
     Segments = [ (0, 1, 0) ]
     Ends = [||]
@@ -1552,6 +1657,8 @@ type private PendBuf = {
     // where each segment's own text ends (aligned with Segments): the
     // synthetic join text after it is no physical column
     Ends: int list
+    // the lines joined as district content, which is bytes [D:argv-in]
+    Content: int list
     // index of the last non-whitespace char in Sb, or -1
     LastNonWs: int
     // index just past the last sibling sentinel (Parser.sibSep) in Sb, or 0
@@ -1616,6 +1723,10 @@ type private Pend = {
     // drop below it ends the group — `(match … | _ -> x)` leaves no arm
     // group behind [D:compound-paren-prune]
     PipeGroups: (int * int * bool * int) list
+    // (groupCol, textStart) of the `match` a bare arm group belongs to,
+    // innermost first; textStart is -1 when the head line holds none
+    // [D:match-pipe-inline]
+    ArmOwners: (int * int) list
     LastWasPipe: bool
     District: District option
     // (headIndent, textStart, parenDepthAtOpen) [D:compound-paren-prune]
@@ -1736,6 +1847,62 @@ let private bufLastNonWsChar (b: PendBuf) : char = b.Sb[b.LastNonWs]
 
 // does the buffer, from index `at`, start with `prefix`? (the within-tail
 // wrap check, O(prefix) with no Substring allocation)
+// where the `match` whose arms the next line opens starts: the last `match`
+// word of the newest segment, outside strings, that no bracket of its own
+// line has closed; -1 when there is none [D:match-pipe-inline]
+let private bufArmOwner (b: PendBuf) : int =
+    match b.Segments with
+    | [] -> -1
+    | (js, _, _) :: _ ->
+        let sb = b.Sb
+
+        let isWord c =
+            System.Char.IsLetterOrDigit c || c = '_'
+
+        let mutable depth = 0
+        let mutable inStr = false
+        let mutable found = -1
+        let mutable foundDepth = 0
+        let mutable i = js
+
+        while i < sb.Length do
+            let c = sb[i]
+
+            if inStr then
+                if c = '\\' then
+                    i <- i + 1
+                elif c = '"' then
+                    inStr <- false
+            else
+                match c with
+                | '"' -> inStr <- true
+                | '('
+                | '['
+                | '{' -> depth <- depth + 1
+                | ')'
+                | ']'
+                | '}' ->
+                    depth <- depth - 1
+
+                    if found >= 0 && depth < foundDepth then
+                        found <- -1
+                | 'm' when
+                    (i = 0 || not (isWord sb[i - 1] || sb[i - 1] = '.'))
+                    && i + 5 <= sb.Length
+                    && sb[i + 1] = 'a'
+                    && sb[i + 2] = 't'
+                    && sb[i + 3] = 'c'
+                    && sb[i + 4] = 'h'
+                    && (i + 5 = sb.Length || sb[i + 5] = ' ')
+                    ->
+                    found <- i
+                    foundDepth <- depth
+                | _ -> ()
+
+            i <- i + 1
+
+        found
+
 let private bufStartsWithAt (b: PendBuf) (at: int) (prefix: string) : bool =
     let sb = b.Sb
 
@@ -1809,13 +1976,17 @@ let private bufEndsInEnvHead (b: PendBuf) : bool = bufIsHead b 2
 
 // materialize a LogicalLine from a finished pending buffer (segments are
 // reversed at the boundary exactly as before)
-let private bufToLL (b: PendBuf) : LogicalLine = {
-    Text = b.Sb.ToString()
-    Head = b.Head
-    Segments = List.rev b.Segments
-    Ends = List.rev b.Ends |> List.toArray
-    PosIndex = null
-}
+let private bufToLL (b: PendBuf) : LogicalLine =
+    let segments = List.rev b.Segments
+    let ends = List.rev b.Ends |> List.toArray
+
+    {
+        Text = markArgvIn (b.Sb.ToString()) segments ends b.Content
+        Head = b.Head
+        Segments = segments
+        Ends = ends
+        PosIndex = null
+    }
 
 // a line's segments re-pointed at the physical indents in `indents`
 // (line -> leading spaces): assembly recovery re-indents a misaligned
@@ -1843,6 +2014,7 @@ let private bufNew (text: string) (lineNo: int) (indent: int) : PendBuf =
         Head = lineNo
         Segments = [ (0, lineNo, indent) ]
         Ends = [ text.Length ]
+        Content = []
         LastNonWs = nonWs
         LastSegStart = segStart
         Heads = HeadTrack()
@@ -1939,6 +2111,10 @@ let private applyJoin (j: Join) (b: PendBuf) (piece: string) (lineNo: int) (inde
         b with
             Segments = (joinedStart, lineNo, indent) :: b.Segments
             Ends = pieceEnd :: b.Ends
+            Content =
+                (match j with
+                 | JYamlLine _ -> lineNo :: b.Content
+                 | _ -> b.Content)
     }
 
 // onMisaligned (line, siblings' column) fires before a sibling-alignment
@@ -2850,6 +3026,28 @@ let assembleWith (onMisaligned: int -> int -> unit) (numbered: (int * string) li
                                                                 Error
                                                                     $"line {lineNo}: this line (column {indent}) is indented off its siblings — align the group exactly"
 
+                                                    // the `match` a bare arm group opened on this
+                                                    // line belongs to [D:match-pipe-inline]
+                                                    let owners =
+                                                        let live =
+                                                            p.ArmOwners |> List.skipWhile (fun (g, _) -> g > indent)
+
+                                                        if
+                                                            cls.Kind = PieceKind.PipeHead
+                                                            && not isFwd
+                                                            && (not p.LastWasPipe || p.PrevDangles)
+                                                        then
+                                                            match live, groups with
+                                                            | (g, _) :: _, (g2, _, false, _) :: _ when
+                                                                g = indent && g2 = indent
+                                                                ->
+                                                                live
+                                                            | _ ->
+                                                                (indent, bufArmOwner p.Buf)
+                                                                :: (live |> List.filter (fun (g, _) -> g <> indent))
+                                                        else
+                                                            live
+
                                                     match aligned with
                                                     | Error e -> Error e
                                                     | Ok(closes, groups) ->
@@ -2877,6 +3075,45 @@ let assembleWith (onMisaligned: int -> int -> unit) (numbered: (int * string) li
                                                             | _ -> b, compounds
 
                                                         let buf, compounds = closeDeeper p.Buf p.Compounds
+
+                                                        // a returning arm closes each match whose arms
+                                                        // sit deeper and that does not head its line,
+                                                        // innermost first [D:match-arm-inline]
+                                                        let buf, compounds =
+                                                            if cls.Kind = PieceKind.PipeHead && not isFwd then
+                                                                p.ArmOwners
+                                                                |> List.takeWhile (fun (g, _) -> g > indent)
+                                                                |> List.fold
+                                                                    (fun (b, cs) (_, ts) ->
+                                                                        if
+                                                                            ts >= 0 && bufStartsWithAt b ts "match"
+                                                                        then
+                                                                            wrapFrom b ts,
+                                                                            cs
+                                                                            |> List.filter (fun (_, c, _) -> c < ts)
+                                                                        else
+                                                                            b, cs)
+                                                                    (buf, compounds)
+                                                            else
+                                                                buf, compounds
+
+                                                        // a closing `|>` wraps the match its arm group
+                                                        // belongs to wherever that match sits on its
+                                                        // line [D:match-pipe-inline]; a compound wrap
+                                                        // above that took the match with it leaves no
+                                                        // `match` at the recorded start
+                                                        let buf, compounds, owners =
+                                                            match owners with
+                                                            | (g, ts) :: rest when closes && g = indent ->
+                                                                if ts >= 0 && bufStartsWithAt buf ts "match" then
+                                                                    wrapFrom buf ts,
+                                                                    compounds
+                                                                    |> List.filter (fun (_, cs, _) -> cs < ts),
+                                                                    rest
+                                                                else
+                                                                    buf, compounds, rest
+                                                            | _ -> buf, compounds, owners
+
                                                         let depth = p.ParenDepth + parenDelta piece
 
                                                         let poppedL, keptL =
@@ -2941,6 +3178,7 @@ let assembleWith (onMisaligned: int -> int -> unit) (numbered: (int * string) li
                                                                     // group so a following `|>` aligns
                                                                     // as a pipeline [D:match-pipe-offside]
                                                                     PipeGroups = pipeGroups
+                                                                    ArmOwners = owners
                                                                     // a group this line's `)` closed ends the
                                                                     // pipe run: the next pipe opens afresh
                                                                     LastWasPipe =
@@ -3119,6 +3357,9 @@ let assembleWith (onMisaligned: int -> int -> unit) (numbered: (int * string) li
                                                                     Lambdas = lambdas
                                                                     Brackets = brackets
                                                                     ParenDepth = depth
+                                                                    ArmOwners =
+                                                                        p.ArmOwners
+                                                                        |> List.skipWhile (fun (g, _) -> g >= indent)
                                                                     PipeGroups =
                                                                         // the first body line of a
                                                                         // dangling arm resolves its body
@@ -3198,6 +3439,7 @@ let assembleWith (onMisaligned: int -> int -> unit) (numbered: (int * string) li
                                              else
                                                  [])
                                         PipeGroups = []
+                                        ArmOwners = []
                                         LastWasPipe = false
                                         Brackets = brackets
                                         // a head line's dangling lambda arrow inside its

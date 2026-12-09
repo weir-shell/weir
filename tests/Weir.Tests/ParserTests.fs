@@ -4468,7 +4468,10 @@ let unitPrintTests =
             | other -> failtest $"'[' must not head a command even with /usr/bin/[ on PATH, got {other}"
 
             match Weir.Parser.parseLine realResolver "^[ -f x ]" with
-            | Error msg -> Expect.stringContains msg "cannot begin a command" "forced [ is a hard error"
+            | Error msg ->
+                Expect.stringContains msg "cannot begin a command" "forced [ is a hard error"
+                Expect.stringContains msg "^$bracket" "the hint is a spelling that exists"
+                Expect.isFalse (msg.Contains "cmd \"[\"") "no `cmd` builtin is offered"
             | other -> failtest $"expected a parse error for forced [, got {other}"
         }
         test "discard gate: unit passes, values are named, seq<unit> hints iter" {
@@ -4793,6 +4796,17 @@ let depthGuardTests =
                     + "until r r.exitCode == 0"
                     "let f x = git add $x" + sib + "git commit -m x"
                     "let f x = (fun y -> git show $y) x"
+                ] do
+                Expect.isSome (Weir.Fast.tryStmt r stmt) $"the fast parser takes: {stmt}"
+                Expect.isNone (Weir.Parser.parseOracle r stmt) $"the oracle agrees on: {stmt}"
+
+            // the marked argv `in` [D:argv-in]: a tab before the word
+            for stmt in
+                [
+                    "if c then git log a\tin b"
+                    "let f x = git add $x\tin place"
+                    "let f x = let r = git log a\tin b in r"
+                    "let f x = let ok = git log\tin x | succeeds in ok"
                 ] do
                 Expect.isSome (Weir.Fast.tryStmt r stmt) $"the fast parser takes: {stmt}"
                 Expect.isNone (Weir.Parser.parseOracle r stmt) $"the oracle agrees on: {stmt}"
@@ -7235,6 +7249,196 @@ let matchPipeOffsideTests =
             match assemble [ "match 5 with"; "| n ->"; "    n"; " |> print" ] with
             | Error e -> Expect.stringContains e "left of the arm body" "the error explains both fixes"
             | Ok lls -> failtest $"a |> left of a dangling body must reject, assembled {lls}"
+        }
+        test "an outer arm closes the inline match in the arm before it [D:match-arm-inline]" {
+            match
+                assemble [
+                    "let h u ="
+                    "    match u with"
+                    "    | 1 -> match u with"
+                    "           | 1 -> 100"
+                    "           | _ -> 200"
+                    "    | 2 -> match u with"
+                    "           | 2 -> 7"
+                    "           | _ -> 8"
+                    "    | _ -> 0"
+                ]
+            with
+            | Ok [ ll ] ->
+                Expect.equal
+                    ll.Text
+                    "let h u = match u with | 1 -> (match u with | 1 -> 100 | _ -> 200) | 2 -> (match u with | 2 -> 7 | _ -> 8) | _ -> 0"
+                    "each inner match is closed where its arms end"
+            | other -> failtest $"expected one logical line, got {other}"
+
+            // three deep: the innermost closes first
+            match
+                assemble [
+                    "let h a = match a with"
+                    "          | 1 -> match a with"
+                    "                 | 1 -> match a with"
+                    "                        | 1 -> 1"
+                    "                        | _ -> 2"
+                    "                 | _ -> 3"
+                    "          | _ -> 4"
+                ]
+            with
+            | Ok [ ll ] ->
+                Expect.equal
+                    ll.Text
+                    "let h a = match a with | 1 -> (match a with | 1 -> (match a with | 1 -> 1 | _ -> 2) | _ -> 3) | _ -> 4"
+                    "nested closes, innermost first"
+            | other -> failtest $"expected one logical line, got {other}"
+        }
+        test "a |> at the arm column closes a match that is not at the head of its line [D:match-pipe-inline]" {
+            match
+                assemble [
+                    "let g t = match t with"
+                    "          | 1 -> 10"
+                    "          | _ -> 0"
+                    "          |> inc"
+                    "          |> show"
+                ]
+            with
+            | Ok [ ll ] ->
+                Expect.equal
+                    ll.Text
+                    "let g t = (match t with | 1 -> 10 | _ -> 0) |> inc |> show"
+                    "the match alone is wrapped"
+            | other -> failtest $"expected one wrapped logical line, got {other}"
+
+            // the arms may sit left of the keyword, and a head match's arms right of it
+            match assemble [ "let g t = match t with"; "    | 1 -> 10"; "    | _ -> 0"; "    |> inc" ] with
+            | Ok [ ll ] ->
+                Expect.equal ll.Text "let g t = (match t with | 1 -> 10 | _ -> 0) |> inc" "arms left of the keyword"
+            | other -> failtest $"expected one wrapped logical line, got {other}"
+
+            match
+                assemble [
+                    "let g t ="
+                    "    match t with"
+                    "      | 1 -> 10"
+                    "      | _ -> 0"
+                    "      |> inc"
+                ]
+            with
+            | Ok [ ll ] ->
+                Expect.equal ll.Text "let g t = (match t with | 1 -> 10 | _ -> 0) |> inc" "arms right of a head match"
+            | other -> failtest $"expected one wrapped logical line, got {other}"
+        }
+        test "a closing |> wraps the match it sits under: after an arrow, an if, inside a paren [D:match-pipe-inline]" {
+            match
+                assemble [
+                    "let z = match t with"
+                    "        | 1 -> match u with"
+                    "               | 1 -> 100"
+                    "               | _ -> 200"
+                    "               |> inc"
+                    "        | _ -> 0"
+                    "        |> inc"
+                ]
+            with
+            | Ok [ ll ] ->
+                Expect.equal
+                    ll.Text
+                    "let z = (match t with | 1 -> (match u with | 1 -> 100 | _ -> 200) |> inc | _ -> 0) |> inc"
+                    "each pipe closes its own match"
+            | other -> failtest $"expected one logical line, got {other}"
+
+            match
+                assemble [
+                    "let w = if c then match u with"
+                    "                  | 1 -> 1"
+                    "                  | _ -> 2"
+                    "                  |> inc"
+                    "        else 5"
+                ]
+            with
+            | Ok [ ll ] ->
+                Expect.equal
+                    ll.Text
+                    "let w = if c then (match u with | 1 -> 1 | _ -> 2) |> inc else 5"
+                    "the then-branch match"
+            | other -> failtest $"expected one logical line, got {other}"
+
+            match
+                assemble [
+                    "let k = (match t with"
+                    "         | 1 -> 1"
+                    "         | _ -> 2"
+                    "         |> inc)"
+                ]
+            with
+            | Ok [ ll ] ->
+                Expect.equal ll.Text "let k = ((match t with | 1 -> 1 | _ -> 2) |> inc)" "inside the user's paren"
+            | other -> failtest $"expected one logical line, got {other}"
+
+            // a `match` inside a string heads nothing
+            match assemble [ "let s = match \"match t with\" with"; "        | _ -> 7"; "        |> inc" ] with
+            | Ok [ ll ] ->
+                Expect.equal ll.Text "let s = (match \"match t with\" with | _ -> 7) |> inc" "the real keyword"
+            | other -> failtest $"expected one logical line, got {other}"
+        }
+        test "a |> under an inline match's arm body still extends the arm [D:match-pipe-inline]" {
+            match
+                assemble [
+                    "let y = match t with"
+                    "        | 1 -> 10"
+                    "        | _ -> 20"
+                    "               |> inc"
+                ]
+            with
+            | Ok [ ll ] -> Expect.equal ll.Text "let y = match t with | 1 -> 10 | _ -> 20 |> inc" "no wrap"
+            | other -> failtest $"expected one logical line, got {other}"
+        }
+        test "a bareword `in` no let or for of its own line awaits is marked as argv [D:argv-in]" {
+            let texts lines =
+                match assemble lines with
+                | Ok lls -> lls |> List.map (fun ll -> ll.Text)
+                | Error e -> failtest e
+
+            Expect.equal
+                (texts [ "if c then"; "    echo building in release mode" ])
+                [ "if c then echo building\tin release mode" ]
+                "a block's command line"
+
+            Expect.equal
+                (texts [ "let f d ="; "    let n = 3"; "    count $n files in $d" ])
+                [ "let f d = let n = 3 in count $n files\tin $d" ]
+                "the let's own join stays the let's"
+
+            Expect.equal (texts [ "echo building in release mode" ]) [ "echo building\tin release mode" ] "top level"
+
+            for line in
+                [
+                    "let n = echo a b in n"
+                    "for x in xs do print x"
+                    "let ys = [for x in xs -> x]"
+                    "let q = if c then (let z = 1 in z) else 2"
+                    "print \"a in b\""
+                    "print $\"{x} in {y}\""
+                    "echo in-scope in.txt"
+                ] do
+                Expect.equal (texts [ line ]) [ line ] $"unmarked: {line}"
+
+            Expect.equal
+                (texts [ "let a = echo one in echo two in three" ])
+                [ "let a = echo one in echo two\tin three" ]
+                "one let awaits one in"
+
+            Expect.equal
+                (texts [ "let u = (let v = echo tab\tin v)" ])
+                [ "let u = (let v = echo tab in v)" ]
+                "a source tab before a let's in is a space"
+
+            match assemble [ "let t = <<<"; "    built in release"; "print t" ] with
+            | Ok(ll :: _) -> Expect.isFalse (ll.Text.Contains '\t') "heredoc content is bytes"
+            | other -> failtest $"{other}"
+
+            Expect.equal
+                (Weir.Assemble.singleLine "if c then echo a in b").Text
+                "if c then echo a\tin b"
+                "the one-line spelling too"
         }
         test "a plain multi-line pipeline is NOT wrapped (no spurious close)" {
             match assemble [ "xs"; "|> Seq.sum"; "|> print" ] with

@@ -234,7 +234,19 @@ let private withAmbientName (name: string) (p: Parser<'a, unit>) : Parser<'a, un
 let private isIdentStart = Desugar.isIdentStart
 let private isIdentCont = Desugar.isIdentCont
 
+[<Literal>]
+let argvIn = Desugar.argvIn
+
 let private ws: Parser<unit, unit> = spaces
+
+// a bareword `in` the assembler marked is argv, never a let's `in` [D:argv-in]
+let private atArgvIn: Parser<unit, unit> =
+    fun stream ->
+        if stream.Peek(-1) = argvIn then
+            Reply(())
+        else
+            Reply(Error, NoErrorMessages)
+
 let private str_ws s = pstring s >>. ws
 
 [<Literal>]
@@ -4912,7 +4924,10 @@ let private cmdArgStops (stopAtIn: bool) (stopAtThen: bool) (stopAtElse: bool) =
             else
                 core
 
-        if stopAtIn then stopWord "in" >>. core else core
+        if stopAtIn then
+            (atArgvIn <|> stopWord "in") >>. core
+        else
+            core
 
     // each guard is gated on its piece's opener (notMidWord's shape) so
     // the fatal fires only where a piece genuinely starts — never on the
@@ -5131,9 +5146,10 @@ let private commandSegment
             if w[0] = '[' then
                 // '[' never heads a command [D:bracket-heads-expression]: a line-head
                 // string list would otherwise resolve to /usr/bin/[. The
-                // external is still reachable as cmd "[" [...].
+                // external is still reachable by a dynamic head.
                 if forced.IsSome then
-                    failFatally "'[' cannot begin a command; use cmd \"[\" [...] to run the external"
+                    failFatally
+                        "'[' cannot begin a command — run `test` (the same program, with no closing `]`), or bind the name and run it: `let bracket = \"[\"` then `^$bracket … \"]\"`"
                 else
                     // [D:value-headed-pipe] this fail is discarded at statement
                     // level (the expression grammar takes the list); it only
@@ -5280,7 +5296,8 @@ let private reifierEnd =
     // the let-RHS chain also ends at bare `in` [D:block-let-cmd] —
     // without this, `| succeeds in body` demotes the reifier to a
     // bareword stage
-    let inStop = stopAt letCmdOk (pstring "in") "no in-stop here"
+    let inStop =
+        notFollowedBy atArgvIn >>. stopAt letCmdOk (pstring "in") "no in-stop here"
 
     // an if/elif condition's chain ends at `then` [D:if-succeeds] — the
     // in-stop shape one keyword over, gated so `then` is ordinary argv
@@ -6504,6 +6521,16 @@ let private viaGrammar (r: Resolver) (input: string) : Result<Stmt, ParseFailure
                 Some(int err.Position.Column)
             else
                 None
+
+        // the argv `in` mark is a tab the source never held [D:argv-in]:
+        // the tab-stop note it draws describes nothing the user wrote
+        let msg =
+            if input.Contains "\tin" then
+                msg.Replace("\r\n", "\n").Split '\n'
+                |> Array.filter (fun l -> l.Trim() <> "Note: The column count assumes a tab stop distance of 8 chars.")
+                |> String.concat "\n"
+            else
+                msg
 
         let msg =
             match col with

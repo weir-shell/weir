@@ -4543,6 +4543,9 @@ let settledBreakScope (id: int64) : TypeEnv option =
 
 let rec private infer (ctx: Ctx) (env: TypeEnv) (expr: Expr) : Result<TypedExpr, TypeError> =
     match expr.Kind with
+    // a `cd` line a loop body armed as a command streams nothing
+    // [D:cd-block-statement]
+    | EPipe(inner, { Kind = EVar "|print" }) when isCdStmt inner -> infer ctx env (discardCd inner)
     | EApp({
                Kind = EField({ Kind = EVar "Debug" }, "break", _)
            },
@@ -8058,6 +8061,19 @@ and private isCmdChain (e: Expr) =
     | EPipe(_, { Kind = ECmd _ }) -> true
     | _ -> false
 
+// a bare `cd dir` where a statement stands moves and says nothing
+// [D:cd-block-statement]: its directory is evaluated and dropped. `cd`
+// takes no binding, so the name is the builtin
+and private isCdStmt (e: Expr) =
+    match e.Kind with
+    | EApp({ Kind = EVar "cd" }, _) -> true
+    | _ -> false
+
+and private discardCd (e: Expr) : Expr = {
+    Kind = ELet("_", e.Span, e, { Kind = EUnit; Span = e.Span })
+    Span = e.Span
+}
+
 // arm the tail of a statement body [D:interior-arming]: a commandish
 // final expression under a unit demand is the effect form — rewrite it
 // to the same `|> print` the statement positions get, recursing through
@@ -8068,6 +8084,8 @@ and armTail (e: Expr) : Expr =
             Kind = EPipe(e, { Kind = EVar "|print"; Span = e.Span })
             Span = e.Span
         }
+    elif isCdStmt e then
+        discardCd e
     else
         match e.Kind with
         | ESeq(a, b) -> {
@@ -8114,6 +8132,7 @@ and armTail (e: Expr) : Expr =
 // armTail would rewrite something — its own recursion, as a test
 and private tailArms (e: Expr) : bool =
     isCmdChain e
+    || isCdStmt e
     || (match e.Kind with
         | ESeq(_, b)
         | EWithin(_, _, _, _, b)
@@ -8309,6 +8328,8 @@ and private check (ctx: Ctx) (env: TypeEnv) (expr: Expr) (expected: Ty) : Result
     // command tails as a statement-position one does
     // [D:interior-arming] [D:match-arm-commands]
     | (EIf(_, _, Some _) | EMatch _), TUnit when tailArms expr -> check ctx env (armTail expr) TUnit
+    // and a `cd` statement there is dropped [D:cd-block-statement]
+    | EApp({ Kind = EVar "cd" }, _), TUnit -> check ctx env (discardCd expr) TUnit
     // the check direction rides into a scope's body [D:within-scopes] —
     // a statement-position `within` demands unit of the block, arming a
     // final command exactly as any block does
