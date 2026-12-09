@@ -11948,6 +11948,52 @@ else
     echo "e2e skip: unreadable entry script (POSIX mode bits, /dev/zero)"
 fi
 
+# a vendoring command that cannot read, write or delete a file refuses in
+# weir's words with exit 1 — never an internal error [D:vendor-io-refusal]
+if [ "$IS_WINDOWS" = "0" ] && [ "$(id -u)" != "0" ]; then
+    viodir=$(mkweirtmp)
+    mkdir -p "$viodir/.git" "$viodir/.weir/schemas" "$viodir/.weir/sigs" "$viodir/adir" "$viodir/rodir"
+    printf '{"type":"object","properties":{"a":{"type":"string"}},"additionalProperties":false}\n' > "$viodir/.weir/schemas/pod.json"
+    printf 'x\n' > "$viodir/.weir/sigs/grep.weir"
+    viosha=$(cut -d' ' -f1 <<< "$($HASHTOOL "$viodir/.weir/schemas/pod.json")")
+    printf '{"schemaVersion":1,"artifacts":[{"kind":"schema","name":"pod","url":"https://example.invalid/pod.json","sha256":"%s","path":"schemas/pod.json"},{"kind":"sig","name":"grep","url":"generated:help","sha256":"%s","path":"sigs/grep.weir"}]}\n' "$viosha" "$viosha" > "$viodir/.weir/lock.json"
+    : > "$viodir/ro.weir"
+    chmod 444 "$viodir/ro.weir"
+    chmod 555 "$viodir/rodir"
+    for o in adir ro.weir rodir/x.weir ''; do
+        rc=0; out=$(cd "$viodir" && $BIN schema types pod --out "$o" 2>&1) || rc=$?
+        [ "$rc" = "1" ] || fail "schema types --out '$o' exits 1, got $rc: $out"
+        case "$out" in *"internal error"*) fail "schema types --out '$o' is a refusal: $out" ;; esac
+        expect "schema types --out '$o' refuses in one line" "weir schema types: " "$out"
+    done
+    chmod 000 "$viodir/.weir/schemas/pod.json"
+    rc=0; out=$(cd "$viodir" && $BIN schema types pod --out - 2>&1) || rc=$?
+    chmod 644 "$viodir/.weir/schemas/pod.json"
+    [ "$rc" = "1" ] || fail "schema types on an unreadable schema exits 1, got $rc: $out"
+    expect "an unreadable vendored schema is named" "cannot read $viodir/.weir/schemas/pod.json: permission denied" "$out"
+    chmod 555 "$viodir/.weir/sigs"
+    rc=0; out=$(cd "$viodir" && $BIN sig remove grep 2>&1) || rc=$?
+    chmod 755 "$viodir/.weir/sigs"
+    [ "$rc" = "1" ] || fail "sig remove in a read-only sigs/ exits 1, got $rc: $out"
+    expect "sig remove in a read-only sigs/ names the file" "weir sig remove: cannot remove '$viodir/.weir/sigs/grep.weir': permission denied" "$out"
+    chmod 444 "$viodir/.weir/lock.json"; chmod 555 "$viodir/.weir"
+    rc=0; out=$(cd "$viodir" && $BIN schema remove pod 2>&1) || rc=$?
+    chmod 755 "$viodir/.weir"
+    [ "$rc" = "1" ] || fail "schema remove with an unwritable lock exits 1, got $rc: $out"
+    expect "an unwritable lock is named" "weir schema remove: cannot write '$viodir/.weir/lock.json': permission denied" "$out"
+    rm -f "$viodir/.weir/lock.json"
+    mkdir "$viodir/.weir/lock.json"
+    for c in "sig add grep" "sig list" "sig remove grep" "lock verify" "lock list" "lock restore" "schema list" "module list"; do
+        rc=0; out=$(cd "$viodir" && $BIN $c 2>&1) || rc=$?
+        [ "$rc" = "1" ] || fail "'$c' with a directory for a lock exits 1, got $rc: $out"
+        expect "'$c' refuses a lock that is a directory" "malformed lockfile — it is a directory" "$out"
+    done
+    chmod -R u+rwX "$viodir"
+    rm -rf "$viodir"
+else
+    echo "e2e skip: vendoring I/O refusals (POSIX mode bits, unprivileged)"
+fi
+
 # a source file must be UTF-8 [D:source-utf8]: the first invalid byte is a
 # located refusal (entry and import alike), never a silent U+FFFD; a BOM
 # and CRLF still read

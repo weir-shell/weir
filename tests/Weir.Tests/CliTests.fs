@@ -289,6 +289,20 @@ let lockfileConfinementTests =
             finally
                 System.IO.Directory.Delete(dir, true)
         }
+        test "a lockfile that is a directory is refused as malformed, never read as empty" {
+            let dir = tempDir "weir-lockdir"
+
+            try
+                let p = System.IO.Path.Combine(dir, "lock.json")
+                System.IO.Directory.CreateDirectory p |> ignore
+
+                Expect.equal
+                    (Weir.Contracts.readLock dir)
+                    (Error $"{p}: malformed lockfile — it is a directory; a lock is a regular file")
+                    "refused"
+            finally
+                System.IO.Directory.Delete(dir, true)
+        }
         test "a module's restore hash mismatch names `weir module add`, not schema (H56)" {
             let dir = tempDir "weir-h56c"
             let l = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0)
@@ -592,6 +606,33 @@ let cliGroupTests =
 
                 Expect.equal (Weir.Contracts.removeEntry dir "module" "t") (Ok "removed module t") "the single file"
                 Expect.isFalse (System.IO.File.Exists leaf) "gone")
+        }
+        test "remove in a read-only directory is a refusal naming the file, the entry kept" {
+            if not (System.OperatingSystem.IsWindows()) then
+                withDir (fun dir ->
+                    let mods = System.IO.Path.Combine(dir, "modules")
+                    System.IO.Directory.CreateDirectory mods |> ignore
+                    let leaf = System.IO.Path.Combine(mods, "t.weir")
+                    System.IO.File.WriteAllText(leaf, "module\n")
+                    Weir.Contracts.writeLock dir [ libLeaf ]
+
+                    let ro = System.IO.UnixFileMode.UserRead ||| System.IO.UnixFileMode.UserExecute
+
+                    System.IO.File.SetUnixFileMode(mods, ro)
+
+                    try
+                        // a privileged user deletes regardless: nothing to observe
+                        if System.Environment.UserName <> "root" then
+                            Expect.equal
+                                (Weir.Contracts.removeEntry dir "module" "t")
+                                (Error $"cannot remove '{leaf}': permission denied")
+                                "a refusal, not an exception"
+
+                            match Weir.Contracts.readLock dir with
+                            | Ok [ only ] -> Expect.equal only.Name "t" "the entry stays"
+                            | other -> failtestf "unexpected lock: %A" other
+                    finally
+                        System.IO.File.SetUnixFileMode(mods, ro ||| System.IO.UnixFileMode.UserWrite))
         }
     ]
 

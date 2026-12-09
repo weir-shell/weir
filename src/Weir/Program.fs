@@ -1079,11 +1079,20 @@ let main argv =
                              | Error refusal -> fail1 refusal
                              | Ok file ->
 
+                                 let read =
+                                     try
+                                         Ok(Contracts.readArtifact file)
+                                     with ex ->
+                                         Error
+                                             $"schema '{quoteData name}': cannot read {quoteData file}: {Contracts.ioReason ex}"
+
                                  if not (IO.File.Exists file) then
                                      fail1
                                          $"schema '{quoteData name}': no {quoteData file} — the lock records it; run `weir lock restore`"
+                                 elif Result.isError read then
+                                     fail1 (Result.defaultWith id (Result.map (fun _ -> "") read))
                                  else
-                                     let bytes = IO.File.ReadAllBytes file
+                                     let bytes = Result.defaultValue [||] read
                                      let actual = Contracts.sha256Hex bytes
 
                                      if actual <> entry.Sha256 then
@@ -1163,6 +1172,9 @@ let main argv =
                                                          | Some "-" ->
                                                              Console.Out.Write gen.Text
                                                              0
+                                                         | Some "" -> fail1 "'--out' needs a path, or - for stdout"
+                                                         | Some p when IO.Directory.Exists p ->
+                                                             fail1 $"cannot write '{quoteData p}': it is a directory"
                                                          | out ->
                                                              let dest, importPath, confineWrite =
                                                                  match out with
@@ -1185,13 +1197,19 @@ let main argv =
                                                                          dest
                                                                          (Text.Encoding.UTF8.GetBytes gen.Text)
                                                                  else
-                                                                     IO.Directory.CreateDirectory(
-                                                                         IO.Path.GetDirectoryName dest
-                                                                     )
-                                                                     |> ignore
+                                                                     try
+                                                                         IO.Directory.CreateDirectory(
+                                                                             IO.Path.GetDirectoryName dest
+                                                                         )
+                                                                         |> ignore
 
-                                                                     IO.File.WriteAllText(dest, gen.Text)
-                                                                     Ok()
+                                                                         IO.File.WriteAllText(dest, gen.Text)
+                                                                         Ok()
+                                                                     with
+                                                                     | :? UnauthorizedAccessException
+                                                                     | :? IO.IOException as ex ->
+                                                                         Error
+                                                                             $"cannot write '{quoteData dest}': {Contracts.ioReason ex}"
 
                                                              match writeRes with
                                                              | Error w -> fail1 w

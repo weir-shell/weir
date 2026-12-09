@@ -32,6 +32,19 @@
   error is now the fix, with your own text:
   `argv words do not concatenate — quote the whole word: 'jsonpath={…}'`.
   The refusal for other glued shapes is one sentence.
+- **A file `weir sig`, `weir schema`, `weir module` or `weir lock` cannot
+  read, write or delete is a one-line refusal.** `weir schema types
+  <name> --out <path>` with a directory, a read-only file, a read-only
+  directory or an empty path, `weir sig remove` in a read-only
+  `.weir/sigs`, and `weir schema types` on an unreadable schema printed
+  "internal error … this is a weir bug" and exited 2. Each now names
+  the file and the reason, such as `cannot remove '…/grep.weir':
+  permission denied`, and exits 1.
+- **A `.weir/lock.json` that is a directory is refused.** `weir lock
+  verify` printed nothing and exited 0, `weir sig list` said "no sig in
+  the lock", and `weir sig add` crashed. Every command that reads the
+  lock now says `malformed lockfile — it is a directory; a lock is a
+  regular file` and exits 1.
 
 ## v0.0.110
 
