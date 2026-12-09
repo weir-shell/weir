@@ -2336,6 +2336,59 @@ let hunt4Tests =
             Expect.isFalse (forged.StartsWith "a\nb") "nor in the header"
         }
 
+        test
+            "a tool given by path is named from the project root, and #sig finds it from the script's directory [D:sig-root-relative]" {
+            withTempDir "weir-sigroot" (fun d ->
+                let w = Path.Combine(d, ".weir")
+                let sub = Path.Combine(d, "sub")
+                Directory.CreateDirectory(Path.Combine(w, "sigs")) |> ignore
+                Directory.CreateDirectory sub |> ignore
+                let named = Weir.Contracts.rootRelativeTool w
+
+                Expect.equal (named sub "./jp") (Ok "./sub/jp") "from a subdirectory"
+                Expect.equal (named sub "../tools/jp") (Ok "./tools/jp") "up and over stays inside"
+                Expect.equal (named sub "bin/jp") (Ok "sub/bin/jp") "no leading dot typed, none recorded"
+                Expect.equal (named d "./tools/jp") (Ok "./tools/jp") "in the root the name stands"
+                Expect.equal (named d "tools/jp") (Ok "tools/jp") "as typed"
+                Expect.equal (named sub "grep") (Ok "grep") "a plain name is a PATH name"
+
+                if not (System.OperatingSystem.IsWindows()) then
+                    Expect.equal (named sub "/usr/bin/tar") (Ok "/usr/bin/tar") "an absolute path is its own name"
+
+                for from, tool in [ sub, "../../jp"; d, "../jp"; sub, "./../../x/jp" ] do
+                    match named from tool with
+                    | Error e -> Expect.stringContains e "outside the project root" $"{tool} is refused"
+                    | Ok n -> failtest $"{tool} from {from} must be refused, got {n}"
+
+                let decl tool : Weir.Statements.SigDecl = {
+                    Tool = tool
+                    Override = None
+                    Line = 1
+                }
+
+                let file name =
+                    Path.Combine(w, "sigs", Weir.Sigs.sigFileName name)
+
+                File.WriteAllText(file "./sub/jp", "module Jp\n")
+
+                Expect.equal
+                    (Weir.Sigs.resolveSigFile sub (decl "./jp"))
+                    (Ok(file "./sub/jp"))
+                    "#sig ./jp beside the tool reads the root-relative signature"
+
+                Expect.equal
+                    (Weir.Sigs.resolveSigFile d (decl "./sub/jp"))
+                    (Ok(file "./sub/jp"))
+                    "and the recorded name reads it directly"
+
+                File.WriteAllText(file "./jp", "module Jp\n")
+
+                Expect.equal
+                    (Weir.Sigs.resolveSigFile sub (decl "./jp"))
+                    (Ok(file "./jp"))
+                    "a signature recorded under the literal name still wins")
+        }
+
         test "lock audit: a FIFO is no artifact, a refused sig write moves nothing, a long arrow renders in line" {
             if System.OperatingSystem.IsLinux() then
                 withTempDir "weir-lockaudit2" (fun d ->

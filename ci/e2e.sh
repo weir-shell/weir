@@ -15498,6 +15498,32 @@ cgout=$(cd "$cgdir" && $BIN sig update 2>&1) && fail "sig update must refuse a s
 [ -e "$cgdir/pwned" ] && fail "sig update ran a file the lock names by path"
 echo "$cgout" | grep -qF "update runs no file a lock names by path" || fail "sig update must say why it refused: $cgout"
 echo "e2e ok: cli groups (six old spellings refuse naming the new one and write nothing; module/lock/schema list; remove deletes files and entry; a missing name refuses; sig update runs no file named by path)"
+# a tool added by path from a subdirectory is recorded from the project
+# root, so verify --probe-paths finds it from anywhere and a script beside
+# the tool still reads it [D:sig-root-relative]
+if [ "$IS_WINDOWS" = "0" ]; then
+    srdir=$(mkweirtmp)
+    mkdir -p "$srdir/.git" "$srdir/.weir" "$srdir/sub"
+    printf '#!/bin/sh\ncase "$1" in --version) echo "jp 1.0";; *) echo "Usage: jp [OPTIONS]"; echo "  -v, --verbose   be loud";; esac\n' > "$srdir/sub/jp"
+    chmod +x "$srdir/sub/jp"
+    srout=$(cd "$srdir/sub" && $BIN sig add ./jp 2>&1) || fail "sig add ./jp from a subdirectory: $srout"
+    expect "sig add from a subdirectory records the path from the root" "added sig ./sub/jp " "$srout"
+    [ -f "$srdir/.weir/sigs/%2E%2Fsub%2Fjp.weir" ] || fail "the signature file is named for the recorded path: $(ls "$srdir/.weir/sigs")"
+    for from in "$srdir" "$srdir/sub"; do
+        srout=$(cd "$from" && $BIN lock verify --probe-paths 2>&1) || fail "verify --probe-paths from $from: $srout"
+        expect "verify --probe-paths finds it from $(basename "$from")" "sig ./sub/jp: ok (hash + version)" "$srout"
+    done
+    printf '#sig ./jp\n./jp --verbos\n' > "$srdir/sub/s.weir"
+    srout=$(cd "$srdir/sub" && $BIN check s.weir 2>&1) || true
+    expect "#sig ./jp beside the tool reads the recorded signature" "unknown flag '--verbos' for ./jp" "$srout"
+    printf '#sig ./sub/jp\n./sub/jp --verbos\n' > "$srdir/r.weir"
+    srout=$(cd "$srdir" && $BIN check r.weir 2>&1) || true
+    expect "#sig by the recorded name reads it" "unknown flag '--verbos' for ./sub/jp" "$srout"
+    rc=0; srout=$(cd "$srdir/sub" && $BIN sig add ../../jp 2>&1) || rc=$?
+    [ "$rc" = "1" ] || fail "sig add outside the project root exits 1, got $rc: $srout"
+    expect "a path outside the project root is refused" "outside the project root" "$srout"
+    rm -rf "$srdir"
+fi
 
 # ---- Log.setLevel: a script sets its own level [D:log-set-level] ----------
 lsdir=$(mkweirtmp)

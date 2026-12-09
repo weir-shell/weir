@@ -335,6 +335,13 @@ The signature records the tool's version: the first line of its
 details), with runs of whitespace collapsed and a trailing list of
 library versions dropped (curl's `libcurl/8.18.0 OpenSSL/3.5.5 …`).
 
+A tool given by path (`weir sig add ./tools/jp`) is recorded by its
+path from the project root, the directory holding `.weir/`: run from
+`sub/`, `weir sig add ./jp` records `./sub/jp`. A script names it that
+way (`#sig ./sub/jp`), or as it sees the tool from its own directory
+(`#sig ./jp` in `sub/`). A path outside the project is refused; an
+absolute path is recorded as written.
+
 `weir lock verify` compares it with the installed tool's version and
 reports any difference at all. It probes only a tool named plainly
 (found on PATH): a signature recorded for a path (`./tools/jp`) keeps

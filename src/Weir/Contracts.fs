@@ -587,6 +587,43 @@ let findWeirDir (fromDir: string) : Result<string, string> =
 
     walk (Path.GetFullPath fromDir)
 
+/// the name a tool given by path is recorded under [D:sig-root-relative]:
+/// its path from the project root (the directory holding `.weir/`), so
+/// the name means one file from any directory. A plain name and an
+/// absolute path are their own name; in the root itself the name stands
+/// as typed. A leading `./` or `../` comes out as `./`. A path that
+/// leaves the root is refused
+let rootRelativeTool (weirDir: string) (fromDir: string) (tool: string) : Result<string, string> =
+    if tool.IndexOfAny [| '/'; '\\' |] < 0 || Path.IsPathRooted tool then
+        Ok tool
+    else
+        // a name no path can be made of is left for the probe to refuse
+        let resolved =
+            try
+                let root = Path.GetDirectoryName(Path.GetFullPath weirDir)
+                let from = Path.GetFullPath fromDir
+                let full = Path.GetFullPath(tool, from)
+                Some(root, from, full, Path.GetRelativePath(root, full))
+            with _ ->
+                None
+
+        match resolved with
+        | None -> Ok tool
+        | Some(root, from, full, rel) ->
+            let rel =
+                if Path.DirectorySeparatorChar = '\\' then
+                    rel.Replace('\\', '/')
+                else
+                    rel
+
+            if rel = ".." || rel.StartsWith "../" || Path.IsPathRooted rel then
+                Error
+                    $"'{Weir.Types.quoteData tool}' is {Weir.Types.quoteData full}, outside the project root {Weir.Types.quoteData root} — a signature for a path is recorded by its path from the root; name a tool inside the project, or one on PATH by its plain name"
+            elif Path.TrimEndingDirectorySeparator from = Path.TrimEndingDirectorySeparator root then
+                Ok tool
+            else
+                Ok((if tool.StartsWith "." then "./" else "") + rel)
+
 // ---- the lockfile ----------------------------------------------------------
 
 /// a lock field as one word of a suggested command line: single-quoted

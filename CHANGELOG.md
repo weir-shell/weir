@@ -16,6 +16,18 @@
   `https://github.com/weir-shell/weir#editors/fresh`. It colors `.weir`
   files and weir shebang scripts and starts `weir lsp`.
 
+### Changed
+
+- **`weir sig add ./tool` records the path from the project root.** Run
+  in `sub/`, `weir sig add ./jp` recorded `./jp`, a name
+  `weir lock verify --probe-paths` then looked for at the project root
+  and reported as `TOOL MISSING`. It now records `./sub/jp`, the name
+  the same file gets when added from the root, so verify finds it from
+  any directory. A script beside the tool can still say `#sig ./jp`;
+  a script elsewhere names it `#sig ./sub/jp`. A path that leads
+  outside the project is refused. Signatures already in a lock keep
+  their names.
+
 ### Fixed
 
 - **`ls -la` at the prompt gets a short answer.** `ls` and `pwd` are

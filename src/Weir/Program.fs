@@ -958,7 +958,27 @@ let main argv =
                 else
                     None
 
-            (match SigGen.generateTo globalDir weirDir tool with
+            // a tool given by path is recorded, and probed, from the project
+            // root [D:sig-root-relative]; a user-level signature has no root
+            let rooted =
+                match globalDir with
+                | Some _ -> Ok(weirDir, tool)
+                | None ->
+                    Contracts.rootRelativeTool weirDir "." tool
+                    |> Result.map (fun name ->
+                        if name = tool then
+                            weirDir, tool
+                        else
+                            let abs = IO.Path.GetFullPath weirDir
+                            let root = IO.Path.GetDirectoryName abs
+                            IO.Directory.SetCurrentDirectory root
+                            Session.setCwd root
+                            abs, name)
+
+            (match
+                rooted
+                |> Result.bind (fun (weirDir, tool) -> SigGen.generateTo globalDir weirDir tool)
+             with
              | Ok line ->
                  // the line quotes the tool's --version [D:sig-text-sanitize]
                  Console.WriteLine(lockText line)
