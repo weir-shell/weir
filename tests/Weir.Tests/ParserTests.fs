@@ -10013,6 +10013,39 @@ let orPatternTests =
             let ms = errs [ decl; "let f l = match l with | A | B -> 1"; "print $\"{f A}\"" ]
             Expect.isTrue (ms |> List.exists (fun m -> m.Contains "missing: C")) $"names C: {ms}"
         }
+        test "a body diagnostic is reported once, however many alternatives share the body [D:diagnostic-once]" {
+            let body = [
+                "let f x ="
+                "    match x with"
+                "    | 1 | 2 | 3 ->"
+                "        let unused = 5"
+                "        Debug.peek \"a\""
+                "    | _ -> \"b\""
+                "print (f 1)"
+            ]
+
+            let ds = diagsIn "or.weir" body
+
+            Expect.equal
+                (ds
+                 |> List.filter (fun d -> d.Message.Contains "'unused' is bound")
+                 |> List.length)
+                1
+                $"{ds}"
+
+            let _, locals =
+                Weir.Check.bindingUsage (
+                    checkOk "fun x -> match x with | 1 | 2 | 3 -> (let unused = 5 in \"a\") | _ -> \"b\""
+                )
+
+            Expect.equal (locals |> List.map (fun u -> u.UName)) [ "unused" ] "the run's own walk reports it once"
+
+            Expect.equal
+                (warningsOf "fun x -> match x with | 1 | 2 | 3 -> Debug.peek \"a\" | _ -> \"b\""
+                 |> List.length)
+                1
+                "a warning in the body once"
+        }
         test "a guard applies to every alternative" {
             expectValue "match 2 with | 1 | 2 when false -> 0 | 1 | 2 -> 1 | _ -> 9" (VInt 1L)
         }

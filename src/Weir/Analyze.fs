@@ -1088,6 +1088,9 @@ let private analyzeLinesBare
      @ continuedCommandDiagnostics path sigInfos (List.ofSeq stmts)
      |> withInitRules
      |> List.sortBy (fun d -> d.Line, d.Col)
+     // one diagnostic per source position [D:diagnostic-once]: an
+     // or-pattern's body is checked once per alternative [D:or-patterns]
+     |> List.distinctBy (fun d -> d.File, d.Line, d.Col, d.Code, d.Message)
      // init declarations are session exports [D:init-marker]: the
      // unused-binding judgement does not apply to a marked file
      |> List.filter (fun d -> not (initMarked && d.Code = "unused-binding"))),

@@ -9603,7 +9603,9 @@ let bindingUsage (te: TypedExpr) : System.Collections.Generic.HashSet<string> * 
             shadowed (patNames binder) (fun () -> List.iter walkEntry body)
 
     walk te
-    free, List.ofSeq found
+    // an or-pattern's body sits under each alternative's arm
+    // [D:or-patterns]: one finding per binder [D:diagnostic-once]
+    free, List.ofSeq found |> List.distinctBy (fun u -> u.USpan)
 
 // ---- occurrences [D:lsp-rename] -------------------------------------
 // The one scope walk the editor's references, highlight and rename read
@@ -10990,7 +10992,8 @@ let warnings (te: TypedExpr) : Warning list =
         iterChildren walk te
 
     walk te
-    List.ofSeq acc
+    // one warning per position [D:diagnostic-once]
+    List.ofSeq acc |> List.distinct
 
 // ---- possible re-enumeration [D:reenum-warning] ---------------------------
 // A command-backed seq re-runs its command on every pull; a binding

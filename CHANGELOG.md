@@ -65,6 +65,9 @@
   `expected seq<'a> -> 'a, got seq<'b> -> 'b`. It now reads as
   `-(f x)`, as in F#. `f -1` still passes -1 as the argument, and
   `x - 1`, `x-1`, `-x`, `-xs[0]` and `-r.f` read as before.
+- **A diagnostic in an or-pattern's body is reported once.** Under
+  `| 1 | 2 | 3 ->`, an unused binding in the body was reported three
+  times, once per alternative, and so was a warning there.
 
 ## v0.0.110
 
