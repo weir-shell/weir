@@ -18,6 +18,15 @@
 
 ### Changed
 
+- **Strings order by Unicode code point.** `<`, `>`, `Seq.sort`,
+  `Seq.sortBy` keys, `Seq.min`/`max`, `Map` key order (and so the key
+  order `to json` writes) and `[<Ord n>]` keys compared strings by
+  UTF-16 code unit, so an emoji or any other character above U+FFFF
+  sorted before the characters U+E000 to U+FFFF (`～`, U+FF5E, among
+  them), and `Seq.sort` disagreed with `LC_ALL=C sort`. They now
+  agree: strings order as their UTF-8 bytes do. Only strings that
+  differ first at such a pair of characters change places; equality is
+  unchanged.
 - **`from table` refuses a row that does not sit under its header.**
   Columns are cut at the header's positions. A value that ran across
   one, such as a right-aligned number in `df` output, was cut in two

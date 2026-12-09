@@ -276,6 +276,47 @@ let derivedOrdTests =
                 $"operator '<' is not defined for Option<seq<int>> — {keysTail}"
                 "an unorderable content names the set"
         }
+        test "strings order by code point, not UTF-16 unit, wherever they order [D:str-order-code-points]" {
+            // U+FF5E is the unit FF5E; U+1F600 is the units D83D DE00
+            let bmp = "\"\\u{FF5E}\""
+            let astral = "\"\\u{1F600}\""
+
+            expectValue $"{bmp} < {astral}" (VBool true)
+            expectValue $"{astral} > {bmp}" (VBool true)
+            expectValue $"{astral} <= {bmp}" (VBool false)
+            expectValue $"{bmp} >= {astral}" (VBool false)
+            expectValue $"(\"x\" + {bmp} + \"z\") < (\"x\" + {astral})" (VBool true)
+            expectValue $"\"\\u{{E000}}\" < \"\\u{{10000}}\"" (VBool true)
+            expectValue $"\"\\u{{10000}}\" < \"\\u{{10FFFF}}\"" (VBool true)
+            expectValue $"{astral} < ({astral} + \"a\")" (VBool true)
+            expectValue $"{astral} == {astral} && not ({astral} < {astral})" (VBool true)
+            expectValue "\"B\" < \"a\" && \"a\" < \"\\u{E9}\" && \"\\u{E9}\" < \"\\u{4E00}\"" (VBool true)
+
+            let first (e: string) =
+                $"{e} |> Seq.head |> fun s -> s == {bmp}"
+
+            expectValue (first $"[{astral}; {bmp}] |> Seq.sort") (VBool true)
+            expectValue (first $"[{bmp}; {astral}] |> Seq.sortDescending |> Seq.rev") (VBool true)
+            expectValue (first $"[{astral}; {bmp}] |> Seq.sortBy (fun s -> s)") (VBool true)
+            expectValue (first $"[{astral}; {bmp}] |> Seq.sortBy (fun s -> Some s)") (VBool true)
+            expectValue $"([{astral}; {bmp}] |> Seq.min) == {bmp}" (VBool true)
+            expectValue $"([{bmp}; {astral}] |> Seq.max) == {astral}" (VBool true)
+            expectValue $"([{astral}; {bmp}] |> Seq.minBy (fun s -> s)) == {bmp}" (VBool true)
+            expectValue $"Some {bmp} < Some {astral}" (VBool true)
+
+            expectValue (first $"Map.ofPairs [({astral}, 1); ({bmp}, 2)] |> Map.keys") (VBool true)
+
+            expectValue
+                $"Map.ofPairs [({astral}, 1); ({bmp}, 2)] |> to json |> Seq.head |> Str.startsWith (\"{{\\\"\" + {bmp})"
+                (VBool true)
+
+            Expect.equal
+                (runOrd $"{{ a = 1; b = {bmp} }} < {{ a = 1; b = {astral} }}")
+                (VBool true)
+                "an [<Ord n>] string field"
+
+            Expect.equal (runOrd $"Pre {bmp} < Pre {astral}") (VBool true) "an ordered union's string payload"
+        }
         test "string and bool compare by the sort's order; Uuid and tuples stay refused [D:ord-scalar-operators]" {
             expectValue "\"a\" < \"b\"" (VBool true)
             expectValue "\"B\" < \"a\"" (VBool true) // ordinal, as Seq.sort

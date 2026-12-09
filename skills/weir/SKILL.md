@@ -422,7 +422,8 @@ echo --flag="quoted v" // the quoted part would be its own argument; quote the w
   Nothing deciding it by the statement's end cannot infer
   (int-or-string): anchor one side (`x + 0`) or take data in. All single-typing operators
   (`- * / % > <`) default to int; anchored by an operand, `<`/`>`/
-  `<=`/`>=` also order strings (ordinal), bools and `Option`s —
+  `<=`/`>=` also order strings (ordinal by CODE POINT, as
+  `LC_ALL=C sort` [D:str-order-code-points]), bools and `Option`s —
   whatever `Seq.sort`/`min`/`max` order, the operators compare
   [D:ord-scalar-operators]. `let rec` and `mutable` are reserved
   words with no meaning. `%` is integer remainder, TRUNCATED like

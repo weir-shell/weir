@@ -465,7 +465,10 @@ cases. The order is written down, never read off the declaration.
 
 What orders, both for `Seq.sort` and the operators:
 
-- scalars: `int`, `float`, `string` (ordinal), `bool`, `Duration`,
+- scalars: `int`, `float`, `string` (ordinal by code point: no
+  locale, uppercase before lowercase, the order `LC_ALL=C sort` gives,
+  so a character outside the BMP such as an emoji sorts after every
+  BMP character), `bool`, `Duration`,
   `Size`, `Instant`
 - `Option` of them
 - numbered types

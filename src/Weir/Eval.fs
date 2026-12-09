@@ -378,7 +378,7 @@ type Value =
         member this.CompareTo(other) =
             match this, (other :?> Value) with
             // the common keys skip the work-list
-            | VStr x, VStr y -> System.String.CompareOrdinal(x, y)
+            | VStr x, VStr y -> CodePoints.compare x y
             | VInt x, VInt y -> compare x y
             | _ ->
                 let kind (v: Value) =
@@ -427,7 +427,7 @@ type Value =
                         result <-
                             System.MemoryExtensions.SequenceCompareTo(System.ReadOnlySpan x, System.ReadOnlySpan y)
                     | VStr x, VStr y
-                    | VSecret x, VSecret y -> result <- System.String.CompareOrdinal(x, y)
+                    | VSecret x, VSecret y -> result <- CodePoints.compare x y
                     | VBool x, VBool y -> result <- compare x y
                     | VUnit, VUnit -> ()
                     | VRecord(n1, f1), VRecord(n2, f2) ->
@@ -2945,7 +2945,7 @@ let orderCompare (name: string) (a: Value) (b: Value) : int =
     let scalar (a: Value) (b: Value) : int voption =
         match a, b with
         | VInt x, VInt y -> ValueSome(compare x y)
-        | VStr x, VStr y -> ValueSome(System.String.CompareOrdinal(x, y))
+        | VStr x, VStr y -> ValueSome(CodePoints.compare x y)
         | VBool x, VBool y -> ValueSome(compare x y)
         | VFloat x, VFloat y -> ValueSome(compare x y)
         | VDur x, VDur y -> ValueSome(compare x y)
