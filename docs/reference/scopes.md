@@ -135,7 +135,12 @@ print digest[..11]
 
 Runs its block in the given directory and restores the previous one
 however the block exits. A missing directory is an error, raised
-before the block runs, that shows the absolute path.
+before the block runs, that shows the absolute path; so is a directory
+that exists but cannot be entered (no search permission).
+
+A command whose working directory has been deleted, or closed to it,
+fails with an error that names the directory:
+`cannot start sh: the working directory no longer exists: /path`.
 
 ## `env`
 

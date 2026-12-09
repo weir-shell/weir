@@ -922,7 +922,12 @@ until stopped
   stderr. ANY kind takes a trailing `always` too [D:within-always-any]
   (`within tmp d` + body + `always` + cleanup): the cleanup runs
   INSIDE the scope while the resource is held, the binder in scope,
-  and the release follows.
+  and the release follows. A kind's own release follows the same rule:
+  `within tmp d` RAISES when its directory cannot be removed
+  (`within tmp: permission denied: …`; a directory already gone is
+  fine) [D:within-tmp-cleanup-error], and `within cd` refuses, before
+  the block runs, a directory that is missing or cannot be entered
+  [D:cwd-start-failure].
 - `until stopped` after ANY `within`'s block (bare included, where it
   replaces the required `always`) HOLDS the scope [D:held-scope]: the
   block runs, then the scope waits for the stop request — the first

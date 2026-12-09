@@ -58,6 +58,13 @@
   expected tokens). It now gets the `cmd-not-found` warning and exit 0,
   like any other missing program, and running the script names the
   missing command. `^g++` is covered too.
+- **A command whose working directory is gone says so.** After the
+  current directory was deleted, or made unenterable, every command
+  failed with `command not found or not executable: sh`. The error now
+  names the directory: `cannot start sh: the working directory no
+  longer exists: /path`. `within cd` refuses a directory it cannot
+  enter before running its block, and `ls` in a deleted directory no
+  longer shows a .NET exception message.
 - **`ls -la` at the prompt gets a short answer.** `ls` and `pwd` are
   weir's own values, so shell arguments after them are an error. That
   error is now one line, `'ls' is weir's seq<FileRow> value, not the ls

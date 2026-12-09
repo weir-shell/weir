@@ -2990,6 +2990,35 @@ let hunt5CheckerTests =
                 "unbound variable 'usr'"
                 "a mistyped record stays an error"
         }
+        test "a start failure blames a working directory that is gone or closed [D:cwd-start-failure]" {
+            let gone = tempPath "weir-cwd-gone"
+
+            match Weir.Proc.cwdRefusal gone with
+            | Some m -> Expect.stringContains m $"the working directory no longer exists: {gone}" "a vanished directory"
+            | None -> failtest "a vanished directory must be refused"
+
+            withTempDir "weir-cwd-ok" (fun d -> Expect.isNone (Weir.Proc.cwdRefusal d) "a usable directory")
+
+            if
+                not (System.OperatingSystem.IsWindows())
+                && System.Environment.UserName <> "root"
+            then
+                withTempDir "weir-cwd-closed" (fun d ->
+                    let closed = Path.Combine(d, "nox")
+                    Directory.CreateDirectory closed |> ignore
+                    File.SetUnixFileMode(closed, UnixFileMode.UserRead ||| UnixFileMode.UserWrite)
+
+                    try
+                        match Weir.Proc.cwdRefusal closed with
+                        | Some m ->
+                            Expect.stringContains m "cannot be entered (permission denied)" "no search permission"
+                        | None -> failtest "a directory with no search permission must be refused"
+                    finally
+                        File.SetUnixFileMode(
+                            closed,
+                            UnixFileMode.UserRead ||| UnixFileMode.UserWrite ||| UnixFileMode.UserExecute
+                        ))
+        }
         test "a bare cd statement is an expression, never a streamed command (H5-X1) [D:cd-silent-statement]" {
             let _, stmts, _, _, _ =
                 Weir.Analyze.analyzeLines "x1.weir" [ "cd /tmp"; "print \"after\"" ]

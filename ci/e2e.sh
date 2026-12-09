@@ -2997,6 +2997,63 @@ echo "$mout" | grep -q "$(basename "$widir").definitely-absent" || fail "resolve
 test ! -e "$widir/marker.txt" || fail "the block must NOT run on a missing path"
 echo "e2e ok: within cd missing path — resolved abs path named, block never ran"
 
+# a directory that exists but cannot be entered is refused at entry, and a
+# command whose working directory is gone or closed names the directory,
+# never the program [D:cwd-start-failure]
+if [ "$IS_WINDOWS" != "1" ] && [ "$(id -u)" != "0" ]; then
+    mkdir -p "$widir/nox"
+    chmod 600 "$widir/nox"
+    cat > "$widir/cdnox.weir" <<'WEOF'
+within cd "nox"
+    print "block-ran"
+WEOF
+    rc=0; mout=$( cd "$widir" && $BIN cdnox.weir 2>&1 ) || rc=$?
+    [ $rc -ne 0 ] || fail "an unenterable directory must refuse: $mout"
+    echo "$mout" | grep -qF "within cd: permission denied:" || fail "unenterable-directory message: $mout"
+    echo "$mout" | grep -qF "block-ran" && fail "the block must not run in an unenterable directory: $mout"
+    cat > "$widir/cwdclosed.weir" <<'WEOF'
+let viaComplete () =
+    let r = sh -c "echo hi" | complete
+    r.exitCode
+let viaSucceeds () = sh -c "echo hi" | succeeds
+let viaOr () =
+    sh -c "echo hi" | or echo fallback
+let viaProc () =
+    within proc srv = sleep 5
+        print "started"
+let plain () =
+    sh -c "echo hi"
+cd "open"
+chmod 600 "../open"
+print $"{viaComplete () |> try result}"
+print $"{viaSucceeds () |> try result}"
+print $"{viaOr () |> try result}"
+print $"{viaProc () |> try result}"
+print $"{plain () |> try result}"
+WEOF
+    mkdir -p "$widir/open"
+    rc=0; mout=$( cd "$widir" && $BIN cwdclosed.weir 2>&1 ) || rc=$?
+    chmod 700 "$widir/nox" "$widir/open"
+    [ "$(echo "$mout" | grep -cF "the working directory cannot be entered (permission denied)")" = "5" ] || fail "every command form names the closed working directory: $mout"
+    echo "$mout" | grep -qF "command not found" && fail "a closed working directory is not a missing program: $mout"
+    cat > "$widir/cwdgone.weir" <<'WEOF'
+let plain () =
+    sh -c "echo hi"
+let count () = ls |> Seq.length
+within tmp d
+    cd d
+    Dir.delete d
+    print $"{plain () |> try result}"
+    print $"{count () |> try result}"
+    cd "/"
+WEOF
+    mout=$($BIN "$widir/cwdgone.weir" 2>&1) || fail "the vanished-cwd probe must run: $mout"
+    echo "$mout" | grep -qF "cannot start sh: the working directory no longer exists:" || fail "a vanished working directory is named: $mout"
+    echo "$mout" | grep -qF "ls: the working directory no longer exists:" || fail "ls names the vanished working directory: $mout"
+    echo "$mout" | grep -qF "Could not find a part" && fail "no runtime exception text: $mout"
+    echo "e2e ok: a working directory that is gone or cannot be entered is named — within cd refuses at entry; a command, | complete, | succeeds, | or, within proc and ls say which directory"
+fi
+
 cat > "$widir/cdraise.weir" <<'WEOF'
 within cd "build"
     fail "boom"

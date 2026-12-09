@@ -8923,6 +8923,11 @@ and private withinScope
         if not (System.IO.Directory.Exists resolved) then
             failwith $"within cd: no such directory: {quoteData resolved}"
 
+        // a directory no child could start in is refused here, before
+        // the block runs [D:cwd-start-failure]
+        if (Proc.cwdRefusal resolved).IsSome then
+            failwith $"within cd: permission denied: {quoteData resolved} — the directory cannot be entered"
+
         let saved = Session.Cwd()
         Session.setCwd resolved
         Session.enterWithinCd ()
