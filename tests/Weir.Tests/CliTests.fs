@@ -2612,6 +2612,52 @@ let weirTestTests =
                 | Error e -> Expect.stringContains e "no file or directory" "a missing path is an error"
                 | Ok _ -> failtest "a missing path must be refused")
         }
+        test "discovery follows a linked directory, each real file once under the first path that reached it" {
+            if not (System.OperatingSystem.IsWindows()) then
+                withTempDir "weir-test-links" (fun dir ->
+                    let put (rel: string) =
+                        let p = Path.Combine(dir, rel)
+                        Directory.CreateDirectory(Path.GetDirectoryName p) |> ignore
+                        File.WriteAllText(p, "print \"x\"\n")
+
+                    put "proj/a.test.weir"
+                    put "proj/loop/b.test.weir"
+                    put "shared/c.test.weir"
+                    Directory.CreateSymbolicLink(Path.Combine(dir, "proj/loop/up"), "..") |> ignore
+
+                    Directory.CreateSymbolicLink(Path.Combine(dir, "proj/zlink"), "../shared")
+                    |> ignore
+
+                    Directory.CreateSymbolicLink(Path.Combine(dir, "proj/zlink2"), "../shared")
+                    |> ignore
+
+                    File.CreateSymbolicLink(Path.Combine(dir, "proj/z.test.weir"), "a.test.weir")
+                    |> ignore
+
+                    let rel (paths: string list) =
+                        match Weir.TestRunner.discover paths with
+                        | Ok fs -> fs |> List.map (fun f -> Path.GetRelativePath(dir, f).Replace('\\', '/'))
+                        | Error e -> failtest e
+
+                    Expect.equal
+                        (rel [ Path.Combine(dir, "proj") ])
+                        [ "proj/a.test.weir"; "proj/loop/b.test.weir"; "proj/zlink/c.test.weir" ]
+                        "a loop ends, a linked directory is followed once, a linked file is its target"
+
+                    Expect.equal
+                        (rel [ Path.Combine(dir, "proj/loop") ])
+                        [
+                            "proj/loop/b.test.weir"
+                            "proj/loop/up/a.test.weir"
+                            "proj/loop/up/zlink/c.test.weir"
+                        ]
+                        "from inside the loop: the parent once, through the link"
+
+                    Expect.equal
+                        (rel [ Path.Combine(dir, "proj/z.test.weir"); Path.Combine(dir, "proj") ])
+                        [ "proj/loop/b.test.weir"; "proj/z.test.weir"; "proj/zlink/c.test.weir" ]
+                        "a named file keeps the name it was given")
+        }
         test "a report line is a case, or counted as unread" {
             let cases, unread =
                 Weir.TestRunner.readCases [

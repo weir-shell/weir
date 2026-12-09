@@ -89,23 +89,67 @@ let parseArgs (args: string list) : Result<Options, string> =
 /// that is a file is taken as it is; under a directory, the files named
 /// `*.test.weir` — the name is the opt-in, so a fixture or a script that
 /// merely sits under a `tests` directory is never run. Dot-directories
-/// (`.weir`'s vendored modules, `.git`) are never entered
+/// (`.weir`'s vendored modules, `.git`) are never entered. A linked
+/// directory is followed, each real directory entered once and each real
+/// file listed once, under the first path that reached it
+/// [D:test-discovery-links]
 let discover (paths: string list) : Result<string list, string> =
     let roots = if List.isEmpty paths then [ "." ] else paths
+
+    // the path with every link in it resolved; a chain longer than any
+    // real one stops where it stands
+    let rec canonical (budget: int) (path: string) : string =
+        let full = IO.Path.GetFullPath path
+        let root = IO.Path.GetPathRoot full
+
+        let segs =
+            full
+                .Substring(root.Length)
+                .Split(
+                    [| IO.Path.DirectorySeparatorChar; IO.Path.AltDirectorySeparatorChar |],
+                    StringSplitOptions.RemoveEmptyEntries
+                )
+
+        let mutable cur = root
+
+        for seg in segs do
+            let next = IO.Path.Combine(cur, seg)
+
+            let target =
+                try
+                    match IO.FileInfo(next).ResolveLinkTarget false with
+                    | null -> None
+                    | t -> Some t.FullName
+                with _ ->
+                    None
+
+            cur <-
+                match target with
+                | Some t when budget > 0 -> canonical (budget - 1) t
+                | _ -> next
+
+        cur
+
+    let dirsSeen = Collections.Generic.HashSet<string>()
+    let filesSeen = Collections.Generic.HashSet<string>()
+
+    let ordinal (xs: string seq) =
+        xs |> Seq.sortWith (fun a b -> String.CompareOrdinal(a, b))
 
     let underDir (root: string) : string list =
         let found = ResizeArray<string>()
 
         let rec walk (dir: string) =
-            for f in IO.Directory.EnumerateFiles dir do
-                if (IO.Path.GetFileName f).EndsWith ".test.weir" then
-                    found.Add f
+            if dirsSeen.Add(canonical 40 dir) then
+                for f in ordinal (IO.Directory.EnumerateFiles dir) do
+                    if (IO.Path.GetFileName f).EndsWith ".test.weir" && filesSeen.Add(canonical 40 f) then
+                        found.Add f
 
-            for d in IO.Directory.EnumerateDirectories dir do
-                let name = IO.Path.GetFileName d
+                for d in ordinal (IO.Directory.EnumerateDirectories dir) do
+                    let name = IO.Path.GetFileName d
 
-                if not (name.StartsWith ".") && name <> "node_modules" then
-                    walk d
+                    if not (name.StartsWith ".") && name <> "node_modules" then
+                        walk d
 
         walk root
 
@@ -127,7 +171,10 @@ let discover (paths: string list) : Result<string list, string> =
         | [] -> Ok(acc |> List.distinct |> List.sortWith (fun a b -> String.CompareOrdinal(a, b)))
         | p :: tl ->
             if IO.File.Exists p then
-                collect (p :: acc) tl
+                if filesSeen.Add(canonical 40 p) then
+                    collect (p :: acc) tl
+                else
+                    collect acc tl
             elif IO.Directory.Exists p then
                 collect (underDir p @ acc) tl
             else

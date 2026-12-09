@@ -49,6 +49,12 @@
   `unknown option '--trace'. Did you mean '--trace'?`. `--trace` runs a
   script file, so anything else after it now gets `weir --trace runs a
   script file, and '-e' is not one`, with the usage line.
+- **`weir test` runs each file once when a symlink points back up the
+  tree.** With a directory link to a parent (`loop/up -> ..`) the same
+  test file was listed and run 41 times, once for each trip round the
+  loop. Linked directories are still followed, but a directory already
+  visited is not entered again and a file reached by two paths runs
+  once, under the first path that reached it. `--list` shows the same.
 
 ## v0.0.110
 

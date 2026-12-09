@@ -14796,6 +14796,16 @@ mkdir -p "$wtdir/empty"
 wtcode=0
 (cd "$wtdir" && "$BIN" test --bogus > /dev/null 2>&1) || wtcode=$?
 [ "$wtcode" = "2" ] || fail "weir test with an unknown option exits 2 (got $wtcode)"
+# a linked directory is followed, each real file once [D:test-discovery-links]
+if [ "$IS_WINDOWS" = "0" ]; then
+    mkdir -p "$wtdir/lp/loop"
+    printf 'print "x"\n' > "$wtdir/lp/a.test.weir"
+    ln -s .. "$wtdir/lp/loop/up"
+    wtlist=$(cd "$wtdir/lp" && "$BIN" test --list | tr '\n' ' ')
+    [ "$wtlist" = "a.test.weir " ] || fail "weir test --list through a directory link loop: got '$wtlist'"
+    wtloop=$(cd "$wtdir/lp" && "$BIN" test) || fail "weir test through a directory link loop: $wtloop"
+    echo "$wtloop" | grep -qF "0 failed, 1 passed in 1 file" || fail "a file behind a link loop runs once: $wtloop"
+fi
 echo "e2e ok: weir test finds the test files, runs each as its own process, cuts a hang, reports cases, output on failure, colour on request [D:weir-test]"
 
 # ---- the lexical keyword table renders the gated manifest -----------------

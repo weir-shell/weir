@@ -252,8 +252,10 @@ a fixture or a helper script is never run just because it sits in a
 `tests` directory. A path that is a file is run as it is, whatever it
 is called.
 Directories whose name starts with a dot are skipped, so vendored
-modules under `.weir/` are never run. `--list` prints the files and
-runs nothing.
+modules under `.weir/` are never run. A symlinked directory is
+followed, but each real file runs once, under the first path that
+reached it, so a link back to a parent does not repeat anything.
+`--list` prints the files and runs nothing.
 
 **What a test file sees.** A file named `*.test.weir` sees everything
 in a module it imports by path: the unsigned members, the types without
