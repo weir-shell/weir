@@ -325,7 +325,10 @@ type T = { [<Shrot "c">] A: int } // unknown attribute: did you mean 'Short'?
   job, `Email.create (Str.toLower input)`. The case then NEVER
   constructs (declaring module included): the one way in is the
   derived `T.create : payload -> T` — `Email.create "a@b"`,
-  `Mail.Email.create` across a module. A refusal makes `create` RAISE
+  `Mail.Email.create` across a module (a validated type named like a
+  builtin module owns `create` in the file that declares it: with a
+  validated `type Dir`, `Dir.create` builds a `Dir`
+  [D:validated-create-shadows]). A refusal makes `create` RAISE
   validate's message, located at the call: `Email.create s |> try
   result` is `Error "not an email: x"`. No `tryCreate`. Patterns READ
   it anywhere, bare or qualified (`let (Email raw) = e`). `validate`
@@ -2592,13 +2595,17 @@ print $"{fixed} {Path.isName fixed}"
   path (`let tool = "./gen.sh"` then `^$tool`).
   Stranded-script reports should cite the error codes.
 - Casing law: binding names start LOWERCASE (`let foo`, `fun x ->`);
-  uppercase is types/modules/constructors. Record fields keep their
+  uppercase is types/modules/constructors — `type cfg = …` is refused
+  at the declaration ("type names must start with an uppercase
+  letter"), as a lowercase case is. Record fields keep their
   names: `let level = cfg.LOG_LEVEL`.
   No tuple ordering (a tuple sort key refuses) — name the parts in a
   record and number them with `[<Ord n>]`. Records remain the spelling
   for anything with NAMES. Prefix minus
   follows F#'s adjacency rule: `-n`, `2 * -3`, and `f -1` (passes -1
-  as the ARGUMENT) are prefix; `x-1` and `x - 1` are subtraction —
+  as the ARGUMENT) are prefix, and at the head of an application it
+  negates the RESULT: `-f x` is `-(f x)`, `-Seq.head xs` works
+  [D:prefix-minus-app]; `x-1` and `x - 1` are subtraction —
   with `x` bound, `x-1` is never the program named `x-1`, to check and
   run alike (`^x-1` forces it) [D:dash-binding]. `-x`
   negates in x's own type (float, Duration, Size too)

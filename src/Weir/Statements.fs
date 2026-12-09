@@ -640,7 +640,7 @@ let assumeResolver (tenv: TypeEnv) : Parser.Resolver =
 // wrote. Strip every snippet+caret block, keep the diagnostic text,
 // and translate embedded positions to physical line/col
 // [D:clean-parse-dump].
-let private cleanParseDump (ll: LogicalLine) (msg: string) : string =
+let cleanParseDump (ll: LogicalLine) (msg: string) : string =
     // no-leak [D:sibling-sentinel]: FParsec may echo the assembled line or
     // list the sentinel as an expected token; the machine sentinel must
     // never surface — render both the raw char and FParsec's  escape

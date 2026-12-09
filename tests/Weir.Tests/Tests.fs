@@ -55,6 +55,7 @@ let allTests =
         hoverReflowTests
         tomlTests
         tryTests
+        callSiteTests
         orFailTests
         versionStampTests
         portMembersTests

@@ -1335,6 +1335,7 @@ and private yamlMarkerAhead (st: St) : bool =
         j < t.Length && t[j] = sibSep
 
 and private appChain (st: St) : Expr =
+    let negHead = peek st = '-'
     let head = postfixAtom st
 
     if not st.Ok then
@@ -1351,7 +1352,7 @@ and private appChain (st: St) : Expr =
         if loadHead && matches st "{|" then
             refuse st
         else
-            let mutable acc = head
+            let mutable args = []
             let mutable go = true
 
             while st.Ok && go do
@@ -1360,17 +1361,14 @@ and private appChain (st: St) : Expr =
                 if not st.Ok || isNull' a then
                     go <- false
                 else
-                    acc <- {
-                        Kind = EApp(acc, a)
-                        Span = Span.union acc.Span a.Span
-                    }
+                    args <- a :: args
 
             if not st.Ok then
                 Unchecked.defaultof<_>
             elif matches st "<<<" || matches st "$<<<" || matches st "$$<<<" then
                 refuse st
             else
-                acc
+                appChainOf negHead head (List.rev args)
 
 // atom + the suffix chain (field, index, slice); Unchecked.defaultof<_> with Ok when no
 // atom starts here, Unchecked.defaultof<_> without Ok on a refusal
@@ -4067,7 +4065,7 @@ let private typeDecl (st: St) : Stmt =
     else
         let name, _ = identSpanned st
 
-        if isNull' name then
+        if isNull' name || not (Char.IsUpper name[0]) then
             refuse st
         else
             // type parameters, each declared once

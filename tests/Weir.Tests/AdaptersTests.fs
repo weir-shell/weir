@@ -8028,6 +8028,79 @@ let validatedTypeTests =
                                 "'Mail.Email' is validated — build it with Mail.Email.create (it raises when validate refuses; `|> try result` for a Result)")
                         "qualified, from an importer")
         }
+        test
+            "a validated type this file declares owns T.create over a builtin module's member [D:validated-create-shadows]" {
+            let dir = [
+                "type Dir = Dir of string"
+                "    validate s = if Str.isEmpty s then fail \"empty\""
+            ]
+
+            runs
+                (dir
+                 @ [
+                     "let (Dir raw) = Dir.create \"x\""
+                     expectIs "raw" "\"x\""
+                     expectIs "(Dir.create \"\" |> try result)" "Error \"empty\""
+                 ])
+                "the type's constructor, not the builtin Dir.create"
+
+            let dirModule = [ "module M"; "pub " + List.head dir ] @ List.tail dir
+
+            withFiles
+                [
+                    "m.weir",
+                    dirModule
+                    @ [
+                        "let raw : Dir -> string"
+                        "let raw d ="
+                        "    match d with"
+                        "    | Dir s -> s"
+                    ]
+                    "use.weir",
+                    [
+                        "import \"./m.weir\" as M"
+                        "let d = M.Dir.create \"x\""
+                        expectIs "M.raw d" "\"x\""
+                        "let made = Path.combine (Self.scriptPath |> Path.dir) \"made\""
+                        "Dir.create made"
+                        "if not (Dir.exists made) then fail \"the builtin Dir.create is still the bare spelling\""
+                    ]
+                    "plain.weir",
+                    [
+                        "type Dir = D of string"
+                        "let made = Path.combine (Self.scriptPath |> Path.dir) \"plain\""
+                        "Dir.create made"
+                        "if not (Dir.exists made) then fail \"a type with no validate leaves Dir.create alone\""
+                    ]
+                ]
+                (fun td ->
+                    for entry in [ "use.weir"; "plain.weir" ] do
+                        Expect.isEmpty (errsAt td entry) $"{entry}: {errsAt td entry}"
+                        Expect.equal (Weir.Script.run (Path.Combine(td, entry)) []) 0 $"{entry} runs clean")
+        }
+        test "importing a file whose module name is lowercase reports the name, as checking the file does" {
+            withFiles
+                [
+                    "low.weir", [ "module lower"; "let a : int"; "let a = 1" ]
+                    "use.weir", [ "import \"./low.weir\" as L"; "print $\"{L.a}\"" ]
+                ]
+                (fun td ->
+                    Expect.exists
+                        (errsAt td "low.weir")
+                        (fun m -> m.Contains "a module name must be uppercase")
+                        "the file itself"
+
+                    let got = errsAt td "use.weir"
+
+                    Expect.exists
+                        got
+                        (fun m -> m.Contains "a module name must be uppercase")
+                        $"the import says the same: {got}"
+
+                    Expect.isFalse
+                        (got |> List.exists (fun m -> m.Contains "is not a module"))
+                        "never 'is not a module' for a file that has a module line")
+        }
         test "validate belongs to a single-case union with a payload — elsewhere a teaching error" {
             says
                 [ "type R = { a: int }"; "    validate r = ()" ]

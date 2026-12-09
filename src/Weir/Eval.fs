@@ -10020,9 +10020,15 @@ and private applyWalk (env: Scope) (body: TypedExpr) : Value =
 
 and private inFunction (env: Scope) (body: TypedExpr) : Value =
     let callSite = RunPos.Current
+    let exact = RunPos.Exact
 
     try
-        evalIn env body
+        let r = evalIn env body
+        // the caller's position again: a builtin applying a function value
+        // per element records each call at its own site [D:call-site-restored]
+        RunPos.Current <- callSite
+        RunPos.Exact <- exact
+        r
     with
     | ExitRequest _ -> reraise ()
     | ex ->
@@ -10494,10 +10500,13 @@ and [<System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices
     : System.Threading.Tasks.Task<Value> =
     Microsoft.FSharp.Core.CompilerServices.StateMachineHelpers.__runtimeAsyncReturn (
         let callSite = RunPos.Current
+        let exact = RunPos.Exact
 
         let v =
             try
                 let r = awaitFrame flow (evalAsync flow env body)
+                RunPos.Current <- callSite
+                RunPos.Exact <- exact
                 r
             with
             | ExitRequest _ ->

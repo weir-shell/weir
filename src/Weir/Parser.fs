@@ -2116,21 +2116,13 @@ let private blockArgGuard: Parser<unit, unit> =
 // after the atoms return, off the recursion path; the guard's no-op
 // error never merges into the chain's
 [<System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)>]
-let private finishAppChain (stream: CharStream<unit>) (reply: Reply<Expr list>) : Reply<Expr> =
+let private finishAppChain (stream: CharStream<unit>) (negHead: bool) (reply: Reply<Expr list>) : Reply<Expr> =
     let guard = blockArgGuard stream
 
     if guard.Status <> ReplyStatus.Ok then
         Reply(guard.Status, guard.Error)
     else
-        Reply(
-            ReplyStatus.Ok,
-            reply.Result
-            |> List.reduce (fun f a -> {
-                Kind = EApp(f, a)
-                Span = Span.union f.Span a.Span
-            }),
-            reply.Error
-        )
+        Reply(ReplyStatus.Ok, Desugar.appChainOf negHead (List.head reply.Result) (List.tail reply.Result), reply.Error)
 
 let private appChain: Parser<Expr, unit> =
     let atoms =
@@ -2166,10 +2158,11 @@ let private appChain: Parser<Expr, unit> =
                 many postfixAtom |>> fun rest -> head :: rest
 
     fun stream ->
+        let negHead = stream.Peek() = '-'
         let reply = atoms stream
 
         if reply.Status = ReplyStatus.Ok then
-            finishAppChain stream reply
+            finishAppChain stream negHead reply
         else
             Reply(reply.Status, reply.Error)
 
@@ -5924,6 +5917,21 @@ let private validateClause: Parser<Validator, unit> =
             Span = kwSpan
         }
 
+// a type name is uppercase (the casing law) [D:type-name-upper]; the
+// peek keeps the error on the name, as caseDecl's does. A scalar's own
+// name goes through to the checker's refusal [D:scalar-names-reserved]
+let private typeNameDecl: Parser<string, unit> =
+    lookAhead (opt rawWord)
+    >>= fun w ->
+        match w with
+        | Some w when
+            not (keywords.Contains w)
+            && not (Char.IsUpper w[0])
+            && not (List.contains w [ "int"; "float"; "string"; "bool"; "unit"; "seq" ])
+            ->
+            failFatally "type names must start with an uppercase letter"
+        | _ -> ident
+
 let private typeDecl =
     // a declaration-level attribute list precedes `type`
     // [D:attr-positions] ([<Tag "kind">] type K = …); once attrs are
@@ -5934,7 +5942,7 @@ let private typeDecl =
         let core =
             pipe4
                 (opt (attempt (declKeyword "pub" .>> followedBy (declKeyword "type")))
-                 .>>. (declKeyword "type" >>. ident .>>. typeParams .>> str_ws "="))
+                 .>>. (declKeyword "type" >>. typeNameDecl .>>. typeParams .>> str_ws "="))
                 (recordBody <|> unionBody)
                 (opt validateClause)
                 getPosition

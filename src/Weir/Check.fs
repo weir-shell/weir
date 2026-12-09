@@ -3707,6 +3707,19 @@ and private checkPatternShape (ctx: Ctx) (env: TypeEnv) (ty: Ty) (p: Pattern) : 
                     | _ -> teach ()
                 | _ :: _ :: _ as owners when admitted.IsNone && (ctorOwners env ctor).IsEmpty ->
                     err p.PSpan (ambiguousCaseMsg env ctor owners)
+                // no union declares the case: the name is the fault, not
+                // the scrutinee [D:unknown-case-pattern]
+                | [] when admitted.IsNone ->
+                    let known =
+                        env.Types
+                        |> Map.toSeq
+                        |> Seq.collect (fun (_, def) ->
+                            match def with
+                            | Union u -> u.Cases |> List.map fst
+                            | Record _ -> [])
+                        |> Seq.distinct
+
+                    err p.PSpan $"unknown constructor '{ctor}'{didYouMean ctor known}"
                 | _ -> teach ()
             | Ok _, ty -> err p.PSpan $"constructor patterns need a union value; this one has type {formatTy ty}"
 
@@ -6354,11 +6367,14 @@ let rec private infer (ctx: Ctx) (env: TypeEnv) (expr: Expr) : Result<TypedExpr,
                 }
             | _ -> return! err fnExpr.Span "the right side of a pipe must be a function"
         }
-    // `T.create` [D:validated-types]: the type's own namespace — a module
-    // member of the same name wins (the module was named first)
+    // `T.create` [D:validated-types]: the type's own namespace — an
+    // import's member of the same name wins (the module was named first);
+    // a type this file declares shadows a builtin module's member
+    // [D:validated-create-shadows]
     | EField({ Kind = EVar n }, "create", _) when
-        not (Map.containsKey n env.Modules && env.Modules[n].ContainsKey "create")
-        && (validatedType env n).IsSome
+        (validatedType env n).IsSome
+        && (not (Map.containsKey n env.Modules && env.Modules[n].ContainsKey "create")
+            || (not (Map.containsKey n env.ModuleTypes) && not (isImportedType env n)))
         ->
         createRef env expr.Span n
     | EField({
@@ -7953,7 +7969,34 @@ and private checkSpineOn
                             | Error e -> Error(nameHoleDefault paramTy e)
                         | _ -> Ok(List.rev acc)
 
-                    go args paramTys []
+                    let isLambda (e: Expr) =
+                        match e.Kind with
+                        | ELambda _
+                        | ELambdaPat _ -> true
+                        | _ -> false
+
+                    // a last argument that is the only thing fixing its own
+                    // parameter's type goes first, as a piped value does: a
+                    // lambda before it is then checked against a known type
+                    // [D:last-arg-anchors]
+                    let lastFirst =
+                        piped.IsNone
+                        && args.Length >= 2
+                        && args.Length = paramTys.Length
+                        && not (isLambda (List.last args))
+                        && args |> List.exists isLambda
+                        && (match resolve ctx (List.last paramTys) with
+                            | TVar _ -> true
+                            | _ -> false)
+
+                    if lastFirst then
+                        let n = args.Length - 1
+
+                        match check ctx env (List.last args) (List.last paramTys) with
+                        | Error e -> Error(nameHoleDefault (List.last paramTys) e)
+                        | Ok tlast -> go (List.take n args) paramTys [] |> Result.map (fun ts -> ts @ [ tlast ])
+                    else
+                        go args paramTys []
 
                 let fullTy =
                     List.foldBack (fun p acc -> TFun(finalTy ctx p, acc)) paramTys (finalTy ctx resultTy)
@@ -9602,7 +9645,9 @@ let bindingUsage (te: TypedExpr) : System.Collections.Generic.HashSet<string> * 
             shadowed (patNames binder) (fun () -> List.iter walkEntry body)
 
     walk te
-    free, List.ofSeq found
+    // an or-pattern's body sits under each alternative's arm
+    // [D:or-patterns]: one finding per binder [D:diagnostic-once]
+    free, List.ofSeq found |> List.distinctBy (fun u -> u.USpan)
 
 // ---- occurrences [D:lsp-rename] -------------------------------------
 // The one scope walk the editor's references, highlight and rename read
@@ -10989,7 +11034,8 @@ let warnings (te: TypedExpr) : Warning list =
         iterChildren walk te
 
     walk te
-    List.ofSeq acc
+    // one warning per position [D:diagnostic-once]
+    List.ofSeq acc |> List.distinct
 
 // ---- possible re-enumeration [D:reenum-warning] ---------------------------
 // A command-backed seq re-runs its command on every pull; a binding

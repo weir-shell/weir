@@ -60,7 +60,7 @@ let duplicateBinder (ps: Pattern list) : (string * Span) option =
 
     ps
     |> List.collect patternBinders
-    |> List.tryFind (fun (n, _) -> not (seen.Add n))
+    |> List.tryFind (fun (n, _) -> n <> "_" && not (seen.Add n))
 
 /// the hidden name a loop's `from` clause desugars through [D:loop-state]
 let loopFromKey = "|loopFrom"

@@ -55,6 +55,23 @@
   a script elsewhere names it `#sig ./sub/jp`. A path that leads
   outside the project is refused. Signatures already in a lock keep
   their names.
+- **A type name must start with an uppercase letter.** `type cfg =
+  { x: int }` was accepted, and the name then failed where it was
+  used: `from json cfg` said it was not a declared record, and
+  `cfg { x = 3 }` said `unbound variable`. In a few places, such as
+  `Env.load cfg` or a field's type, it worked. The declaration is now
+  refused with `type names must start with an uppercase letter`, for
+  `type` and `pub type`, in scripts, modules and the REPL. A script
+  that declares a lowercase type needs the name capitalised.
+- **A validated type named like a built-in module can be built.** With
+  `type Dir = Dir of string` and a `validate` block, `Dir.create "x"`
+  was refused with a message telling you to build the value with
+  `Dir.create`. In the file that declares the type, `Dir.create` is
+  now the type's constructor. If the type's case had another name
+  (`type Dir = D of string`), `Dir.create` there used to make a
+  directory; it now builds a `Dir`, and the built-in has no spelling
+  in that file. A type with no `validate`, and a validated type that
+  comes from an import (`M.Dir.create`), leave the built-in alone.
 
 ### Fixed
 
@@ -147,6 +164,40 @@
   error is shown for that statement and the following lines run. An
   indented line still continues the statement, and so do a `|>` line,
   an `else`, a `match` arm and a closing bracket at column 0.
+- **`fun _ _ -> …` is accepted.** A function that ignores two or more
+  parameters with a bare `_` — `fun _ _ -> 0`, `let f _ _ = 1` — was
+  refused with `duplicate parameter '_'`. `_` is not a name and repeats
+  freely; a repeated name (`fun x x -> …`) is still refused.
+- **"called from" names the call, not the function's own line.** When
+  a named function was passed to `Seq.map`, `Seq.iter`, `Seq.fold` and
+  the like without a lambda, and failed on an element after the first,
+  the trace said `called from` a line inside that function, and
+  `try located` returned the same line in `callers`. Both now name the
+  line that applies the function.
+- **`Tree.fold children combine root` checks over a record that holds
+  its own children.** With `type Dir = { name: string; kids: seq<Dir> }`,
+  `Tree.fold (fun d -> d.kids) … tree` was refused with `cannot
+  construct the infinite type`, and so were `Tree.walk` and
+  `Graph.reach` in the same order, while `tree |> Tree.fold …` worked.
+  The documented order now checks too.
+- **`-f x` negates the result of `f x`.** A minus sign written against
+  the head of a call was applied to the function alone, so
+  `-Seq.head xs` and `-Str.length s` were type errors, one of them
+  `expected seq<'a> -> 'a, got seq<'b> -> 'b`. It now reads as
+  `-(f x)`, as in F#. `f -1` still passes -1 as the argument, and
+  `x - 1`, `x-1`, `-x`, `-xs[0]` and `-r.f` read as before.
+- **A diagnostic in an or-pattern's body is reported once.** Under
+  `| 1 | 2 | 3 ->`, an unused binding in the body was reported three
+  times, once per alternative, and so was a warning there.
+- **A misspelled constructor in a first match arm is called unknown.**
+  `match x with | Sme n -> … | None -> …` over a parameter said
+  `constructor patterns need a scrutinee whose type is already known`.
+  It now says `unknown constructor 'Sme'. Did you mean 'Some'?`, as a
+  typo in a later arm already did.
+- **Importing a file whose `module` name is lowercase says so.** The
+  import reported that the file `is not a module; add module at the
+  top`, though it had one. It now reports `a module name must be
+  uppercase`, at the name, as checking that file does.
 
 ## v0.0.110
 

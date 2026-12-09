@@ -5037,6 +5037,41 @@ let agentFindingsTests =
                 | Ok s -> failtest $"{src} must refuse, parsed {s}"
                 | Error msg -> Expect.stringContains msg "duplicate parameter 'a'" src
         }
+        test "a bare `_` parameter repeats freely, a named one still refuses [D:pattern-binds-once]" {
+            expectValue "(fun _ _ -> 7) 1 2" (VInt 7L)
+            expectValue "let f _ _ = 7 in f 1 2" (VInt 7L)
+            expectValue "let f _ (_, _) _ = 7 in f 1 (2, 3) 4" (VInt 7L)
+
+            for src in [ "fun x x -> 1"; "let f _ x _ x = 1 in f 1 2 3 4" ] do
+                match Weir.Parser.parseExpr src with
+                | Ok s -> failtest $"{src} must refuse, parsed {s}"
+                | Error msg -> Expect.stringContains msg "duplicate parameter 'x'" src
+        }
+        test "a type name starts with an uppercase letter, refused at the declaration [D:type-name-upper]" {
+            for src, col in
+                [
+                    "type cfg = { x: int }", 6
+                    "pub type cfg = { x: int }", 10
+                    "type t = A | B", 6
+                    "type box<'a> = { v: 'a }", 6
+                    "type _T = A | B", 6
+                ] do
+                match errorsIn "tn.weir" [ src ] with
+                | d :: _ ->
+                    Expect.equal d.Message "type names must start with an uppercase letter" src
+                    Expect.equal (d.Line, d.Col) (1, col) $"{src}: on the name"
+                | [] -> failtest $"{src} must refuse"
+
+            Expect.stringContains
+                (firstErrorIn "tn.weir" [ "module M"; "type cfg = { x: int }" ]).Message
+                "type names must start with an uppercase letter"
+                "in a module"
+
+            errorsCleanIn
+                "tn.weir"
+                [ "type Cfg = { x: int }"; "let c = { x = 1 }"; "print $\"{c.x}\"" ]
+                "an uppercase name declares"
+        }
         test "a reifier word that does not fit says why [D:reifier-stage-teach]" {
             let says (src: string) (needle: string) =
                 let got = errorMsgsIn "rs.weir" [ src ]
@@ -9977,6 +10012,39 @@ let orPatternTests =
             Expect.isEmpty (errs [ decl; "let f l = match l with | A | B -> 1 | C -> 2"; "print $\"{f A}\"" ]) "covered"
             let ms = errs [ decl; "let f l = match l with | A | B -> 1"; "print $\"{f A}\"" ]
             Expect.isTrue (ms |> List.exists (fun m -> m.Contains "missing: C")) $"names C: {ms}"
+        }
+        test "a body diagnostic is reported once, however many alternatives share the body [D:diagnostic-once]" {
+            let body = [
+                "let f x ="
+                "    match x with"
+                "    | 1 | 2 | 3 ->"
+                "        let unused = 5"
+                "        Debug.peek \"a\""
+                "    | _ -> \"b\""
+                "print (f 1)"
+            ]
+
+            let ds = diagsIn "or.weir" body
+
+            Expect.equal
+                (ds
+                 |> List.filter (fun d -> d.Message.Contains "'unused' is bound")
+                 |> List.length)
+                1
+                $"{ds}"
+
+            let _, locals =
+                Weir.Check.bindingUsage (
+                    checkOk "fun x -> match x with | 1 | 2 | 3 -> (let unused = 5 in \"a\") | _ -> \"b\""
+                )
+
+            Expect.equal (locals |> List.map (fun u -> u.UName)) [ "unused" ] "the run's own walk reports it once"
+
+            Expect.equal
+                (warningsOf "fun x -> match x with | 1 | 2 | 3 -> Debug.peek \"a\" | _ -> \"b\""
+                 |> List.length)
+                1
+                "a warning in the body once"
         }
         test "a guard applies to every alternative" {
             expectValue "match 2 with | 1 | 2 when false -> 0 | 1 | 2 -> 1 | _ -> 9" (VInt 1L)
