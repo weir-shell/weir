@@ -1973,7 +1973,9 @@ turns one XML document into a record, so you can open a
 - A field matches a child element by its name without a namespace
   prefix. A default `xmlns`, like MSBuild's, is ignored, so field
   names stay plain.
-- `[<Attr>]` reads an attribute.
+- `[<Attr>]` reads an attribute. A namespace declaration
+  (`xmlns:xlink='…'`) is not an attribute, and `href` is preferred to
+  `xlink:href` when an element has both.
 - `[<Elem "ProjectReference">]` on a `seq< >` field says which
   repeated child element to collect.
 - A nested record reads a child element.

@@ -1190,6 +1190,67 @@ let boundaryTests =
                 "CDATA is text, not an element"
         }
 
+        test
+            "from xml: an xmlns declaration is never an attribute; the unprefixed one wins, two prefixed refuse [D:xml-attr-namespace]" {
+            let env2 =
+                env
+                |> declare "type XAt = { [<Attr>] id: string; [<Attr>] href: Option<string> }"
+
+            let read (doc: string) =
+                match Weir.Parser.parseStmt "src |> from xml XAt" with
+                | Ok(SExpr e) ->
+                    match Weir.Check.typecheck env2 e with
+                    | Ok te -> fun () -> Weir.Eval.eval (Map.add "src" (VSeq [ VStr doc ]) valueEnv) te
+                    | Error terr -> failtest (formatError terr)
+                | other -> failtest $"unexpected: {other}"
+
+            let row (id: string) (href: Value) =
+                VRecord("XAt", [ "id", VStr id; "href", href ])
+
+            let some (s: string) = VUnion("Some", Some(VStr s))
+            let xlink = "xmlns:xlink='http://www.w3.org/1999/xlink'"
+
+            Expect.equal
+                (read "<r xmlns:id='urn:ids' id='5'/>" ())
+                (row "5" (VUnion("None", None)))
+                "a prefix declared under the field's name is not the attribute"
+
+            Expect.equal
+                (read "<r xmlns:href='urn:h' id='5'/>" ())
+                (row "5" (VUnion("None", None)))
+                "nor does it make an absent attribute present"
+
+            Expect.stringContains
+                (Expect.throwsC (fun () -> read "<r xmlns:id='urn:ids'/>" () |> ignore) id).Message
+                "missing attribute 'id' on <r>"
+                "a declaration alone leaves the required attribute missing"
+
+            Expect.equal
+                (read $"<a {xlink} xlink:href='#x' href='#y' id='1'/>" ())
+                (row "1" (some "#y"))
+                "the unprefixed attribute is the field's"
+
+            Expect.equal
+                (read $"<a {xlink} href='#y' xlink:href='#x' id='1'/>" ())
+                (row "1" (some "#y"))
+                "in either document order"
+
+            Expect.equal
+                (read $"<a {xlink} xlink:href='#x' id='1'/>" ())
+                (row "1" (some "#x"))
+                "a lone prefixed attribute still reads by local name"
+
+            Expect.stringContains
+                (Expect.throwsC
+                    (fun () ->
+                        read $"<a {xlink} xmlns:o='urn:o' xlink:href='#x' o:href='#z' id='1'/>" ()
+                        |> ignore)
+                    id)
+                    .Message
+                "attribute 'href' on <a> for field 'href' is spelled under more than one namespace prefix (xlink:href, o:href)"
+                "two prefixed spellings are refused, never picked by document order"
+        }
+
         test "from xml: check-time laws — text-only leaves, [<Attr>]/[<Elem>] fit, no wrap, read-only [D:from-xml]" {
             Expect.stringContains
                 (checkErr "src |> from xml XInt").Message

@@ -4373,11 +4373,32 @@ let private xmlDoc
             failwith
                 $"{who}: element <{name}> repeats in <{el.Name.LocalName}> for field '{shownName}' — declare {want} to read every one: {shown}"
 
-    let attr (el: XElement) (name: string) =
-        el.Attributes()
-        |> Seq.filter (fun a -> a.Name.LocalName = name)
-        |> Seq.tryHead
-        |> Option.map (fun a -> a.Value)
+    // an xmlns declaration is never an attribute; the unprefixed
+    // attribute is the field's, a lone prefixed one reads by local name,
+    // and two prefixed ones refuse [D:xml-attr-namespace]
+    let attr (el: XElement) (name: string) (shownName: string) =
+        let named =
+            el.Attributes()
+            |> Seq.filter (fun a -> not a.IsNamespaceDeclaration && a.Name.LocalName = name)
+            |> List.ofSeq
+
+        match named |> List.tryFind (fun a -> a.Name.Namespace = XNamespace.None) with
+        | Some plain -> Some plain.Value
+        | None ->
+            match named with
+            | [] -> None
+            | [ a ] -> Some a.Value
+            | _ ->
+                let spelled =
+                    named
+                    |> List.map (fun a ->
+                        match el.GetPrefixOfNamespace a.Name.Namespace with
+                        | null -> name
+                        | p -> $"{p}:{name}")
+                    |> String.concat ", "
+
+                failwith
+                    $"{who}: attribute '{name}' on <{el.Name.LocalName}> for field '{shownName}' is spelled under more than one namespace prefix ({spelled}) and none is unprefixed — an attribute field reads one: {shown}"
 
     // a text leaf is the element's own text: child elements inside it
     // (mixed content) refuse rather than concatenate [D:from-xml-mixed]
@@ -4397,7 +4418,7 @@ let private xmlDoc
                 match Types.xmlAttr rdef name with
                 // [<Attr>]: an attribute's text — present-or-none for Option
                 | Some aname ->
-                    match ty, attr el aname with
+                    match ty, attr el aname shownName with
                     | TNamed("Option", [ TStr ]), Some s -> VUnion("Some", Some(VStr s))
                     | TNamed("Option", [ TStr ]), None -> VUnion("None", None)
                     | TStr, Some s -> VStr s

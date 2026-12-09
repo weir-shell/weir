@@ -18,6 +18,14 @@
 
 ### Fixed
 
+- **`from xml` no longer reads a namespace declaration as an
+  attribute.** `<r xmlns:id='urn:ids' id='5'/>` read into a record with
+  `[<Attr>] id: string` gave `id = "urn:ids"`; it now gives `"5"`. When
+  an element has both `href` and `xlink:href`, an `href` field reads
+  the unprefixed one whatever their order; before, the first in the
+  document won. A lone `xlink:href` still reads into `href`. Two
+  prefixed attributes with the same local name and no unprefixed one
+  are now an error naming both.
 - **`ls -la` at the prompt gets a short answer.** `ls` and `pwd` are
   weir's own values, so shell arguments after them are an error. That
   error is now one line, `'ls' is weir's seq<FileRow> value, not the ls

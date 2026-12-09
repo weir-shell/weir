@@ -276,7 +276,12 @@ of XML.
 - The root element is the top-level record.
 - A field matches a child element by local name. A default `xmlns`
   (MSBuild's) is stripped, so field names stay plain.
-- `[<Attr>]` or `[<Attr "Include">]` reads an attribute.
+- `[<Attr>]` or `[<Attr "Include">]` reads an attribute, matched by
+  local name: the unprefixed attribute if the element has one, else a
+  single prefixed one (`xlink:href` for a field `href`). Two prefixed
+  attributes with that local name and no unprefixed one are an error.
+  A namespace declaration (`xmlns`, `xmlns:xlink`) is never read as an
+  attribute.
 - `[<Elem "ProjectReference">]` names the repeated child a `seq< >`
   field reads. The default is the element type's name for
   `seq<record>`, the field name for `seq<string>`.

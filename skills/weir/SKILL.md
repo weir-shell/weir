@@ -2139,7 +2139,9 @@ doc |> Yaml.merge p |> to yaml |> Seq.iter print
   element is the top record; a field name matches a CHILD ELEMENT by
   LOCAL name (a default `xmlns` — MSBuild's — is stripped, so field
   names stay plain); `[<Attr>]`/`[<Attr "Include">]` reads an
-  ATTRIBUTE; `[<Elem "ProjectReference">]` names the REPEATED child a
+  ATTRIBUTE (the unprefixed one, else a lone prefixed one; never an
+  `xmlns` declaration [D:xml-attr-namespace]);
+  `[<Elem "ProjectReference">]` names the REPEATED child a
   `seq< >` field reads (default: the element type's name for
   `seq<record>`, the field name for `seq<string>`); a nested record
   reads a child element. Every leaf is TEXT — a field is `string`,
@@ -2152,7 +2154,8 @@ doc |> Yaml.merge p |> to yaml |> Seq.iter print
   from xml T`, decoded by BOM, else the declared encoding, else
   UTF-8). REFUSED, never guessed: a DTD [D:xml-no-dtd], an element
   that repeats under a non-`seq` field, a text field over MIXED
-  content [D:from-xml-mixed]. Encodings and limits:
+  content [D:from-xml-mixed], an attribute under two prefixes.
+  Encodings and limits:
   docs/reference/adapters.md#xml.
 
 ```weir
