@@ -11,17 +11,50 @@ let private indentOf (s: string) =
     s |> Seq.takeWhile ((=) ' ') |> Seq.length
 
 let collectBareUses (e: Expr) : (Span * string) list =
-    // traversal is Ast.exprChildren's job; only EVar collects
+    // traversal is Ast.exprChildren's job; only EVar collects — and a name
+    // a binder holds is that binding inside its scope, never the bare
+    // member [D:repl-save-scope]
     let acc = ResizeArray<Span * string>()
 
-    let rec walk (e: Expr) =
-        (match e.Kind with
-         | EVar name when Map.containsKey name Builtins.bareAliasHomes -> acc.Add(e.Span, name)
-         | _ -> ())
+    let binders (p: Pattern) (bound: Set<string>) =
+        patternBinders p |> List.fold (fun b (n, _) -> Set.add n b) bound
 
-        exprChildren e |> List.iter walk
+    let rec walk (bound: Set<string>) (e: Expr) =
+        match e.Kind with
+        | EVar name when Map.containsKey name Builtins.bareAliasHomes && not (bound.Contains name) ->
+            acc.Add(e.Span, name)
+        | ELet(n, _, v, body) ->
+            walk bound v
+            walk (Set.add n bound) body
+        | ELetPat(p, v, body) ->
+            walk bound v
+            walk (binders p bound) body
+        | ELambda(p, _, body) -> walk (Set.add p bound) body
+        | ELambdaPat(p, body) -> walk (binders p bound) body
+        | EMatch(scrut, arms) ->
+            walk bound scrut
 
-    walk e
+            for p, guard, body in arms do
+                let armBound = binders p bound
+                guard |> Option.iter (walk armBound)
+                walk armBound body
+        | EWithin(_, binder, arg, opts, body) ->
+            arg |> Option.iter (walk bound)
+            opts |> Option.iter (walk bound)
+
+            walk
+                (match binder with
+                 | Some(n, _) -> Set.add n bound
+                 | None -> bound)
+                body
+        | ERetry(_, opts, watch, body, until) ->
+            walk bound opts
+            watch |> Option.iter (walk bound)
+            walk bound body
+            until |> Option.iter (fun ((n, _), pred) -> walk (Set.add n bound) pred)
+        | _ -> exprChildren e |> List.iter (walk bound)
+
+    walk Set.empty e
     List.ofSeq acc
 
 // ---------------------------------------------------------------------------
@@ -930,7 +963,19 @@ let formatSource (path: string) (text: string) : Result<string list * bool, stri
                 | _ -> formattedBody
 
             let result = header @ trimmed
-            Ok(result, (result <> lines || not finalNewline)))
+
+            // a file of one line break is the canonical blank file: it
+            // formats to itself [D:fmt-blank-file]
+            let oneBreak = List.isEmpty result && lines = [ "" ]
+            Ok(result, not oneBreak && (result <> lines || not finalNewline)))
+
+/// the text a formatted file holds — what `weir fmt` writes and the
+/// language server's edit carries [D:lsp-requests]: the lines in the
+/// file's own line ending (CRLF reads as LF, so the platform newline would
+/// turn an LF file CRLF on Windows), ending in exactly one
+let formattedText (text: string) (lines: string list) : string =
+    let nl = if text.Contains "\r\n" then "\r\n" else "\n"
+    String.concat nl lines + nl
 
 let private rewriteUses (replacementOf: string -> string option) (uses: (Span * string) list) (line: string) : string =
     uses
@@ -982,6 +1027,70 @@ let qualifyBareAliasesExcept (bound: Set<string>) (r: Parser.Resolver) (line: st
 
 let qualifyBareAliases (r: Parser.Resolver) (line: string) : string =
     qualifyBareAliasesExcept Set.empty r line
+
+/// `qualifyBareAliasesExcept` over a statement's physical lines: the
+/// statement is assembled and parsed whole, so a name a block's `let`
+/// binds on one line is that binding on the lines below it
+/// [D:repl-save-scope]. Text that does not assemble or parse is
+/// qualified line by line
+let qualifyBareAliasesIn (bound: Set<string>) (r: Parser.Resolver) (lines: string list) : string list =
+    let perLine () =
+        lines |> List.map (qualifyBareAliasesExcept bound r)
+
+    let parsed =
+        match lines with
+        | []
+        | [ _ ] -> None
+        | _ ->
+            match lines |> List.mapi (fun i l -> i + 1, l) |> Assemble.assemble with
+            | Error _ -> None
+            | Ok lls ->
+                let stmts = lls |> List.map (fun ll -> ll, Parser.parseLineFull r ll.Text)
+
+                if
+                    stmts
+                    |> List.forall (fun (_, p) ->
+                        match p with
+                        | Ok _ -> true
+                        | Error _ -> false)
+                then
+                    Some [
+                        for ll, p in stmts do
+                            match p with
+                            | Ok stmt -> yield ll, stmt
+                            | Error _ -> ()
+                    ]
+                else
+                    None
+
+    match parsed with
+    | None -> perLine ()
+    | Some stmts ->
+        // each use at its physical place: (line, a span on that line, name)
+        let uses =
+            stmts
+            |> List.collect (fun (ll, stmt) ->
+                Parser.stmtExprs stmt
+                |> List.collect collectBareUses
+                |> List.filter (fun (_, name) -> not (bound.Contains name))
+                |> List.map (fun (sp, name) ->
+                    let line, col = Assemble.translate ll sp.Start.Col
+
+                    line,
+                    ({
+                        sp with
+                            Start = { sp.Start with Col = col }
+                     },
+                     name)))
+
+        lines
+        |> List.mapi (fun i text ->
+            rewriteUses
+                (fun name ->
+                    Map.tryFind name Builtins.bareAliasHomes
+                    |> Option.map (fun home -> $"{home}.{name}"))
+                (uses |> List.filter (fun (l, _) -> l = i + 1) |> List.map snd)
+                text)
 
 // collect command-head spans and their head names [D:command-head-alias]:
 // an ECmd's head is the literal program name, and its token sits at the
@@ -1078,18 +1187,7 @@ let formatFile (checkOnly: bool) (path: string) : int =
                         let head = Array.zeroCreate<byte> 3
                         f.Read(head, 0, 3) = 3 && head = [| 0xEFuy; 0xBBuy; 0xBFuy |]
 
-                    // the file's own line ending is kept: CRLF reads as LF, so
-                    // writing the platform newline would turn an LF file CRLF on
-                    // Windows (churn fmt --check never asked for)
-                    let nl = if text.Contains "\r\n" then "\r\n" else "\n"
-
-                    let out =
-                        if List.isEmpty result then
-                            ""
-                        else
-                            String.concat nl result + nl
-
-                    System.IO.File.WriteAllText(path, out, System.Text.UTF8Encoding(bom))
+                    System.IO.File.WriteAllText(path, formattedText text result, System.Text.UTF8Encoding(bom))
                     System.Console.Error.WriteLine $"weir fmt: formatted {Weir.Types.quoteData path}"
                     0
                 with

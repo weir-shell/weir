@@ -2914,6 +2914,20 @@ let private setupLineEditor () =
 
     loadHistory ()
 
+/// does a column-0 `line` end the unfinished entry in `buf`?
+/// [D:piped-column-zero] The assembler's answer, as a script's: the line
+/// is code at column 0 and appending it raises the statement count. A
+/// `|>` tail, an `else`, a match arm or a closing bracket keeps the count
+/// and still continues the entry
+let pipedStartsStatement (buf: string list) (line: string) : bool =
+    line.Length > 0
+    && line[0] <> ' '
+    && line[0] <> '\t'
+    && Assemble.classifyLine line = Assemble.LineKind.Code
+    && (match Assemble.statementCount (dedentEntry buf), Assemble.statementCount (dedentEntry (buf @ [ line ])) with
+        | Some a, Some b -> b > a
+        | _ -> false)
+
 // the redirected-stdin accumulator [D:repl-multiline]: a piped REPL
 // (printf '…' | weir) has no tty line editor, so it reads physical
 // lines from weir's one stdin reader. A statement that spans lines (heredoc, a
@@ -2977,6 +2991,12 @@ let private readRedirected () : string =
         // a column-0 directive never continues an open statement: it
         // ends the entry and is read next as its own line
         | line when not (List.isEmpty acc) && line.StartsWith "#" ->
+            pushBack line
+            ret (List.rev acc)
+        // a column-0 line the assembler reads as a statement of its own
+        // ends the open one, as in a script [D:piped-column-zero]: the
+        // unfinished entry errors alone and this line is read next
+        | line when not (List.isEmpty acc) && pipedStartsStatement (List.rev acc) line ->
             pushBack line
             ret (List.rev acc)
         | line ->
@@ -4967,13 +4987,13 @@ let distillSession
     // qualify bare module aliases, then desugar command-head aliases (both
     // per physical line, span-based; a multi-line heredoc/type keeps its
     // real newlines)
-    let rewrite (bound: Set<string>) (line: string) =
+    let rewrite (bound: Set<string>) (lines: string list) =
         let aliasOf n =
             if bound.Contains n then None else aliasOf n
 
-        line
-        |> Fmt.qualifyBareAliasesExcept bound r
-        |> Fmt.desugarAliasHeads (desugarR aliasOf) aliasOf
+        lines
+        |> Fmt.qualifyBareAliasesIn bound r
+        |> List.map (Fmt.desugarAliasHeads (desugarR aliasOf) aliasOf)
 
     let boundBefore =
         entries
@@ -4988,7 +5008,7 @@ let distillSession
         for e, bound in List.zip entries (List.take entries.Length boundBefore) ->
             match e with
             | SaveDef(name, physText, _) ->
-                let lines = physText.Split '\n' |> Array.toList |> List.map (rewrite bound)
+                let lines = physText.Split '\n' |> Array.toList |> rewrite bound
 
                 // a type decl, past any attribute lines above it
                 let isType =

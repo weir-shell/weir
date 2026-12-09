@@ -46,6 +46,15 @@
   relied on reading a TOML number as text must quote the value in the
   file (`mode = "0o644"`) or declare the field `int`. Quoted strings
   and dates read as before.
+- **`weir sig add ./tool` records the path from the project root.** Run
+  in `sub/`, `weir sig add ./jp` recorded `./jp`, a name
+  `weir lock verify --probe-paths` then looked for at the project root
+  and reported as `TOOL MISSING`. It now records `./sub/jp`, the name
+  the same file gets when added from the root, so verify finds it from
+  any directory. A script beside the tool can still say `#sig ./jp`;
+  a script elsewhere names it `#sig ./sub/jp`. A path that leads
+  outside the project is refused. Signatures already in a lock keep
+  their names.
 
 ### Fixed
 
@@ -96,6 +105,48 @@
   error is now the fix, with your own text:
   `argv words do not concatenate — quote the whole word: 'jsonpath={…}'`.
   The refusal for other glued shapes is one sentence.
+- **A file `weir sig`, `weir schema`, `weir module` or `weir lock` cannot
+  read, write or delete is a one-line refusal.** `weir schema types
+  <name> --out <path>` with a directory, a read-only file, a read-only
+  directory or an empty path, `weir sig remove` in a read-only
+  `.weir/sigs`, and `weir schema types` on an unreadable schema printed
+  "internal error … this is a weir bug" and exited 2. Each now names
+  the file and the reason, such as `cannot remove '…/grep.weir':
+  permission denied`, and exits 1.
+- **A `.weir/lock.json` that is a directory is refused.** `weir lock
+  verify` printed nothing and exited 0, `weir sig list` said "no sig in
+  the lock", and `weir sig add` crashed. Every command that reads the
+  lock now says `malformed lockfile — it is a directory; a lock is a
+  regular file` and exits 1.
+- **`weir --trace -e 1` says what `--trace` takes.** It printed
+  `unknown option '--trace'. Did you mean '--trace'?`. `--trace` runs a
+  script file, so anything else after it now gets `weir --trace runs a
+  script file, and '-e' is not one`, with the usage line.
+- **`weir test` runs each file once when a symlink points back up the
+  tree.** With a directory link to a parent (`loop/up -> ..`) the same
+  test file was listed and run 41 times, once for each trip round the
+  loop. Linked directories are still followed, but a directory already
+  visited is not entered again and a file reached by two paths runs
+  once, under the first path that reached it. `--list` shows the same.
+- **`weir fmt` leaves a file of only blank lines one newline.** It
+  wrote zero bytes, while the editor's format command left a newline
+  for the same text. Both now leave one newline, and that file passes
+  `weir fmt --check`. An empty file is still left empty.
+- **`#save` leaves your own names alone when they match a short
+  builtin name.** `let m = [[1; 2]] |> Seq.map (fun head -> head)` was
+  saved as `(fun head -> Seq.head)`, and `let f map = map + 1` was
+  dropped with everything that used it. A lambda or function
+  parameter, a `let` inside a block, and a name bound by a `match` arm
+  or a `for` are now kept as written wherever they are in scope, across
+  the lines of a multi-line definition too.
+- **Piped into the REPL, a line that ends in a dangling operator no
+  longer swallows the lines after it.** `printf 'let y = 1 +\n2\n"marker"\n' | weir`
+  printed one parse error and ran nothing else, and `echo hi |` or
+  `let f x =` did the same. A line at column 0 that starts its own
+  statement now ends the unfinished one, as it does in a script: the
+  error is shown for that statement and the following lines run. An
+  indented line still continues the statement, and so do a `|>` line,
+  an `else`, a `match` arm and a closing bracket at column 0.
 
 ## v0.0.110
 

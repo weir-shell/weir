@@ -1729,6 +1729,15 @@ printf 'print "a"\n\n\n' > "$fmtdir/tail.weir"
 $BIN fmt "$fmtdir/tail.weir" 2>/dev/null || fail "fmt tail.weir"
 printf 'print "a"\n' | cmp -s - "$fmtdir/tail.weir" || fail "fmt must leave exactly one final newline: $(od -c "$fmtdir/tail.weir")"
 $BIN fmt --check "$fmtdir/tail.weir" 2>/dev/null || fail "one final newline is canonical"
+# a blank-only file is one newline too, and an empty file stays empty
+# [D:fmt-blank-file]
+printf '\n\n' > "$fmtdir/blank.weir"
+$BIN fmt "$fmtdir/blank.weir" 2>/dev/null || fail "fmt blank.weir"
+printf '\n' | cmp -s - "$fmtdir/blank.weir" || fail "fmt leaves a blank-only file one newline: $(od -c "$fmtdir/blank.weir")"
+$BIN fmt --check "$fmtdir/blank.weir" 2>/dev/null || fail "a file of one newline is canonical"
+: > "$fmtdir/empty.weir"
+$BIN fmt --check "$fmtdir/empty.weir" 2>/dev/null || fail "an empty file is canonical"
+echo "e2e ok: fmt leaves a blank-only file one newline; an empty file is canonical [D:fmt-blank-file]"
 # fmt keeps the file's line ending: a CRLF file reformats as CRLF, an LF
 # file as LF on every OS (the LF cell above pins Windows' half)
 printf 'if true then\r\n  print "a"\r\n' > "$fmtdir/crlf.weir"
@@ -2255,6 +2264,18 @@ expect "destructuring: the second binding's value" 'b : string = "s"' "$out"
 out=$(printf 'let x = [1;\n\nprint (Str.toUpper "after")\nprint (Str.toUpper "later")\n' | $BIN 2>&1)
 expect "piped: a blank line ends an incomplete entry" "AFTER" "$out"
 expect "…and the next line still runs" "LATER" "$out"
+# a column-0 line ends an unfinished statement, as in a script: its error
+# shows and the lines after it run; an indented line still continues
+# [D:piped-column-zero]
+out=$(printf 'let y = 1 +\n2\nprint (Str.toUpper "after")\nprint (Str.toUpper "later")\n' | $BIN 2>&1)
+expect "piped: a dangling operator errors alone" "parse error" "$out"
+expect "piped: the column-0 line after a dangling operator runs" "2 : int" "$out"
+expect "…and the lines after it" "AFTER" "$out"
+expect "…to the end of the input" "LATER" "$out"
+out=$(printf 'echo hi |\nprint (Str.toUpper "after")\n' | $BIN 2>&1)
+expect "piped: the line after a dangling pipe runs" "AFTER" "$out"
+out=$(printf 'let y = 1 +\n  2\ny\n' | $BIN 2>&1)
+expect "piped: an indented line continues the statement" "y : int = 3" "$out"
 echo "e2e ok: piped REPL assembles multi-line statements; single-line lines each still echo"
 
 stmtdir=$(mkweirtmp)
@@ -11948,6 +11969,52 @@ else
     echo "e2e skip: unreadable entry script (POSIX mode bits, /dev/zero)"
 fi
 
+# a vendoring command that cannot read, write or delete a file refuses in
+# weir's words with exit 1 — never an internal error [D:vendor-io-refusal]
+if [ "$IS_WINDOWS" = "0" ] && [ "$(id -u)" != "0" ]; then
+    viodir=$(mkweirtmp)
+    mkdir -p "$viodir/.git" "$viodir/.weir/schemas" "$viodir/.weir/sigs" "$viodir/adir" "$viodir/rodir"
+    printf '{"type":"object","properties":{"a":{"type":"string"}},"additionalProperties":false}\n' > "$viodir/.weir/schemas/pod.json"
+    printf 'x\n' > "$viodir/.weir/sigs/grep.weir"
+    viosha=$(cut -d' ' -f1 <<< "$($HASHTOOL "$viodir/.weir/schemas/pod.json")")
+    printf '{"schemaVersion":1,"artifacts":[{"kind":"schema","name":"pod","url":"https://example.invalid/pod.json","sha256":"%s","path":"schemas/pod.json"},{"kind":"sig","name":"grep","url":"generated:help","sha256":"%s","path":"sigs/grep.weir"}]}\n' "$viosha" "$viosha" > "$viodir/.weir/lock.json"
+    : > "$viodir/ro.weir"
+    chmod 444 "$viodir/ro.weir"
+    chmod 555 "$viodir/rodir"
+    for o in adir ro.weir rodir/x.weir ''; do
+        rc=0; out=$(cd "$viodir" && $BIN schema types pod --out "$o" 2>&1) || rc=$?
+        [ "$rc" = "1" ] || fail "schema types --out '$o' exits 1, got $rc: $out"
+        case "$out" in *"internal error"*) fail "schema types --out '$o' is a refusal: $out" ;; esac
+        expect "schema types --out '$o' refuses in one line" "weir schema types: " "$out"
+    done
+    chmod 000 "$viodir/.weir/schemas/pod.json"
+    rc=0; out=$(cd "$viodir" && $BIN schema types pod --out - 2>&1) || rc=$?
+    chmod 644 "$viodir/.weir/schemas/pod.json"
+    [ "$rc" = "1" ] || fail "schema types on an unreadable schema exits 1, got $rc: $out"
+    expect "an unreadable vendored schema is named" "cannot read $viodir/.weir/schemas/pod.json: permission denied" "$out"
+    chmod 555 "$viodir/.weir/sigs"
+    rc=0; out=$(cd "$viodir" && $BIN sig remove grep 2>&1) || rc=$?
+    chmod 755 "$viodir/.weir/sigs"
+    [ "$rc" = "1" ] || fail "sig remove in a read-only sigs/ exits 1, got $rc: $out"
+    expect "sig remove in a read-only sigs/ names the file" "weir sig remove: cannot remove '$viodir/.weir/sigs/grep.weir': permission denied" "$out"
+    chmod 444 "$viodir/.weir/lock.json"; chmod 555 "$viodir/.weir"
+    rc=0; out=$(cd "$viodir" && $BIN schema remove pod 2>&1) || rc=$?
+    chmod 755 "$viodir/.weir"
+    [ "$rc" = "1" ] || fail "schema remove with an unwritable lock exits 1, got $rc: $out"
+    expect "an unwritable lock is named" "weir schema remove: cannot write '$viodir/.weir/lock.json': permission denied" "$out"
+    rm -f "$viodir/.weir/lock.json"
+    mkdir "$viodir/.weir/lock.json"
+    for c in "sig add grep" "sig list" "sig remove grep" "lock verify" "lock list" "lock restore" "schema list" "module list"; do
+        rc=0; out=$(cd "$viodir" && $BIN $c 2>&1) || rc=$?
+        [ "$rc" = "1" ] || fail "'$c' with a directory for a lock exits 1, got $rc: $out"
+        expect "'$c' refuses a lock that is a directory" "malformed lockfile — it is a directory" "$out"
+    done
+    chmod -R u+rwX "$viodir"
+    rm -rf "$viodir"
+else
+    echo "e2e skip: vendoring I/O refusals (POSIX mode bits, unprivileged)"
+fi
+
 # a source file must be UTF-8 [D:source-utf8]: the first invalid byte is a
 # located refusal (entry and import alike), never a silent U+FFFD; a BOM
 # and CRLF still read
@@ -14750,6 +14817,16 @@ mkdir -p "$wtdir/empty"
 wtcode=0
 (cd "$wtdir" && "$BIN" test --bogus > /dev/null 2>&1) || wtcode=$?
 [ "$wtcode" = "2" ] || fail "weir test with an unknown option exits 2 (got $wtcode)"
+# a linked directory is followed, each real file once [D:test-discovery-links]
+if [ "$IS_WINDOWS" = "0" ]; then
+    mkdir -p "$wtdir/lp/loop"
+    printf 'print "x"\n' > "$wtdir/lp/a.test.weir"
+    ln -s .. "$wtdir/lp/loop/up"
+    wtlist=$(cd "$wtdir/lp" && "$BIN" test --list | tr '\n' ' ')
+    [ "$wtlist" = "a.test.weir " ] || fail "weir test --list through a directory link loop: got '$wtlist'"
+    wtloop=$(cd "$wtdir/lp" && "$BIN" test) || fail "weir test through a directory link loop: $wtloop"
+    echo "$wtloop" | grep -qF "0 failed, 1 passed in 1 file" || fail "a file behind a link loop runs once: $wtloop"
+fi
 echo "e2e ok: weir test finds the test files, runs each as its own process, cuts a hang, reports cases, output on failure, colour on request [D:weir-test]"
 
 # ---- the lexical keyword table renders the gated manifest -----------------
@@ -15421,6 +15498,32 @@ cgout=$(cd "$cgdir" && $BIN sig update 2>&1) && fail "sig update must refuse a s
 [ -e "$cgdir/pwned" ] && fail "sig update ran a file the lock names by path"
 echo "$cgout" | grep -qF "update runs no file a lock names by path" || fail "sig update must say why it refused: $cgout"
 echo "e2e ok: cli groups (six old spellings refuse naming the new one and write nothing; module/lock/schema list; remove deletes files and entry; a missing name refuses; sig update runs no file named by path)"
+# a tool added by path from a subdirectory is recorded from the project
+# root, so verify --probe-paths finds it from anywhere and a script beside
+# the tool still reads it [D:sig-root-relative]
+if [ "$IS_WINDOWS" = "0" ]; then
+    srdir=$(mkweirtmp)
+    mkdir -p "$srdir/.git" "$srdir/.weir" "$srdir/sub"
+    printf '#!/bin/sh\ncase "$1" in --version) echo "jp 1.0";; *) echo "Usage: jp [OPTIONS]"; echo "  -v, --verbose   be loud";; esac\n' > "$srdir/sub/jp"
+    chmod +x "$srdir/sub/jp"
+    srout=$(cd "$srdir/sub" && $BIN sig add ./jp 2>&1) || fail "sig add ./jp from a subdirectory: $srout"
+    expect "sig add from a subdirectory records the path from the root" "added sig ./sub/jp " "$srout"
+    [ -f "$srdir/.weir/sigs/%2E%2Fsub%2Fjp.weir" ] || fail "the signature file is named for the recorded path: $(ls "$srdir/.weir/sigs")"
+    for from in "$srdir" "$srdir/sub"; do
+        srout=$(cd "$from" && $BIN lock verify --probe-paths 2>&1) || fail "verify --probe-paths from $from: $srout"
+        expect "verify --probe-paths finds it from $(basename "$from")" "sig ./sub/jp: ok (hash + version)" "$srout"
+    done
+    printf '#sig ./jp\n./jp --verbos\n' > "$srdir/sub/s.weir"
+    srout=$(cd "$srdir/sub" && $BIN check s.weir 2>&1) || true
+    expect "#sig ./jp beside the tool reads the recorded signature" "unknown flag '--verbos' for ./jp" "$srout"
+    printf '#sig ./sub/jp\n./sub/jp --verbos\n' > "$srdir/r.weir"
+    srout=$(cd "$srdir" && $BIN check r.weir 2>&1) || true
+    expect "#sig by the recorded name reads it" "unknown flag '--verbos' for ./sub/jp" "$srout"
+    rc=0; srout=$(cd "$srdir/sub" && $BIN sig add ../../jp 2>&1) || rc=$?
+    [ "$rc" = "1" ] || fail "sig add outside the project root exits 1, got $rc: $srout"
+    expect "a path outside the project root is refused" "outside the project root" "$srout"
+    rm -rf "$srdir"
+fi
 
 # ---- Log.setLevel: a script sets its own level [D:log-set-level] ----------
 lsdir=$(mkweirtmp)
@@ -18627,6 +18730,12 @@ grep -qF "+ t.weir:3: git rev-parse" "$dbgdir/err2" || fail "WEIR_TRACE=1 must t
 (cd "$dbgdir" && "$BIN" t.weir 2>"$dbgdir/err3" >/dev/null) || fail "the untraced run failed"
 [ ! -s "$dbgdir/err3" ] || fail "an untraced run writes no trace: $(cat "$dbgdir/err3")"
 echo "e2e ok: command trace (file:line, words bounded, Secret masked, stdout untouched, WEIR_TRACE) [D:command-trace]"
+# --trace before another option names what --trace takes — never a
+# did-you-mean for the option that was typed [D:trace-takes-script]
+rc=0; out=$("$BIN" --trace -e 1 2>&1) || rc=$?
+[ "$rc" = "2" ] || fail "--trace -e exits 2, got $rc: $out"
+case "$out" in *"Did you mean"*) fail "--trace -e must not suggest --trace: $out" ;; esac
+expect "--trace -e says --trace runs a script" "weir --trace runs a script file, and '-e' is not one — usage: weir --trace <script> [args...]" "$out"
 # Debug.peek hands its value on and shows it at its line; Debug.break
 # without a terminal is skipped with a note; check warns at both
 cat > "$dbgdir/p.weir" <<'WEOF'

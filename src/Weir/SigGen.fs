@@ -2086,11 +2086,17 @@ module SigGen =
                             // user-level sig serves the REPL's Tab only, so
                             // verify/restore never see it and no #sig reads it
                             let dest = IO.Path.Combine(dir, sigFileName tool)
-                            IO.Directory.CreateDirectory dir |> ignore
-                            Contracts.AtomicFile.replaceFile dest (Text.UTF8Encoding(false).GetBytes text)
 
-                            Ok
-                                $"added sig {tool} to {dest} ({surfaceNote}, source: {fullSource}, version: {versionNote}{cutTail}) — user-level: the REPL's Tab reads it in every directory; no lock entry"
+                            try
+                                IO.Directory.CreateDirectory dir |> ignore
+                                Contracts.AtomicFile.replaceFile dest (Text.UTF8Encoding(false).GetBytes text)
+
+                                Ok
+                                    $"added sig {tool} to {dest} ({surfaceNote}, source: {fullSource}, version: {versionNote}{cutTail}) — user-level: the REPL's Tab reads it in every directory; no lock entry"
+                            with
+                            | :? UnauthorizedAccessException
+                            | :? IO.IOException as ex ->
+                                Error $"cannot write '{Types.quoteData dest}': {Contracts.ioReason ex}"
                         | None ->
                             let rel = "sigs/" + sigFileName tool
 
@@ -2171,32 +2177,34 @@ module SigGen =
                                                 entries
                                                 |> List.filter (fun e -> not (e.Kind = "sig" && e.Name = tool))
 
-                                            Contracts.writeLock weirDir (others @ [ entry ])
+                                            Contracts.tryWriteLock weirDir (others @ [ entry ])
+                                            |> Result.bind (fun () ->
 
-                                            // this tool's file under the legacy name is
-                                            // superseded — unless another entry owns that
-                                            // name [D:sig-probe-bounds]
-                                            let legacy = "sigs/" + legacySigFileName tool
+                                                // this tool's file under the legacy name is
+                                                // superseded — unless another entry owns that
+                                                // name [D:sig-probe-bounds]
+                                                let legacy = "sigs/" + legacySigFileName tool
 
-                                            if
-                                                legacy <> "sigs/" + sigFileName tool
-                                                && entries
-                                                   |> List.exists (fun e ->
-                                                       e.Kind = "sig"
-                                                       && e.Name = tool
-                                                       && e.Path.Replace('\\', '/') = legacy)
-                                                && not (
-                                                    others
-                                                    |> List.exists (fun e -> e.Path.Replace('\\', '/') = legacy)
-                                                )
-                                            then
-                                                try
-                                                    IO.File.Delete(IO.Path.Combine(weirDir, legacy))
-                                                with _ ->
-                                                    ()
+                                                if
+                                                    legacy <> "sigs/" + sigFileName tool
+                                                    && entries
+                                                       |> List.exists (fun e ->
+                                                           e.Kind = "sig"
+                                                           && e.Name = tool
+                                                           && e.Path.Replace('\\', '/') = legacy)
+                                                    && not (
+                                                        others
+                                                        |> List.exists (fun e ->
+                                                            e.Path.Replace('\\', '/') = legacy)
+                                                    )
+                                                then
+                                                    try
+                                                        IO.File.Delete(IO.Path.Combine(weirDir, legacy))
+                                                    with _ ->
+                                                        ()
 
-                                            Ok
-                                                $"added sig {tool} ({surfaceNote}, source: {fullSource}, version: {versionNote}{cutTail}{movedNote}) — partial by default; verify and mark exhaustive by hand"))))
+                                                Ok
+                                                    $"added sig {tool} ({surfaceNote}, source: {fullSource}, version: {versionNote}{cutTail}{movedNote}) — partial by default; verify and mark exhaustive by hand")))))
                 finally
                     try
                         IO.File.Delete tmp

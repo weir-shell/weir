@@ -98,7 +98,8 @@ writes nothing and exits nonzero if the file isn't formatted, which is
 what you want in CI.
 
 - A shebang line is left exactly as written, and a formatted file ends
-  in one newline.
+  in one newline. A file of only blank lines becomes that one newline;
+  an empty file stays empty.
 - A file that doesn't parse isn't touched; the error names its line.
 - Line breaks are read as check reads them (LF, CRLF or a bare CR).
 - In an init file, every `#session` field is seated at column 4.
@@ -252,8 +253,10 @@ a fixture or a helper script is never run just because it sits in a
 `tests` directory. A path that is a file is run as it is, whatever it
 is called.
 Directories whose name starts with a dot are skipped, so vendored
-modules under `.weir/` are never run. `--list` prints the files and
-runs nothing.
+modules under `.weir/` are never run. A symlinked directory is
+followed, but each real file runs once, under the first path that
+reached it, so a link back to a parent does not repeat anything.
+`--list` prints the files and runs nothing.
 
 **What a test file sees.** A file named `*.test.weir` sees everything
 in a module it imports by path: the unsigned members, the types without
@@ -331,6 +334,13 @@ The signature records the tool's version: the first line of its
 `--version` output (some tools, like az, print pages of environment
 details), with runs of whitespace collapsed and a trailing list of
 library versions dropped (curl's `libcurl/8.18.0 OpenSSL/3.5.5 …`).
+
+A tool given by path (`weir sig add ./tools/jp`) is recorded by its
+path from the project root, the directory holding `.weir/`: run from
+`sub/`, `weir sig add ./jp` records `./sub/jp`. A script names it that
+way (`#sig ./sub/jp`), or as it sees the tool from its own directory
+(`#sig ./jp` in `sub/`). A path outside the project is refused; an
+absolute path is recorded as written.
 
 `weir lock verify` compares it with the installed tool's version and
 reports any difference at all. It probes only a tool named plainly

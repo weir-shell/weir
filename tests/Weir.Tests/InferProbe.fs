@@ -795,6 +795,21 @@ let saveQualify =
                 "Seq.map stays"
         }
 
+        test "a name a lambda, a let, a match arm or a loop binds is not qualified inside its scope [D:repl-save-scope]" {
+            for src, want in
+                [
+                    "[[1]] |> map (fun head -> head)", "[[1]] |> Seq.map (fun head -> head)"
+                    "let f map = map + 1", "let f map = map + 1"
+                    "let x = (let head = [1] |> head in head)", "let x = (let head = [1] |> Seq.head in head)"
+                    "match [1] with | head :: _ -> head | _ -> [2] |> head",
+                    "match [1] with | head :: _ -> head | _ -> [2] |> Seq.head"
+                    "for head in [[1]] do print (show (head |> last))",
+                    "for head in [[1]] do print (show (head |> Seq.last))"
+                    "[1] |> map (fun (head, last) -> head)", "[1] |> Seq.map (fun (head, last) -> head)"
+                ] do
+                Expect.equal (Fmt.qualifyBareAliases r src) want src
+        }
+
         test "the saved round-trip CHECKS [D:repl-save]" {
             // simulate a #save output: a binding, injected type decls,
             // and a discard-wrapped bare-alias echo — then weir check it

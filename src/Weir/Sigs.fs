@@ -436,7 +436,14 @@ let resolveSigFile (scriptDir: string) (decl: SigDecl) : Result<string, string> 
                 | Some other ->
                     Error
                         $"#sig {decl.Tool}: sigs/{sigFileName decl.Tool} is the signature of '{Eval.sanitizeTtyEcho other}' (the lock records it under its legacy name) — regenerate that one, which moves it to its own name: weir sig add '{Eval.sanitizeTtyEcho other}'"
-                | None -> Ok current
+                | None when IO.File.Exists current -> Ok current
+                | None ->
+                    // a path the script names from its own directory is
+                    // recorded from the project root [D:sig-root-relative]
+                    match Contracts.rootRelativeTool weirDir scriptDir decl.Tool with
+                    | Ok rooted when rooted <> decl.Tool && IO.File.Exists(at (sigFileName rooted)) ->
+                        Ok(at (sigFileName rooted))
+                    | _ -> Ok current
 
 // the decl's head line carries the TYPE's doc, never a field's or a
 // case's (a doc above it attaches to the type name), so it is skipped
