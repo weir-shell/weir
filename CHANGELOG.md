@@ -18,6 +18,14 @@
 
 ### Fixed
 
+- **YAML written in flow style at the start of a line is refused, as
+  it already was after a key.** `{name: web}` on a line of its own read
+  as a key named `{name` with the value `web}`, so a typed read
+  returned a record of `None`s without complaint; `[a: b]` and a nested
+  `{replicas: 3}` line did the same. They now fail with `flow style is
+  outside the yaml subset`. The empty `{}` and `[]` still read. A
+  `- item` line among a mapping's keys, which is not valid YAML, read
+  as a key named `- item`; it is now an error naming the line.
 - **`from xml` no longer reads a namespace declaration as an
   attribute.** `<r xmlns:id='urn:ids' id='5'/>` read into a record with
   `[<Attr>] id: string` gave `id = "urn:ids"`; it now gives `"5"`. When

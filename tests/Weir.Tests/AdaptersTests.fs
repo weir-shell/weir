@@ -2343,6 +2343,38 @@ let boundaryTests =
                 "populated flow in seq item rejects"
         }
 
+        test
+            "populated flow opening a line refuses, and a '- ' item among mapping keys refuses [D:yaml-line-start-flow]" {
+            let flow = "flow style is outside the yaml subset"
+
+            Expect.stringContains (yamlErr [ "{name: web}" ]) $"line 1: {flow}" "never the key '{name'"
+            Expect.stringContains (yamlErr [ "{name: web, port: 80}" ]) $"line 1: {flow}" "the flow teaching, two pairs"
+            Expect.stringContains (yamlErr [ "[a: b]" ]) $"line 1: {flow}" "a flow sequence too"
+            Expect.stringContains (yamlErr [ "spec:"; "  {replicas: 3}" ]) $"line 2: {flow}" "as a nested block line"
+            Expect.stringContains (yamlErr [ "{a: 1,"; " b: 2}" ]) $"line 1: {flow}" "a flow mapping over two lines"
+            Expect.stringContains (yamlErr [ "name: web"; "{port: 80}" ]) $"line 2: {flow}" "among a mapping's keys"
+            Expect.stringContains (yamlErr [ "- name: web"; "  [a: b]" ]) $"line 2: {flow}" "inside a compact item"
+
+            match yamlDoc [ "{}" ], yamlDoc [ "[ ]" ], yamlDoc [ "spec:"; "  {}" ] with
+            | Weir.Yaml.NMap([], _), Weir.Yaml.NSeq([], _), Weir.Yaml.NMap([ ("spec", Weir.Yaml.NMap([], _)) ], _) -> ()
+            | other -> failtest $"the empty flow collections still read: {other}"
+
+            Expect.stringContains
+                (yamlErr [ "spec:"; "  name: web"; "  - port: 80" ])
+                "line 3: a '- ' sequence item cannot sit among a mapping's keys"
+                "never a key named '- port'"
+
+            Expect.stringContains
+                (yamlErr [ "name: web"; "- a" ])
+                "line 2: a '- ' sequence item cannot sit among a mapping's keys"
+                "at the root too"
+
+            // kubectl's zero-indent sequence under a valueless key still reads
+            match yamlDoc [ "items:"; "- a"; "- b"; "kind: List" ] with
+            | Weir.Yaml.NMap([ ("items", Weir.Yaml.NSeq([ _; _ ], _)); ("kind", _) ], _) -> ()
+            | other -> failtest $"zero-indent sequence: {other}"
+        }
+
         test "multi-line quoted scalars read: flow folding, both quote styles, both positions [D:quoted-fold]" {
             let scalarOf d =
                 match d with
