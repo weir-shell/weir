@@ -68,6 +68,11 @@
 - **A diagnostic in an or-pattern's body is reported once.** Under
   `| 1 | 2 | 3 ->`, an unused binding in the body was reported three
   times, once per alternative, and so was a warning there.
+- **A misspelled constructor in a first match arm is called unknown.**
+  `match x with | Sme n -> … | None -> …` over a parameter said
+  `constructor patterns need a scrutinee whose type is already known`.
+  It now says `unknown constructor 'Sme'. Did you mean 'Some'?`, as a
+  typo in a later arm already did.
 
 ## v0.0.110
 

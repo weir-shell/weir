@@ -3681,6 +3681,19 @@ and private checkPatternShape (ctx: Ctx) (env: TypeEnv) (ty: Ty) (p: Pattern) : 
                     | _ -> teach ()
                 | _ :: _ :: _ as owners when admitted.IsNone && (ctorOwners env ctor).IsEmpty ->
                     err p.PSpan (ambiguousCaseMsg env ctor owners)
+                // no union declares the case: the name is the fault, not
+                // the scrutinee [D:unknown-case-pattern]
+                | [] when admitted.IsNone ->
+                    let known =
+                        env.Types
+                        |> Map.toSeq
+                        |> Seq.collect (fun (_, def) ->
+                            match def with
+                            | Union u -> u.Cases |> List.map fst
+                            | Record _ -> [])
+                        |> Seq.distinct
+
+                    err p.PSpan $"unknown constructor '{ctor}'{didYouMean ctor known}"
                 | _ -> teach ()
             | Ok _, ty -> err p.PSpan $"constructor patterns need a union value; this one has type {formatTy ty}"
 

@@ -2352,6 +2352,37 @@ let ambiguousCtorTests =
                 Expect.stringContains d.Message "match on already-typed data" ""
             | [] -> failtest "an ambiguous-owner scrutinee must still be refused"
         }
+        test
+            "a constructor no union declares is unknown, with a did-you-mean — in the first arm too [D:unknown-case-pattern]" {
+            let first (lines: string list) =
+                match analyze lines |> List.filter (fun d -> d.Severity = "error") with
+                | d :: _ -> d
+                | [] -> failtest $"must refuse: {lines}"
+
+            let d =
+                first [
+                    "let f x = match x with | Sme n -> n | None -> 0"
+                    "print (show (f (Some 1)))"
+                ]
+
+            Expect.equal d.Message "unknown constructor 'Sme'. Did you mean 'Some'?" "the name is the fault"
+            Expect.equal (d.Line, d.Col) (1, 26) "at the pattern"
+
+            Expect.equal
+                (first [ "let f x = match x with | Zzzqq -> 1 | _ -> 0"; "print (show (f 1))" ]).Message
+                "unknown constructor 'Zzzqq'"
+                "nothing near: no suggestion"
+
+            Expect.stringContains
+                (first [
+                    "type Shade = Dark | Light"
+                    "let f x = match x with | Drk -> 1 | _ -> 0"
+                    "print \"n\""
+                ])
+                    .Message
+                "unknown constructor 'Drk'. Did you mean 'Dark'?"
+                "a declared union's case is suggested"
+        }
         test "scrutinee inference reaches nested payloads and keeps exhaustiveness [D:match-scrutinee-infer]" {
             // a nested constructor resolves the payload's union (Option's
             // param here) across arms — the shared scrutinee var carries it
