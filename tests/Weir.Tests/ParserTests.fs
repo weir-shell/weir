@@ -5047,6 +5047,31 @@ let agentFindingsTests =
                 | Ok s -> failtest $"{src} must refuse, parsed {s}"
                 | Error msg -> Expect.stringContains msg "duplicate parameter 'x'" src
         }
+        test "a type name starts with an uppercase letter, refused at the declaration [D:type-name-upper]" {
+            for src, col in
+                [
+                    "type cfg = { x: int }", 6
+                    "pub type cfg = { x: int }", 10
+                    "type t = A | B", 6
+                    "type box<'a> = { v: 'a }", 6
+                    "type _T = A | B", 6
+                ] do
+                match errorsIn "tn.weir" [ src ] with
+                | d :: _ ->
+                    Expect.equal d.Message "type names must start with an uppercase letter" src
+                    Expect.equal (d.Line, d.Col) (1, col) $"{src}: on the name"
+                | [] -> failtest $"{src} must refuse"
+
+            Expect.stringContains
+                (firstErrorIn "tn.weir" [ "module M"; "type cfg = { x: int }" ]).Message
+                "type names must start with an uppercase letter"
+                "in a module"
+
+            errorsCleanIn
+                "tn.weir"
+                [ "type Cfg = { x: int }"; "let c = { x = 1 }"; "print $\"{c.x}\"" ]
+                "an uppercase name declares"
+        }
         test "a reifier word that does not fit says why [D:reifier-stage-teach]" {
             let says (src: string) (needle: string) =
                 let got = errorMsgsIn "rs.weir" [ src ]

@@ -261,6 +261,33 @@ let inferRules =
                 | Error m -> failtestf "the all-keywords draft must check: %s" m
         }
 
+        test "generated type names are uppercase [D:type-name-upper]" {
+            let text =
+                renderJson
+                    "Top"
+                    "{\"metadata\": {\"a\": 1}, \"kube-system\": {\"b\": 2}, \"9lives\": {\"c\": 3}, \"_under\": {\"d\": 4}, \"items\": [{\"e\": 5}]}"
+
+            let names =
+                System.Text.RegularExpressions.Regex.Matches(text, @"(?m)^\s*type\s+(\S+)")
+                |> Seq.map (fun m -> m.Groups[1].Value)
+                |> List.ofSeq
+
+            Expect.isGreaterThan names.Length 4 $"a type per nested object: {text}"
+
+            for n in names do
+                Expect.isTrue (System.Char.IsUpper n[0]) $"'{n}' in {text}"
+
+            for key in
+                [
+                    "#/definitions/opts"
+                    "#/$defs/kube-system"
+                    "io.k8s.api.core.v1.pod"
+                    "9lives"
+                    "_x"
+                ] do
+                let stem = Weir.SchemaTypes.defStem key
+                Expect.isTrue (System.Char.IsUpper stem[0]) $"schema types: '{key}' names '{stem}'"
+        }
         test "keyword key ROUNDTRIP: the draft checks, READS and WRITES the wire key [D:infer-wire-sanitize]" {
             match Infer.infer Parser.keywords takenBase Infer.Json "InTy" [ "{\"in\": 2}" ] with
             | Error e -> failtestf "infer failed: %s" e

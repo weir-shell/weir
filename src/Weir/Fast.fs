@@ -4067,7 +4067,7 @@ let private typeDecl (st: St) : Stmt =
     else
         let name, _ = identSpanned st
 
-        if isNull' name then
+        if isNull' name || not (Char.IsUpper name[0]) then
             refuse st
         else
             // type parameters, each declared once

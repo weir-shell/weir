@@ -2582,7 +2582,9 @@ print $"{fixed} {Path.isName fixed}"
   path (`let tool = "./gen.sh"` then `^$tool`).
   Stranded-script reports should cite the error codes.
 - Casing law: binding names start LOWERCASE (`let foo`, `fun x ->`);
-  uppercase is types/modules/constructors. Record fields keep their
+  uppercase is types/modules/constructors — `type cfg = …` is refused
+  at the declaration ("type names must start with an uppercase
+  letter"), as a lowercase case is. Record fields keep their
   names: `let level = cfg.LOG_LEVEL`.
   No tuple ordering (a tuple sort key refuses) — name the parts in a
   record and number them with `[<Ord n>]`. Records remain the spelling

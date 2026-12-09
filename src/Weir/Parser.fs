@@ -5924,6 +5924,21 @@ let private validateClause: Parser<Validator, unit> =
             Span = kwSpan
         }
 
+// a type name is uppercase (the casing law) [D:type-name-upper]; the
+// peek keeps the error on the name, as caseDecl's does. A scalar's own
+// name goes through to the checker's refusal [D:scalar-names-reserved]
+let private typeNameDecl: Parser<string, unit> =
+    lookAhead (opt rawWord)
+    >>= fun w ->
+        match w with
+        | Some w when
+            not (keywords.Contains w)
+            && not (Char.IsUpper w[0])
+            && not (List.contains w [ "int"; "float"; "string"; "bool"; "unit"; "seq" ])
+            ->
+            failFatally "type names must start with an uppercase letter"
+        | _ -> ident
+
 let private typeDecl =
     // a declaration-level attribute list precedes `type`
     // [D:attr-positions] ([<Tag "kind">] type K = …); once attrs are
@@ -5934,7 +5949,7 @@ let private typeDecl =
         let core =
             pipe4
                 (opt (attempt (declKeyword "pub" .>> followedBy (declKeyword "type")))
-                 .>>. (declKeyword "type" >>. ident .>>. typeParams .>> str_ws "="))
+                 .>>. (declKeyword "type" >>. typeNameDecl .>>. typeParams .>> str_ws "="))
                 (recordBody <|> unionBody)
                 (opt validateClause)
                 getPosition

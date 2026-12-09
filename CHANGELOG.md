@@ -16,6 +16,17 @@
   `https://github.com/weir-shell/weir#editors/fresh`. It colors `.weir`
   files and weir shebang scripts and starts `weir lsp`.
 
+### Changed
+
+- **A type name must start with an uppercase letter.** `type cfg =
+  { x: int }` was accepted, and the name then failed where it was
+  used: `from json cfg` said it was not a declared record, and
+  `cfg { x = 3 }` said `unbound variable`. In a few places, such as
+  `Env.load cfg` or a field's type, it worked. The declaration is now
+  refused with `type names must start with an uppercase letter`, for
+  `type` and `pub type`, in scripts, modules and the REPL. A script
+  that declares a lowercase type needs the name capitalised.
+
 ### Fixed
 
 - **`ls -la` at the prompt gets a short answer.** `ls` and `pwd` are

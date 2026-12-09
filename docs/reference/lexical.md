@@ -47,6 +47,13 @@ let Foo = 1 // binding names start lowercase
 print $"{Foo}"
 ```
 
+A type's name starts with an uppercase letter, and a lowercase one is
+refused where it is declared:
+
+```weir-error
+type cfg = { x: int } // type names must start with an uppercase letter
+```
+
 ## Keywords
 
 A keyword can't be used as a name — `let let = 1` is refused with
