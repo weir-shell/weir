@@ -2912,6 +2912,44 @@ while read -r p; do
 done < "$widir/both.txt"
 echo "e2e ok: nested within tmp — two dirs, both removed"
 
+# a directory that cannot be removed is an error naming it
+# [D:within-tmp-cleanup-error]; the block's own error wins and the cleanup
+# failure rides as a note; a directory that is already gone is fine.
+# POSIX only (the refusal is a permission), and root removes anything
+if [ "$IS_WINDOWS" != "1" ] && [ "$(id -u)" != "0" ]; then
+    cat > "$widir/stuck.weir" <<'WEOF'
+within tmp d
+    [d] |> File.write "stuck.txt"
+    sh -c $"mkdir {d}/ro && touch {d}/ro/f && chmod 500 {d}/ro"
+print "unreachable"
+WEOF
+    rc=0; sout=$( cd "$widir" && $BIN stuck.weir 2>&1 ) || rc=$?
+    stuck=$(cat "$widir/stuck.txt")
+    chmod -R u+rwx "$stuck" 2>/dev/null; rm -rf "$stuck"
+    [ $rc -ne 0 ] || fail "a tmp dir that cannot be removed must fail the script: $sout"
+    echo "$sout" | grep -qF "within tmp: permission denied: $stuck" || fail "the cleanup error names the directory: $sout"
+    echo "$sout" | grep -qF "unreachable" && fail "the script must stop at the failed cleanup: $sout"
+    cat > "$widir/stuckraise.weir" <<'WEOF'
+within tmp d
+    [d] |> File.write "stuck.txt"
+    sh -c $"mkdir {d}/ro && touch {d}/ro/f && chmod 500 {d}/ro"
+    fail "boom"
+WEOF
+    rc=0; sout=$( cd "$widir" && $BIN stuckraise.weir 2>&1 ) || rc=$?
+    stuck=$(cat "$widir/stuck.txt")
+    chmod -R u+rwx "$stuck" 2>/dev/null; rm -rf "$stuck"
+    [ $rc -ne 0 ] || fail "the block's raise must propagate: $sout"
+    echo "$sout" | grep -qF "error: boom" || fail "the block's own error wins: $sout"
+    echo "$sout" | grep -qF "the cleanup ALSO failed — within tmp: permission denied: $stuck" || fail "the cleanup failure is a note: $sout"
+    cat > "$widir/vanished.weir" <<'WEOF'
+within tmp d
+    Dir.deleteAll d
+print "vanished ok"
+WEOF
+    sout=$($BIN "$widir/vanished.weir" 2>&1) || fail "a tmp dir that is already gone is fine: $sout"
+    expect "within tmp — a directory that cannot be removed is an error, a note under the block's own error, and a vanished one is fine" "vanished ok" "$sout"
+fi
+
 # statement position: a non-command non-unit block still hits the
 # existing discard teaching (mode-from-position, no new rule)
 cat > "$widir/disc.weir" <<'WEOF'

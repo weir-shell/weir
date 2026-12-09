@@ -117,7 +117,11 @@ The exceptions, all by design:
 ## `tmp`
 
 Creates a fresh directory and binds its path. It is fine for the
-block to remove the directory itself before it exits:
+block to remove the directory itself before it exits. A directory that
+cannot be removed at the exit (a read-only subtree, say) is an error
+naming it: `within tmp: permission denied: /tmp/weir-tmp-…`. If the
+block is already failing, its own error is the one reported and the
+cleanup failure is a note on stderr.
 
 ```weir
 let digest = within tmp d

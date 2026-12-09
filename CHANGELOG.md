@@ -16,6 +16,17 @@
   `https://github.com/weir-shell/weir#editors/fresh`. It colors `.weir`
   files and weir shebang scripts and starts `weir lsp`.
 
+### Changed
+
+- **`within tmp` fails when it cannot remove its directory.** A
+  directory with a read-only subtree was left behind in the temp
+  folder, and the script went on with exit 0 and no message. The scope
+  now raises `within tmp: permission denied: /tmp/weir-tmp-…`, so a
+  script that leaked such a directory now stops there. If the block is
+  already failing, its own error is the one reported and the cleanup
+  failure is a note on stderr. A directory the block removed itself is
+  still fine.
+
 ### Fixed
 
 - **A `|>` under the arms pipes the whole `match` wherever the `match`

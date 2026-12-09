@@ -7551,11 +7551,26 @@ let inline private armScoped
     (release: unit -> unit)
     (body: TypedExpr)
     : Value =
+    // a release that fails while the body's own raise unwinds is a note
+    // on stderr, as an `always` cleanup's is [D:within-tmp-cleanup-error]
+    let mutable completed = false
+
     try
         let r = ev env' body
+        completed <- true
         r
     finally
-        Session.releaseFrame frame release
+        if completed then
+            Session.releaseFrame frame release
+        else
+            try
+                Session.releaseFrame frame release
+            with
+            | :? ExitRequest -> reraise ()
+            | ce ->
+                eprintfn
+                    "within/always: the cleanup ALSO failed — %s (the original error wins)"
+                    (sanitizeIfTty System.Console.IsErrorRedirected ce.Message)
 
 let inline private armServe
     ([<InlineIfLambda>] ev: Scope -> TypedExpr -> Value)
@@ -8989,8 +9004,7 @@ and private withinScope
         // kind tmp [D:within-scopes]: a fresh unique directory,
         // bound as the binder for the block; removed on every
         // exit, normal and raise alike (the raise path is the
-        // important guarantee). The delete is best-effort (a
-        // vanished dir is fine).
+        // important guarantee).
         let binderName = binderOf "tmp"
 
         let dir =
@@ -9004,9 +9018,22 @@ and private withinScope
         // [D:plan-within-tmp]
         PlanMode.noteTmp dir
 
+        // a directory that is gone is fine; one that could not be
+        // removed is an error naming it [D:within-tmp-cleanup-error]
         let release () =
-            deleteTreeQuiet dir
+            let failure =
+                try
+                    System.IO.Directory.Delete(dir, true)
+                    None
+                with
+                | :? System.IO.DirectoryNotFoundException -> None
+                | _ when not (System.IO.Directory.Exists dir) -> None
+                | :? System.UnauthorizedAccessException ->
+                    Some $"within tmp: permission denied: {quoteData dir} — the directory could not be removed"
+                | e -> Some $"within tmp: cannot remove {quoteData dir} — {quoteData e.Message}"
+
             Session.deregisterTmpDir dir
+            failure |> Option.iter failwith
 
         struct (env.Add(binderName, (VStr dir)), release)
     | _ -> unreachable "withinScope takes the lock, cd, env, proc and tmp kinds"
