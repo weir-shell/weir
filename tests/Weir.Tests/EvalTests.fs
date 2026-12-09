@@ -2058,6 +2058,27 @@ let optionSweepTests =
 
             expectValue "Tree.fold (fun n -> []) (fun n rs -> n + Seq.length rs) 7" (VInt 7L)
         }
+        test "a walk over a self-referential record checks with the root last, as piped [D:last-arg-anchors]" {
+            let decls = [
+                "type Dir = { name: string; kids: seq<Dir> }"
+                "let tree = { name = \"root\"; kids = [{ name = \"a\"; kids = [] }] }"
+            ]
+
+            for use' in
+                [
+                    "print (Tree.fold (fun d -> d.kids) (fun _ rs -> 1 + Seq.sum rs) tree)"
+                    "print (tree |> Tree.fold (fun d -> d.kids) (fun _ rs -> 1 + Seq.sum rs))"
+                    "Tree.walk (fun d -> d.kids) tree"
+                    "Graph.reach (fun d -> d.name) (fun d -> d.kids) tree |> Seq.iter (fun d -> print d.name)"
+                ] do
+                cleanIn "walk.weir" (decls @ [ use' ]) use'
+
+            mustSayIn
+                "walk.weir"
+                (decls @ [ "Tree.walk (fun d -> d.name) tree" ])
+                "expected seq<Dir>, got string"
+                "the accessor is checked against the root's record"
+        }
         test "Tree.fold: depth costs no host stack; an endless tree meets the budget [D:tree-fold]" {
             expectValue
                 "Tree.fold (fun n -> if n < 50000 then [n + 1] else []) (fun n rs -> 1 + Seq.sum rs) 1"

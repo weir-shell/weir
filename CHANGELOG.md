@@ -42,6 +42,12 @@
   the trace said `called from` a line inside that function, and
   `try located` returned the same line in `callers`. Both now name the
   line that applies the function.
+- **`Tree.fold children combine root` checks over a record that holds
+  its own children.** With `type Dir = { name: string; kids: seq<Dir> }`,
+  `Tree.fold (fun d -> d.kids) … tree` was refused with `cannot
+  construct the infinite type`, and so were `Tree.walk` and
+  `Graph.reach` in the same order, while `tree |> Tree.fold …` worked.
+  The documented order now checks too.
 
 ## v0.0.110
 

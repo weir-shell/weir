@@ -7927,7 +7927,34 @@ and private checkSpineOn
                             | Error e -> Error(nameHoleDefault paramTy e)
                         | _ -> Ok(List.rev acc)
 
-                    go args paramTys []
+                    let isLambda (e: Expr) =
+                        match e.Kind with
+                        | ELambda _
+                        | ELambdaPat _ -> true
+                        | _ -> false
+
+                    // a last argument that is the only thing fixing its own
+                    // parameter's type goes first, as a piped value does: a
+                    // lambda before it is then checked against a known type
+                    // [D:last-arg-anchors]
+                    let lastFirst =
+                        piped.IsNone
+                        && args.Length >= 2
+                        && args.Length = paramTys.Length
+                        && not (isLambda (List.last args))
+                        && args |> List.exists isLambda
+                        && (match resolve ctx (List.last paramTys) with
+                            | TVar _ -> true
+                            | _ -> false)
+
+                    if lastFirst then
+                        let n = args.Length - 1
+
+                        match check ctx env (List.last args) (List.last paramTys) with
+                        | Error e -> Error(nameHoleDefault (List.last paramTys) e)
+                        | Ok tlast -> go (List.take n args) paramTys [] |> Result.map (fun ts -> ts @ [ tlast ])
+                    else
+                        go args paramTys []
 
                 let fullTy =
                     List.foldBack (fun p acc -> TFun(finalTy ctx p, acc)) paramTys (finalTy ctx resultTy)
