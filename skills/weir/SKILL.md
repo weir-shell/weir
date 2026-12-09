@@ -689,7 +689,8 @@ print $"exit {r.exitCode} timed={r.elapsed >= 0ms}"
   physical time — `t + 24h` means exactly 24 hours). `Instant.now ()`;
   `Instant.parse` reads ISO 8601 (`Z` or numeric offsets, normalized
   to UTC; a bare date is midnight UTC, and a time with no offset is
-  read as UTC); `Instant.parseWith`/`tryParseWith` read NAMED formats
+  read as UTC; digits past MILLISECONDS are DROPPED, not rounded:
+  `.123999Z` is `.123Z` [D:instant-ms-truncate]); `Instant.parseWith`/`tryParseWith` read NAMED formats
   for log lines and cert dates — `%Y %m %d %e %b %H %M %S %f %z`,
   prefix semantics (the line's tail rides free), no `%z` means UTC; a
   defect in the FORMAT itself raises from `tryParseWith` too.

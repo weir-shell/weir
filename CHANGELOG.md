@@ -49,6 +49,12 @@
 
 ### Fixed
 
+- **The docs now say that `Instant` drops digits below a millisecond.**
+  `Instant.parse "2026-08-14T12:00:00.123999Z"` is `…00.123Z`: an
+  `Instant` holds whole milliseconds and a finer fraction is cut, not
+  rounded, in `[<Iso8601>]` fields too. That was the behaviour and is
+  unchanged; the reference, the guide and `#help Instant.parse` now
+  state it.
 - **`to yaml` escapes U+FFFE and U+FFFF.** YAML does not allow these
   two characters in a document, and a string holding one was written
   raw, so PyYAML rejected the file. They are now written as `"\uFFFE"`

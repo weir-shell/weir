@@ -42,6 +42,13 @@ Durations and sizes have literals ([Lexical](lexical.md#duration-literals));
 instants come from `Instant.now ()`, `Instant.parse` or
 `Instant.parseWith`.
 
+An `Instant` holds whole milliseconds. Reading a timestamp with a
+finer fraction drops the digits past the third; it does not round:
+`Instant.parse "2026-08-14T12:00:00.123999Z"` is `…12:00:00.123Z`, and
+`.9999Z` is `.999Z`, never the next second. The `[<Iso8601>]` codec
+reads the same way, so a microsecond timestamp read from JSON and
+written back comes out in milliseconds.
+
 Arithmetic works within a type where it makes sense. Across types it
 doesn't exist, and the errors name the conversion (`Duration.toMillis`,
 `Size.parse`, `Instant.epochMs`).

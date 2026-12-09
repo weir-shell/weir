@@ -5060,6 +5060,23 @@ let instantTests =
 
             Expect.stringContains (checkErr "5m - Instant.now ()").Message "flip it" "Duration minus a point teaches"
         }
+        test
+            "Instant reads keep whole milliseconds: digits past them are dropped, never rounded [D:instant-ms-truncate]" {
+            Expect.equal
+                (run "show (Instant.parse \"2026-08-14T12:00:00.123999Z\")")
+                (VStr "2026-08-14T12:00:00.123Z")
+                ".123999 is .123, not .124"
+
+            Expect.equal
+                (run "show (Instant.parse \"2026-08-14T12:00:00.9999Z\")")
+                (VStr "2026-08-14T12:00:00.999Z")
+                "never carried into the next second"
+
+            Expect.equal
+                (run "show (Instant.parse \"2026-08-14T12:00:00.0009Z\")")
+                (VStr "2026-08-14T12:00:00Z")
+                "a sub-millisecond fraction is zero"
+        }
         test "parse: offsets normalize to UTC; bare date is midnight UTC; fractional keeps ms; tryParse asks" {
             Expect.equal
                 (run "Instant.parse \"2026-08-14T14:00:00+02:00\" == Instant.parse \"2026-08-14T12:00:00Z\"")

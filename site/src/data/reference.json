@@ -743,7 +743,7 @@
         {
           "name": "parse",
           "signature": "Instant.parse (text: string) : Instant",
-          "summary": "Parse an ISO 8601 timestamp with Z or a numeric offset, converted to UTC. A bare date means midnight UTC. Raises on anything else; use tryParse to get an Option instead.",
+          "summary": "Parse an ISO 8601 timestamp with Z or a numeric offset, converted to UTC. A bare date means midnight UTC. An Instant holds whole milliseconds: fraction digits past the third are dropped, not rounded (.123999Z is .123Z). Raises on anything else; use tryParse to get an Option instead.",
           "example": "Instant.parse \u00222026-08-14T12:00:00Z\u0022",
           "pointer": null
         },

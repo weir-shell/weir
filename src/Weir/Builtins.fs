@@ -8251,7 +8251,7 @@ let builtinDocs: Lazy<Map<string, BuiltinDoc>> =
             |> named [ "unit" ]
             "Instant.parse",
             bd
-                "Parse an ISO 8601 timestamp with Z or a numeric offset, converted to UTC. A bare date means midnight UTC. Raises on anything else; use tryParse to get an Option instead."
+                "Parse an ISO 8601 timestamp with Z or a numeric offset, converted to UTC. A bare date means midnight UTC. An Instant holds whole milliseconds: fraction digits past the third are dropped, not rounded (.123999Z is .123Z). Raises on anything else; use tryParse to get an Option instead."
                 (Some "Instant.parse \"2026-08-14T12:00:00Z\"")
                 None
             |> named [ "text" ]

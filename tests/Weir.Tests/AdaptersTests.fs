@@ -5591,6 +5591,21 @@ let wireCodecTests =
         "CodecEv { at = Instant.parse \"2026-08-14T12:00:00.250Z\"; ms = Instant.parse \"2026-08-14T12:00:00.250Z\"; sec = Instant.parse \"2026-08-14T12:00:00Z\"; took = 1500ms; every = 2m; size = Size.parse \"1KiB\"; seen = None; marks = [Instant.ofEpochMs 5] }"
 
     testList "declared codecs [D:wire-codecs]" [
+        test "[<Iso8601>] reads whole milliseconds: finer digits are dropped, not rounded [D:instant-ms-truncate]" {
+            let tenv = env |> declare "type IsoEv = { [<Iso8601>] at: Instant }"
+
+            Expect.equal
+                (runIn
+                    tenv
+                    "[\"{\\\"at\\\":\\\"2026-08-14T12:00:00.123999Z\\\"}\"] |> from json IsoEv |> to json |> Seq.head")
+                (VStr "{\"at\":\"2026-08-14T12:00:00.123Z\"}")
+                "json: .123999 reads as .123"
+
+            Expect.equal
+                (runIn tenv "[\"at: 2026-08-14T12:00:00.9999Z\"] |> from yaml IsoEv |> to yaml |> Seq.head")
+                (VStr "at: \"2026-08-14T12:00:00.999Z\"")
+                "yaml: .9999 is .999, never the next second"
+        }
         test "every codec round-trips through JSON and YAML; the wire shape is the declared encoding" {
             Expect.equal
                 (runIn te $"[ {value} ] |> to jsonl |> Seq.freeze")
