@@ -1,20 +1,6 @@
 # Changelog
 
-## v0.0.111
-
-### Added
-
-- **A test file sees a module's private members and types.** A file
-  named `*.test.weir` that imports a module by path can call its
-  unsigned members and use its types without `pub`, so a private
-  helper is tested without exporting it. Any other file is refused as
-  before, and so is a test file importing a vendored module
-  (`weir:name`). The rule follows the file's name, so `weir check` and
-  the editor see what `weir test` runs.
-- **A language pack for the Fresh editor.** In Fresh, choose
-  "Package: Install from URL" and enter
-  `https://github.com/weir-shell/weir#editors/fresh`. It colors `.weir`
-  files and weir shebang scripts and starts `weir lsp`.
+## v0.0.112
 
 ### Changed
 
@@ -162,14 +148,6 @@
   `cmd`), the failure was located at the later line that first read
   `b`, both in the error and in `try located`. It is now located where
   the pipeline starts, as for `let a = cmd`.
-- **`ls -la` at the prompt gets a short answer.** `ls` and `pwd` are
-  weir's own values, so shell arguments after them are an error. That
-  error is now one line, `'ls' is weir's seq<FileRow> value, not the ls
-  program — run that with ^ls`, and the prompt adds the lasting fix:
-  `#alias ls = ls` in `init.weir` makes `ls` the program. Before, the
-  error and its hint ran to four lines. An argument weir could not read
-  as code, such as `/usr/bin/c++`, printed a list of expected tokens;
-  it now gets the same answer.
 - **A pasted `-o jsonpath='…'` is told how to write it.** weir does
   not join a quoted piece to the word before it, and said so in six
   lines about other cases. For a quote glued to a plain prefix the
@@ -252,6 +230,33 @@
   import reported that the file `is not a module; add module at the
   top`, though it had one. It now reports `a module name must be
   uppercase`, at the name, as checking that file does.
+
+## v0.0.111
+
+### Added
+
+- **A test file sees a module's private members and types.** A file
+  named `*.test.weir` that imports a module by path can call its
+  unsigned members and use its types without `pub`, so a private
+  helper is tested without exporting it. Any other file is refused as
+  before, and so is a test file importing a vendored module
+  (`weir:name`). The rule follows the file's name, so `weir check` and
+  the editor see what `weir test` runs.
+- **A language pack for the Fresh editor.** In Fresh, choose
+  "Package: Install from URL" and enter
+  `https://github.com/weir-shell/weir#editors/fresh`. It colors `.weir`
+  files and weir shebang scripts and starts `weir lsp`.
+
+### Fixed
+
+- **`ls -la` at the prompt gets a short answer.** `ls` and `pwd` are
+  weir's own values, so shell arguments after them are an error. That
+  error is now one line, `'ls' is weir's seq<FileRow> value, not the ls
+  program — run that with ^ls`, and the prompt adds the lasting fix:
+  `#alias ls = ls` in `init.weir` makes `ls` the program. Before, the
+  error and its hint ran to four lines. An argument weir could not read
+  as code, such as `/usr/bin/c++`, printed a list of expected tokens;
+  it now gets the same answer.
 
 ## v0.0.110
 
