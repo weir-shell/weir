@@ -244,6 +244,11 @@ key that isn't a weir name (`requires-python`).
   `int`.
 - `inf` and `nan` parse, but are an error in a `float` field (weir
   floats are finite).
+- A `string` (or `Secret`) field takes a TOML string. A number or
+  boolean there is an error, `expected string, got a number`, as in
+  `from json`: `mode = 0o644` is the integer 420, so quote it
+  (`mode = "0o644"`) to keep the text. This is where TOML differs from
+  YAML, whose unquoted scalars read into a string field as written.
 - A date or time reads as its text. An offset date-time
   (`2024-03-01T10:00:00Z`; lowercase `t`/`z` and TOML 1.1's
   seconds-less `10:00Z` included) reads into an `[<Iso8601>]` `Instant`
@@ -276,7 +281,12 @@ of XML.
 - The root element is the top-level record.
 - A field matches a child element by local name. A default `xmlns`
   (MSBuild's) is stripped, so field names stay plain.
-- `[<Attr>]` or `[<Attr "Include">]` reads an attribute.
+- `[<Attr>]` or `[<Attr "Include">]` reads an attribute, matched by
+  local name: the unprefixed attribute if the element has one, else a
+  single prefixed one (`xlink:href` for a field `href`). Two prefixed
+  attributes with that local name and no unprefixed one are an error.
+  A namespace declaration (`xmlns`, `xmlns:xlink`) is never read as an
+  attribute.
 - `[<Elem "ProjectReference">]` names the repeated child a `seq< >`
   field reads. The default is the element type's name for
   `seq<record>`, the field name for `seq<string>`.
@@ -383,6 +393,13 @@ pods |> Seq.iter (fun p -> print $"{p.name}: {p.status} ({show p.restarts} resta
   running).
 - A missing column is an error listing the headers found; a bad cell
   is reported with its row and column.
+- A row must sit under its header. If unbroken text runs across the
+  position where a column starts — a right-aligned number, or a value
+  wider than its column, as `df` and `ps` print — and a field reads
+  the column on either side, the row is an error naming the line, the
+  column and the text; it is never cut in two. Text that ends at a
+  column's start, values with spaces, and a last column of any width
+  are fine. Split such output on whitespace instead (`Str.words`).
 - The result is already a seq of rows: no `seq`/`stream`/`Map` around
   the type. There is no `to table`.
 
@@ -561,6 +578,9 @@ print $"{back.took}"
 - A codec applies to a `T`, `Option<T>` or `seq<T>` field and must fit
   the field's type, checked at the declaration.
 - `[<Iso8601>]` reads a JSON or YAML time without an offset as UTC.
+- `[<Iso8601>]` keeps whole milliseconds: fraction digits past the
+  third are dropped on read, not rounded (`.123999Z` reads as `.123Z`
+  and is written back that way).
 - `[<EpochSec>]` and `[<Seconds>]` raise on sub-second precision rather
   than drop it.
 - Codecs affect only `to`/`from` `json`, `jsonl` and `yaml`; `show` and

@@ -54,6 +54,30 @@ let evalTests =
             expectValue "1 - 2" (VInt -1)
             expectValue "1-2" (VInt -1)
         }
+        test "prefix minus at the head of an application negates the result: -f x is -(f x) [D:prefix-minus-app]" {
+            expectValue "let f x = x + 1 in -f 2" (VInt -3)
+            expectValue "-Seq.head [3; 4]" (VInt -3)
+            expectValue "-Str.length \"abc\"" (VInt -3)
+            expectValue "let g a b = a * 10 + b in -g 1 2" (VInt -12)
+            expectValue "let f x = x + 1 in -f 2 + 1" (VInt -2)
+            expectValue "let f x = x + 1 in 1 - -f 2" (VInt 4)
+            expectValue "let f x = x + 1 in -f 2 |> f" (VInt -2)
+            expectValue "-Float.abs 2.0" (VFloat -2.0)
+            Expect.equal (show (parse "-f x y")) "(let |neg ((f x) y) (- (- |neg |neg) |neg))" "one operand, bound once"
+        }
+        test "prefix minus as an argument stays the argument; a literal head is no function [D:prefix-minus-app]" {
+            expectValue "let g a b = a * 10 + b in let x = 7 in g -x 1" (VInt -69)
+            expectValue "let g a b = a * 10 + b in 7 |> g -1" (VInt -3)
+            expectValue "let xs = [3; 4] in -xs[1] + -xs[0]" (VInt -7)
+            expectValue "let r = {| f = 5 |} in -r.f" (VInt -5)
+            expectValue "let x = 7 in (-x) + 1" (VInt -6)
+            Expect.stringContains (checkErr "-3 4").Message "not a function" "a negative literal applied"
+
+            Expect.stringContains
+                (checkErr "let x = 3 in (-x) 4").Message
+                "not a function"
+                "a parenthesized negation applied"
+        }
         test "prefix minus needs adjacency: '- 5' is not an operand" {
             match Weir.Parser.parseExpr "(- 5)" with
             | Error _ -> ()
@@ -2058,6 +2082,27 @@ let optionSweepTests =
 
             expectValue "Tree.fold (fun n -> []) (fun n rs -> n + Seq.length rs) 7" (VInt 7L)
         }
+        test "a walk over a self-referential record checks with the root last, as piped [D:last-arg-anchors]" {
+            let decls = [
+                "type Dir = { name: string; kids: seq<Dir> }"
+                "let tree = { name = \"root\"; kids = [{ name = \"a\"; kids = [] }] }"
+            ]
+
+            for use' in
+                [
+                    "print (Tree.fold (fun d -> d.kids) (fun _ rs -> 1 + Seq.sum rs) tree)"
+                    "print (tree |> Tree.fold (fun d -> d.kids) (fun _ rs -> 1 + Seq.sum rs))"
+                    "Tree.walk (fun d -> d.kids) tree"
+                    "Graph.reach (fun d -> d.name) (fun d -> d.kids) tree |> Seq.iter (fun d -> print d.name)"
+                ] do
+                cleanIn "walk.weir" (decls @ [ use' ]) use'
+
+            mustSayIn
+                "walk.weir"
+                (decls @ [ "Tree.walk (fun d -> d.name) tree" ])
+                "expected seq<Dir>, got string"
+                "the accessor is checked against the root's record"
+        }
         test "Tree.fold: depth costs no host stack; an endless tree meets the budget [D:tree-fold]" {
             expectValue
                 "Tree.fold (fun n -> if n < 50000 then [n + 1] else []) (fun n rs -> 1 + Seq.sum rs) 1"
@@ -2917,6 +2962,33 @@ let fsMemberTests =
             // missing directory
             let ex4 = Expect.throwsC (fun () -> run $"Dir.deleteAll \"{d}\"" |> ignore) id
             Expect.stringContains ex4.Message "no such directory:" "absent asserts"
+        }
+        test "a listing sorts names by code point, as Seq.sort does [D:str-order-code-points]" {
+            let d =
+                match run "Path.newTempDir ()" with
+                | VStr s -> weirPath s
+                | v -> failtest $"unexpected {v}"
+
+            // U+FF5E is one unit above the surrogates; U+1F600 is a pair
+            let bmp, astral = "\uFF5E.txt", "\U0001F600.txt"
+
+            for n in [ astral; bmp ] do
+                System.IO.File.WriteAllText(System.IO.Path.Combine(d, n), "")
+
+            let names (e: string) =
+                match run $"{e} |> Seq.freeze" with
+                | VSeq items ->
+                    items
+                    |> Seq.map (function
+                        | VStr s -> s
+                        | v -> failtest $"unexpected {v}")
+                    |> List.ofSeq
+                | v -> failtest $"unexpected {v}"
+
+            Expect.equal (names $"Dir.list \"{d}\" |> Seq.map Path.fileName") [ bmp; astral ] "Dir.list"
+            Expect.equal (names $"Dir.stat \"{d}\" |> Seq.map (fun f -> f.name)") [ bmp; astral ] "Dir.stat"
+            Expect.equal (names $"Path.glob \"{d}/*.txt\" |> Seq.map Path.fileName") [ bmp; astral ] "Path.glob"
+            run $"Dir.deleteAll \"{d}\"" |> ignore
         }
         test "Dir.create is the idempotent exception; Dir.list is full-path sorted both-kinds" {
             let d =
@@ -5060,6 +5132,23 @@ let instantTests =
 
             Expect.stringContains (checkErr "5m - Instant.now ()").Message "flip it" "Duration minus a point teaches"
         }
+        test
+            "Instant reads keep whole milliseconds: digits past them are dropped, never rounded [D:instant-ms-truncate]" {
+            Expect.equal
+                (run "show (Instant.parse \"2026-08-14T12:00:00.123999Z\")")
+                (VStr "2026-08-14T12:00:00.123Z")
+                ".123999 is .123, not .124"
+
+            Expect.equal
+                (run "show (Instant.parse \"2026-08-14T12:00:00.9999Z\")")
+                (VStr "2026-08-14T12:00:00.999Z")
+                "never carried into the next second"
+
+            Expect.equal
+                (run "show (Instant.parse \"2026-08-14T12:00:00.0009Z\")")
+                (VStr "2026-08-14T12:00:00Z")
+                "a sub-millisecond fraction is zero"
+        }
         test "parse: offsets normalize to UTC; bare date is midnight UTC; fractional keeps ms; tryParse asks" {
             Expect.equal
                 (run "Instant.parse \"2026-08-14T14:00:00+02:00\" == Instant.parse \"2026-08-14T12:00:00Z\"")
@@ -7020,6 +7109,51 @@ let pendingMonoTests =
                 ]
                 "floats do not join"
                 "the block form"
+        }
+    ]
+
+// sequenced: the run's same-statement test is one per process, and a
+// script run beside this one would answer for it
+let callSiteTests =
+    testSequenced
+    <| testList "call sites [D:call-site-restored]" [
+        test
+            "a named function a builtin applies is called from the builtin's line on every element [D:call-site-restored]" {
+            withTempDir "weir-call-site" (fun dir ->
+                let entry = Path.Combine(dir, "t.weir")
+
+                File.WriteAllLines(
+                    entry,
+                    [
+                        "let check n ="
+                        "    if n > 1 then fail $\"bad {n}\""
+                        "    n"
+                        "let keep n ="
+                        "    if n > 1 then fail $\"bad {n}\""
+                        "    true"
+                        "let add acc n ="
+                        "    if n > 1 then fail $\"bad {n}\""
+                        "    acc + n"
+                        "let each n ="
+                        "    if n > 1 then fail $\"bad {n}\""
+                        "let line r ="
+                        "    match r with"
+                        "    | Ok _ -> 0"
+                        "    | Error e -> (e.callers |> Seq.head).line"
+                        "let got = ["
+                        "    line ([1; 2] |> Seq.map check |> Seq.sum |> try located)"
+                        "    line ([1; 2] |> Seq.iter each |> try located)"
+                        "    line ([1; 2] |> Seq.where keep |> Seq.length |> try located)"
+                        "    line ([1; 2] |> Seq.fold add 0 |> try located)"
+                        "    line ([1; 2; 3] |> Seq.sortBy check |> Seq.length |> try located)"
+                        "    line ([1; 2] |> Seq.pmap check |> Seq.sum |> try located)"
+                        "]"
+                        "let shown = got |> Seq.map (fun n -> $\"{n}\") |> Str.join \",\""
+                        "if shown <> \"17,18,19,20,21,22\" then fail shown"
+                    ]
+                )
+
+                Expect.equal (Weir.Script.run entry []) 0 "every call site is its own line")
         }
     ]
 

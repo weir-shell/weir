@@ -138,13 +138,17 @@ let private lsEnumerate (cwd: string) : seq<Value> =
             DirectoryInfo(cwd).GetFileSystemInfos()
         with
         | :? System.UnauthorizedAccessException -> failwith $"ls: permission denied: {quoteData cwd}"
+        | :? System.IO.DirectoryNotFoundException ->
+            failwith $"ls: the working directory no longer exists: {quoteData cwd}"
         | :? System.IO.IOException as e -> failwith $"ls: cannot access {quoteData cwd} — {quoteData e.Message}"
 
-    // sorted by name, ordinal [D:ls-sort]: the third discovery
-    // surface joins Dir.list/Path.glob's rule (F# string compare
-    // is ordinal — case-sensitive, uppercase first, never the
-    // locale; coreutils ls inherits LC_COLLATE, weir does not)
-    infos |> Array.sortBy (fun i -> i.Name) |> Seq.map lsRow
+    // sorted by name, by code point [D:ls-sort]
+    // [D:str-order-code-points]: the third discovery surface joins
+    // Dir.list/Path.glob's rule — case-sensitive, uppercase first,
+    // never the locale; coreutils ls inherits LC_COLLATE, weir does not
+    infos
+    |> Array.sortWith (fun a b -> CodePoints.compare a.Name b.Name)
+    |> Seq.map lsRow
 
 // cwd bound at construction — the `within cd` capture Eval's rebinder uses
 // [D:ambient-capture-within]; the directory read stays lazy inside the delay
@@ -1497,7 +1501,7 @@ let private globWalk (rootFs: string) (pattern: string) : seq<string> =
             try
                 System.IO.Directory.EnumerateFileSystemEntries dirFs
                 |> Seq.map System.IO.Path.GetFileName
-                |> Seq.sort
+                |> Seq.sortWith CodePoints.compare
                 |> List.ofSeq
             with _ -> []
 
@@ -4920,11 +4924,11 @@ let private envVarsFor (snap: (string * string) list list option) : Value =
     VSeq(
         Seq.delay (fun () ->
             // hashtable order is noise [D:ls-sort]: sorted by name,
-            // the same ordinal rule. (fromFile/ofPairs stay in given
+            // the same code-point rule. (fromFile/ofPairs stay in given
             // order — there the order is the author's information,
             // the YMap argument.)
             Session.envVarsIn (snap |> Option.defaultWith Session.envOverlay)
-            |> Seq.sortBy fst
+            |> Seq.sortWith (fun (a, _) (b, _) -> CodePoints.compare a b)
             |> Seq.map (fun (k, v) -> recordOf envVarDef [ VStr k; VStr v ]))
     )
 
@@ -5963,7 +5967,9 @@ let private dirMembers: (string * Ty * Value) list = [
             // is Path.glob's job
             VSeq(
                 ioGuarded "Dir.list" r (fun () ->
-                    System.IO.Directory.EnumerateFileSystemEntries r |> Seq.sort |> List.ofSeq)
+                    System.IO.Directory.EnumerateFileSystemEntries r
+                    |> Seq.sortWith CodePoints.compare
+                    |> List.ofSeq)
                 |> Seq.map VStr
             )
         | v -> unreachable $"the checker rejects 'Dir.list' on {formatValue v}")
@@ -5985,7 +5991,7 @@ let private dirMembers: (string * Ty * Value) list = [
             VSeq(
                 ioGuarded "Dir.stat" r (fun () ->
                     DirectoryInfo(r).GetFileSystemInfos()
-                    |> Array.sortBy (fun i -> i.Name)
+                    |> Array.sortWith (fun a b -> CodePoints.compare a.Name b.Name)
                     |> Array.map lsRow
                     |> List.ofArray)
             )
@@ -8251,7 +8257,7 @@ let builtinDocs: Lazy<Map<string, BuiltinDoc>> =
             |> named [ "unit" ]
             "Instant.parse",
             bd
-                "Parse an ISO 8601 timestamp with Z or a numeric offset, converted to UTC. A bare date means midnight UTC. Raises on anything else; use tryParse to get an Option instead."
+                "Parse an ISO 8601 timestamp with Z or a numeric offset, converted to UTC. A bare date means midnight UTC. An Instant holds whole milliseconds: fraction digits past the third are dropped, not rounded (.123999Z is .123Z). Raises on anything else; use tryParse to get an Option instead."
                 (Some "Instant.parse \"2026-08-14T12:00:00Z\"")
                 None
             |> named [ "text" ]

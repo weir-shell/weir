@@ -149,6 +149,12 @@ let confineRealUnder (root: string) (dest: string) : Result<string, string> =
                 Error
                     $"'{dest}' resolves through a symlink to outside .weir/ — the real object escapes the vendor directory"
 
+/// an I/O failure's reason, for a `cannot …` refusal
+let ioReason (ex: exn) : string =
+    match ex with
+    | :? UnauthorizedAccessException -> "permission denied"
+    | _ -> Weir.Types.quoteData ex.Message
+
 // ---- whole-file swap and the .weir/ writer lock [D:weir-dir-lock] ----------
 
 /// the whole-file swap File.writeAtomic and the .weir/ writers share
@@ -303,6 +309,16 @@ module AtomicFile =
     /// at exit; Windows a share-exclusive `.weir.lock` there, deleted on
     /// close. A directory that will not open runs unlocked.
     let withWeirDirLock (weirDir: string) (f: unit -> Result<'a, string>) : Result<'a, string> =
+        // a file under .weir/ that will not read, write or delete is a
+        // refusal, never an escaping exception
+        let f () =
+            try
+                f ()
+            with
+            | :? UnauthorizedAccessException
+            | :? IOException as ex ->
+                Error $"cannot update '{Weir.Types.quoteData weirDir}': {Weir.Types.quoteData ex.Message}"
+
         let parent =
             match Path.GetDirectoryName(Path.GetFullPath weirDir) with
             | null
@@ -571,6 +587,43 @@ let findWeirDir (fromDir: string) : Result<string, string> =
 
     walk (Path.GetFullPath fromDir)
 
+/// the name a tool given by path is recorded under [D:sig-root-relative]:
+/// its path from the project root (the directory holding `.weir/`), so
+/// the name means one file from any directory. A plain name and an
+/// absolute path are their own name; in the root itself the name stands
+/// as typed. A leading `./` or `../` comes out as `./`. A path that
+/// leaves the root is refused
+let rootRelativeTool (weirDir: string) (fromDir: string) (tool: string) : Result<string, string> =
+    if tool.IndexOfAny [| '/'; '\\' |] < 0 || Path.IsPathRooted tool then
+        Ok tool
+    else
+        // a name no path can be made of is left for the probe to refuse
+        let resolved =
+            try
+                let root = Path.GetDirectoryName(Path.GetFullPath weirDir)
+                let from = Path.GetFullPath fromDir
+                let full = Path.GetFullPath(tool, from)
+                Some(root, from, full, Path.GetRelativePath(root, full))
+            with _ ->
+                None
+
+        match resolved with
+        | None -> Ok tool
+        | Some(root, from, full, rel) ->
+            let rel =
+                if Path.DirectorySeparatorChar = '\\' then
+                    rel.Replace('\\', '/')
+                else
+                    rel
+
+            if rel = ".." || rel.StartsWith "../" || Path.IsPathRooted rel then
+                Error
+                    $"'{Weir.Types.quoteData tool}' is {Weir.Types.quoteData full}, outside the project root {Weir.Types.quoteData root} — a signature for a path is recorded by its path from the root; name a tool inside the project, or one on PATH by its plain name"
+            elif Path.TrimEndingDirectorySeparator from = Path.TrimEndingDirectorySeparator root then
+                Ok tool
+            else
+                Ok((if tool.StartsWith "." then "./" else "") + rel)
+
 // ---- the lockfile ----------------------------------------------------------
 
 /// a lock field as one word of a suggested command line: single-quoted
@@ -779,6 +832,8 @@ let readLock (weirDir: string) : Result<LockEntry list, string> =
 
     if linkedDir weirDir then
         Error(linkedRootRefusal weirDir)
+    elif Directory.Exists p then
+        Error $"{Weir.Types.quoteData p}: malformed lockfile — it is a directory; a lock is a regular file"
     elif not (File.Exists p) then
         Ok [] // absent until the first fetch — nothing vendored yet
     else
@@ -982,6 +1037,14 @@ let writeLock (weirDir: string) (entries: LockEntry list) : unit =
          w)
 
     AtomicFile.replaceFile (lockPath weirDir) (ms.ToArray())
+
+/// writeLock as a refusal: a lock that cannot be written names itself
+let tryWriteLock (weirDir: string) (entries: LockEntry list) : Result<unit, string> =
+    try
+        writeLock weirDir entries
+        Ok()
+    with ex ->
+        Error $"cannot write '{Weir.Types.quoteData (lockPath weirDir)}': {ioReason ex}"
 
 // ---- fetch (ruling 4: each failure mode its own message) -------------------
 
@@ -3060,17 +3123,21 @@ let removeEntry (weirDir: string) (kind: string) (name: string) : Result<string,
                         Ok()
                     | None ->
                         entryDest weirDir e
-                        |> Result.map (fun dest ->
-                            if File.Exists dest then
-                                File.Delete dest)
+                        |> Result.bind (fun dest ->
+                            try
+                                if File.Exists dest then
+                                    File.Delete dest
+
+                                Ok()
+                            with ex ->
+                                Error $"cannot remove '{Weir.Types.quoteData dest}': {ioReason ex}")
 
                 gone
-                |> Result.map (fun () ->
+                |> Result.bind (fun () ->
                     entries
                     |> List.filter (fun x -> not (x.Kind = kind && x.Name = name))
-                    |> writeLock weirDir
-
-                    $"removed {kind} {name}")))
+                    |> tryWriteLock weirDir)
+                |> Result.map (fun () -> $"removed {kind} {name}")))
 
 /// probe output is parsed, so terminal escapes are noise — a colored
 /// help banner fails an all-caps test (ToUpper turns the CSI final

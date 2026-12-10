@@ -630,6 +630,18 @@ let assumeResolver (tenv: TypeEnv) : Parser.Resolver =
                         && not (tenv.ModuleTypes |> Map.exists (fun _ owned -> owned.ContainsKey n))
                         && not (caseNameSets.GetValue(tenv.Types, caseNameSet).Contains n)
                         && n |> Seq.forall (fun c -> System.Char.IsLetterOrDigit c || c = '_' || c = '-'))
+                    // a word no weir expression can be is a program's name
+                    // whether or not it is installed [D:program-only-head]:
+                    // a `++` (`g++`), or a point before a digit after a
+                    // name (`python3.12`)
+                    || (n.Length > 1
+                        && System.Char.IsLetter n[0]
+                        && n
+                           |> Seq.forall (fun c ->
+                               System.Char.IsLetterOrDigit c || c = '_' || c = '-' || c = '.' || c = '+')
+                        && (n.Contains "++"
+                            || (not (n.Contains "..")
+                                && n |> Seq.pairwise |> Seq.exists (fun (a, b) -> a = '.' && System.Char.IsDigit b))))
     }
 
 // mkR builds the resolver from the current env per statement, so
@@ -640,7 +652,7 @@ let assumeResolver (tenv: TypeEnv) : Parser.Resolver =
 // wrote. Strip every snippet+caret block, keep the diagnostic text,
 // and translate embedded positions to physical line/col
 // [D:clean-parse-dump].
-let private cleanParseDump (ll: LogicalLine) (msg: string) : string =
+let cleanParseDump (ll: LogicalLine) (msg: string) : string =
     // no-leak [D:sibling-sentinel]: FParsec may echo the assembled line or
     // list the sentinel as an expected token; the machine sentinel must
     // never surface — render both the raw char and FParsec's  escape

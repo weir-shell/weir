@@ -211,6 +211,22 @@ let fmtSourceTests =
                     | Error e -> failtest e
                 | Error e -> failtest e
         }
+        // [D:fmt-blank-file]
+        test "a blank-only file formats to one line break, which is canonical; an empty file stays empty" {
+            for src in [ "\n\n"; "  \n\n\n"; "\r\n\r\n"; "   " ] do
+                match Weir.Fmt.formatSource "t.weir" src with
+                | Ok(lines, changed) ->
+                    Expect.isTrue changed $"%A{src} is not canonical"
+                    let out = Weir.Fmt.formattedText src lines
+                    Expect.equal out (if src.Contains "\r\n" then "\r\n" else "\n") "one line break, the file's own"
+
+                    match Weir.Fmt.formatSource "t.weir" out with
+                    | Ok(_, changedAgain) -> Expect.isFalse changedAgain "canonical once formatted"
+                    | Error e -> failtest e
+                | Error e -> failtest e
+
+            Expect.equal (Weir.Fmt.formattedText "print 1\n" [ "print 1" ]) "print 1\n" "the lines, one final newline"
+        }
         // [D:fmt-parse-gate]
         test "a file check cannot parse is refused, located — a yaml district too" {
             for src, at in
@@ -272,6 +288,58 @@ let fmtBracketShiftTests =
                 "         | n -> n"
                 "                |> show)"
                 "print r"
+            ]
+        }
+        test "a |> closing a match stays at the arm column wherever the match sits [D:match-pipe-inline]" {
+            keeps [
+                "let g t = match t with"
+                "          | 1 -> 10"
+                "          | _ -> 0"
+                "          |> (fun v -> v + 1)"
+                "          |> show"
+                "print (g 1)"
+            ]
+
+            fmtTo [
+                "let g t = match t with"
+                "    | 1 -> 10"
+                "    | _ -> 0"
+                "    |> (fun v -> v + 1)"
+                "print (g 1)"
+            ] [
+                "let g t = match t with"
+                "          | 1 -> 10"
+                "          | _ -> 0"
+                "          |> (fun v -> v + 1)"
+                "print (g 1)"
+            ]
+
+            fmtTo [
+                "let g t ="
+                "    match t with"
+                "      | 1 -> 10"
+                "      | _ -> 0"
+                "      |> (fun v -> v + 1)"
+                "print (g 1)"
+            ] [
+                "let g t ="
+                "    match t with"
+                "    | 1 -> 10"
+                "    | _ -> 0"
+                "    |> (fun v -> v + 1)"
+                "print (g 1)"
+            ]
+
+            // an outer arm after a nested match's closing pipe returns to its own set
+            keeps [
+                "let z t u = match t with"
+                "            | 1 -> match u with"
+                "                   | 1 -> 100"
+                "                   | _ -> 200"
+                "                   |> (fun v -> v + 1)"
+                "            | _ -> 0"
+                "            |> (fun v -> v + 1)"
+                "print (z 1 1)"
             ]
         }
         test "a re-indented arm carries its |> continuations with its body [D:fmt-arm-pipe]" {

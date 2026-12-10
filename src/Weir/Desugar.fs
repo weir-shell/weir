@@ -165,6 +165,14 @@ let fieldSep = '\u001D'
 
 let fieldSepStr = System.String(fieldSep, 1)
 
+// the argv `in` mark [D:argv-in]: the assembler writes a TAB for the
+// space before a bareword `in` that no `let`/`for` of its own physical
+// line awaits, and a space for any other tab before an `in` — so a tab
+// there says "argv word", and a command's argv keeps the word where a
+// let's `in` would otherwise end it. Whitespace to every reader.
+[<Literal>]
+let argvIn = '\t'
+
 let mkExpr (kind, span) = { Kind = kind; Span = span }
 
 let binOp op l r = {
@@ -204,6 +212,45 @@ let curryParams (ps: Pattern list) (value: Expr) : Expr =
             })
         ps
         value
+
+// an application chain's fold; a chain that starts with a prefix minus
+// over a non-literal negates the whole application, `-f x` is `-(f x)`
+// [D:prefix-minus-app] — the operand is still bound once
+// [D:prefix-minus-typed]
+let appChainOf (negHead: bool) (head: Expr) (args: Expr list) : Expr =
+    let app (f: Expr) (xs: Expr list) =
+        xs
+        |> List.fold
+            (fun (f: Expr) (a: Expr) -> {
+                Kind = EApp(f, a)
+                Span = Span.union f.Span a.Span
+            })
+            f
+
+    match head.Kind, args with
+    | ELet("|neg", _, operand, _), _ :: _ when negHead ->
+        let applied = app operand args
+
+        let span = {
+            Start = head.Span.Start
+            End = applied.Span.End
+        }
+
+        let v = {
+            Kind = EVar "|neg"
+            Span = applied.Span
+        }
+
+        let sub a b = {
+            Kind = EBinOp("-", a, b)
+            Span = span
+        }
+
+        {
+            Kind = ELet("|neg", applied.Span, applied, sub (sub v v) v)
+            Span = span
+        }
+    | _ -> app head args
 
 let private itemDesugar (fn: string) (target: Expr) (idx: Expr) (endPos: Pos) : Expr =
     let span = {

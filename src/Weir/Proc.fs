@@ -118,6 +118,23 @@ let startFailureMessage (prog: string) (args: string list) (env: (string * strin
     else
         $"command not found or not executable: {Weir.Types.quoteData prog}"
 
+// POSIX access(2): may this process search (enter) a directory?
+[<System.Runtime.InteropServices.DllImport("libc",
+                                           SetLastError = true,
+                                           CharSet = System.Runtime.InteropServices.CharSet.Ansi)>]
+extern int private access(string path, int mode)
+
+/// why no child can start in `cwd`, when the directory is the reason
+/// [D:cwd-start-failure]: it is gone, or this process may not enter it
+/// (no search permission)
+let cwdRefusal (cwd: string) : string option =
+    if not (System.IO.Directory.Exists cwd) then
+        Some $"the working directory no longer exists: {Weir.Types.quoteData cwd}"
+    elif not (System.OperatingSystem.IsWindows()) && access (cwd, 1) <> 0 then
+        Some $"the working directory cannot be entered (permission denied): {Weir.Types.quoteData cwd}"
+    else
+        None
+
 /// an env key a child can receive [D:env-key-refusal]: never empty, never
 /// '=' (the child splits at the first one — another variable), never NUL
 let envKeyRefusal (where: string) (k: string) : unit =
@@ -280,7 +297,10 @@ let private spawnWith
                 psi.ArgumentList.Add "sh"
                 psi.ArgumentList.Add path
                 psi
-            | _ -> failwith $"command not found or not executable: {Weir.Types.quoteData prog}"
+            | _ ->
+                match cwdRefusal cwd with
+                | Some m -> failwith $"cannot start {Weir.Types.quoteData prog}: {m}"
+                | None -> failwith $"command not found or not executable: {Weir.Types.quoteData prog}"
         else
             ProcessStartInfo(prog)
 
@@ -332,7 +352,11 @@ let private spawnWith
                 try
                     Process.Start psi
                 with :? System.ComponentModel.Win32Exception as e ->
-                    failwith (startFailureMessage prog args (List.append ambient env) e.NativeErrorCode)
+                    // a start that failed for its directory names the directory
+                    // [D:cwd-start-failure]
+                    match cwdRefusal psi.WorkingDirectory with
+                    | Some m -> failwith $"cannot start {Weir.Types.quoteData prog}: {m}"
+                    | None -> failwith (startFailureMessage prog args (List.append ambient env) e.NativeErrorCode)
 
             if viaShim && tries < 5 && not (Session.CleanupShim.passedTrap p) then
                 p.Dispose()

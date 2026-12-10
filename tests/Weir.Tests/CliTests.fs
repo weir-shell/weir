@@ -289,6 +289,20 @@ let lockfileConfinementTests =
             finally
                 System.IO.Directory.Delete(dir, true)
         }
+        test "a lockfile that is a directory is refused as malformed, never read as empty" {
+            let dir = tempDir "weir-lockdir"
+
+            try
+                let p = System.IO.Path.Combine(dir, "lock.json")
+                System.IO.Directory.CreateDirectory p |> ignore
+
+                Expect.equal
+                    (Weir.Contracts.readLock dir)
+                    (Error $"{p}: malformed lockfile — it is a directory; a lock is a regular file")
+                    "refused"
+            finally
+                System.IO.Directory.Delete(dir, true)
+        }
         test "a module's restore hash mismatch names `weir module add`, not schema (H56)" {
             let dir = tempDir "weir-h56c"
             let l = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0)
@@ -592,6 +606,33 @@ let cliGroupTests =
 
                 Expect.equal (Weir.Contracts.removeEntry dir "module" "t") (Ok "removed module t") "the single file"
                 Expect.isFalse (System.IO.File.Exists leaf) "gone")
+        }
+        test "remove in a read-only directory is a refusal naming the file, the entry kept" {
+            if not (System.OperatingSystem.IsWindows()) then
+                withDir (fun dir ->
+                    let mods = System.IO.Path.Combine(dir, "modules")
+                    System.IO.Directory.CreateDirectory mods |> ignore
+                    let leaf = System.IO.Path.Combine(mods, "t.weir")
+                    System.IO.File.WriteAllText(leaf, "module\n")
+                    Weir.Contracts.writeLock dir [ libLeaf ]
+
+                    let ro = System.IO.UnixFileMode.UserRead ||| System.IO.UnixFileMode.UserExecute
+
+                    System.IO.File.SetUnixFileMode(mods, ro)
+
+                    try
+                        // a privileged user deletes regardless: nothing to observe
+                        if System.Environment.UserName <> "root" then
+                            Expect.equal
+                                (Weir.Contracts.removeEntry dir "module" "t")
+                                (Error $"cannot remove '{leaf}': permission denied")
+                                "a refusal, not an exception"
+
+                            match Weir.Contracts.readLock dir with
+                            | Ok [ only ] -> Expect.equal only.Name "t" "the entry stays"
+                            | other -> failtestf "unexpected lock: %A" other
+                    finally
+                        System.IO.File.SetUnixFileMode(mods, ro ||| System.IO.UnixFileMode.UserWrite))
         }
     ]
 
@@ -2295,6 +2336,59 @@ let hunt4Tests =
             Expect.isFalse (forged.StartsWith "a\nb") "nor in the header"
         }
 
+        test
+            "a tool given by path is named from the project root, and #sig finds it from the script's directory [D:sig-root-relative]" {
+            withTempDir "weir-sigroot" (fun d ->
+                let w = Path.Combine(d, ".weir")
+                let sub = Path.Combine(d, "sub")
+                Directory.CreateDirectory(Path.Combine(w, "sigs")) |> ignore
+                Directory.CreateDirectory sub |> ignore
+                let named = Weir.Contracts.rootRelativeTool w
+
+                Expect.equal (named sub "./jp") (Ok "./sub/jp") "from a subdirectory"
+                Expect.equal (named sub "../tools/jp") (Ok "./tools/jp") "up and over stays inside"
+                Expect.equal (named sub "bin/jp") (Ok "sub/bin/jp") "no leading dot typed, none recorded"
+                Expect.equal (named d "./tools/jp") (Ok "./tools/jp") "in the root the name stands"
+                Expect.equal (named d "tools/jp") (Ok "tools/jp") "as typed"
+                Expect.equal (named sub "grep") (Ok "grep") "a plain name is a PATH name"
+
+                if not (System.OperatingSystem.IsWindows()) then
+                    Expect.equal (named sub "/usr/bin/tar") (Ok "/usr/bin/tar") "an absolute path is its own name"
+
+                for from, tool in [ sub, "../../jp"; d, "../jp"; sub, "./../../x/jp" ] do
+                    match named from tool with
+                    | Error e -> Expect.stringContains e "outside the project root" $"{tool} is refused"
+                    | Ok n -> failtest $"{tool} from {from} must be refused, got {n}"
+
+                let decl tool : Weir.Statements.SigDecl = {
+                    Tool = tool
+                    Override = None
+                    Line = 1
+                }
+
+                let file name =
+                    Path.Combine(w, "sigs", Weir.Sigs.sigFileName name)
+
+                File.WriteAllText(file "./sub/jp", "module Jp\n")
+
+                Expect.equal
+                    (Weir.Sigs.resolveSigFile sub (decl "./jp"))
+                    (Ok(file "./sub/jp"))
+                    "#sig ./jp beside the tool reads the root-relative signature"
+
+                Expect.equal
+                    (Weir.Sigs.resolveSigFile d (decl "./sub/jp"))
+                    (Ok(file "./sub/jp"))
+                    "and the recorded name reads it directly"
+
+                File.WriteAllText(file "./jp", "module Jp\n")
+
+                Expect.equal
+                    (Weir.Sigs.resolveSigFile sub (decl "./jp"))
+                    (Ok(file "./jp"))
+                    "a signature recorded under the literal name still wins")
+        }
+
         test "lock audit: a FIFO is no artifact, a refused sig write moves nothing, a long arrow renders in line" {
             if System.OperatingSystem.IsLinux() then
                 withTempDir "weir-lockaudit2" (fun d ->
@@ -2570,6 +2664,52 @@ let weirTestTests =
                 match Weir.TestRunner.discover [ Path.Combine(dir, "nope") ] with
                 | Error e -> Expect.stringContains e "no file or directory" "a missing path is an error"
                 | Ok _ -> failtest "a missing path must be refused")
+        }
+        test "discovery follows a linked directory, each real file once under the first path that reached it" {
+            if not (System.OperatingSystem.IsWindows()) then
+                withTempDir "weir-test-links" (fun dir ->
+                    let put (rel: string) =
+                        let p = Path.Combine(dir, rel)
+                        Directory.CreateDirectory(Path.GetDirectoryName p) |> ignore
+                        File.WriteAllText(p, "print \"x\"\n")
+
+                    put "proj/a.test.weir"
+                    put "proj/loop/b.test.weir"
+                    put "shared/c.test.weir"
+                    Directory.CreateSymbolicLink(Path.Combine(dir, "proj/loop/up"), "..") |> ignore
+
+                    Directory.CreateSymbolicLink(Path.Combine(dir, "proj/zlink"), "../shared")
+                    |> ignore
+
+                    Directory.CreateSymbolicLink(Path.Combine(dir, "proj/zlink2"), "../shared")
+                    |> ignore
+
+                    File.CreateSymbolicLink(Path.Combine(dir, "proj/z.test.weir"), "a.test.weir")
+                    |> ignore
+
+                    let rel (paths: string list) =
+                        match Weir.TestRunner.discover paths with
+                        | Ok fs -> fs |> List.map (fun f -> Path.GetRelativePath(dir, f).Replace('\\', '/'))
+                        | Error e -> failtest e
+
+                    Expect.equal
+                        (rel [ Path.Combine(dir, "proj") ])
+                        [ "proj/a.test.weir"; "proj/loop/b.test.weir"; "proj/zlink/c.test.weir" ]
+                        "a loop ends, a linked directory is followed once, a linked file is its target"
+
+                    Expect.equal
+                        (rel [ Path.Combine(dir, "proj/loop") ])
+                        [
+                            "proj/loop/b.test.weir"
+                            "proj/loop/up/a.test.weir"
+                            "proj/loop/up/zlink/c.test.weir"
+                        ]
+                        "from inside the loop: the parent once, through the link"
+
+                    Expect.equal
+                        (rel [ Path.Combine(dir, "proj/z.test.weir"); Path.Combine(dir, "proj") ])
+                        [ "proj/loop/b.test.weir"; "proj/z.test.weir"; "proj/zlink/c.test.weir" ]
+                        "a named file keeps the name it was given")
         }
         test "a report line is a case, or counted as unread" {
             let cases, unread =
@@ -2905,6 +3045,119 @@ let hunt5CheckerTests =
                 "e2b.weir"
                 [ "if 1 == 1 then"; "    let _z = echo in.txt | line"; "    print \"y\"" ]
                 "in.txt too"
+        }
+        test "a bareword `in` is an argv word on a command line in every block position [D:argv-in]" {
+            for name, lines in
+                [
+                    "if", [ "if 1 == 1 then"; "    echo building in release mode" ]
+                    "within", [ "within cd \"/tmp\""; "    echo building in release mode" ]
+                    "arm", [ "match 1 with"; "| 1 -> echo arm in match"; "| _ -> echo other" ]
+                    "lambda", [ "[\"a\"] |> Seq.iter (fun x -> echo lambda $x in body)" ]
+                    "for", [ "for x in [\"p\"] do"; "    echo for $x in loop" ]
+                    "fn", [ "let f () ="; "    echo building in release mode"; "f () |> Seq.iter print" ]
+                    "fn-let",
+                    [
+                        "let report dir ="
+                        "    let n = 3"
+                        "    echo found $n files in $dir"
+                        "report \"src\" |> Seq.iter print"
+                    ]
+                    "let-rhs", [ "let xs ="; "    echo a in b"; "xs |> Seq.iter print" ]
+                    "piped", [ "if 1 == 1 then"; "    [\"v\"] | echo piped in block" ]
+                    "let-in", [ "let r = (let w = echo single in w)"; "r |> Seq.iter print" ]
+                ] do
+                errorsCleanIn $"in-{name}.weir" lines $"`in` is argv: {name}"
+        }
+        test "a cd statement is legal in every block position [D:cd-block-statement]" {
+            for name, lines in
+                [
+                    "if-else", [ "if 1 == 1 then"; "    cd \"/\""; "    print pwd"; "else"; "    cd \"/tmp\"" ]
+                    "if-tail", [ "if 1 == 1 then"; "    print \"x\""; "    cd \"/\"" ]
+                    "one-line-if", [ "if 1 == 1 then cd \"/\"" ]
+                    "for", [ "for d in [\"/\"] do"; "    cd d"; "    print pwd" ]
+                    "for-only", [ "for d in [\"/\"] do"; "    cd $d" ]
+                    "pfor", [ "pfor d in [\"/\"] do"; "    cd d"; "    print d" ]
+                    "fn", [ "let f () ="; "    cd \"/\""; "    print pwd"; "f ()" ]
+                    "lambda", [ "[\"/\"] |> Seq.iter (fun d -> cd d)" ]
+                    "lambda-block", [ "[\"/\"] |> Seq.iter (fun d ->"; "    cd d"; "    print d)" ]
+                    "within", [ "within cd \"/tmp\""; "    cd \"/\""; "    print pwd" ]
+                    "arm", [ "match 1 with"; "| 1 -> cd \"/\""; "| _ -> print \"no\"" ]
+                    "value", [ "let d = cd \"/\""; "print d" ]
+                    "fn-value", [ "let g () ="; "    cd \"/\""; "print (g ())" ]
+                ] do
+                errorsCleanIn $"cd-{name}.weir" lines $"cd is a statement: {name}"
+        }
+        test "a head only a program can be named is a command whether or not it is installed [D:program-only-head]" {
+            for name, line, prog in
+                [
+                    "dotted", "no-such-tool3.99 --version", "no-such-tool3.99"
+                    "plus", "nosuchtool++ --version", "nosuchtool++"
+                    "forced", "^nosuchtool++ -c x", "nosuchtool++"
+                    "alone", "no-such-tool3.99", "no-such-tool3.99"
+                ] do
+                let diags = diagsIn $"po-{name}.weir" [ line ]
+
+                Expect.isEmpty
+                    (diags |> List.filter (fun d -> d.Severity = "error"))
+                    $"{name}: no error — {diags |> List.map _.Message}"
+
+                Expect.isTrue
+                    (diags
+                     |> List.exists (fun d ->
+                         d.Severity = "warning"
+                         && d.Message.Contains $"command not found on PATH: {prog}"))
+                    $"{name}: cmd-not-found warns — {diags |> List.map _.Message}"
+
+            mustSayIn
+                "po-block.weir"
+                [ "if 1 == 1 then"; "    no-such-tool3.99 --version" ]
+                "command not found on PATH: no-such-tool3.99"
+                "in a block too"
+
+            // a head that is an expression stays one
+            errorsCleanIn "po-float.weir" [ "let x = 1.5"; "let y = 3.5 + x"; "print $\"{y}\"" ] "a float"
+
+            errorsCleanIn
+                "po-field.weir"
+                [ "let x = {| y = fun n -> n + 1 |}"; "let v = x.y 2"; "print $\"{v}\"" ]
+                "a bound name's field"
+
+            errorsCleanIn "po-range.weir" [ "let lo = 1"; "let r = [lo..5]"; "print $\"{r}\"" ] "a range"
+
+            mustSayIn
+                "po-unbound.weir"
+                [ "let n = usr.name"; "print n" ]
+                "unbound variable 'usr'"
+                "a mistyped record stays an error"
+        }
+        test "a start failure blames a working directory that is gone or closed [D:cwd-start-failure]" {
+            let gone = tempPath "weir-cwd-gone"
+
+            match Weir.Proc.cwdRefusal gone with
+            | Some m -> Expect.stringContains m $"the working directory no longer exists: {gone}" "a vanished directory"
+            | None -> failtest "a vanished directory must be refused"
+
+            withTempDir "weir-cwd-ok" (fun d -> Expect.isNone (Weir.Proc.cwdRefusal d) "a usable directory")
+
+            if
+                not (System.OperatingSystem.IsWindows())
+                && System.Environment.UserName <> "root"
+            then
+                withTempDir "weir-cwd-closed" (fun d ->
+                    let closed = Path.Combine(d, "nox")
+                    Directory.CreateDirectory closed |> ignore
+                    File.SetUnixFileMode(closed, UnixFileMode.UserRead ||| UnixFileMode.UserWrite)
+
+                    try
+                        match Weir.Proc.cwdRefusal closed with
+                        | Some m ->
+                            Expect.stringContains m "cannot be entered (permission denied)" "no search permission"
+                        | None -> failtest "a directory with no search permission must be refused"
+                    finally
+                        File.SetUnixFileMode(
+                            closed,
+                            UnixFileMode.UserRead ||| UnixFileMode.UserWrite ||| UnixFileMode.UserExecute
+                        ))
         }
         test "a bare cd statement is an expression, never a streamed command (H5-X1) [D:cd-silent-statement]" {
             let _, stmts, _, _, _ =

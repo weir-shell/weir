@@ -378,7 +378,7 @@ type Value =
         member this.CompareTo(other) =
             match this, (other :?> Value) with
             // the common keys skip the work-list
-            | VStr x, VStr y -> System.String.CompareOrdinal(x, y)
+            | VStr x, VStr y -> CodePoints.compare x y
             | VInt x, VInt y -> compare x y
             | _ ->
                 let kind (v: Value) =
@@ -427,7 +427,7 @@ type Value =
                         result <-
                             System.MemoryExtensions.SequenceCompareTo(System.ReadOnlySpan x, System.ReadOnlySpan y)
                     | VStr x, VStr y
-                    | VSecret x, VSecret y -> result <- System.String.CompareOrdinal(x, y)
+                    | VSecret x, VSecret y -> result <- CodePoints.compare x y
                     | VBool x, VBool y -> result <- compare x y
                     | VUnit, VUnit -> ()
                     | VRecord(n1, f1), VRecord(n2, f2) ->
@@ -2945,7 +2945,7 @@ let orderCompare (name: string) (a: Value) (b: Value) : int =
     let scalar (a: Value) (b: Value) : int voption =
         match a, b with
         | VInt x, VInt y -> ValueSome(compare x y)
-        | VStr x, VStr y -> ValueSome(System.String.CompareOrdinal(x, y))
+        | VStr x, VStr y -> ValueSome(CodePoints.compare x y)
         | VBool x, VBool y -> ValueSome(compare x y)
         | VFloat x, VFloat y -> ValueSome(compare x y)
         | VDur x, VDur y -> ValueSome(compare x y)
@@ -3434,12 +3434,17 @@ let private refuseDupKeys (who: string) (keys: string seq) =
 
 let private jsonSegment = 1 <<< 24
 
-let private jsonLine (renames: Map<string, Map<string, string>>) (unions: Map<string, WireCase>) (v: Value) : string =
+let private jsonLine
+    (renames: Map<string, Map<string, string>>)
+    (unions: Map<string, WireCase>)
+    (guide: Yaml.Shape option)
+    (v: Value)
+    : string =
     let buffer = new System.Buffers.ArrayBufferWriter<byte>()
     // the CLI's encoder, not the HTML-safe default [D:json-raw-user]
     use writer = new System.Text.Json.Utf8JsonWriter(buffer, rawJsonWriterOptions.Value)
 
-    let rec write (v: Value) =
+    let rec write (guide: Yaml.Shape option) (v: Value) =
         match v with
         | VInt n -> writer.WriteNumberValue n
         // the show shape [D:floats-boundaries]: 1.0 emits as 1.0 (a
@@ -3468,11 +3473,21 @@ let private jsonLine (renames: Map<string, Map<string, string>>) (unions: Map<st
         // Option [D:json-option]: Some writes its scalar; a bare None
         // at the element level is a null line (a None field is
         // omitted, below)
-        | VUnion("Some", Some inner) -> write inner
+        | VUnion("Some", Some inner) ->
+            write
+                (match guide with
+                 | Some(Yaml.SOpt g) -> Some g
+                 | _ -> None)
+                inner
         | VUnion("None", None) -> writer.WriteNullValue()
         // a validated case writes its payload — the value is already
         // valid [D:validated-types]
-        | VUnion(c, Some payload) when Map.tryFind c unions = Some WireValidated -> write payload
+        | VUnion(c, Some payload) when Map.tryFind c unions = Some WireValidated ->
+            write
+                (match guide with
+                 | Some(Yaml.SValid(_, _, g)) -> Some g
+                 | g -> g)
+                payload
         // a tagged case writes its payload with the tag reinserted
         // first [D:wire-unions] (k8s's own convention); the [<Other>]
         // case holds what was not understood, so nothing faithful can
@@ -3491,8 +3506,14 @@ let private jsonLine (renames: Map<string, Map<string, string>>) (unions: Map<st
             writer.WritePropertyName tagField
             writer.WriteStringValue tagValue
 
+            let caseGuide =
+                match guide with
+                | Some(Yaml.SUnion(_, _, cases, _)) ->
+                    cases |> List.tryPick (fun (n, _, p) -> if n = c then p else None)
+                | _ -> None
+
             (match payload with
-             | Some(VRecord(rname, fields)) -> writeFields rname fields
+             | Some(VRecord(rname, fields)) -> writeFields rname fields caseGuide
              | None -> ()
              | Some v -> unreachable $"the declaration law rejects a tagged payload of {formatValue v}")
 
@@ -3503,9 +3524,15 @@ let private jsonLine (renames: Map<string, Map<string, string>>) (unions: Map<st
             // a nested array [D:recursive-fields] — elements recurse;
             // an Option element writes null for None (an array slot
             // cannot be omitted; null reads back as None). An empty
-            // mapping writes [] — value-directed, matching the yaml
-            // writer.
+            // seq has no pair to show: the type says whether it is the
+            // empty object [D:json-empty-mapping].
             let items = List.ofSeq items
+
+            let itemGuide, valueGuide =
+                match guide with
+                | Some(Yaml.SSeq g) -> Some g, None
+                | Some(Yaml.SPairs g) -> None, Some g
+                | _ -> None, None
 
             let asPairs =
                 items
@@ -3521,12 +3548,15 @@ let private jsonLine (renames: Map<string, Map<string, string>>) (unions: Map<st
 
                 for (k, v) in pairs do
                     writer.WritePropertyName k
-                    write v
+                    write valueGuide v
 
+                writer.WriteEndObject()
+            elif items.IsEmpty && valueGuide.IsSome then
+                writer.WriteStartObject()
                 writer.WriteEndObject()
             else
                 writer.WriteStartArray()
-                items |> Seq.iter write
+                items |> Seq.iter (write itemGuide)
                 writer.WriteEndArray()
         | VMap entries ->
             // an object, keys sorted by construction [D:map-string] —
@@ -3538,12 +3568,16 @@ let private jsonLine (renames: Map<string, Map<string, string>>) (unions: Map<st
                 | VStr k -> writer.WritePropertyName k
                 | k -> unreachable $"the checker admits only string Map keys at the wire, got {formatValue k}"
 
-                write kv.Value
+                write
+                    (match guide with
+                     | Some(Yaml.SPairs g) -> Some g
+                     | _ -> None)
+                    kv.Value
 
             writer.WriteEndObject()
         | VRecord(rname, fields) ->
             writer.WriteStartObject()
-            writeFields rname fields
+            writeFields rname fields guide
             writer.WriteEndObject()
         // a `Yaml` node writes as the JSON it denotes [D:json-yaml-field]
         // — after the tagged arm, which owns any user case names
@@ -3560,23 +3594,23 @@ let private jsonLine (renames: Map<string, Map<string, string>>) (unions: Map<st
                 match e with
                 | VTuple [ VStr k; v ] ->
                     writer.WritePropertyName k
-                    write v
+                    write None v
                 | v -> unreachable $"a YMap entry is a pair, not {formatValue v}"
 
             writer.WriteEndObject()
         | VUnion("YSeq", Some(VSeq items)) ->
             writer.WriteStartArray()
-            items |> Seq.iter write
+            items |> Seq.iter (write None)
             writer.WriteEndArray()
         | VUnion("YFloat", _) when (yamlBigIntText v).IsSome -> writer.WriteRawValue((yamlBigIntText v).Value)
-        | VUnion(("YStr" | "YInt" | "YFloat" | "YBool"), Some scalar) -> write scalar
+        | VUnion(("YStr" | "YInt" | "YFloat" | "YBool"), Some scalar) -> write None scalar
         | VUnion("YNull", None) -> writer.WriteNullValue()
         | v -> unreachable $"the checker rejects 'to json' on {formatValue v}"
 
     // the field loop, shared by records and tagged payloads
     // [D:wire-unions] — the tag comes first, the payload's fields
     // follow
-    and writeFields (rname: string) (fields: (string * Value) list) =
+    and writeFields (rname: string) (fields: (string * Value) list) (guide: Yaml.Shape option) =
         // the wire key comes back on write [D:wire-keys] — the
         // roundtrip's other half; the rename table rides the TETo
         // node (attrs never reach values)
@@ -3591,12 +3625,18 @@ let private jsonLine (renames: Map<string, Map<string, string>>) (unions: Map<st
             | VUnion("None", None) -> ()
             | _ ->
                 writer.WritePropertyName(Map.tryFind (fst kv) rens |> Option.defaultValue (fst kv))
-                write (snd kv)
+
+                write
+                    (match guide with
+                     | Some(Yaml.SRec(_, fs)) ->
+                         fs |> List.tryPick (fun (n, _, sh) -> if n = fst kv then Some sh else None)
+                     | _ -> None)
+                    (snd kv)
 
     // a line past the string ceiling is refused in weir's words, sized
     // when known [D:int-narrowing] — never the runtime's text
     guardStrBuild "to json" (fun () ->
-        write v
+        write guide v
         writer.Flush()
         let chars = int64 (System.Text.Encoding.UTF8.GetCharCount buffer.WrittenSpan)
 
@@ -3760,10 +3800,8 @@ let private jsonDocRead
             // the open mapping (yaml's seq<string * _> rule at the
             // json boundary [D:repl-infer]): a JSON object whose keys
             // are data reads as pairs in document order. An empty
-            // array is the empty mapping — the writer's own empty
-            // spelling (a pair-seq with no pairs has no object
-            // evidence), so the roundtrip holds; a populated array
-            // still refuses.
+            // array reads as the empty mapping too
+            // [D:json-empty-mapping]; a populated array still refuses.
             if
                 prop.ValueKind = System.Text.Json.JsonValueKind.Array
                 && prop.GetArrayLength() = 0
@@ -4373,11 +4411,32 @@ let private xmlDoc
             failwith
                 $"{who}: element <{name}> repeats in <{el.Name.LocalName}> for field '{shownName}' — declare {want} to read every one: {shown}"
 
-    let attr (el: XElement) (name: string) =
-        el.Attributes()
-        |> Seq.filter (fun a -> a.Name.LocalName = name)
-        |> Seq.tryHead
-        |> Option.map (fun a -> a.Value)
+    // an xmlns declaration is never an attribute; the unprefixed
+    // attribute is the field's, a lone prefixed one reads by local name,
+    // and two prefixed ones refuse [D:xml-attr-namespace]
+    let attr (el: XElement) (name: string) (shownName: string) =
+        let named =
+            el.Attributes()
+            |> Seq.filter (fun a -> not a.IsNamespaceDeclaration && a.Name.LocalName = name)
+            |> List.ofSeq
+
+        match named |> List.tryFind (fun a -> a.Name.Namespace = XNamespace.None) with
+        | Some plain -> Some plain.Value
+        | None ->
+            match named with
+            | [] -> None
+            | [ a ] -> Some a.Value
+            | _ ->
+                let spelled =
+                    named
+                    |> List.map (fun a ->
+                        match el.GetPrefixOfNamespace a.Name.Namespace with
+                        | null -> name
+                        | p -> $"{p}:{name}")
+                    |> String.concat ", "
+
+                failwith
+                    $"{who}: attribute '{name}' on <{el.Name.LocalName}> for field '{shownName}' is spelled under more than one namespace prefix ({spelled}) and none is unprefixed — an attribute field reads one: {shown}"
 
     // a text leaf is the element's own text: child elements inside it
     // (mixed content) refuse rather than concatenate [D:from-xml-mixed]
@@ -4397,7 +4456,7 @@ let private xmlDoc
                 match Types.xmlAttr rdef name with
                 // [<Attr>]: an attribute's text — present-or-none for Option
                 | Some aname ->
-                    match ty, attr el aname with
+                    match ty, attr el aname shownName with
                     | TNamed("Option", [ TStr ]), Some s -> VUnion("Some", Some(VStr s))
                     | TNamed("Option", [ TStr ]), None -> VUnion("None", None)
                     | TStr, Some s -> VStr s
@@ -4540,9 +4599,22 @@ let private tableRows (who: string) (def: RecordDef) (lines: string list) : Valu
                 else
                     scalar t raw
 
+        // a cell that runs across a column's start would be cut in two
+        // [D:from-table-straddle]; only the columns a field reads matter
+        let lineArr = List.toArray lines
+        let readCols = fieldCols |> List.map (fun (_, _, i) -> i) |> Set.ofList
+
+        let refuseStraddle (n: int) =
+            Table.straddles cols lineArr[n - 1]
+            |> List.tryFind (fun (i, _) -> readCols.Contains i || readCols.Contains(i - 1))
+            |> Option.iter (fun (i, run) ->
+                failwith
+                    $"{who}: line {n}, col {colArr[i].Start + 1}: '{quoteData run}' runs across the start of column '{colArr[i].Header}' — columns are cut at the header's offsets, so it would be split between '{colArr[i - 1].Header}' and '{colArr[i].Header}'; this row is not aligned under its header (right-aligned or overflowing text)")
+
         VSeq(
             rows
             |> List.map (fun (n, cs) ->
+                refuseStraddle n
                 let cellArr = List.toArray cs
 
                 VRecord(
@@ -5059,8 +5131,15 @@ let private yamlLocated (who: string) (f: unit -> Value) : Value =
 
 // `localDate line raw`: is this scalar an offset-less TOML datetime
 // [D:toml-local-instant] — false for every yaml read
-let rec private yamlConvertWith (localDate: int -> string -> bool) (shape: Yaml.Shape) (node: Yaml.Node) : Value =
-    let yamlConvert = yamlConvertWith localDate
+// `typedScalars`: the document's scalars carry their type (TOML) — an
+// unquoted one is a number or boolean, never text [D:toml-string-strict]
+let rec private yamlConvertWith
+    (localDate: int -> string -> bool)
+    (typedScalars: bool)
+    (shape: Yaml.Shape)
+    (node: Yaml.Node)
+    : Value =
+    let yamlConvert = yamlConvertWith localDate typedScalars
 
     match shape, node with
     // a validated type reads its payload, then runs `create`
@@ -5124,6 +5203,15 @@ let rec private yamlConvertWith (localDate: int -> string -> bool) (shape: Yaml.
                 | Ok f when yamlLeadingZero raw -> yamlLeadingZeroRefusal line raw false
                 | Ok f -> VFloat f
                 | Error _ -> failwith $"from yaml: line {line}: expected float, got '{quoteData raw}'"
+    | (Yaml.SStr | Yaml.SSecret), Yaml.NScalar(raw, false, line) when typedScalars ->
+        let got =
+            if raw = "true" || raw = "false" then
+                "a boolean"
+            else
+                "a number"
+
+        failwith
+            $"from yaml: line {line}: expected string, got {got} — a TOML string is quoted; quote the value, or declare the field's own type"
     | Yaml.SStr, Yaml.NScalar(raw, _, _) -> VStr raw
     | Yaml.SSecret, Yaml.NScalar(raw, _, _) -> VSecret raw
     | Yaml.SCodec Iso8601, Yaml.NScalar(raw, _, line) when localDate line raw ->
@@ -5250,7 +5338,7 @@ let rec private yamlConvertWith (localDate: int -> string -> bool) (shape: Yaml.
 
         failwith $"from yaml: line {Yaml.nodeLine node}: expected {want}, got {got}"
 
-let private yamlConvert = yamlConvertWith (fun _ _ -> false)
+let private yamlConvert = yamlConvertWith (fun _ _ -> false) false
 
 /// does a yaml/toml shape hold a Secret anywhere [D:from-secret-excerpt]
 let rec private shapeHoldsSecret (shape: Yaml.Shape) : bool =
@@ -5330,7 +5418,7 @@ and private tomlFromRaw (shape: Yaml.Shape) : Value =
             | Ok doc ->
                 try
                     yamlLocated "from toml" (fun () ->
-                        yamlConvertWith (fun line raw -> doc.LocalDates.Contains((line, raw))) shape doc.Root)
+                        yamlConvertWith (fun line raw -> doc.LocalDates.Contains((line, raw))) true shape doc.Root)
                 with Failure msg when msg.StartsWith "from yaml: " ->
                     failwith (
                         "from toml: "
@@ -5366,7 +5454,8 @@ let private renderString (s: string) : Rendered =
         |> Seq.forall (fun c ->
             (not (System.Char.IsControl c) || c = '\n' || c = '\t')
             && c <> '\u2028'
-            && c <> '\u2029')
+            && c <> '\u2029'
+            && not (Yaml.isNonchar c))
 
     // multiple trailing newlines have no block form in the subset (`|+`
     // is rejected) — they fall back to the quoted-with-escapes spelling:
@@ -7551,11 +7640,26 @@ let inline private armScoped
     (release: unit -> unit)
     (body: TypedExpr)
     : Value =
+    // a release that fails while the body's own raise unwinds is a note
+    // on stderr, as an `always` cleanup's is [D:within-tmp-cleanup-error]
+    let mutable completed = false
+
     try
         let r = ev env' body
+        completed <- true
         r
     finally
-        Session.releaseFrame frame release
+        if completed then
+            Session.releaseFrame frame release
+        else
+            try
+                Session.releaseFrame frame release
+            with
+            | :? ExitRequest -> reraise ()
+            | ce ->
+                eprintfn
+                    "within/always: the cleanup ALSO failed — %s (the original error wins)"
+                    (sanitizeIfTty System.Console.IsErrorRedirected ce.Message)
 
 let inline private armServe
     ([<InlineIfLambda>] ev: Scope -> TypedExpr -> Value)
@@ -7978,7 +8082,7 @@ and private evalNode (env: Scope) (te: TypedExpr) : Value =
         // value — [D:colour-inherit]'s rationale, completed); only the
         // chain's far-left value head (if any) is a text edge
         let specs = chainSpecs env arg chead cargs cenvO
-        chainSeq false specs
+        chainSeq false (box te) specs
     // the armed statement command inherits at a tty [D:armed-inherit]:
     // a command statement — top level or in a block body — arms as
     // `cmd |print`, and get the bare statement's terminal
@@ -8023,11 +8127,11 @@ and private evalNode (env: Scope) (te: TypedExpr) : Value =
         callAtWith fn f (commandLines true env c head args cenvO)
     | TEPipe({
                  Kind = TEPipe(arg, { Kind = TECmd(chead, cargs, cenvO) })
-             },
+             } as chain,
              ({ Kind = TEVar "|print" } as fn)) ->
         let f = evalIn env fn
         let specs = chainSpecs env arg chead cargs cenvO
-        callAtWith fn f (chainSeq true specs)
+        callAtWith fn f (chainSeq true (box chain) specs)
     | TEPipe(arg, fn) -> callAt env fn arg
     | TEField(target, field) -> armField (fun e t -> evalIn e t) (fun f t -> fieldOf f t) env target field
     | TESlice(target, lo, hi, on, loFromEnd, hiFromEnd) ->
@@ -8182,10 +8286,14 @@ and private evalNode (env: Scope) (te: TypedExpr) : Value =
         // coded fields become plain values first [D:wire-codecs]
         let render = yamlToImpl renames unions stream guide
         drainsWhole (VBuiltin(fun v -> apply render (encodeTree "yaml" codecs v)))
-    | TETo("jsonl", renames, codecs, unions, _, _) ->
+    | TETo("jsonl", renames, codecs, unions, _, guide) ->
         VBuiltin(fun v ->
             match v with
-            | VSeq items -> VSeq(items |> Seq.map (encodeTree "jsonl" codecs >> jsonLine renames unions >> VStr))
+            | VSeq items ->
+                VSeq(
+                    items
+                    |> Seq.map (encodeTree "jsonl" codecs >> jsonLine renames unions guide >> VStr)
+                )
             | v -> unreachable $"the checker rejects 'to jsonl' on {formatValue v}")
     | TETo("csv", renames, codecs, unions, _, _) ->
         // a header and a record per element [D:csv-adapter], lazily
@@ -8193,11 +8301,11 @@ and private evalNode (env: Scope) (te: TypedExpr) : Value =
             match v with
             | VSeq rows -> VSeq(csvLines renames codecs unions rows)
             | v -> unreachable $"the checker rejects 'to csv' on {formatValue v}")
-    | TETo(fmt, renames, codecs, unions, _, _) ->
+    | TETo(fmt, renames, codecs, unions, _, guide) ->
         // one document [D:to-jsonl] — the whole value through the same
         // renderer, once; an array document forces its seq (one line
         // cannot stream)
-        drainsWhole (VBuiltin(fun v -> VSeq [ VStr(jsonLine renames unions (encodeTree fmt codecs v)) ]))
+        drainsWhole (VBuiltin(fun v -> VSeq [ VStr(jsonLine renames unions guide (encodeTree fmt codecs v)) ]))
     | TEMatch(scrutinee, arms) -> armMatch (fun e t -> evalIn e t) (fun arms v -> matchView arms v) env scrutinee arms
     | TEArgsLoad(target, enums) ->
         argvEnums <- enums
@@ -8908,6 +9016,11 @@ and private withinScope
         if not (System.IO.Directory.Exists resolved) then
             failwith $"within cd: no such directory: {quoteData resolved}"
 
+        // a directory no child could start in is refused here, before
+        // the block runs [D:cwd-start-failure]
+        if (Proc.cwdRefusal resolved).IsSome then
+            failwith $"within cd: permission denied: {quoteData resolved} — the directory cannot be entered"
+
         let saved = Session.Cwd()
         Session.setCwd resolved
         Session.enterWithinCd ()
@@ -8989,8 +9102,7 @@ and private withinScope
         // kind tmp [D:within-scopes]: a fresh unique directory,
         // bound as the binder for the block; removed on every
         // exit, normal and raise alike (the raise path is the
-        // important guarantee). The delete is best-effort (a
-        // vanished dir is fine).
+        // important guarantee).
         let binderName = binderOf "tmp"
 
         let dir =
@@ -9004,9 +9116,22 @@ and private withinScope
         // [D:plan-within-tmp]
         PlanMode.noteTmp dir
 
+        // a directory that is gone is fine; one that could not be
+        // removed is an error naming it [D:within-tmp-cleanup-error]
         let release () =
-            deleteTreeQuiet dir
+            let failure =
+                try
+                    System.IO.Directory.Delete(dir, true)
+                    None
+                with
+                | :? System.IO.DirectoryNotFoundException -> None
+                | _ when not (System.IO.Directory.Exists dir) -> None
+                | :? System.UnauthorizedAccessException ->
+                    Some $"within tmp: permission denied: {quoteData dir} — the directory could not be removed"
+                | e -> Some $"within tmp: cannot remove {quoteData dir} — {quoteData e.Message}"
+
             Session.deregisterTmpDir dir
+            failure |> Option.iter failwith
 
         struct (env.Add(binderName, (VStr dir)), release)
     | _ -> unreachable "withinScope takes the lock, cd, env, proc and tmp kinds"
@@ -9189,17 +9314,19 @@ and private retryCtl
         Cts = cts
     }
 
-and private chainSeq (statement: bool) (specs: Proc.Spec list) : Value =
+and private chainSeq (statement: bool) (node: obj) (specs: Proc.Spec list) : Value =
     let lines =
         if statement then
             Proc.chainStatementLinesOf
         else
             Proc.chainLinesOf
 
-    let blocking = Seq.delay (fun () -> lines specs) |> Seq.map VStr
+    // the chain takes the blame wherever it is read [D:chain-blame],
+    // as a lone command does
+    let blocking = Seq.delay (fun () -> lines specs) |> Seq.map VStr |> blameOn node
 
     if Session.pipesSuspend && not specs.IsEmpty then
-        VSeq(CommandSeq(blocking, statement, specs, null))
+        VSeq(CommandSeq(blocking, statement, specs, node))
     else
         VSeq blocking
 
@@ -9927,9 +10054,15 @@ and private applyWalk (env: Scope) (body: TypedExpr) : Value =
 
 and private inFunction (env: Scope) (body: TypedExpr) : Value =
     let callSite = RunPos.Current
+    let exact = RunPos.Exact
 
     try
-        evalIn env body
+        let r = evalIn env body
+        // the caller's position again: a builtin applying a function value
+        // per element records each call at its own site [D:call-site-restored]
+        RunPos.Current <- callSite
+        RunPos.Exact <- exact
+        r
     with
     | ExitRequest _ -> reraise ()
     | ex ->
@@ -10022,7 +10155,7 @@ and [<System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices
                         VUnit
                     | TEPipe({
                                  Kind = TEPipe(arg, { Kind = TECmd(chead, cargs, cenvO) })
-                             },
+                             } as chain,
                              ({ Kind = TEVar "|print" } as fn)) when Session.pipesSuspend ->
                         enterNode env te
 
@@ -10042,7 +10175,7 @@ and [<System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices
                             let f = evalIn env fn
                             let specs = chainSpecs env arg chead cargs cenvO
                             callPos fn
-                            let r = awaitFrame flow (applyAsync flow f (chainSeq true specs))
+                            let r = awaitFrame flow (applyAsync flow f (chainSeq true (box chain) specs))
                             RunPos.Exact <- false
                             r
                     | TEPipe(arg, fn) when
@@ -10401,10 +10534,13 @@ and [<System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices
     : System.Threading.Tasks.Task<Value> =
     Microsoft.FSharp.Core.CompilerServices.StateMachineHelpers.__runtimeAsyncReturn (
         let callSite = RunPos.Current
+        let exact = RunPos.Exact
 
         let v =
             try
                 let r = awaitFrame flow (evalAsync flow env body)
+                RunPos.Current <- callSite
+                RunPos.Exact <- exact
                 r
             with
             | ExitRequest _ ->

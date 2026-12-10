@@ -210,9 +210,9 @@ and TypedKind =
         unions: Map<string, WireCase> *
         // `to yaml stream` [D:yaml-seq-doc]: one document per element
         stream: bool *
-        // the yaml writer's type guide [D:yaml-empty-typed]: the
-        // to-side's shape of one document (None when it has no read
-        // shape, and for json)
+        // the writer's type guide [D:yaml-empty-typed]
+        // [D:json-empty-mapping]: the to-side's shape of one document
+        // (None when yaml has no read shape for it, and for csv)
         yamlShape: Yaml.Shape option
     | TEList of items: TypedExpr list
     | TECmd of head: TCmdHead * args: TypedExpr list * env: TypedExpr option
@@ -2744,6 +2744,32 @@ let private unionWriteTable (span: Span) (env: TypeEnv) (ty: Ty) : Result<Map<st
             $"'{k1}' and '{k2}' share a declared name but not their wire keys or codecs, and both are reachable from this type — the writer keys records by that name; rename one"
     | None -> go Map.empty Map.empty entries
 
+// the json writer's type guide [D:json-empty-mapping]: an empty seq
+// carries no evidence of its element, so the to-side's type says which
+// empty seqs are mappings. Total over an admitted type (finite by the
+// cycle refusal); `SPairs` stands for both keyed forms, a leaf for
+// everything the writer needs no guidance on
+let rec private jsonGuide (env: TypeEnv) (ty: Ty) : Yaml.Shape =
+    match ty with
+    | TNamed("Option", [ inner ]) -> Yaml.SOpt(jsonGuide env inner)
+    | TSeq(TTuple [ TStr; v ])
+    | TNamed("Map", [ TStr; v ]) -> Yaml.SPairs(jsonGuide env v)
+    | TSeq elem -> Yaml.SSeq(jsonGuide env elem)
+    | TNamed(n, []) ->
+        match typeDefFor env n with
+        | Some(Record def) ->
+            Yaml.SRec(def.Name, def.Fields |> List.map (fun (f, fty) -> f, wireName def f, jsonGuide env fty))
+        | Some(Union udef) when udef.Tag.IsSome ->
+            let cases =
+                udef.Cases
+                |> List.map (fun (c, payload) -> c, caseWire udef c, payload |> Option.map (jsonGuide env))
+
+            Yaml.SUnion(n, udef.Tag.Value, cases, None)
+        | Some(Union({ Cases = [ (_, Some pty) ] } as udef)) when udef.Validated.IsSome ->
+            Yaml.SValid(n, udef.Validated.Value, jsonGuide env pty)
+        | _ -> Yaml.SStr
+    | _ -> Yaml.SStr
+
 // ---- the yaml tree law [D:yaml-v1] — richer than json's flat-row law
 // because YAML is a document format, not a row stream: scalars, nested
 // monomorphic records, seq<elem>, seq<string * elem> (an open mapping),
@@ -3681,6 +3707,19 @@ and private checkPatternShape (ctx: Ctx) (env: TypeEnv) (ty: Ty) (p: Pattern) : 
                     | _ -> teach ()
                 | _ :: _ :: _ as owners when admitted.IsNone && (ctorOwners env ctor).IsEmpty ->
                     err p.PSpan (ambiguousCaseMsg env ctor owners)
+                // no union declares the case: the name is the fault, not
+                // the scrutinee [D:unknown-case-pattern]
+                | [] when admitted.IsNone ->
+                    let known =
+                        env.Types
+                        |> Map.toSeq
+                        |> Seq.collect (fun (_, def) ->
+                            match def with
+                            | Union u -> u.Cases |> List.map fst
+                            | Record _ -> [])
+                        |> Seq.distinct
+
+                    err p.PSpan $"unknown constructor '{ctor}'{didYouMean ctor known}"
                 | _ -> teach ()
             | Ok _, ty -> err p.PSpan $"constructor patterns need a union value; this one has type {formatTy ty}"
 
@@ -4504,6 +4543,9 @@ let settledBreakScope (id: int64) : TypeEnv option =
 
 let rec private infer (ctx: Ctx) (env: TypeEnv) (expr: Expr) : Result<TypedExpr, TypeError> =
     match expr.Kind with
+    // a `cd` line a loop body armed as a command streams nothing
+    // [D:cd-block-statement]
+    | EPipe(inner, { Kind = EVar "|print" }) when isCdStmt inner -> infer ctx env (discardCd inner)
     | EApp({
                Kind = EField({ Kind = EVar "Debug" }, "break", _)
            },
@@ -6054,13 +6096,13 @@ let rec private infer (ctx: Ctx) (env: TypeEnv) (expr: Expr) : Result<TypedExpr,
                 do! jsonableElem false toExpr.Span wenv wty
 
                 let! unions = unionWriteTable toExpr.Span wenv wty
-                return piped wenv wty unions false None
+                return piped wenv wty unions false (Some(jsonGuide wenv wty))
             | "jsonl", TSeq elem ->
                 let wty, wenv = wireMono ctx env targ.Ty
                 let welem, _ = wireMono ctx env elem
                 do! jsonableElem false toExpr.Span wenv welem
                 let! unions = unionWriteTable toExpr.Span wenv wty
-                return piped wenv wty unions false None
+                return piped wenv wty unions false (Some(jsonGuide wenv welem))
             | "jsonl", ty ->
                 return!
                     err
@@ -6328,11 +6370,14 @@ let rec private infer (ctx: Ctx) (env: TypeEnv) (expr: Expr) : Result<TypedExpr,
                 }
             | _ -> return! err fnExpr.Span "the right side of a pipe must be a function"
         }
-    // `T.create` [D:validated-types]: the type's own namespace — a module
-    // member of the same name wins (the module was named first)
+    // `T.create` [D:validated-types]: the type's own namespace — an
+    // import's member of the same name wins (the module was named first);
+    // a type this file declares shadows a builtin module's member
+    // [D:validated-create-shadows]
     | EField({ Kind = EVar n }, "create", _) when
-        not (Map.containsKey n env.Modules && env.Modules[n].ContainsKey "create")
-        && (validatedType env n).IsSome
+        (validatedType env n).IsSome
+        && (not (Map.containsKey n env.Modules && env.Modules[n].ContainsKey "create")
+            || (not (Map.containsKey n env.ModuleTypes) && not (isImportedType env n)))
         ->
         createRef env expr.Span n
     | EField({
@@ -7668,7 +7713,7 @@ and private jsonPayload (ctx: Ctx) (env: TypeEnv) (arg: Expr) : Result<TypedExpr
         let! unions = unionWriteTable arg.Span wenv wty
 
         let tto = {
-            Kind = TETo("json", wireRenamesOf wenv wty, wireCodecsOf wenv wty, unions, false, None)
+            Kind = TETo("json", wireRenamesOf wenv wty, wireCodecsOf wenv wty, unions, false, Some(jsonGuide wenv wty))
             Ty = TFun(targ.Ty, TSeq TStr)
             Span = arg.Span
         }
@@ -7927,7 +7972,34 @@ and private checkSpineOn
                             | Error e -> Error(nameHoleDefault paramTy e)
                         | _ -> Ok(List.rev acc)
 
-                    go args paramTys []
+                    let isLambda (e: Expr) =
+                        match e.Kind with
+                        | ELambda _
+                        | ELambdaPat _ -> true
+                        | _ -> false
+
+                    // a last argument that is the only thing fixing its own
+                    // parameter's type goes first, as a piped value does: a
+                    // lambda before it is then checked against a known type
+                    // [D:last-arg-anchors]
+                    let lastFirst =
+                        piped.IsNone
+                        && args.Length >= 2
+                        && args.Length = paramTys.Length
+                        && not (isLambda (List.last args))
+                        && args |> List.exists isLambda
+                        && (match resolve ctx (List.last paramTys) with
+                            | TVar _ -> true
+                            | _ -> false)
+
+                    if lastFirst then
+                        let n = args.Length - 1
+
+                        match check ctx env (List.last args) (List.last paramTys) with
+                        | Error e -> Error(nameHoleDefault (List.last paramTys) e)
+                        | Ok tlast -> go (List.take n args) paramTys [] |> Result.map (fun ts -> ts @ [ tlast ])
+                    else
+                        go args paramTys []
 
                 let fullTy =
                     List.foldBack (fun p acc -> TFun(finalTy ctx p, acc)) paramTys (finalTy ctx resultTy)
@@ -7989,6 +8061,19 @@ and private isCmdChain (e: Expr) =
     | EPipe(_, { Kind = ECmd _ }) -> true
     | _ -> false
 
+// a bare `cd dir` where a statement stands moves and says nothing
+// [D:cd-block-statement]: its directory is evaluated and dropped. `cd`
+// takes no binding, so the name is the builtin
+and private isCdStmt (e: Expr) =
+    match e.Kind with
+    | EApp({ Kind = EVar "cd" }, _) -> true
+    | _ -> false
+
+and private discardCd (e: Expr) : Expr = {
+    Kind = ELet("_", e.Span, e, { Kind = EUnit; Span = e.Span })
+    Span = e.Span
+}
+
 // arm the tail of a statement body [D:interior-arming]: a commandish
 // final expression under a unit demand is the effect form — rewrite it
 // to the same `|> print` the statement positions get, recursing through
@@ -7999,6 +8084,8 @@ and armTail (e: Expr) : Expr =
             Kind = EPipe(e, { Kind = EVar "|print"; Span = e.Span })
             Span = e.Span
         }
+    elif isCdStmt e then
+        discardCd e
     else
         match e.Kind with
         | ESeq(a, b) -> {
@@ -8045,6 +8132,7 @@ and armTail (e: Expr) : Expr =
 // armTail would rewrite something — its own recursion, as a test
 and private tailArms (e: Expr) : bool =
     isCmdChain e
+    || isCdStmt e
     || (match e.Kind with
         | ESeq(_, b)
         | EWithin(_, _, _, _, b)
@@ -8240,6 +8328,8 @@ and private check (ctx: Ctx) (env: TypeEnv) (expr: Expr) (expected: Ty) : Result
     // command tails as a statement-position one does
     // [D:interior-arming] [D:match-arm-commands]
     | (EIf(_, _, Some _) | EMatch _), TUnit when tailArms expr -> check ctx env (armTail expr) TUnit
+    // and a `cd` statement there is dropped [D:cd-block-statement]
+    | EApp({ Kind = EVar "cd" }, _), TUnit -> check ctx env (discardCd expr) TUnit
     // the check direction rides into a scope's body [D:within-scopes] —
     // a statement-position `within` demands unit of the block, arming a
     // final command exactly as any block does
@@ -9576,7 +9666,9 @@ let bindingUsage (te: TypedExpr) : System.Collections.Generic.HashSet<string> * 
             shadowed (patNames binder) (fun () -> List.iter walkEntry body)
 
     walk te
-    free, List.ofSeq found
+    // an or-pattern's body sits under each alternative's arm
+    // [D:or-patterns]: one finding per binder [D:diagnostic-once]
+    free, List.ofSeq found |> List.distinctBy (fun u -> u.USpan)
 
 // ---- occurrences [D:lsp-rename] -------------------------------------
 // The one scope walk the editor's references, highlight and rename read
@@ -10963,7 +11055,8 @@ let warnings (te: TypedExpr) : Warning list =
         iterChildren walk te
 
     walk te
-    List.ofSeq acc
+    // one warning per position [D:diagnostic-once]
+    List.ofSeq acc |> List.distinct
 
 // ---- possible re-enumeration [D:reenum-warning] ---------------------------
 // A command-backed seq re-runs its command on every pull; a binding

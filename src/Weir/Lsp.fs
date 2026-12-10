@@ -5446,10 +5446,7 @@ let run (debug: bool) : int =
                                     |> Weir.Json.arr [
                                         jobj {
                                             "range", range 0 0 lastIdx arr[lastIdx].Length
-                                            // the document's own line ending, as `weir fmt`
-                                            // keeps the file's
-                                            let nl = if text.Contains "\r\n" then "\r\n" else "\n"
-                                            "newText", String.concat nl formatted + nl
+                                            "newText", Fmt.formattedText text formatted
                                         }
                                     ]
                                 | _ -> nil w // refusal or already canonical

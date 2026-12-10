@@ -16,8 +16,152 @@
   `https://github.com/weir-shell/weir#editors/fresh`. It colors `.weir`
   files and weir shebang scripts and starts `weir lsp`.
 
+### Changed
+
+- **Strings order by Unicode code point.** `<`, `>`, `Seq.sort`,
+  `Seq.sortBy` keys, `Seq.min`/`max`, `Map` key order (and so the key
+  order `to json` writes) and `[<Ord n>]` keys compared strings by
+  UTF-16 code unit, so an emoji or any other character above U+FFFF
+  sorted before the characters U+E000 to U+FFFF (`～`, U+FF5E, among
+  them), and `Seq.sort` disagreed with `LC_ALL=C sort`. They now
+  agree: strings order as their UTF-8 bytes do. Only strings that
+  differ first at such a pair of characters change places; equality is
+  unchanged.
+- **`from table` refuses a row that does not sit under its header.**
+  Columns are cut at the header's positions. A value that ran across
+  one, such as a right-aligned number in `df` output, was cut in two
+  without complaint: `/dev/sda1    10268767` became the filesystem
+  `/dev/sda1    10` and `268767` blocks. Such a row is now an error
+  naming the line, the column and the text. kubectl and docker output
+  reads as before, and so does a crossing between two columns the
+  record does not read. A script that read such a table and happened
+  to use only the damaged columns' intact parts now fails; split that
+  output on whitespace instead.
+- **`from toml` refuses a number or boolean in a `string` field.**
+  `mode = 0o644` read into `mode: string` gave `"420"`, and `n = 1_000`
+  gave `"1000"`: the number was rewritten and handed over as text. It
+  is now an error, `from toml: line 1: expected string, got a number`,
+  as `from json` already answers. The same holds for a `Secret` field
+  and for an array of numbers read into `seq<string>`. A script that
+  relied on reading a TOML number as text must quote the value in the
+  file (`mode = "0o644"`) or declare the field `int`. Quoted strings
+  and dates read as before.
+- **`weir sig add ./tool` records the path from the project root.** Run
+  in `sub/`, `weir sig add ./jp` recorded `./jp`, a name
+  `weir lock verify --probe-paths` then looked for at the project root
+  and reported as `TOOL MISSING`. It now records `./sub/jp`, the name
+  the same file gets when added from the root, so verify finds it from
+  any directory. A script beside the tool can still say `#sig ./jp`;
+  a script elsewhere names it `#sig ./sub/jp`. A path that leads
+  outside the project is refused. Signatures already in a lock keep
+  their names.
+- **A type name must start with an uppercase letter.** `type cfg =
+  { x: int }` was accepted, and the name then failed where it was
+  used: `from json cfg` said it was not a declared record, and
+  `cfg { x = 3 }` said `unbound variable`. In a few places, such as
+  `Env.load cfg` or a field's type, it worked. The declaration is now
+  refused with `type names must start with an uppercase letter`, for
+  `type` and `pub type`, in scripts, modules and the REPL. A script
+  that declares a lowercase type needs the name capitalised.
+- **A validated type named like a built-in module can be built.** With
+  `type Dir = Dir of string` and a `validate` block, `Dir.create "x"`
+  was refused with a message telling you to build the value with
+  `Dir.create`. In the file that declares the type, `Dir.create` is
+  now the type's constructor. If the type's case had another name
+  (`type Dir = D of string`), `Dir.create` there used to make a
+  directory; it now builds a `Dir`, and the built-in has no spelling
+  in that file. A type with no `validate`, and a validated type that
+  comes from an import (`M.Dir.create`), leave the built-in alone.
+- **`within tmp` fails when it cannot remove its directory.** A
+  directory with a read-only subtree was left behind in the temp
+  folder, and the script went on with exit 0 and no message. The scope
+  now raises `within tmp: permission denied: /tmp/weir-tmp-…`, so a
+  script that leaked such a directory now stops there. If the block is
+  already failing, its own error is the one reported and the cleanup
+  failure is a note on stderr. A directory the block removed itself is
+  still fine.
+
 ### Fixed
 
+- **The docs now say that `Instant` drops digits below a millisecond.**
+  `Instant.parse "2026-08-14T12:00:00.123999Z"` is `…00.123Z`: an
+  `Instant` holds whole milliseconds and a finer fraction is cut, not
+  rounded, in `[<Iso8601>]` fields too. That was the behaviour and is
+  unchanged; the reference, the guide and `#help Instant.parse` now
+  state it.
+- **`to yaml` escapes U+FFFE and U+FFFF.** YAML does not allow these
+  two characters in a document, and a string holding one was written
+  raw, so PyYAML rejected the file. They are now written as `"\uFFFE"`
+  and `"\uFFFF"` inside double quotes, as control characters already
+  were, and read back as the same string.
+- **`to json` writes an empty `seq<string * T>` mapping as `{}`.** A
+  labels field with one pair wrote `{"app":"web"}` and with none wrote
+  `[]`, so a consumer expecting an object got an array. It is now `{}`
+  at the top level, in nested fields and in `to jsonl`, as `to yaml`
+  already wrote. `from json` reads both `{}` and `[]` into such a field
+  as the empty seq, so files written before still read.
+- **YAML written in flow style at the start of a line is refused, as
+  it already was after a key.** `{name: web}` on a line of its own read
+  as a key named `{name` with the value `web}`, so a typed read
+  returned a record of `None`s without complaint; `[a: b]` and a nested
+  `{replicas: 3}` line did the same. They now fail with `flow style is
+  outside the yaml subset`. The empty `{}` and `[]` still read. A
+  `- item` line among a mapping's keys, which is not valid YAML, read
+  as a key named `- item`; it is now an error naming the line.
+- **`from xml` no longer reads a namespace declaration as an
+  attribute.** `<r xmlns:id='urn:ids' id='5'/>` read into a record with
+  `[<Attr>] id: string` gave `id = "urn:ids"`; it now gives `"5"`. When
+  an element has both `href` and `xlink:href`, an `href` field reads
+  the unprefixed one whatever their order; before, the first in the
+  document won. A lone `xlink:href` still reads into `href`. Two
+  prefixed attributes with the same local name and no unprefixed one
+  are now an error naming both.
+- **An arm after a nested inline `match` belongs to the outer match.**
+  With `| 1 -> match u with` and its arms indented under it, an arm back
+  at the outer column was read as one more arm of the inner match. It
+  usually failed with "the arm below is unreachable"; now the columns
+  decide, as they do when the inner `match` is on its own line.
+- **A `|>` under the arms pipes the whole `match` wherever the `match`
+  sits.** With `let r = match t with` and the arms below it, a `|>`
+  line at the arms' column piped only the last arm, so every other arm
+  skipped the function and the script ran with a wrong value. It now
+  pipes the whole match, as it always did when `match` started its own
+  line. The same holds for a `match` after `->` or `then`, and for arms
+  indented past a `match` that starts its line. `weir fmt` refused such
+  a file ("indented off its siblings", exit 3); it now formats it and
+  keeps the `|>` with the arms.
+- **The word `in` is an ordinary argument on a command line inside a
+  block.** `echo building in release mode` ran at top level but was a
+  parse error in an `if`, `within`, match-arm or lambda body, and in a
+  function body the `in` cut the definition short, so the function was
+  unbound afterwards. A command line now keeps the word in every
+  position. `let x = cmd … in body` on one line reads as before: a
+  `let` takes an `in` written on its own line.
+- **`cd "dir"` is a statement inside a block.** It was a type error
+  ("a sequenced expression must be unit; this one is string") in an
+  `if`, `for`, function, lambda, `within` or match-arm body, and as the
+  only line of a `for` body it printed the directory. It now moves and
+  prints nothing, as at top level. `let d = cd "dir"` still gives the
+  directory.
+- **`weir check` reads `python3.12 -V` and `g++ -c x.c` the same
+  whether or not the program is installed.** A missing program whose
+  name holds a `++`, or a point before a digit, was a parse error
+  ("float literals need a digit before the point", or a list of
+  expected tokens). It now gets the `cmd-not-found` warning and exit 0,
+  like any other missing program, and running the script names the
+  missing command. `^g++` is covered too.
+- **A command whose working directory is gone says so.** After the
+  current directory was deleted, or made unenterable, every command
+  failed with `command not found or not executable: sh`. The error now
+  names the directory: `cannot start sh: the working directory no
+  longer exists: /path`. `within cd` refuses a directory it cannot
+  enter before running its block, and `ls` in a deleted directory no
+  longer shows a .NET exception message.
+- **A failing pipeline is reported where it is written.** For
+  `let b = xs | cmd` (or a text block or another command feeding
+  `cmd`), the failure was located at the later line that first read
+  `b`, both in the error and in `try located`. It is now located where
+  the pipeline starts, as for `let a = cmd`.
 - **`ls -la` at the prompt gets a short answer.** `ls` and `pwd` are
   weir's own values, so shell arguments after them are an error. That
   error is now one line, `'ls' is weir's seq<FileRow> value, not the ls
@@ -32,6 +176,82 @@
   error is now the fix, with your own text:
   `argv words do not concatenate — quote the whole word: 'jsonpath={…}'`.
   The refusal for other glued shapes is one sentence.
+- **A file `weir sig`, `weir schema`, `weir module` or `weir lock` cannot
+  read, write or delete is a one-line refusal.** `weir schema types
+  <name> --out <path>` with a directory, a read-only file, a read-only
+  directory or an empty path, `weir sig remove` in a read-only
+  `.weir/sigs`, and `weir schema types` on an unreadable schema printed
+  "internal error … this is a weir bug" and exited 2. Each now names
+  the file and the reason, such as `cannot remove '…/grep.weir':
+  permission denied`, and exits 1.
+- **A `.weir/lock.json` that is a directory is refused.** `weir lock
+  verify` printed nothing and exited 0, `weir sig list` said "no sig in
+  the lock", and `weir sig add` crashed. Every command that reads the
+  lock now says `malformed lockfile — it is a directory; a lock is a
+  regular file` and exits 1.
+- **`weir --trace -e 1` says what `--trace` takes.** It printed
+  `unknown option '--trace'. Did you mean '--trace'?`. `--trace` runs a
+  script file, so anything else after it now gets `weir --trace runs a
+  script file, and '-e' is not one`, with the usage line.
+- **`weir test` runs each file once when a symlink points back up the
+  tree.** With a directory link to a parent (`loop/up -> ..`) the same
+  test file was listed and run 41 times, once for each trip round the
+  loop. Linked directories are still followed, but a directory already
+  visited is not entered again and a file reached by two paths runs
+  once, under the first path that reached it. `--list` shows the same.
+- **`weir fmt` leaves a file of only blank lines one newline.** It
+  wrote zero bytes, while the editor's format command left a newline
+  for the same text. Both now leave one newline, and that file passes
+  `weir fmt --check`. An empty file is still left empty.
+- **`#save` leaves your own names alone when they match a short
+  builtin name.** `let m = [[1; 2]] |> Seq.map (fun head -> head)` was
+  saved as `(fun head -> Seq.head)`, and `let f map = map + 1` was
+  dropped with everything that used it. A lambda or function
+  parameter, a `let` inside a block, and a name bound by a `match` arm
+  or a `for` are now kept as written wherever they are in scope, across
+  the lines of a multi-line definition too.
+- **Piped into the REPL, a line that ends in a dangling operator no
+  longer swallows the lines after it.** `printf 'let y = 1 +\n2\n"marker"\n' | weir`
+  printed one parse error and ran nothing else, and `echo hi |` or
+  `let f x =` did the same. A line at column 0 that starts its own
+  statement now ends the unfinished one, as it does in a script: the
+  error is shown for that statement and the following lines run. An
+  indented line still continues the statement, and so do a `|>` line,
+  an `else`, a `match` arm and a closing bracket at column 0.
+- **`fun _ _ -> …` is accepted.** A function that ignores two or more
+  parameters with a bare `_` — `fun _ _ -> 0`, `let f _ _ = 1` — was
+  refused with `duplicate parameter '_'`. `_` is not a name and repeats
+  freely; a repeated name (`fun x x -> …`) is still refused.
+- **"called from" names the call, not the function's own line.** When
+  a named function was passed to `Seq.map`, `Seq.iter`, `Seq.fold` and
+  the like without a lambda, and failed on an element after the first,
+  the trace said `called from` a line inside that function, and
+  `try located` returned the same line in `callers`. Both now name the
+  line that applies the function.
+- **`Tree.fold children combine root` checks over a record that holds
+  its own children.** With `type Dir = { name: string; kids: seq<Dir> }`,
+  `Tree.fold (fun d -> d.kids) … tree` was refused with `cannot
+  construct the infinite type`, and so were `Tree.walk` and
+  `Graph.reach` in the same order, while `tree |> Tree.fold …` worked.
+  The documented order now checks too.
+- **`-f x` negates the result of `f x`.** A minus sign written against
+  the head of a call was applied to the function alone, so
+  `-Seq.head xs` and `-Str.length s` were type errors, one of them
+  `expected seq<'a> -> 'a, got seq<'b> -> 'b`. It now reads as
+  `-(f x)`, as in F#. `f -1` still passes -1 as the argument, and
+  `x - 1`, `x-1`, `-x`, `-xs[0]` and `-r.f` read as before.
+- **A diagnostic in an or-pattern's body is reported once.** Under
+  `| 1 | 2 | 3 ->`, an unused binding in the body was reported three
+  times, once per alternative, and so was a warning there.
+- **A misspelled constructor in a first match arm is called unknown.**
+  `match x with | Sme n -> … | None -> …` over a parameter said
+  `constructor patterns need a scrutinee whose type is already known`.
+  It now says `unknown constructor 'Sme'. Did you mean 'Some'?`, as a
+  typo in a later arm already did.
+- **Importing a file whose `module` name is lowercase says so.** The
+  import reported that the file `is not a module; add module at the
+  top`, though it had one. It now reports `a module name must be
+  uppercase`, at the name, as checking that file does.
 
 ## v0.0.110
 

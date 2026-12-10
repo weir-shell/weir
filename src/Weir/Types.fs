@@ -230,6 +230,35 @@ module CodePoints =
         let n = length s
         if n >= w then s else s + System.String(' ', w - n)
 
+    /// the order of strings [D:str-order-code-points]: by code point, as
+    /// UTF-8 bytes order — the first differing UTF-16 units decide, and
+    /// only a surrogate against U+E000..U+FFFF needs the fix-up (an
+    /// astral character sorts after the whole BMP). Zero exactly for
+    /// equal strings
+    let compare (x: string) (y: string) : int =
+        let i =
+            System.MemoryExtensions.CommonPrefixLength(
+                System.MemoryExtensions.AsSpan x,
+                System.MemoryExtensions.AsSpan y
+            )
+
+        if i = x.Length || i = y.Length then
+            sign (x.Length - y.Length)
+        else
+            let a = x[i]
+            let b = y[i]
+
+            if
+                a >= '\uD800'
+                && b >= '\uD800'
+                && System.Char.IsSurrogate a <> System.Char.IsSurrogate b
+            then
+                if System.Char.IsSurrogate a then 1 else -1
+            elif a < b then
+                -1
+            else
+                1
+
 /// Terminal cell widths [D:str-width]: how many columns a string takes
 /// when printed. East Asian Wide/Fullwidth and emoji presentation take
 /// two, combining marks, format characters and controls none, the rest

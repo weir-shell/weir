@@ -705,6 +705,35 @@ WEOF
     [ "$out" = "$(printf 'a\nd\nf-done')" ] || fail "| and cd / | or cd inside blocks must run in order: $out"
     echo "e2e ok: | and / | or take a builtin operand inside blocks"
 
+    # a bareword `in` is an argv word on a command line in every block
+    # position [D:argv-in]; a let on the same line still takes its `in`
+    cat > "$blkdir/argvin.weir" <<'WEOF'
+echo top in level
+if true then
+    echo if in body
+within cd "d"
+    echo within in body
+match 1 with
+| 1 -> echo arm in match
+| _ -> echo other
+["a"] |> Seq.iter (fun x -> echo lambda $x in body)
+for x in ["p"] do
+    echo for $x in loop
+let f () =
+    echo fn in body
+f () |> Seq.iter print
+let report dir =
+    let n = 3
+    echo found $n files in $dir
+report "src" |> Seq.iter print
+let r = (let w = echo single in w)
+r |> Seq.iter print
+WEOF
+    out=$(cd "$blkdir" && $BIN argvin.weir 2>&1) || fail "a bareword in must be argv in every block: $out"
+    [ "$out" = "$(printf 'top in level\nif in body\nwithin in body\narm in match\nlambda a in body\nfor p in loop\nfn in body\nfound 3 files in src\nsingle')" ] || fail "argv in drifted: $out"
+    $BIN fmt --check "$blkdir/argvin.weir" >/dev/null 2>&1 || fail "fmt --check must accept the argv-in script"
+    echo "e2e ok: a bareword in is an argv word on a command line in every block position; a same-line let keeps its in"
+
     cat > "$blkdir/letloop.weir" <<'WEOF'
 let n = retry attempts=1 delay=0ms
     echo first
@@ -1729,6 +1758,15 @@ printf 'print "a"\n\n\n' > "$fmtdir/tail.weir"
 $BIN fmt "$fmtdir/tail.weir" 2>/dev/null || fail "fmt tail.weir"
 printf 'print "a"\n' | cmp -s - "$fmtdir/tail.weir" || fail "fmt must leave exactly one final newline: $(od -c "$fmtdir/tail.weir")"
 $BIN fmt --check "$fmtdir/tail.weir" 2>/dev/null || fail "one final newline is canonical"
+# a blank-only file is one newline too, and an empty file stays empty
+# [D:fmt-blank-file]
+printf '\n\n' > "$fmtdir/blank.weir"
+$BIN fmt "$fmtdir/blank.weir" 2>/dev/null || fail "fmt blank.weir"
+printf '\n' | cmp -s - "$fmtdir/blank.weir" || fail "fmt leaves a blank-only file one newline: $(od -c "$fmtdir/blank.weir")"
+$BIN fmt --check "$fmtdir/blank.weir" 2>/dev/null || fail "a file of one newline is canonical"
+: > "$fmtdir/empty.weir"
+$BIN fmt --check "$fmtdir/empty.weir" 2>/dev/null || fail "an empty file is canonical"
+echo "e2e ok: fmt leaves a blank-only file one newline; an empty file is canonical [D:fmt-blank-file]"
 # fmt keeps the file's line ending: a CRLF file reformats as CRLF, an LF
 # file as LF on every OS (the LF cell above pins Windows' half)
 printf 'if true then\r\n  print "a"\r\n' > "$fmtdir/crlf.weir"
@@ -2255,6 +2293,18 @@ expect "destructuring: the second binding's value" 'b : string = "s"' "$out"
 out=$(printf 'let x = [1;\n\nprint (Str.toUpper "after")\nprint (Str.toUpper "later")\n' | $BIN 2>&1)
 expect "piped: a blank line ends an incomplete entry" "AFTER" "$out"
 expect "…and the next line still runs" "LATER" "$out"
+# a column-0 line ends an unfinished statement, as in a script: its error
+# shows and the lines after it run; an indented line still continues
+# [D:piped-column-zero]
+out=$(printf 'let y = 1 +\n2\nprint (Str.toUpper "after")\nprint (Str.toUpper "later")\n' | $BIN 2>&1)
+expect "piped: a dangling operator errors alone" "parse error" "$out"
+expect "piped: the column-0 line after a dangling operator runs" "2 : int" "$out"
+expect "…and the lines after it" "AFTER" "$out"
+expect "…to the end of the input" "LATER" "$out"
+out=$(printf 'echo hi |\nprint (Str.toUpper "after")\n' | $BIN 2>&1)
+expect "piped: the line after a dangling pipe runs" "AFTER" "$out"
+out=$(printf 'let y = 1 +\n  2\ny\n' | $BIN 2>&1)
+expect "piped: an indented line continues the statement" "y : int = 3" "$out"
 echo "e2e ok: piped REPL assembles multi-line statements; single-line lines each still echo"
 
 stmtdir=$(mkweirtmp)
@@ -2883,6 +2933,44 @@ while read -r p; do
 done < "$widir/both.txt"
 echo "e2e ok: nested within tmp — two dirs, both removed"
 
+# a directory that cannot be removed is an error naming it
+# [D:within-tmp-cleanup-error]; the block's own error wins and the cleanup
+# failure rides as a note; a directory that is already gone is fine.
+# POSIX only (the refusal is a permission), and root removes anything
+if [ "$IS_WINDOWS" != "1" ] && [ "$(id -u)" != "0" ]; then
+    cat > "$widir/stuck.weir" <<'WEOF'
+within tmp d
+    [d] |> File.write "stuck.txt"
+    sh -c $"mkdir {d}/ro && touch {d}/ro/f && chmod 500 {d}/ro"
+print "unreachable"
+WEOF
+    rc=0; sout=$( cd "$widir" && $BIN stuck.weir 2>&1 ) || rc=$?
+    stuck=$(cat "$widir/stuck.txt")
+    chmod -R u+rwx "$stuck" 2>/dev/null; rm -rf "$stuck"
+    [ $rc -ne 0 ] || fail "a tmp dir that cannot be removed must fail the script: $sout"
+    echo "$sout" | grep -qF "within tmp: permission denied: $stuck" || fail "the cleanup error names the directory: $sout"
+    echo "$sout" | grep -qF "unreachable" && fail "the script must stop at the failed cleanup: $sout"
+    cat > "$widir/stuckraise.weir" <<'WEOF'
+within tmp d
+    [d] |> File.write "stuck.txt"
+    sh -c $"mkdir {d}/ro && touch {d}/ro/f && chmod 500 {d}/ro"
+    fail "boom"
+WEOF
+    rc=0; sout=$( cd "$widir" && $BIN stuckraise.weir 2>&1 ) || rc=$?
+    stuck=$(cat "$widir/stuck.txt")
+    chmod -R u+rwx "$stuck" 2>/dev/null; rm -rf "$stuck"
+    [ $rc -ne 0 ] || fail "the block's raise must propagate: $sout"
+    echo "$sout" | grep -qF "error: boom" || fail "the block's own error wins: $sout"
+    echo "$sout" | grep -qF "the cleanup ALSO failed — within tmp: permission denied: $stuck" || fail "the cleanup failure is a note: $sout"
+    cat > "$widir/vanished.weir" <<'WEOF'
+within tmp d
+    Dir.deleteAll d
+print "vanished ok"
+WEOF
+    sout=$($BIN "$widir/vanished.weir" 2>&1) || fail "a tmp dir that is already gone is fine: $sout"
+    expect "within tmp — a directory that cannot be removed is an error, a note under the block's own error, and a vanished one is fine" "vanished ok" "$sout"
+fi
+
 # statement position: a non-command non-unit block still hits the
 # existing discard teaching (mode-from-position, no new rule)
 cat > "$widir/disc.weir" <<'WEOF'
@@ -2929,6 +3017,63 @@ echo "$mout" | grep -qF "within cd: no such directory:" || fail "missing-path me
 echo "$mout" | grep -q "$(basename "$widir").definitely-absent" || fail "resolved absolute path named: $mout"
 test ! -e "$widir/marker.txt" || fail "the block must NOT run on a missing path"
 echo "e2e ok: within cd missing path — resolved abs path named, block never ran"
+
+# a directory that exists but cannot be entered is refused at entry, and a
+# command whose working directory is gone or closed names the directory,
+# never the program [D:cwd-start-failure]
+if [ "$IS_WINDOWS" != "1" ] && [ "$(id -u)" != "0" ]; then
+    mkdir -p "$widir/nox"
+    chmod 600 "$widir/nox"
+    cat > "$widir/cdnox.weir" <<'WEOF'
+within cd "nox"
+    print "block-ran"
+WEOF
+    rc=0; mout=$( cd "$widir" && $BIN cdnox.weir 2>&1 ) || rc=$?
+    [ $rc -ne 0 ] || fail "an unenterable directory must refuse: $mout"
+    echo "$mout" | grep -qF "within cd: permission denied:" || fail "unenterable-directory message: $mout"
+    echo "$mout" | grep -qF "block-ran" && fail "the block must not run in an unenterable directory: $mout"
+    cat > "$widir/cwdclosed.weir" <<'WEOF'
+let viaComplete () =
+    let r = sh -c "echo hi" | complete
+    r.exitCode
+let viaSucceeds () = sh -c "echo hi" | succeeds
+let viaOr () =
+    sh -c "echo hi" | or echo fallback
+let viaProc () =
+    within proc srv = sleep 5
+        print "started"
+let plain () =
+    sh -c "echo hi"
+cd "open"
+chmod 600 "../open"
+print $"{viaComplete () |> try result}"
+print $"{viaSucceeds () |> try result}"
+print $"{viaOr () |> try result}"
+print $"{viaProc () |> try result}"
+print $"{plain () |> try result}"
+WEOF
+    mkdir -p "$widir/open"
+    rc=0; mout=$( cd "$widir" && $BIN cwdclosed.weir 2>&1 ) || rc=$?
+    chmod 700 "$widir/nox" "$widir/open"
+    [ "$(echo "$mout" | grep -cF "the working directory cannot be entered (permission denied)")" = "5" ] || fail "every command form names the closed working directory: $mout"
+    echo "$mout" | grep -qF "command not found" && fail "a closed working directory is not a missing program: $mout"
+    cat > "$widir/cwdgone.weir" <<'WEOF'
+let plain () =
+    sh -c "echo hi"
+let count () = ls |> Seq.length
+within tmp d
+    cd d
+    Dir.delete d
+    print $"{plain () |> try result}"
+    print $"{count () |> try result}"
+    cd "/"
+WEOF
+    mout=$($BIN "$widir/cwdgone.weir" 2>&1) || fail "the vanished-cwd probe must run: $mout"
+    echo "$mout" | grep -qF "cannot start sh: the working directory no longer exists:" || fail "a vanished working directory is named: $mout"
+    echo "$mout" | grep -qF "ls: the working directory no longer exists:" || fail "ls names the vanished working directory: $mout"
+    echo "$mout" | grep -qF "Could not find a part" && fail "no runtime exception text: $mout"
+    echo "e2e ok: a working directory that is gone or cannot be entered is named — within cd refuses at entry; a command, | complete, | succeeds, | or, within proc and ls say which directory"
+fi
 
 cat > "$widir/cdraise.weir" <<'WEOF'
 within cd "build"
@@ -3018,6 +3163,45 @@ if [ "$IS_WINDOWS" != "1" ]; then
     rm -rf "$tldir"
 fi
 echo "e2e ok: a typed ~ is home in a command line — argv and head; quoted, spliced, mid-word and ~user stay literal; cd takes its string literally"
+# a cd statement is legal and silent in every block [D:cd-block-statement];
+# as a block's value it still returns its directory
+if [ "$IS_WINDOWS" != "1" ]; then
+    cbdir=$(mkweirtmp)
+    mkdir -p "$cbdir/sub/a"
+    cat > "$cbdir/cdblocks.weir" <<'WEOF'
+let start = pwd
+let here () = Path.fileName pwd
+if true then
+    cd "sub"
+    print (here ())
+else
+    cd "/"
+for d in ["a"] do
+    cd $d
+print (here ())
+let f () =
+    cd ".."
+    print (here ())
+f ()
+["a"] |> Seq.iter (fun d -> cd d)
+print (here ())
+within cd ".."
+    cd "a"
+    print (here ())
+match 1 with
+| 1 -> cd start
+| _ -> print "no"
+print (pwd == start)
+if true then cd "sub"
+print (here ())
+let d = cd "a"
+print (Path.fileName d)
+WEOF
+    out=$(cd "$cbdir" && $BIN cdblocks.weir 2>&1) || fail "cd must be a statement in every block: $out"
+    [ "$out" = "$(printf 'sub\na\nsub\na\na\ntrue\nsub\na')" ] || fail "cd in blocks drifted: $out"
+    rm -rf "$cbdir"
+    echo "e2e ok: a cd statement is legal and silent in if, for, function, lambda, within and match bodies; its value is still its directory"
+fi
 # HOME verbatim [D:home-verbatim]: a set HOME is home even when the dir is
 # missing (bash), unset falls back to the OS lookup, empty raises rather
 # than expanding `~/x` to `/x`. POSIX only: Windows reads the profile API
@@ -6066,6 +6250,14 @@ in: $out"
 }
 rp_frames fncall "  called from fncall.weir:6:5"
 rp_frames pfirst "  called from pfirst.weir:4:1"
+# a named function a builtin applies per element is called from the
+# line that applies it, on every element [D:call-site-restored]
+rp_case pointfree "pointfree.weir:2:19: error: bad 2" 'let check n =
+    if n > 1 then fail $"bad {n}"
+    n
+[1; 2] |> Seq.map check |> Seq.iter print
+'
+rp_frames pointfree "  called from pointfree.weir:4:1"
 rp_case nested "nested.weir:3:5: error: deep" 'let inner () =
     print "i"
     fail "deep"
@@ -6128,6 +6320,18 @@ print $"{y}"
 rp_case reified "reified.weir:1:9: error: command failed with exit code 2" 'let t = sh -c "exit 2" | text
 print t
 '
+# a command fed by a value, a text block or another command fails where
+# it is written, not where its lines are read [D:chain-blame]
+rp_case valuehead "valuehead.weir:1:9: error: command failed with exit code 5" 'let b = ["x"] | sh -c "cat >/dev/null; exit 5"
+print "mid"
+
+print $"{b |> Seq.length}"
+'
+rp_case cmdchain "cmdchain.weir:1:9: error: command failed with exit code 5" 'let b = sh -c "echo x" | sh -c "cat >/dev/null; exit 5"
+print "mid"
+
+print $"{b |> Seq.length}"
+'
 rm -rf "$rpdir"
 
 # --- runner missing-command diagnosis (2026-07-21: FParsec's primary
@@ -6141,6 +6345,21 @@ echo "$errout" | grep -qF "unknown command 'not-a-real-tool-xyz'" || fail "diagn
 echo "$errout" | grep -qF "Expecting:" && fail "FParsec dump must not appear for missing commands: $errout"
 echo "$errout" | grep -qF '^$tool' || fail "diagnosis must teach the dynamic head: $errout"
 echo "e2e ok: runner names the missing command, no parser dump"
+
+# a head only a program can be named — a `++`, a point before a digit — is
+# a command whether or not it is installed [D:program-only-head]
+for head in 'not-a-real-tool3.99' 'not-a-real-tool++' '^not-a-real-tool++'; do
+    printf '%s --version\n' "$head" > "$mdir/po.weir"
+    name=${head#^}
+    rc=0; errout=$($BIN check "$mdir/po.weir" 2>&1) || rc=$?
+    [ $rc -eq 0 ] || fail "check must not depend on what is installed ($head, rc=$rc): $errout"
+    echo "$errout" | grep -qF "warning [cmd-not-found]: command not found on PATH: $name" || fail "check warns cmd-not-found for $head: $errout"
+    rc=0; errout=$($BIN "$mdir/po.weir" 2>&1) || rc=$?
+    [ $rc -eq 1 ] || fail "a missing $head must fail the runner (rc=$rc)"
+    echo "$errout" | grep -qF "unknown command '$name'" || fail "the runner names $head: $errout"
+    echo "$errout" | grep -qF "Expecting" && fail "no parser dump for $head: $errout"
+done
+echo "e2e ok: a program-only head (name3.99, name++, ^name++) is a command when missing — check warns and exits 0, the runner names it"
 
 printf 'git status | and echo x | success\n' > "$mdir/r.weir"
 rc=0; errout=$($BIN "$mdir/r.weir" 2>&1) || rc=$?
@@ -8351,6 +8570,43 @@ match x with
 |> print' 2>&1) || fail "a later arm's pipe must be judged by its own body: $mpo"
 echo "$mpo" | grep -qxF "2" || fail "per-arm body column drifted: $mpo"
 echo "e2e ok: match-pipe offside — |> at the arm column closes; at/under the body continues the arm; each arm keeps its own body column; left of the body rejects"
+
+# the same close for a match that does not head its line
+# [D:match-pipe-inline]: after `=`, after an arm's `->`, inside a paren —
+# and fmt keeps such a file
+mpidir=$(mkweirtmp)
+cat > "$mpidir/inline.weir" <<'WEOF'
+let g t = match t with
+          | 1 -> 10
+          | _ -> 0
+          |> (fun v -> v + 1)
+let z t u = match t with
+            | 1 -> match u with
+                   | 1 -> 100
+                   | _ -> 200
+                   |> (fun v -> v + 1)
+            | _ -> 0
+            |> (fun v -> v + 1)
+let k t = (match t with
+           | 1 -> 10
+           | _ -> 0
+           |> (fun v -> v + 1))
+print $"{g 1} {g 2} {z 1 1} {z 1 2} {z 2 1} {k 1} {k 2}"
+WEOF
+mpi=$($BIN "$mpidir/inline.weir" 2>&1) || fail "an inline match with a closing |> must run: $mpi"
+expect "a |> at the arm column pipes the whole inline match" "11 1 102 202 1 11 1" "$mpi"
+$BIN fmt --check "$mpidir/inline.weir" >/dev/null 2>&1 || fail "fmt --check must accept the inline match with a closing |>"
+cat > "$mpidir/left.weir" <<'WEOF'
+let g t = match t with
+    | 1 -> 10
+    | _ -> 0
+    |> (fun v -> v + 1)
+print $"{g 1} {g 2}"
+WEOF
+$BIN fmt "$mpidir/left.weir" >/dev/null 2>&1 || fail "fmt must format arms left of an inline match"
+mpi=$($BIN "$mpidir/left.weir" 2>&1) || fail "the formatted inline match must run: $mpi"
+expect "fmt keeps the closing |> with the arms" "11 1" "$mpi"
+echo "e2e ok: match-pipe inline — a |> at the arm column closes a match after =, after an arm arrow and inside a paren; fmt keeps the file and its meaning"
 
 # field-sep sentinel [D:field-sep-sentinel]: a bare lambda field/element
 # does not swallow the next field/element (was "unbound <next>")
@@ -11948,6 +12204,52 @@ else
     echo "e2e skip: unreadable entry script (POSIX mode bits, /dev/zero)"
 fi
 
+# a vendoring command that cannot read, write or delete a file refuses in
+# weir's words with exit 1 — never an internal error [D:vendor-io-refusal]
+if [ "$IS_WINDOWS" = "0" ] && [ "$(id -u)" != "0" ]; then
+    viodir=$(mkweirtmp)
+    mkdir -p "$viodir/.git" "$viodir/.weir/schemas" "$viodir/.weir/sigs" "$viodir/adir" "$viodir/rodir"
+    printf '{"type":"object","properties":{"a":{"type":"string"}},"additionalProperties":false}\n' > "$viodir/.weir/schemas/pod.json"
+    printf 'x\n' > "$viodir/.weir/sigs/grep.weir"
+    viosha=$(cut -d' ' -f1 <<< "$($HASHTOOL "$viodir/.weir/schemas/pod.json")")
+    printf '{"schemaVersion":1,"artifacts":[{"kind":"schema","name":"pod","url":"https://example.invalid/pod.json","sha256":"%s","path":"schemas/pod.json"},{"kind":"sig","name":"grep","url":"generated:help","sha256":"%s","path":"sigs/grep.weir"}]}\n' "$viosha" "$viosha" > "$viodir/.weir/lock.json"
+    : > "$viodir/ro.weir"
+    chmod 444 "$viodir/ro.weir"
+    chmod 555 "$viodir/rodir"
+    for o in adir ro.weir rodir/x.weir ''; do
+        rc=0; out=$(cd "$viodir" && $BIN schema types pod --out "$o" 2>&1) || rc=$?
+        [ "$rc" = "1" ] || fail "schema types --out '$o' exits 1, got $rc: $out"
+        case "$out" in *"internal error"*) fail "schema types --out '$o' is a refusal: $out" ;; esac
+        expect "schema types --out '$o' refuses in one line" "weir schema types: " "$out"
+    done
+    chmod 000 "$viodir/.weir/schemas/pod.json"
+    rc=0; out=$(cd "$viodir" && $BIN schema types pod --out - 2>&1) || rc=$?
+    chmod 644 "$viodir/.weir/schemas/pod.json"
+    [ "$rc" = "1" ] || fail "schema types on an unreadable schema exits 1, got $rc: $out"
+    expect "an unreadable vendored schema is named" ".weir/schemas/pod.json: permission denied" "$out"
+    chmod 555 "$viodir/.weir/sigs"
+    rc=0; out=$(cd "$viodir" && $BIN sig remove grep 2>&1) || rc=$?
+    chmod 755 "$viodir/.weir/sigs"
+    [ "$rc" = "1" ] || fail "sig remove in a read-only sigs/ exits 1, got $rc: $out"
+    expect "sig remove in a read-only sigs/ names the file" ".weir/sigs/grep.weir': permission denied" "$out"
+    chmod 444 "$viodir/.weir/lock.json"; chmod 555 "$viodir/.weir"
+    rc=0; out=$(cd "$viodir" && $BIN schema remove pod 2>&1) || rc=$?
+    chmod 755 "$viodir/.weir"
+    [ "$rc" = "1" ] || fail "schema remove with an unwritable lock exits 1, got $rc: $out"
+    expect "an unwritable lock is named" ".weir/lock.json': permission denied" "$out"
+    rm -f "$viodir/.weir/lock.json"
+    mkdir "$viodir/.weir/lock.json"
+    for c in "sig add grep" "sig list" "sig remove grep" "lock verify" "lock list" "lock restore" "schema list" "module list"; do
+        rc=0; out=$(cd "$viodir" && $BIN $c 2>&1) || rc=$?
+        [ "$rc" = "1" ] || fail "'$c' with a directory for a lock exits 1, got $rc: $out"
+        expect "'$c' refuses a lock that is a directory" "malformed lockfile — it is a directory" "$out"
+    done
+    chmod -R u+rwX "$viodir"
+    rm -rf "$viodir"
+else
+    echo "e2e skip: vendoring I/O refusals (POSIX mode bits, unprivileged)"
+fi
+
 # a source file must be UTF-8 [D:source-utf8]: the first invalid byte is a
 # located refusal (entry and import alike), never a silent U+FFFD; a BOM
 # and CRLF still read
@@ -14750,6 +15052,16 @@ mkdir -p "$wtdir/empty"
 wtcode=0
 (cd "$wtdir" && "$BIN" test --bogus > /dev/null 2>&1) || wtcode=$?
 [ "$wtcode" = "2" ] || fail "weir test with an unknown option exits 2 (got $wtcode)"
+# a linked directory is followed, each real file once [D:test-discovery-links]
+if [ "$IS_WINDOWS" = "0" ]; then
+    mkdir -p "$wtdir/lp/loop"
+    printf 'print "x"\n' > "$wtdir/lp/a.test.weir"
+    ln -s .. "$wtdir/lp/loop/up"
+    wtlist=$(cd "$wtdir/lp" && "$BIN" test --list | tr '\n' ' ')
+    [ "$wtlist" = "a.test.weir " ] || fail "weir test --list through a directory link loop: got '$wtlist'"
+    wtloop=$(cd "$wtdir/lp" && "$BIN" test) || fail "weir test through a directory link loop: $wtloop"
+    echo "$wtloop" | grep -qF "0 failed, 1 passed in 1 file" || fail "a file behind a link loop runs once: $wtloop"
+fi
 echo "e2e ok: weir test finds the test files, runs each as its own process, cuts a hang, reports cases, output on failure, colour on request [D:weir-test]"
 
 # ---- the lexical keyword table renders the gated manifest -----------------
@@ -15421,6 +15733,32 @@ cgout=$(cd "$cgdir" && $BIN sig update 2>&1) && fail "sig update must refuse a s
 [ -e "$cgdir/pwned" ] && fail "sig update ran a file the lock names by path"
 echo "$cgout" | grep -qF "update runs no file a lock names by path" || fail "sig update must say why it refused: $cgout"
 echo "e2e ok: cli groups (six old spellings refuse naming the new one and write nothing; module/lock/schema list; remove deletes files and entry; a missing name refuses; sig update runs no file named by path)"
+# a tool added by path from a subdirectory is recorded from the project
+# root, so verify --probe-paths finds it from anywhere and a script beside
+# the tool still reads it [D:sig-root-relative]
+if [ "$IS_WINDOWS" = "0" ]; then
+    srdir=$(mkweirtmp)
+    mkdir -p "$srdir/.git" "$srdir/.weir" "$srdir/sub"
+    printf '#!/bin/sh\ncase "$1" in --version) echo "jp 1.0";; *) echo "Usage: jp [OPTIONS]"; echo "  -v, --verbose   be loud";; esac\n' > "$srdir/sub/jp"
+    chmod +x "$srdir/sub/jp"
+    srout=$(cd "$srdir/sub" && $BIN sig add ./jp 2>&1) || fail "sig add ./jp from a subdirectory: $srout"
+    expect "sig add from a subdirectory records the path from the root" "added sig ./sub/jp " "$srout"
+    [ -f "$srdir/.weir/sigs/%2E%2Fsub%2Fjp.weir" ] || fail "the signature file is named for the recorded path: $(ls "$srdir/.weir/sigs")"
+    for from in "$srdir" "$srdir/sub"; do
+        srout=$(cd "$from" && $BIN lock verify --probe-paths 2>&1) || fail "verify --probe-paths from $from: $srout"
+        expect "verify --probe-paths finds it from $(basename "$from")" "sig ./sub/jp: ok (hash + version)" "$srout"
+    done
+    printf '#sig ./jp\n./jp --verbos\n' > "$srdir/sub/s.weir"
+    srout=$(cd "$srdir/sub" && $BIN check s.weir 2>&1) || true
+    expect "#sig ./jp beside the tool reads the recorded signature" "unknown flag '--verbos' for ./jp" "$srout"
+    printf '#sig ./sub/jp\n./sub/jp --verbos\n' > "$srdir/r.weir"
+    srout=$(cd "$srdir" && $BIN check r.weir 2>&1) || true
+    expect "#sig by the recorded name reads it" "unknown flag '--verbos' for ./sub/jp" "$srout"
+    rc=0; srout=$(cd "$srdir/sub" && $BIN sig add ../../jp 2>&1) || rc=$?
+    [ "$rc" = "1" ] || fail "sig add outside the project root exits 1, got $rc: $srout"
+    expect "a path outside the project root is refused" "outside the project root" "$srout"
+    rm -rf "$srdir"
+fi
 
 # ---- Log.setLevel: a script sets its own level [D:log-set-level] ----------
 lsdir=$(mkweirtmp)
@@ -18627,6 +18965,12 @@ grep -qF "+ t.weir:3: git rev-parse" "$dbgdir/err2" || fail "WEIR_TRACE=1 must t
 (cd "$dbgdir" && "$BIN" t.weir 2>"$dbgdir/err3" >/dev/null) || fail "the untraced run failed"
 [ ! -s "$dbgdir/err3" ] || fail "an untraced run writes no trace: $(cat "$dbgdir/err3")"
 echo "e2e ok: command trace (file:line, words bounded, Secret masked, stdout untouched, WEIR_TRACE) [D:command-trace]"
+# --trace before another option names what --trace takes — never a
+# did-you-mean for the option that was typed [D:trace-takes-script]
+rc=0; out=$("$BIN" --trace -e 1 2>&1) || rc=$?
+[ "$rc" = "2" ] || fail "--trace -e exits 2, got $rc: $out"
+case "$out" in *"Did you mean"*) fail "--trace -e must not suggest --trace: $out" ;; esac
+expect "--trace -e says --trace runs a script" "weir --trace runs a script file, and '-e' is not one — usage: weir --trace <script> [args...]" "$out"
 # Debug.peek hands its value on and shows it at its line; Debug.break
 # without a terminal is skipped with a note; check warns at both
 cat > "$dbgdir/p.weir" <<'WEOF'

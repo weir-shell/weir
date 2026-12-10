@@ -325,7 +325,9 @@ type T = { [<Shrot "c">] A: int } // unknown attribute: did you mean 'Short'?
   job, `Email.create (Str.toLower input)`. The case then NEVER
   constructs (declaring module included): the one way in is the
   derived `T.create : payload -> T` — `Email.create "a@b"`,
-  `Mail.Email.create` across a module. A refusal makes `create` RAISE
+  `Mail.Email.create` across a module (a validated `type Dir` owns
+  `Dir.create` in its own file [D:validated-create-shadows]). A
+  refusal makes `create` RAISE
   validate's message, located at the call: `Email.create s |> try
   result` is `Error "not an email: x"`. No `tryCreate`. Patterns READ
   it anywhere, bare or qualified (`let (Email raw) = e`). `validate`
@@ -422,7 +424,8 @@ echo --flag="quoted v" // the quoted part would be its own argument; quote the w
   Nothing deciding it by the statement's end cannot infer
   (int-or-string): anchor one side (`x + 0`) or take data in. All single-typing operators
   (`- * / % > <`) default to int; anchored by an operand, `<`/`>`/
-  `<=`/`>=` also order strings (ordinal), bools and `Option`s —
+  `<=`/`>=` also order strings (ordinal by CODE POINT, as
+  `LC_ALL=C sort` [D:str-order-code-points]), bools and `Option`s —
   whatever `Seq.sort`/`min`/`max` order, the operators compare
   [D:ord-scalar-operators]. `let rec` and `mutable` are reserved
   words with no meaning. `%` is integer remainder, TRUNCATED like
@@ -688,7 +691,8 @@ print $"exit {r.exitCode} timed={r.elapsed >= 0ms}"
   physical time — `t + 24h` means exactly 24 hours). `Instant.now ()`;
   `Instant.parse` reads ISO 8601 (`Z` or numeric offsets, normalized
   to UTC; a bare date is midnight UTC, and a time with no offset is
-  read as UTC); `Instant.parseWith`/`tryParseWith` read NAMED formats
+  read as UTC; digits past MILLISECONDS are DROPPED, not rounded:
+  `.123999Z` is `.123Z` [D:instant-ms-truncate]); `Instant.parseWith`/`tryParseWith` read NAMED formats
   for log lines and cert dates — `%Y %m %d %e %b %H %M %S %f %z`,
   prefix semantics (the line's tail rides free), no `%z` means UTC; a
   defect in the FORMAT itself raises from `tryParseWith` too.
@@ -922,7 +926,12 @@ until stopped
   stderr. ANY kind takes a trailing `always` too [D:within-always-any]
   (`within tmp d` + body + `always` + cleanup): the cleanup runs
   INSIDE the scope while the resource is held, the binder in scope,
-  and the release follows.
+  and the release follows. A kind's own release follows the same rule:
+  `within tmp d` RAISES when its directory cannot be removed
+  (`within tmp: permission denied: …`; a directory already gone is
+  fine) [D:within-tmp-cleanup-error], and `within cd` refuses, before
+  the block runs, a directory that is missing or cannot be entered
+  [D:cwd-start-failure].
 - `until stopped` after ANY `within`'s block (bare included, where it
   replaces the required `always`) HOLDS the scope [D:held-scope]: the
   block runs, then the scope waits for the stop request — the first
@@ -1982,7 +1991,8 @@ type Bad = C of int
   fields are all admitted, a `seq` of an admitted type, a
   `seq<string * T>` mapping (an object whose keys are DATA — k8s
   `data`/`labels`: reads as pairs in document order, writes back as
-  ONE object), a `Map<string, T>` of one, or an opaque `Yaml` node —
+  ONE object, an empty one `{}` [D:json-empty-mapping]), a
+  `Map<string, T>` of one, or an opaque `Yaml` node —
   any subtree read whole and written back as the JSON it denotes
   [D:json-yaml-field]. AT THE WIRE a `Map`'s keys are strings ONLY (a
   `Map<int, …>` field, slot or `to json` teaches the conversion). The
@@ -2129,7 +2139,9 @@ doc |> Yaml.merge p |> to yaml |> Seq.iter print
   ONE document (TOML 1.1, so 1.0 too) into a record or tagged union —
   the YAML field law (records, seqs, `Option`, `[<Wire "key">]`,
   codecs); `seq`/`stream`/`Map` tops refuse (the document is a table).
-  Arrays of tables (`[[bin]]`) are `seq<record>`. A date/time reads as
+  Arrays of tables (`[[bin]]`) are `seq<record>`. A `string` field
+  takes a TOML STRING only: a number or boolean there refuses
+  [D:toml-string-strict]. A date/time reads as
   its TEXT (`[<Iso8601>]` takes an offset date-time into `Instant`; a
   local date-time, date or time has no offset and refuses there);
   `inf`/`nan` parse but refuse into a `float` field. Duplicate keys and
@@ -2139,7 +2151,9 @@ doc |> Yaml.merge p |> to yaml |> Seq.iter print
   element is the top record; a field name matches a CHILD ELEMENT by
   LOCAL name (a default `xmlns` — MSBuild's — is stripped, so field
   names stay plain); `[<Attr>]`/`[<Attr "Include">]` reads an
-  ATTRIBUTE; `[<Elem "ProjectReference">]` names the REPEATED child a
+  ATTRIBUTE (the unprefixed one, else a lone prefixed one; never an
+  `xmlns` declaration [D:xml-attr-namespace]);
+  `[<Elem "ProjectReference">]` names the REPEATED child a
   `seq< >` field reads (default: the element type's name for
   `seq<record>`, the field name for `seq<string>`); a nested record
   reads a child element. Every leaf is TEXT — a field is `string`,
@@ -2152,7 +2166,8 @@ doc |> Yaml.merge p |> to yaml |> Seq.iter print
   from xml T`, decoded by BOM, else the declared encoding, else
   UTF-8). REFUSED, never guessed: a DTD [D:xml-no-dtd], an element
   that repeats under a non-`seq` field, a text field over MIXED
-  content [D:from-xml-mixed]. Encodings and limits:
+  content [D:from-xml-mixed], an attribute under two prefixes.
+  Encodings and limits:
   docs/reference/adapters.md#xml.
 
 ```weir
@@ -2211,7 +2226,9 @@ type P = { a: int; b: int }
   (`kubectl get po |> from table Pod`). Columns slice at HEADER
   OFFSETS, never whitespace runs, so a spaced value (`Up 2 hours`)
   survives; a header boundary is a run of 2+ SPACES (`CONTAINER ID`
-  is ONE column). A field matches its header by normalized name,
+  is ONE column). A row whose text RUNS ACROSS the start of a column a
+  field reads (right-aligned `df`/`ps` output) is REFUSED, never cut
+  in two [D:from-table-straddle]. A field matches its header by normalized name,
   case-insensitively on the alphanumerics (`podTemplateHash` reads
   `POD-TEMPLATE-HASH`); `[<Wire "HEADER">]` matches a raw header
   verbatim. Cells trim and type by the field —
@@ -2438,7 +2455,10 @@ if clean then sh -c "echo acting"
   interiors, where a command-shaped RHS teaches `$()`. The bare
   single-line `let ... in` is NOT one — `let n = echo a b in n` runs
   the command, the bareword `in` ending its argv
-  [D:let-in-commands]; quote `"in"` to pass it.
+  [D:let-in-commands]; quote `"in"` to pass it. Only a `let` earlier
+  on the SAME line takes the `in`: on any other command line, in any
+  block, `in` is an argv word (`echo building in release mode`)
+  [D:argv-in].
 
 ```weir
 [1] |> Seq.iter (fun _ ->
@@ -2576,19 +2596,25 @@ print $"{fixed} {Path.isName fixed}"
   `weir check --json file.weir` (structured: file/line/col/code/
   severity) BEFORE running — no evaluation happens, by construction.
   check WARNS on commands missing from PATH (cmd-not-found, exit 0)
-  where run ERRORS — scripts for uninstalled tools stay editable. A path
+  where run ERRORS — scripts for uninstalled tools stay editable. A head
+  only a program can be named warns the same way whether or not it is
+  installed (`python3.12 -V`, `g++ -c x.c`) [D:program-only-head]. A path
   head (`./gen.sh`) that does not exist yet warns the same way
   [D:path-head-warn]; to run a script the same run creates, bind the
   path (`let tool = "./gen.sh"` then `^$tool`).
   Stranded-script reports should cite the error codes.
 - Casing law: binding names start LOWERCASE (`let foo`, `fun x ->`);
-  uppercase is types/modules/constructors. Record fields keep their
+  uppercase is types/modules/constructors — `type cfg = …` is refused
+  at the declaration ("type names must start with an uppercase
+  letter"), as a lowercase case is. Record fields keep their
   names: `let level = cfg.LOG_LEVEL`.
   No tuple ordering (a tuple sort key refuses) — name the parts in a
   record and number them with `[<Ord n>]`. Records remain the spelling
   for anything with NAMES. Prefix minus
   follows F#'s adjacency rule: `-n`, `2 * -3`, and `f -1` (passes -1
-  as the ARGUMENT) are prefix; `x-1` and `x - 1` are subtraction —
+  as the ARGUMENT) are prefix, and at the head of an application it
+  negates the RESULT: `-f x` is `-(f x)`, `-Seq.head xs` works
+  [D:prefix-minus-app]; `x-1` and `x - 1` are subtraction —
   with `x` bound, `x-1` is never the program named `x-1`, to check and
   run alike (`^x-1` forces it) [D:dash-binding]. `-x`
   negates in x's own type (float, Duration, Size too)
@@ -3029,7 +3055,7 @@ not the teaching.
 - `Reply`: `empty` `events` `header` `html` `json` `rawJson` `redirect` `stream` `text` — `evs |> Reply.events 200` is `stream` with an id on each event; a handler's responses: `Reply.text 200 "ok"`, `Reply.json 200 {| ok = true |}` (the value, as `Json` takes it; rendered lines are `Reply.rawJson 200 lines`), `Reply.html 200 page`, `Reply.redirect 302 "/login"`, `events |> Reply.stream 200`; `resp |> Reply.header "k" "v"` adds a header; each an ordinary `HttpServerResponse`
 - `Result`: `bind` `defaultValue` `isOk` `map` `mapError` `toOption` — what `e |> try result` gives (`Ok v` / `Error msg`)
 - `Option`: `bind` `defaultValue` `defaultWith` `flatten` `isNone` `isSome` `iter` `map` `orElse` `orElseWith`
-- `Path`: `cacheHome` `combine` `configHome` `dir` `extension` `fileName` `glob` `globPattern` `home` `isName` `newTempDir` `normalize` `relativeTo` `stateHome` `stem` `tempRoot` `toName` `under` `which` — `which name : Option<string>` is the full path of the program a command head would run, found as the spawn finds it (a `within env` PATH overlay included) [D:path-which]; `home`/`configHome`/`stateHome`/`cacheHome` (each `unit -> string`) are home in an EXPRESSION (`File.read $"{Path.home ()}/.bashrc"`); in a COMMAND LINE an unquoted word-leading `~`/`~/…` expands to home at run time [D:tilde] (`cat ~/.bashrc`, `~/bin/tool`) — quoted `"~/x"`, `$"…"` and spliced values stay literal, `~user` too. The working directory is `pwd`, a `string` read where it is used [D:pwd-string]; `cd dir` returns the absolute directory it moved to (a bare `cd` statement in a script prints nothing [D:cd-silent-statement])
+- `Path`: `cacheHome` `combine` `configHome` `dir` `extension` `fileName` `glob` `globPattern` `home` `isName` `newTempDir` `normalize` `relativeTo` `stateHome` `stem` `tempRoot` `toName` `under` `which` — `which name : Option<string>` is the full path of the program a command head would run, found as the spawn finds it (a `within env` PATH overlay included) [D:path-which]; `home`/`configHome`/`stateHome`/`cacheHome` (each `unit -> string`) are home in an EXPRESSION (`File.read $"{Path.home ()}/.bashrc"`); in a COMMAND LINE an unquoted word-leading `~`/`~/…` expands to home at run time [D:tilde] (`cat ~/.bashrc`, `~/bin/tool`) — quoted `"~/x"`, `$"…"` and spliced values stay literal, `~user` too. The working directory is `pwd`, a `string` read where it is used [D:pwd-string]; `cd dir` returns the absolute directory it moved to (a bare `cd` statement in a script prints nothing [D:cd-silent-statement], at top level and in every block — an if/for/function/lambda/`within` body or a match arm [D:cd-block-statement]; inside a block write its argument as an expression: `cd "/tmp"`, `cd dir`)
 - `Poll`: `defaults`
 - `Plan`: `apply` `isEmpty` `ops` `preview`
 - `Proc`: `pid` `running` `stop` `tail` `wait`

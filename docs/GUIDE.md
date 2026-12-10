@@ -1527,7 +1527,9 @@ if expiry - Instant.now () > 24h * 30 then print "cert healthy" else print "rene
 UTC, and a date on its own means midnight UTC. A time with no offset
 is read as UTC, in the `[<Iso8601>]` codec too. RFC 3339's space
 separator, lowercase `t` and `z`, a time without seconds (`HH:MM`) and
-fractions past 7 digits (truncated) are read as well. For log lines,
+fractions of any length are read as well. An `Instant` holds whole
+milliseconds, so digits past the third are dropped, not rounded:
+`.123999Z` is `.123Z`. For log lines,
 `parseWith` and `tryParseWith` take a format built from
 `%Y %m %d %e %b %H %M %S %f %z`. The format only has to match the
 start of the text, so the rest of a log line is ignored:
@@ -1973,7 +1975,9 @@ turns one XML document into a record, so you can open a
 - A field matches a child element by its name without a namespace
   prefix. A default `xmlns`, like MSBuild's, is ignored, so field
   names stay plain.
-- `[<Attr>]` reads an attribute.
+- `[<Attr>]` reads an attribute. A namespace declaration
+  (`xmlns:xlink='…'`) is not an attribute, and `href` is preferred to
+  `xlink:href` when an element has both.
 - `[<Elem "ProjectReference">]` on a `seq< >` field says which
   repeated child element to collect.
 - A nested record reads a child element.

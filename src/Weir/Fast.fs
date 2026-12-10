@@ -924,6 +924,10 @@ let private wordCharAt (st: St) (k: int) =
 let private stopWordAt (st: St) (w: string) =
     matches st w && not (wordCharAt st w.Length)
 
+// a let's `in`, never the marked argv word [D:argv-in]
+let private inStopAt (st: St) =
+    stopWordAt st "in" && not (st.I > 0 && st.Text[st.I - 1] = argvIn)
+
 // reifierEnd: what may follow a reifier marker
 let private reifierEndAhead (st: St) : bool =
     let c = peek st
@@ -933,7 +937,7 @@ let private reifierEndAhead (st: St) : bool =
     || c = ')'
     || c = ';'
     || c = sibSep
-    || (st.LetCmd && stopWordAt st "in")
+    || (st.LetCmd && inStopAt st)
     || (st.IfCond && stopWordAt st "then")
     || (st.IfBody && (stopWordAt st "else" || stopWordAt st "elif"))
 
@@ -1335,6 +1339,7 @@ and private yamlMarkerAhead (st: St) : bool =
         j < t.Length && t[j] = sibSep
 
 and private appChain (st: St) : Expr =
+    let negHead = peek st = '-'
     let head = postfixAtom st
 
     if not st.Ok then
@@ -1351,7 +1356,7 @@ and private appChain (st: St) : Expr =
         if loadHead && matches st "{|" then
             refuse st
         else
-            let mutable acc = head
+            let mutable args = []
             let mutable go = true
 
             while st.Ok && go do
@@ -1360,17 +1365,14 @@ and private appChain (st: St) : Expr =
                 if not st.Ok || isNull' a then
                     go <- false
                 else
-                    acc <- {
-                        Kind = EApp(acc, a)
-                        Span = Span.union acc.Span a.Span
-                    }
+                    args <- a :: args
 
             if not st.Ok then
                 Unchecked.defaultof<_>
             elif matches st "<<<" || matches st "$<<<" || matches st "$$<<<" then
                 refuse st
             else
-                acc
+                appChainOf negHead head (List.rev args)
 
 // atom + the suffix chain (field, index, slice); Unchecked.defaultof<_> with Ok when no
 // atom starts here, Unchecked.defaultof<_> without Ok on a refusal
@@ -3044,7 +3046,7 @@ and private cmdArgs (st: St) (stops: int) : Expr list =
                 if glued () then
                     refuse st
                 elif
-                    ((stops &&& StopIn) <> 0 && stopWordAt st "in")
+                    ((stops &&& StopIn) <> 0 && inStopAt st)
                     || ((stops &&& StopElse) <> 0 && (stopWordAt st "else" || stopWordAt st "elif"))
                     || ((stops &&& StopThen) <> 0 && stopWordAt st "then")
                 then
@@ -4067,7 +4069,7 @@ let private typeDecl (st: St) : Stmt =
     else
         let name, _ = identSpanned st
 
-        if isNull' name then
+        if isNull' name || not (Char.IsUpper name[0]) then
             refuse st
         else
             // type parameters, each declared once

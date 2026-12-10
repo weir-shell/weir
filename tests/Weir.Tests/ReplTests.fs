@@ -3842,6 +3842,39 @@ let replSaveDistillTests =
             Expect.equal lines [ "let find = 3"; "let _r = find + 1" ] "no Seq.find, no echo FOUND"
             Expect.equal dropped 0 "no drop"
         }
+        test "(d7) a local binder named like a bare alias is not the bare member in its scope [D:repl-save-scope]" {
+            let lines, dropped =
+                distill [
+                    ("m", "let m = [[1; 2]] |> map (fun head -> head)")
+                    ("f", "let f map = map + 1")
+                    ("g", "let g = f 2")
+                    ("k", "let k = match [1] with | head :: _ -> head | _ -> [2] |> head")
+                    ("q", "let q = (let head = [3] |> head in head + 1)")
+                    ("b", "let b =\n    let head = [3] |> head\n    head + 1")
+                    ("d", "let d =\n    [[1]]\n    |> map (fun head ->\n        head |> last)")
+                ]
+
+            Expect.equal
+                lines
+                [
+                    "let _m = [[1; 2]] |> Seq.map (fun head -> head)"
+                    "let f map = map + 1"
+                    "let _g = f 2"
+                    "let _k = match [1] with | head :: _ -> head | _ -> [2] |> Seq.head"
+                    "let _q = (let head = [3] |> Seq.head in head + 1)"
+                    "let _b ="
+                    "    let head = [3] |> Seq.head"
+                    "    head + 1"
+                    "let _d ="
+                    "    [[1]]"
+                    "    |> Seq.map (fun head ->"
+                    "        head |> Seq.last)"
+                ]
+                "the binder's uses stay; the member outside the scope is qualified"
+
+            Expect.equal dropped 0 "nothing dropped"
+            Expect.isTrue (distilledChecks lines) "and the file checks"
+        }
         test "(f) PROTECT is surgical: a binder a later survivor reads keeps its name" {
             // the chained-session shape: `base` is read by `total`, only
             // `total` is unread. Protecting every binder would rename

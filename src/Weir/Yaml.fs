@@ -674,6 +674,9 @@ let private maxDepth = 500
 let private isDashItem (b: string) =
     b.StartsWith "- " || b.TrimEnd(yamlWs) = "-"
 
+// a line whose content opens with a flow indicator: never a plain key
+let private opensFlow (b: string) = b.StartsWith "{" || b.StartsWith "["
+
 // numbered content lines (blank and full-line-comment lines already
 // dropped, trailing comments stripped) → one document node. `raw` is
 // the unfiltered source — block scalar content reads from it
@@ -892,6 +895,11 @@ let rec private parseBlock
                             | Ok item -> items j (item :: acc)
 
                 items start [] |> Result.map (fun its -> NSeq(its, firstNo))
+            elif opensFlow firstBody && (fin > start + 1 || (emptyFlow firstNo firstBody).IsNone) then
+                // populated flow opening a line would otherwise be mis-split
+                // into a key `{a` — the block-only teaching fires
+                // [D:yaml-empty-flow]
+                parseScalar firstNo firstBody
             else
                 match splitKeyR firstBody with
                 | Error msg -> Error $"line {firstNo}: {msg}"
@@ -910,6 +918,13 @@ let rec private parseBlock
                                 Error(misIndented no indent)
                             elif ind > indent then
                                 Error $"line {no}: unexpected indentation"
+                            elif isDashItem (raw.Substring indent) then
+                                Error
+                                    $"line {no}: a '- ' sequence item cannot sit among a mapping's keys — put the sequence under a key of its own ('items:' on the line above)"
+                            elif opensFlow (raw.Substring indent) then
+                                match parseScalar no (raw.Substring indent) with
+                                | Error e -> Error e
+                                | Ok _ -> Error $"line {no}: expected 'key: value' in this mapping"
                             else
                                 match splitKeyR (raw.Substring indent) with
                                 | Error msg -> Error $"line {no}: {msg}"
@@ -1143,6 +1158,10 @@ let private ambiguousPlain =
         ".NAN"
     ]
 
+// the two noncharacters YAML's printable set leaves out of the BMP
+// [D:yaml-nonchar-escape]: never written raw
+let isNonchar (c: char) = c = '\uFFFE' || c = '\uFFFF'
+
 // the quotes a plain spelling needs to read back as the same text at
 // all — the part of the law that is not about a reader's type
 let private structuralQuote (s: string) =
@@ -1161,7 +1180,7 @@ let private structuralQuote (s: string) =
     // past Char.IsControl: U+2028/U+2029 are line breaks to a YAML
     // reader but not IsControl, so they must force quoting too
     || s
-       |> Seq.exists (fun c -> System.Char.IsControl c || c = '\u2028' || c = '\u2029')
+       |> Seq.exists (fun c -> System.Char.IsControl c || c = '\u2028' || c = '\u2029' || isNonchar c)
 
 let private needsQuote (s: string) =
     structuralQuote s || ambiguousPlain.Contains s || looksNumeric s // "007", "1e5", "1.5" must not re-read as numbers
@@ -1194,7 +1213,7 @@ let renderScalar (s: string) : string =
              | '\uFEFF' -> sb.Append "\\uFEFF" |> ignore
              // ToString, not sprintf: printf's generic specialization
              // is reflection under AOT and this arm must run there
-             | c when System.Char.IsControl c ->
+             | c when System.Char.IsControl c || isNonchar c ->
                  (if int c < 256 then
                       sb.Append("\\x").Append((int c).ToString "X2")
                   else

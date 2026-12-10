@@ -42,6 +42,13 @@ Durations and sizes have literals ([Lexical](lexical.md#duration-literals));
 instants come from `Instant.now ()`, `Instant.parse` or
 `Instant.parseWith`.
 
+An `Instant` holds whole milliseconds. Reading a timestamp with a
+finer fraction drops the digits past the third; it does not round:
+`Instant.parse "2026-08-14T12:00:00.123999Z"` is `…12:00:00.123Z`, and
+`.9999Z` is `.999Z`, never the next second. The `[<Iso8601>]` codec
+reads the same way, so a microsecond timestamp read from JSON and
+written back comes out in milliseconds.
+
 Arithmetic works within a type where it makes sense. Across types it
 doesn't exist, and the errors name the conversion (`Duration.toMillis`,
 `Size.parse`, `Instant.epochMs`).
@@ -465,7 +472,10 @@ cases. The order is written down, never read off the declaration.
 
 What orders, both for `Seq.sort` and the operators:
 
-- scalars: `int`, `float`, `string` (ordinal), `bool`, `Duration`,
+- scalars: `int`, `float`, `string` (ordinal by code point: no
+  locale, uppercase before lowercase, the order `LC_ALL=C sort` gives,
+  so a character outside the BMP such as an emoji sorts after every
+  BMP character), `bool`, `Duration`,
   `Size`, `Instant`
 - `Option` of them
 - numbered types

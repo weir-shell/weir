@@ -167,6 +167,7 @@ let pins = [ // --- block lets (the incident cluster: drift risk concentrated he
     pin "prefix minus binds above * (both compilers)" "let _x = 2 * -3\n" Same
     pin "f -1 applies the negative literal (both compilers)" "let f n = n + 1\nlet _r = f -1\n" Same
     pin "F#-rejects-this: 1 -2 is int applied to int" "let r = 1 -2\n" Same
+    pin "prefix minus over an application negates its result (both compilers)" "let f n = n + 1\nlet _r = -f 1\n" Same
 
     // --- composition >>/<< ---
     pin "forward composition of let-functions" "let f n = n + 1\nlet g = f >> f\nlet _r = g 40\n" Same

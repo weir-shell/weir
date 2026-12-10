@@ -261,6 +261,33 @@ let inferRules =
                 | Error m -> failtestf "the all-keywords draft must check: %s" m
         }
 
+        test "generated type names are uppercase [D:type-name-upper]" {
+            let text =
+                renderJson
+                    "Top"
+                    "{\"metadata\": {\"a\": 1}, \"kube-system\": {\"b\": 2}, \"9lives\": {\"c\": 3}, \"_under\": {\"d\": 4}, \"items\": [{\"e\": 5}]}"
+
+            let names =
+                System.Text.RegularExpressions.Regex.Matches(text, @"(?m)^\s*type\s+(\S+)")
+                |> Seq.map (fun m -> m.Groups[1].Value)
+                |> List.ofSeq
+
+            Expect.isGreaterThan names.Length 4 $"a type per nested object: {text}"
+
+            for n in names do
+                Expect.isTrue (System.Char.IsUpper n[0]) $"'{n}' in {text}"
+
+            for key in
+                [
+                    "#/definitions/opts"
+                    "#/$defs/kube-system"
+                    "io.k8s.api.core.v1.pod"
+                    "9lives"
+                    "_x"
+                ] do
+                let stem = Weir.SchemaTypes.defStem key
+                Expect.isTrue (System.Char.IsUpper stem[0]) $"schema types: '{key}' names '{stem}'"
+        }
         test "keyword key ROUNDTRIP: the draft checks, READS and WRITES the wire key [D:infer-wire-sanitize]" {
             match Infer.infer Parser.keywords takenBase Infer.Json "InTy" [ "{\"in\": 2}" ] with
             | Error e -> failtestf "infer failed: %s" e
@@ -684,11 +711,11 @@ let inferRules =
                 "if not (Str.contains \"\\\"labels\\\":{\\\"k8s-app\\\":\\\"w\\\"\" out) then fail $\"the mapping did not write as an object: {out}\""
                 "let rt = [out] |> from json Meta"
                 "if (rt.labels |> Seq.length) <> 2 then fail \"the roundtrip lost pairs\""
-                // the empty mapping writes [] and reads back empty —
-                // the writer's own empty spelling, tolerated on read
+                // the empty mapping writes {} and reads back empty
+                // [D:json-empty-mapping]
                 "let e = [\"{\\\"name\\\": \\\"x\\\", \\\"labels\\\": {}}\"] |> from json Meta"
                 "let eout = e |> to json |> Seq.exactlyOne"
-                "if not (Str.contains \"\\\"labels\\\":[]\" eout) then fail $\"empty mapping spelling moved: {eout}\""
+                "if not (Str.contains \"\\\"labels\\\":{}\" eout) then fail $\"empty mapping spelling moved: {eout}\""
                 "let ert = [eout] |> from json Meta"
                 "if not (ert.labels |> Seq.isEmpty) then fail \"the empty roundtrip broke\""
             ]
@@ -793,6 +820,21 @@ let saveQualify =
                 (Fmt.qualifyBareAliases r "[1] |> Seq.map (fun n -> n)")
                 "[1] |> Seq.map (fun n -> n)"
                 "Seq.map stays"
+        }
+
+        test "a name a lambda, a let, a match arm or a loop binds is not qualified inside its scope [D:repl-save-scope]" {
+            for src, want in
+                [
+                    "[[1]] |> map (fun head -> head)", "[[1]] |> Seq.map (fun head -> head)"
+                    "let f map = map + 1", "let f map = map + 1"
+                    "let x = (let head = [1] |> head in head)", "let x = (let head = [1] |> Seq.head in head)"
+                    "match [1] with | head :: _ -> head | _ -> [2] |> head",
+                    "match [1] with | head :: _ -> head | _ -> [2] |> Seq.head"
+                    "for head in [[1]] do print (show (head |> last))",
+                    "for head in [[1]] do print (show (head |> Seq.last))"
+                    "[1] |> map (fun (head, last) -> head)", "[1] |> Seq.map (fun (head, last) -> head)"
+                ] do
+                Expect.equal (Fmt.qualifyBareAliases r src) want src
         }
 
         test "the saved round-trip CHECKS [D:repl-save]" {

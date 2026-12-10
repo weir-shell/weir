@@ -1190,6 +1190,67 @@ let boundaryTests =
                 "CDATA is text, not an element"
         }
 
+        test
+            "from xml: an xmlns declaration is never an attribute; the unprefixed one wins, two prefixed refuse [D:xml-attr-namespace]" {
+            let env2 =
+                env
+                |> declare "type XAt = { [<Attr>] id: string; [<Attr>] href: Option<string> }"
+
+            let read (doc: string) =
+                match Weir.Parser.parseStmt "src |> from xml XAt" with
+                | Ok(SExpr e) ->
+                    match Weir.Check.typecheck env2 e with
+                    | Ok te -> fun () -> Weir.Eval.eval (Map.add "src" (VSeq [ VStr doc ]) valueEnv) te
+                    | Error terr -> failtest (formatError terr)
+                | other -> failtest $"unexpected: {other}"
+
+            let row (id: string) (href: Value) =
+                VRecord("XAt", [ "id", VStr id; "href", href ])
+
+            let some (s: string) = VUnion("Some", Some(VStr s))
+            let xlink = "xmlns:xlink='http://www.w3.org/1999/xlink'"
+
+            Expect.equal
+                (read "<r xmlns:id='urn:ids' id='5'/>" ())
+                (row "5" (VUnion("None", None)))
+                "a prefix declared under the field's name is not the attribute"
+
+            Expect.equal
+                (read "<r xmlns:href='urn:h' id='5'/>" ())
+                (row "5" (VUnion("None", None)))
+                "nor does it make an absent attribute present"
+
+            Expect.stringContains
+                (Expect.throwsC (fun () -> read "<r xmlns:id='urn:ids'/>" () |> ignore) id).Message
+                "missing attribute 'id' on <r>"
+                "a declaration alone leaves the required attribute missing"
+
+            Expect.equal
+                (read $"<a {xlink} xlink:href='#x' href='#y' id='1'/>" ())
+                (row "1" (some "#y"))
+                "the unprefixed attribute is the field's"
+
+            Expect.equal
+                (read $"<a {xlink} href='#y' xlink:href='#x' id='1'/>" ())
+                (row "1" (some "#y"))
+                "in either document order"
+
+            Expect.equal
+                (read $"<a {xlink} xlink:href='#x' id='1'/>" ())
+                (row "1" (some "#x"))
+                "a lone prefixed attribute still reads by local name"
+
+            Expect.stringContains
+                (Expect.throwsC
+                    (fun () ->
+                        read $"<a {xlink} xmlns:o='urn:o' xlink:href='#x' o:href='#z' id='1'/>" ()
+                        |> ignore)
+                    id)
+                    .Message
+                "attribute 'href' on <a> for field 'href' is spelled under more than one namespace prefix (xlink:href, o:href)"
+                "two prefixed spellings are refused, never picked by document order"
+        }
+
         test "from xml: check-time laws — text-only leaves, [<Attr>]/[<Elem>] fit, no wrap, read-only [D:from-xml]" {
             Expect.stringContains
                 (checkErr "src |> from xml XInt").Message
@@ -1991,6 +2052,23 @@ let boundaryTests =
             Expect.isFalse (Weir.Assemble.pipedAttaches [ "1 + 1" ] "let y = yaml") "nor does a yaml opener"
         }
 
+        test "piped REPL: a column-0 line ends an unfinished statement, as in a script [D:piped-column-zero]" {
+            let starts = Weir.Repl.pipedStartsStatement
+
+            Expect.isTrue (starts [ "let y = 1 +" ] "2") "a dangling operator, then a column-0 line"
+            Expect.isTrue (starts [ "echo hi |" ] "\"marker\"") "a dangling pipe"
+            Expect.isTrue (starts [ "let f x =" ] "print 1") "a binding with no value yet"
+            Expect.isTrue (starts [ "let y = (1 +" ] "2)") "an open paren does not hold a column-0 line either"
+            Expect.isFalse (starts [ "let y = 1 +" ] "  2") "an indented line continues"
+            Expect.isFalse (starts [ "let y = 1 +" ] "") "a blank line is the blank-line rule's"
+            Expect.isFalse (starts [ "let y = 1 +" ] "// c") "a comment is not a statement"
+            Expect.isFalse (starts [ "let r = {"; "    a = 1" ] "}") "a closing bracket at column 0 continues"
+            Expect.isFalse (starts [ "match 1 with" ] "| 1 -> 2") "a match arm at column 0 continues"
+            Expect.isFalse (starts [ "[1]" ] "|> Seq.map id") "a |> tail continues"
+            Expect.isFalse (starts [ "if true then"; "    print 1" ] "else") "an else continues"
+            Expect.isFalse (starts [ "  let y = 1 +" ] "    2") "an indented entry is judged dedented"
+        }
+
         test "block scalars read: | and |- chomp semantically; content is bytes [D:block-scalars]" {
             let blockText d =
                 match d with
@@ -2280,6 +2358,38 @@ let boundaryTests =
                 (yamlErr [ "- {a: 1}" ])
                 "flow style is outside the yaml subset"
                 "populated flow in seq item rejects"
+        }
+
+        test
+            "populated flow opening a line refuses, and a '- ' item among mapping keys refuses [D:yaml-line-start-flow]" {
+            let flow = "flow style is outside the yaml subset"
+
+            Expect.stringContains (yamlErr [ "{name: web}" ]) $"line 1: {flow}" "never the key '{name'"
+            Expect.stringContains (yamlErr [ "{name: web, port: 80}" ]) $"line 1: {flow}" "the flow teaching, two pairs"
+            Expect.stringContains (yamlErr [ "[a: b]" ]) $"line 1: {flow}" "a flow sequence too"
+            Expect.stringContains (yamlErr [ "spec:"; "  {replicas: 3}" ]) $"line 2: {flow}" "as a nested block line"
+            Expect.stringContains (yamlErr [ "{a: 1,"; " b: 2}" ]) $"line 1: {flow}" "a flow mapping over two lines"
+            Expect.stringContains (yamlErr [ "name: web"; "{port: 80}" ]) $"line 2: {flow}" "among a mapping's keys"
+            Expect.stringContains (yamlErr [ "- name: web"; "  [a: b]" ]) $"line 2: {flow}" "inside a compact item"
+
+            match yamlDoc [ "{}" ], yamlDoc [ "[ ]" ], yamlDoc [ "spec:"; "  {}" ] with
+            | Weir.Yaml.NMap([], _), Weir.Yaml.NSeq([], _), Weir.Yaml.NMap([ ("spec", Weir.Yaml.NMap([], _)) ], _) -> ()
+            | other -> failtest $"the empty flow collections still read: {other}"
+
+            Expect.stringContains
+                (yamlErr [ "spec:"; "  name: web"; "  - port: 80" ])
+                "line 3: a '- ' sequence item cannot sit among a mapping's keys"
+                "never a key named '- port'"
+
+            Expect.stringContains
+                (yamlErr [ "name: web"; "- a" ])
+                "line 2: a '- ' sequence item cannot sit among a mapping's keys"
+                "at the root too"
+
+            // kubectl's zero-indent sequence under a valueless key still reads
+            match yamlDoc [ "items:"; "- a"; "- b"; "kind: List" ] with
+            | Weir.Yaml.NMap([ ("items", Weir.Yaml.NSeq([ _; _ ], _)); ("kind", _) ], _) -> ()
+            | other -> failtest $"zero-indent sequence: {other}"
         }
 
         test "multi-line quoted scalars read: flow folding, both quote styles, both positions [D:quoted-fold]" {
@@ -5498,6 +5608,21 @@ let wireCodecTests =
         "CodecEv { at = Instant.parse \"2026-08-14T12:00:00.250Z\"; ms = Instant.parse \"2026-08-14T12:00:00.250Z\"; sec = Instant.parse \"2026-08-14T12:00:00Z\"; took = 1500ms; every = 2m; size = Size.parse \"1KiB\"; seen = None; marks = [Instant.ofEpochMs 5] }"
 
     testList "declared codecs [D:wire-codecs]" [
+        test "[<Iso8601>] reads whole milliseconds: finer digits are dropped, not rounded [D:instant-ms-truncate]" {
+            let tenv = env |> declare "type IsoEv = { [<Iso8601>] at: Instant }"
+
+            Expect.equal
+                (runIn
+                    tenv
+                    "[\"{\\\"at\\\":\\\"2026-08-14T12:00:00.123999Z\\\"}\"] |> from json IsoEv |> to json |> Seq.head")
+                (VStr "{\"at\":\"2026-08-14T12:00:00.123Z\"}")
+                "json: .123999 reads as .123"
+
+            Expect.equal
+                (runIn tenv "[\"at: 2026-08-14T12:00:00.9999Z\"] |> from yaml IsoEv |> to yaml |> Seq.head")
+                (VStr "at: \"2026-08-14T12:00:00.999Z\"")
+                "yaml: .9999 is .999, never the next second"
+        }
         test "every codec round-trips through JSON and YAML; the wire shape is the declared encoding" {
             Expect.equal
                 (runIn te $"[ {value} ] |> to jsonl |> Seq.freeze")
@@ -7903,6 +8028,79 @@ let validatedTypeTests =
                                 "'Mail.Email' is validated — build it with Mail.Email.create (it raises when validate refuses; `|> try result` for a Result)")
                         "qualified, from an importer")
         }
+        test
+            "a validated type this file declares owns T.create over a builtin module's member [D:validated-create-shadows]" {
+            let dir = [
+                "type Dir = Dir of string"
+                "    validate s = if Str.isEmpty s then fail \"empty\""
+            ]
+
+            runs
+                (dir
+                 @ [
+                     "let (Dir raw) = Dir.create \"x\""
+                     expectIs "raw" "\"x\""
+                     expectIs "(Dir.create \"\" |> try result)" "Error \"empty\""
+                 ])
+                "the type's constructor, not the builtin Dir.create"
+
+            let dirModule = [ "module M"; "pub " + List.head dir ] @ List.tail dir
+
+            withFiles
+                [
+                    "m.weir",
+                    dirModule
+                    @ [
+                        "let raw : Dir -> string"
+                        "let raw d ="
+                        "    match d with"
+                        "    | Dir s -> s"
+                    ]
+                    "use.weir",
+                    [
+                        "import \"./m.weir\" as M"
+                        "let d = M.Dir.create \"x\""
+                        expectIs "M.raw d" "\"x\""
+                        "let made = Path.combine (Self.scriptPath |> Path.dir) \"made\""
+                        "Dir.create made"
+                        "if not (Dir.exists made) then fail \"the builtin Dir.create is still the bare spelling\""
+                    ]
+                    "plain.weir",
+                    [
+                        "type Dir = D of string"
+                        "let made = Path.combine (Self.scriptPath |> Path.dir) \"plain\""
+                        "Dir.create made"
+                        "if not (Dir.exists made) then fail \"a type with no validate leaves Dir.create alone\""
+                    ]
+                ]
+                (fun td ->
+                    for entry in [ "use.weir"; "plain.weir" ] do
+                        Expect.isEmpty (errsAt td entry) $"{entry}: {errsAt td entry}"
+                        Expect.equal (Weir.Script.run (Path.Combine(td, entry)) []) 0 $"{entry} runs clean")
+        }
+        test "importing a file whose module name is lowercase reports the name, as checking the file does" {
+            withFiles
+                [
+                    "low.weir", [ "module lower"; "let a : int"; "let a = 1" ]
+                    "use.weir", [ "import \"./low.weir\" as L"; "print $\"{L.a}\"" ]
+                ]
+                (fun td ->
+                    Expect.exists
+                        (errsAt td "low.weir")
+                        (fun m -> m.Contains "a module name must be uppercase")
+                        "the file itself"
+
+                    let got = errsAt td "use.weir"
+
+                    Expect.exists
+                        got
+                        (fun m -> m.Contains "a module name must be uppercase")
+                        $"the import says the same: {got}"
+
+                    Expect.isFalse
+                        (got |> List.exists (fun m -> m.Contains "is not a module"))
+                        "never 'is not a module' for a file that has a module line")
+        }
         test "validate belongs to a single-case union with a payload — elsewhere a teaching error" {
             says
                 [ "type R = { a: int }"; "    validate r = ()" ]
@@ -9681,6 +9879,72 @@ let fromTableTests =
             // a per-column whole-line scan took ~60s here; one walk takes milliseconds
             Expect.isTrue (sw.ElapsedMilliseconds < 5000L) $"200 rows took {sw.ElapsedMilliseconds}ms"
         }
+        test
+            "a cell running across a read column's start refuses, located; aligned rows still read [D:from-table-straddle]" {
+            let fenv =
+                env
+                |> declare "type TFs = { filesystem: string; blocks: string; used: string; available: string }"
+                |> declare "type TFsUsed = { used: int }"
+                |> declare
+                    "type TFsOpt = { filesystem: string; blocks: Option<string>; used: Option<string>; available: Option<string> }"
+                |> declare "type TFsName = { filesystem: string }"
+
+            let run1 (ty: string) (rows: string list) =
+                let src = VSeq("Filesystem     Blocks  Used  Available" :: rows |> List.map VStr)
+
+                match typecheck fenv (parse $"src |> from table {ty}") with
+                | Ok te -> fun () -> eval (Map.add "src" src valueEnv) te |> forceSeq
+                | Error terr -> failtest (formatError terr)
+
+            let wide = "/dev/sda1    10268767  5120       9200"
+
+            Expect.equal
+                (Expect.throwsC (fun () -> run1 "TFs" [ wide ] () |> ignore) id).Message
+                "from table: line 2, col 16: '10268767' runs across the start of column 'Blocks' — columns are cut at the header's offsets, so it would be split between 'Filesystem' and 'Blocks'; this row is not aligned under its header (right-aligned or overflowing text)"
+                "never filesystem = '/dev/sda1    10', blocks = '268767'"
+
+            Expect.stringContains
+                (Expect.throwsC (fun () -> run1 "TFs" [ "tmpfs          100     0     100"; ""; wide ] () |> ignore) id)
+                    .Message
+                "from table: line 4, col 16:"
+                "the row's own line, blank lines counted"
+
+            Expect.stringContains
+                (Expect.throwsC (fun () -> run1 "TFsName" [ wide ] () |> ignore) id).Message
+                "runs across the start of column 'Blocks'"
+                "the column left of the cut is damaged too"
+
+            Expect.equal
+                (run1 "TFsUsed" [ wide ] ())
+                [ VRecord("TFsUsed", [ "used", VInt 5120L ]) ]
+                "a crossing between columns no field reads is ignored, as extra columns are"
+
+            Expect.equal
+                (run1
+                    "TFsOpt"
+                    [
+                        "tmpfs          100     0     100 and more"
+                        "fifteen-chars-x 7"
+                        "a b            c d"
+                        "x"
+                    ]
+                    ()
+                 |> List.map (function
+                     | VRecord(_, fs) -> fs |> List.map (snd >> formatValue)
+                     | v -> failtest $"{v}"))
+                [
+                    [ "\"tmpfs\""; "Some \"100\""; "Some \"0\""; "Some \"100 and more\"" ]
+                    [ "\"fifteen-chars-x\""; "Some \"7\""; "None"; "None" ]
+                    [ "\"a b\""; "Some \"c d\""; "None"; "None" ]
+                    [ "\"x\""; "None"; "None"; "None" ]
+                ]
+                "a spaced last column, text ending where the next column starts, a spaced cell and a short line all read"
+
+            Expect.equal
+                (Weir.Table.straddles (Weir.Table.columns "A    B") "a\U0001F600   b\U0001F600c")
+                []
+                "offsets count code points, as the cut does [D:str-code-points]"
+        }
         test "az `-o table` dashes separator under the header is skipped, never a garbage row [D:from-table-az]" {
             // az (and tabulate-style tools) draw `----  ----` between the
             // header and the data; it must not parse as a data row. The
@@ -10199,6 +10463,46 @@ let tomlTests =
             raises [ "a = \"x\"" ] "{| a: int |}" "the value is a string"
             raises [ "r = inf" ] "{| r: float |}" "weir floats are finite"
             raises [ "[t]"; "[t]" ] "{| t: {| x: Option<int> |} |}" "defined twice"
+        }
+        test "from toml refuses a number or boolean into a string field; a string still reads [D:toml-string-strict]" {
+            let raises (lines: string list) (shape: string) (needle: string) =
+                let src = VSeq(lines |> List.map VStr |> List.toSeq)
+
+                try
+                    runWith [ "src", src ] $"src |> from toml {shape}" |> ignore
+                    failtest $"expected a raise: {lines}"
+                with ex ->
+                    Expect.stringContains ex.Message needle needle
+
+            let number = "expected string, got a number"
+
+            raises [ "mode = 0o644" ] "{| mode: string |}" $"from toml: line 1: {number}"
+            raises [ "a = \"x\""; "n = 1_000" ] "{| a: string; n: string |}" $"from toml: line 2: {number}"
+            raises [ "ver = 1.10" ] "{| ver: Option<string> |}" number
+            raises [ "xs = [1, 2]" ] "{| xs: seq<string> |}" number
+            raises [ "t = { k = 1 }" ] "{| t: seq<string * string> |}" number
+            raises [ "on = true" ] "{| on: string |}" "from toml: line 1: expected string, got a boolean"
+            raises [ "token = 12345" ] "{| token: Secret |}" "from toml: line 1:"
+
+            let src =
+                VSeq(
+                    [
+                        "mode = \"0o644\""
+                        "ver = '1.10'"
+                        "on = \"true\""
+                        "d = 1979-05-27"
+                        "xs = [\"1\"]"
+                    ]
+                    |> List.map VStr
+                    |> List.toSeq
+                )
+
+            Expect.equal
+                (runWith
+                    [ "src", src ]
+                    "src |> from toml {| mode: string; ver: string; on: string; d: string; xs: seq<string> |} |> fun r -> [r.mode; r.ver; r.on; r.d; Str.join \",\" r.xs] |> Str.join \" \"")
+                (VStr "0o644 1.10 true 1979-05-27 1")
+                "a TOML string keeps its text, and a date still reads as text"
         }
         test "from toml refuses a seq, stream or Map top level" {
             Expect.stringContains
@@ -10818,6 +11122,44 @@ let hunt3BehaviorTests =
                 (runUnder kenv $"{n} |> to yaml |> from yaml KN |> to json" |> text)
                 (runUnder kenv $"{n} |> to json" |> text)
                 "it reads back"
+        }
+        test
+            "to json writes an empty seq<string * T> as {}, any other empty seq as []; both read back [D:json-empty-mapping]" {
+            let jenv =
+                henv
+                |> declare "type JM = { name: string; labels: seq<string * string> }"
+                |> declare
+                    "type JD = { o: Option<seq<string * int>>; m: Map<string, seq<string * int>>; xs: seq<seq<string * int>>; ys: seq<int>; meta: JM }"
+
+            Expect.equal
+                (runUnder jenv "{ name = \"web\"; labels = [] } |> to json" |> text)
+                """{"name":"web","labels":{}}"""
+                "an empty mapping field is the empty object, as one pair is an object"
+
+            let e = "([(\"a\", 1)] |> where (fun _ -> false))"
+
+            Expect.equal
+                (runUnder
+                    jenv
+                    $"{{ o = Some {e}; m = Map.ofPairs [(\"k\", {e})]; xs = [{e}]; ys = []; meta = {{ name = \"n\"; labels = [] }} }} |> to json"
+                 |> text)
+                """{"o":{},"m":{"k":{}},"xs":[{}],"ys":[],"meta":{"name":"n","labels":{}}}"""
+                "under Option, a Map value, a seq element and a nested record; a plain seq stays []"
+
+            Expect.equal (runUnder jenv $"{e} |> to json" |> text) "{}" "the top level"
+
+            Expect.equal
+                (runUnder jenv "[{ name = \"web\"; labels = [] }] |> to jsonl" |> text)
+                """{"name":"web","labels":{}}"""
+                "to jsonl"
+
+            for written in [ "{}"; "[]" ] do
+                let src = doc ("""{"name":"a","labels":""" + written + "}")
+
+                Expect.equal
+                    (runUnder jenv $"{src} |> from json JM |> to json" |> text)
+                    """{"name":"a","labels":{}}"""
+                    $"{written} reads as the empty mapping"
         }
         test
             "schema drafting: int-or-string is Yaml, an integer enum is int [D:schema-int-or-string][D:schema-int-enum]" {
@@ -11558,6 +11900,23 @@ let hunt3r5FormatTests =
                 (run "[\"a\"; \"...\"; \"b\"] |> to yaml stream |> Str.join \"|\"")
                 (VStr "a|---|\"...\"|---|b")
                 "no stream element lost"
+        }
+        test "to yaml escapes U+FFFE and U+FFFF, which YAML's printable set excludes [D:yaml-nonchar-escape]" {
+            Expect.equal
+                (run "{| s = \"a\\u{FFFE}b\"; t = \"\\u{FFFF}\" |} |> to yaml" |> text)
+                "s: \"a\\uFFFEb\"\nt: \"\\uFFFF\""
+                "double-quoted escapes, as a control character gets"
+
+            for v in [ "\"a\\u{FFFE}b\""; "\"\\u{FFFF}\""; "\"x\\ny\\u{FFFF}\""; "\"\\u{FFFD}\"" ] do
+                let out = run $"{{| s = {v} |}} |> to yaml" |> text
+                Expect.isFalse (out.Contains "\uFFFE" || out.Contains "\uFFFF") $"never raw: {out}"
+
+                Expect.equal
+                    (run $"{{| s = {v} |}} |> to yaml |> from yaml {{| s: string |}} |> fun b -> b.s == {v}")
+                    (VBool true)
+                    $"reads back equal: {out}"
+
+            Expect.equal (run "\"\\u{FFFE}\" |> fun k -> [(k, 1)] |> to yaml" |> text) "\"\\uFFFE\": 1" "a key too"
         }
         test
             "yaml: a block-scalar line starting with % is content; a column-0 directive still refuses [D:block-scalars]" {
