@@ -1,5 +1,16 @@
 # Changelog
 
+## v0.0.113
+
+### Fixed
+
+- **An alias at the start of a loop body's line runs.** With
+  `#alias lambda = rooz -H lambda`, a `for … do` whose body line began
+  with `lambda update $w` was refused at the prompt: "`lambda` looks
+  like a second command". The alias's own word was taken for something
+  typed on a continuation line. The loop now runs, as it did with the
+  alias written out.
+
 ## v0.0.112
 
 ### Changed
@@ -69,12 +80,6 @@
 
 ### Fixed
 
-- **An alias at the start of a loop body's line runs.** With
-  `#alias lambda = rooz -H lambda`, a `for … do` whose body line began
-  with `lambda update $w` was refused at the prompt: "`lambda` looks
-  like a second command". The alias's own word was taken for something
-  typed on a continuation line. The loop now runs, as it did with the
-  alias written out.
 - **The docs now say that `Instant` drops digits below a millisecond.**
   `Instant.parse "2026-08-14T12:00:00.123999Z"` is `…00.123Z`: an
   `Instant` holds whole milliseconds and a finer fraction is cut, not
