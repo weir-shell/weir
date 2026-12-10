@@ -2,6 +2,17 @@
 
 ## v0.0.113
 
+### Added
+
+- **`--format='a b'` is one argument.** A single-quoted piece that
+  ends a word now joins it, as in a shell: `-o jsonpath='{.items[0]}'`
+  passes `jsonpath={.items[0]}`, and `--name='a b'` passes `--name=a b`.
+  Before, this was the error "argv words do not concatenate". Nothing
+  inside single quotes is read, so the argument is exactly the text
+  written. A double-quoted piece still does not join (`--flag="v"`),
+  because a shell would expand `$NAME` there and weir would not; the
+  error shows the whole-quoted spelling to use.
+
 ### Fixed
 
 - **An alias at the start of a loop body's line runs.** With

@@ -397,8 +397,9 @@ print $"{w}"
   `Path.under` instead — a space there would split one path into two
   arguments. The SUFFIX side is equally fatal: argv pieces do not
   CONCATENATE, so `$root/*`, `--flag="v"`, `"x"y` and `pre(x)` all
-  refuse ("argv words do not concatenate") — adjacent pieces would
-  each become their own argument, never one glued word.
+  refuse ("argv words do not concatenate"). ONE piece joins
+  [D:glued-single-quote]: a `'…'` literal ENDING a plain word —
+  `--format='a b'` is the one argument `--format=a b`.
 
 ```weir-error
 let f = "x"

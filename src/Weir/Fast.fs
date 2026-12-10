@@ -1013,11 +1013,33 @@ let private bareword (st: St) : Expr =
         refuse st
     else
         let w = t.Substring(s, j - s)
+
+        // a single-quoted literal that ends the word joins it
+        // [D:glued-single-quote]
+        let close =
+            if j < t.Length && t[j] = '\'' && takesGluedLiteral w then
+                let k = t.IndexOf('\'', j + 1)
+
+                if k >= 0 && (k + 1 = t.Length || not (gluesOn t[k + 1])) then
+                    k
+                else
+                    -1
+            else
+                -1
+
+        let w, j =
+            if close >= 0 then
+                w + t.Substring(j + 1, close - j - 1), close + 1
+            else
+                w, j
+
         st.I <- j
         let span = { Start = at s; End = at j }
 
         let e =
-            if isTildeWord w then
+            if close >= 0 then
+                { Kind = EStr w; Span = span }
+            elif isTildeWord w then
                 tildeExpr w span
             elif w.StartsWith "\\" then
                 {

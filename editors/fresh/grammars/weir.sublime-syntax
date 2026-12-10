@@ -230,7 +230,7 @@ contexts:
           scope: "constant.character.escape.weir"
 
   command-single-quote:
-    - match: "(?<=^|[ \\t])'"
+    - match: "(?<=^|[ \\t=])'"
       push:
         - meta_scope: "string.quoted.single.weir"
         - match: "'"

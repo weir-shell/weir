@@ -199,12 +199,11 @@ rules:
     # ---- single-quoted strings (COMMAND-MODE; scanner-pinned:
     # `echo 'a // b'` keeps its comment marker inside the quotes).
     # The opener requires a preceding space/line-start so apostrophes
-    # in comments (GUIDE's, don't) never open a region; the cost is
-    # that a mid-word ' never opens one either, which matches command
-    # arg tokenization anyway. ----
+    # in comments (GUIDE's, don't) never open a region; a `=` opens one
+    # too, for the literal that ends a word (`--format='a b'`). ----
     # rule: command-single-quote
     - constant.string:
-        start: "(^|[ \t])'"
+        start: "(^|[ \t=])'"
         end: "'"
         rules: []
 

@@ -4807,6 +4807,7 @@ let private gluedQuoteRepair: Parser<string option, unit> =
                 closed
                 && plain
                 && prefix.Length > 0
+                && not (Desugar.isTildeWord (prefix.ToString()))
                 && (edge after || after = '|' || after = ')')
             then
                 Reply(Some $"{q}{prefix}{body}{q}")
@@ -4896,10 +4897,28 @@ let private cmdArgStops (stopAtIn: bool) (stopAtThen: bool) (stopAtElse: bool) =
         // (`yaml schema=x` + glued sentinel) — statement joins space it.
         // Refusing here makes the command path fall through to the
         // district arm, exactly as the head guard does for bare `yaml`.
+        // a single-quoted literal that ends the word joins it: one
+        // argument, `--format='a b'` [D:glued-single-quote]
+        let gluedLiteral =
+            attempt (
+                pchar '\'' >>. manySatisfy ((<>) '\'')
+                .>> pchar '\''
+                .>> notFollowedBy (satisfy Desugar.gluesOn)
+            )
+
         let core =
-            spanned cmdWord
-            |>> (fun (w, span) ->
-                if isTildeWord w then
+            spanned (
+                cmdWord
+                >>= fun w ->
+                    if Desugar.takesGluedLiteral w then
+                        opt gluedLiteral |>> fun lit -> w + Option.defaultValue "" lit, lit.IsSome
+                    else
+                        preturn (w, false)
+            )
+            |>> (fun ((w, joined), span) ->
+                if joined then
+                    mkExpr (EStr w, span)
+                elif isTildeWord w then
                     tildeExpr w span
                 // a backslash word is bash's continuation or escape; it
                 // parses to a marker the checker teaches [D:argv-backslash]

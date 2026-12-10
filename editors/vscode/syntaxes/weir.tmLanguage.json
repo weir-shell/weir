@@ -5,7 +5,7 @@
     "Maintenance rule: a rule existing in one grammar only is DRIFT; add to BOTH or neither.",
     "The inventory test (ci/e2e.sh) diffs micro's '# rule:' annotations against this file's repository keys.",
     "Dialect delta: Oniguruma lookbehind/lookahead is used ONLY where it simplifies an existing micro rule (comment/district/single-quote guards; the verbatim end), never to add rules micro lacks.",
-    "Command-mode single quotes: the opener needs a preceding space/line-start so apostrophes in comments (GUIDE's, don't) never open a region; a mid-word ' never opens one either, matching command arg tokenization.",
+    "Command-mode single quotes: the opener needs a preceding space/line-start so apostrophes in comments (GUIDE's, don't) never open a region; a '=' opens one too, for the literal that ends a word (--format='a b').",
     "Raw kinds: verbatim @\"...\" has one escape (\"\" = a quote, via lookahead on the end); triple \"\"\"...\"\"\" has none at all and closes at the FIRST triple (FCS-verdict-pinned).",
     "The Regex pattern literal is its own RAW literal kind that paints as a string region \u2014 do not 'fix' the highlighting to imply string escapes inside it."
   ],
@@ -417,7 +417,7 @@
       ]
     },
     "command-single-quote": {
-      "begin": "(?<=^|[ \\t])'",
+      "begin": "(?<=^|[ \\t=])'",
       "end": "'",
       "name": "string.quoted.single.weir"
     },
