@@ -5161,18 +5161,34 @@ let agentFindingsTests =
                 Expect.isFalse (msg.Contains "do not concatenate") "not the concatenation teaching"
             | Ok _ -> failtest "@\"…\" in argv must refuse"
         }
-        test "the homepage quotes the concatenation refusal EXACTLY [D:argv-concat]" {
-            // byte-equality with the message the site shows — a wording
-            // change must move the homepage in the same commit
-            match Weir.Parser.parseLine cmdResolver "rm -rf $steamroot/*" with
-            | Error msg ->
-                // Replace: FParsec wraps with Environment.NewLine — Windows
-                // delivers \r\n and a \n-pinned EndsWith missed
-                Expect.isTrue
-                    (msg.Replace("\r\n", "\n").TrimEnd().EndsWith
-                        "argv words do not concatenate — adjacent pieces would each become their OWN\nargument (`$root/*` would pass `/*` separately; `--flag=\"v\"` would pass\n`--flag=` separately). Build one word with an interpolated arg (`$\"{root}/*\"`,\n`$\"--flag={v}\"`), quote the whole word, or use `Path.under dir name` for a\nfilesystem path (it refuses a result that escapes dir, where `Path.combine`\nwould follow it)")
-                    $"the homepage's quoted refusal drifted: {msg}"
-            | Ok _ -> failtest "the steam shape must refuse"
+        test "the concatenation refusal is one sentence, and a glued quote gets its word back [D:glued-quote-repair]" {
+            let refusal (src: string) =
+                match Weir.Parser.parseLine cmdResolver src with
+                // FParsec wraps a long message at its own width
+                | Error msg -> msg.Replace("\r\n", "\n").TrimEnd().Replace("\n", " ")
+                | Ok _ -> failtest $"must refuse: {src}"
+
+            Expect.stringEnds
+                (refusal "rm -rf $steamroot/*")
+                "argv words do not concatenate — the glued piece would be its own argument; build one word (`$\"{root}/*\"`, or `Path.under dir name` for a path) or quote the whole word"
+                "the general refusal"
+
+            for src, word in
+                [
+                    "echo get pr -o jsonpath='{.spec.x[?(@.name==\"a\")]}{\"\\n\"}'",
+                    "'jsonpath={.spec.x[?(@.name==\"a\")]}{\"\\n\"}'"
+                    "echo --flag=\"quoted v\"", "\"--flag=quoted v\""
+                    "echo a='b' | cat", "'a=b'"
+                ] do
+                Expect.stringEnds
+                    (refusal src)
+                    $"argv words do not concatenate — quote the whole word: {word}"
+                    $"the repaired word: {src}"
+
+            // glued on the far side too, unterminated, or a prefix that
+            // is not plain text: the general refusal
+            for src in [ "echo a='b'c"; "echo k='open"; "echo x\\y=\"v\""; "echo \"A\"/tail" ] do
+                Expect.stringContains (refusal src) "the glued piece would be its own argument" src
         }
         test "the path-splice refusal text is pinned EXACTLY [D:splice-path-hint]" {
             // byte-equality on a shipped teaching message (the hero
