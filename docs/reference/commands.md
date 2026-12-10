@@ -39,6 +39,18 @@ let root = "build"
 rm -rf $root/* // argv words do not concatenate — write $"{root}/*"
 ```
 
+One piece does join: a single-quoted literal that ends a plain word.
+`--format='%h %s'` is the one argument `--format=%h %s`, as it is in
+a shell, so a pasted `-o jsonpath='{.items[0]}'` runs as written.
+Nothing inside single quotes is read, so there is nothing to
+misjudge. A double-quoted piece does not join (`--flag="v"` is an
+error that shows the whole-quoted spelling): a shell would expand
+`$NAME` inside it and weir would not.
+
+```weir
+printf '%s\n' --format='%h %s' key='' // two arguments: --format=%h %s, key=
+```
+
 A command line continues onto indented lines, like every other
 statement. There is no `\` line continuation:
 

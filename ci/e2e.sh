@@ -10129,6 +10129,12 @@ echo "$errout" | grep -qF "argv words do not concatenate" || fail "glued-tail te
 errout=$(printf 'echo --flag="quoted v"
 ' | checkPiped 2>&1) && fail "glued quote must reject"
 echo "$errout" | grep -qF "argv words do not concatenate" || fail "glued-quote teaching: $errout"
+# a single-quoted literal that ends a plain word joins it [D:glued-single-quote]
+out=$(printf "printf '%%s|' --name='a b' -o jsonpath='{.x}{\"\\\\n\"}' k='' end\n" | runPiped 2>&1) || fail "a glued single-quoted literal must run: $out"
+[ "$out" = '--name=a b|-o|jsonpath={.x}{"\n"}|k=|end|' ] || fail "the literal joins its word, byte for byte: $out"
+errout=$(printf "echo a='b'c\n" | checkPiped 2>&1) && fail "a literal glued on its far side must reject"
+echo "$errout" | grep -qF "argv words do not concatenate" || fail "far-side glue teaching: $errout"
+echo "e2e ok: glued single quote (a literal ending a plain word is one argument; a double quote and far-side glue still refuse)"
 # a triple-quoted string is ONE argv word; @"…" refuses with its own teaching [D:argv-at-raw]
 out=$(printf 'echo """a "b" c""" x\n' | runPiped 2>&1) || fail "triple-quoted argv word: $out"
 [ "$out" = 'a "b" c x' ] || fail "triple-quoted argv word: $out"

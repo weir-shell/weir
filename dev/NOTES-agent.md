@@ -80,6 +80,11 @@ skill lines and targeted hints).
 ## stranded
 
 ## owed (cross-repo)
+- 2026-12-10 | glued single quote -> weir-shell/tree-sitter-weir |
+  [D:glued-single-quote] lets a `'…'` literal end a plain argv word
+  (`--format='a b'`). The in-repo grammars open a quote after `=`; the
+  external tree-sitter grammar still starts a raw string only at a word
+  start, so the joined form needs a rule there.
 - 2026-11-13 | two F# compiler bugs -> dotnet/fsharp | runtime async
   [D:runtime-async]: FS1118 + fsc hang on a small recursive runtime-async
   function in Release; FS0971 on an inlined lambda holding an `Await`

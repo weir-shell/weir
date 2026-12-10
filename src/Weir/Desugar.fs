@@ -288,6 +288,17 @@ let rangeExpr (span: Span) (start: Expr) (step: Expr) (stop: Expr) : Expr =
 // `~user` stays literal
 let isTildeWord (w: string) = w = "~" || w.StartsWith "~/"
 
+// a bareword a single-quoted literal may join [D:glued-single-quote]:
+// plain text — a `~` word expands and a backslash word is taught, so
+// neither takes one
+let takesGluedLiteral (w: string) =
+    not (isTildeWord w) && not (w.StartsWith "\\")
+
+// what would glue on after that literal's closing quote: anything but
+// the end of the word [D:glued-single-quote]
+let gluesOn (c: char) =
+    not (System.Char.IsWhiteSpace c || c = '|' || c = ')' || c = sibSep || c = fieldSep)
+
 let tildeExpr (w: string) (span: Span) : Expr =
     let at k = { Kind = k; Span = span }
     let home = at (EApp(at (EVar "|home"), at EUnit))

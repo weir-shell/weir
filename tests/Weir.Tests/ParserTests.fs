@@ -4771,6 +4771,8 @@ let depthGuardTests =
                     "git log --oneline -n 3"
                     "cd ~/src"
                     "ll -a"
+                    "git log --format='%h %s' -n 3"
+                    "sh -c k='' | grep a='b c'"
                     "let v = git rev-parse HEAD | line"
                     "let ok = sh -c \"exit 0\" | succeeds"
                     "let n = git log | exitCode"
@@ -5222,22 +5224,60 @@ let agentFindingsTests =
                 "argv words do not concatenate — the glued piece would be its own argument; build one word (`$\"{root}/*\"`, or `Path.under dir name` for a path) or quote the whole word"
                 "the general refusal"
 
-            for src, word in
-                [
-                    "echo get pr -o jsonpath='{.spec.x[?(@.name==\"a\")]}{\"\\n\"}'",
-                    "'jsonpath={.spec.x[?(@.name==\"a\")]}{\"\\n\"}'"
-                    "echo --flag=\"quoted v\"", "\"--flag=quoted v\""
-                    "echo a='b' | cat", "'a=b'"
-                ] do
-                Expect.stringEnds
-                    (refusal src)
-                    $"argv words do not concatenate — quote the whole word: {word}"
-                    $"the repaired word: {src}"
+            // a double quote is not joined: bash would expand inside it
+            Expect.stringEnds
+                (refusal "echo --flag=\"quoted v\"")
+                "argv words do not concatenate — quote the whole word: \"--flag=quoted v\""
+                "the repaired word"
 
             // glued on the far side too, unterminated, or a prefix that
             // is not plain text: the general refusal
-            for src in [ "echo a='b'c"; "echo k='open"; "echo x\\y=\"v\""; "echo \"A\"/tail" ] do
+            for src in
+                [
+                    "echo a='b'c"
+                    "echo a='b''c'"
+                    "echo k='open"
+                    "echo x\\y=\"v\""
+                    "echo \"A\"/tail"
+                    "echo ~/x='y'"
+                    "echo 'a'='b'"
+                ] do
                 Expect.stringContains (refusal src) "the glued piece would be its own argument" src
+        }
+        test "a single-quoted literal that ends a word joins it: one argument [D:glued-single-quote]" {
+            let args (src: string) =
+                match Weir.Parser.parseLine cmdResolver src with
+                | Ok(Weir.Ast.SCmd { Kind = Weir.Ast.ECmd(_, args, _) }) ->
+                    args
+                    |> List.map (fun a ->
+                        match a.Kind with
+                        | Weir.Ast.EStr s -> s
+                        | k -> failtest $"a literal word expected, got {k}")
+                | other -> failtest $"expected a command, got {other}"
+
+            Expect.equal
+                (args "echo get -o jsonpath='{.spec.x[?(@.name==\"a\")]}{\"\\n\"}' --name='a b' k='' end")
+                [
+                    "get"
+                    "-o"
+                    "jsonpath={.spec.x[?(@.name==\"a\")]}{\"\\n\"}"
+                    "--name=a b"
+                    "k="
+                    "end"
+                ]
+                "the quoted text joins its word, byte for byte"
+
+            Expect.equal (args "echo a='$x {y} ~ *'") [ "a=$x {y} ~ *" ] "nothing inside is read"
+
+            let whole = Weir.Parser.parseLine cmdResolver "echo 'a=b c'"
+            let glued = Weir.Parser.parseLine cmdResolver "echo a='b c'"
+
+            match whole, glued with
+            | Ok(Weir.Ast.SCmd { Kind = Weir.Ast.ECmd(_, [ w ], _) }),
+              Ok(Weir.Ast.SCmd { Kind = Weir.Ast.ECmd(_, [ g ], _) }) ->
+                Expect.equal g.Kind w.Kind "the same argument as the whole-quoted word"
+                Expect.equal (g.Span.Start.Col, g.Span.End.Col) (6, 13) "the span covers prefix and literal"
+            | other -> failtest $"both spellings must parse: {other}"
         }
         test "the path-splice refusal text is pinned EXACTLY [D:splice-path-hint]" {
             // byte-equality on a shipped teaching message (the hero
