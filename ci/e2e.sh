@@ -315,6 +315,15 @@ rpl=$(printf 'echo one\n    echo two\n' | $BIN 2>&1)
 echo "$rpl" | grep -qF "error: this indented line continues \`echo one …\`" || fail "the REPL refuses the entry: $rpl"
 echo "$rpl" | grep -qF "one echo two" && fail "the refused entry must not run: $rpl" || true
 echo "e2e ok: continued command — check warns at the second command (exit 0, --json code), the run warns and runs, the REPL refuses the entry; | lines and wrappers silent"
+# an alias's own words are not a continuation [D:alias-prefix-words]: its
+# fixed words sit at the alias, so an aliased command on a body line is
+# no second command; a real one after it still is, shown as typed
+ccout=$(printf '#alias l = echo cat\nfor w in ["a"; "b"] do\n    l $w\n\nl x\n    echo y\n' | $BIN 2>&1) || true
+echo "$ccout" | grep -qF "cat a" || fail "an aliased command in a for body runs: $ccout"
+echo "$ccout" | grep -qF "cat b" || fail "an aliased command in a for body runs for each item: $ccout"
+echo "$ccout" | grep -qF 'continues `l x …`' || fail "a continuation of an aliased command shows the alias as typed: $ccout"
+echo "$ccout" | grep -qF '`cat` looks like a second command' && fail "an alias's own word is no second command: $ccout"
+echo "e2e ok: continued command and aliases (an alias's fixed words are not a continuation; the alias is shown as typed)"
 
 # walk candidates: exit codes exact; File.readSecret (never covered); Dir.copy success
 pw2=$(mkweirtmp)
