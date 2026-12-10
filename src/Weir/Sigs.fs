@@ -1346,13 +1346,26 @@ let continuedCommands
         else
             let headLine = fst (translate ll headSpan.Start.Col)
 
+            // an alias's own words sit at its head [D:alias-prefix-words]:
+            // nobody wrote them on this line, and the command is shown
+            // as it was typed
+            let written = args |> List.filter (fun a -> a.Span.Start <> headSpan.Start)
+
+            let head =
+                if written.Length = args.Length then
+                    head
+                else
+                    ll.Text.Substring(headSpan.Start.Col - 1)
+                    |> Seq.takeWhile (fun c -> not (System.Char.IsWhiteSpace c))
+                    |> System.String.Concat
+
             let shown =
-                match args with
+                match written with
                 | { Kind = Check.TEStr w; Span = sp } :: _ when fst (translate ll sp.Start.Col) = headLine ->
                     $"{head} {w} …"
                 | _ -> $"{head} …"
 
-            args
+            written
             |> List.choose (fun a ->
                 programWord a
                 |> Option.map (fun w ->

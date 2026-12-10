@@ -1,5 +1,16 @@
 # Changelog
 
+## v0.0.113
+
+### Fixed
+
+- **An alias at the start of a loop body's line runs.** With
+  `#alias lambda = rooz -H lambda`, a `for … do` whose body line began
+  with `lambda update $w` was refused at the prompt: "`lambda` looks
+  like a second command". The alias's own word was taken for something
+  typed on a continuation line. The loop now runs, as it did with the
+  alias written out.
+
 ## v0.0.112
 
 ### Changed
