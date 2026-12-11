@@ -30,6 +30,7 @@ contexts:
         - include: "within-kind"
         - include: "adapter-word"
         - include: "reifier"
+        - include: "pub-type"
         - include: "keywords"
         - include: "reserved"
         - include: "bool"
@@ -68,6 +69,7 @@ contexts:
     - include: "within-kind"
     - include: "adapter-word"
     - include: "reifier"
+    - include: "pub-type"
     - include: "keywords"
     - include: "reserved"
     - include: "bool"
@@ -123,6 +125,10 @@ contexts:
 
   keywords:
     - match: "\\b(let|in|if|then|elif|else|when|match|with|function|fun|type|of|from|to|for|pfor|do|module|import|within|always|retry|poll|repeat|until|pure|readonly|plan|while|return|try|orFail)\\b"
+      scope: "keyword.control.weir"
+
+  pub-type:
+    - match: "\\bpub(?=[ \\t]+type\\b)"
       scope: "keyword.control.weir"
 
   reserved:

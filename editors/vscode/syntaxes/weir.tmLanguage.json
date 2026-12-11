@@ -72,6 +72,9 @@
           "include": "#reifier"
         },
         {
+          "include": "#pub-type"
+        },
+        {
           "include": "#keywords"
         },
         {
@@ -177,6 +180,9 @@
     },
     {
       "include": "#reifier"
+    },
+    {
+      "include": "#pub-type"
     },
     {
       "include": "#keywords"
@@ -286,6 +292,11 @@
     },
     "keywords": {
       "match": "\\b(let|in|if|then|elif|else|when|match|with|function|fun|type|of|from|to|for|pfor|do|module|import|within|always|retry|poll|repeat|until|pure|readonly|plan|while|return|try|orFail)\\b",
+      "name": "keyword.control.weir"
+    },
+    "pub-type": {
+      "comment": "`pub` exports a module's type [D:pub-types]: a word only directly before `type`, so it is no keyword anywhere else",
+      "match": "\\bpub(?=[ \\t]+type\\b)",
       "name": "keyword.control.weir"
     },
     "reserved": {

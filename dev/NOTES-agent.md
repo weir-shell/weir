@@ -80,6 +80,10 @@ skill lines and targeted hints).
 ## stranded
 
 ## owed (cross-repo)
+- 2026-12-11 | `pub` before `type` -> weir-shell/tree-sitter-weir |
+  [D:pub-types]: the in-repo grammars paint `pub` as a keyword when it
+  stands directly before `type` (rule `pub-type`). The external
+  tree-sitter grammar owes the same highlight.
 - 2026-12-10 | glued single quote -> weir-shell/tree-sitter-weir |
   [D:glued-single-quote] lets a `'…'` literal end a plain argv word
   (`--format='a b'`). The in-repo grammars open a quote after `=`; the
