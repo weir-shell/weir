@@ -181,6 +181,10 @@ message: a union such as `Found | Missing | Forbidden` when the caller
 treats them differently, or a list of `try result` outcomes when you
 want every failure and not just the first.
 
+One limit: `try result` evaluates all of what is on its left, so keep
+an endless sequence out from under it. Decide first, then build the
+stream.
+
 See [Raise inside, decide at the edge](reference/errors.md#raise-inside-decide-at-the-edge).
 
 ## Names: scripts and the prompt

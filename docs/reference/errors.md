@@ -179,6 +179,25 @@ the end) reach the one `Error why` arm. Matching on each step's
 `Result.map`, gives the same answers with the steps buried in the
 plumbing. Prefer the shape above, and keep `Result` for the edge.
 
+**What sits under `try result` must be finite.** `try` evaluates
+everything to its left in full, a lazy sequence included, so a stream
+that never ends (a subscription, a `tail -f`, `Seq.initInfinite`)
+never comes back from it: the caller hangs before it can reply. Put
+only the steps that decide under `try`, and build the stream after
+the decision. `Result.bind` does not force a sequence inside an `Ok`:
+
+```weir
+let subscribe offset =
+    if offset > 100 then Error "past the end" else Ok(Seq.initInfinite (fun i -> offset + i))
+
+let offsetOf text = Str.tryToInt text |> orFail $"not an offset: {text}"
+
+for text in ["5"; "x"; "500"] do
+    match offsetOf text |> try result |> Result.bind subscribe with
+    | Error why -> print $"400 {why}"
+    | Ok ids -> ids |> Seq.take 3 |> Seq.map (fun id -> $"event {id}") |> Seq.iter print
+```
+
 Two cases are not a sequence that stops, and there a `Result` in hand
 is the right tool.
 
