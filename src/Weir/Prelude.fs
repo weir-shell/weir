@@ -61,9 +61,11 @@ let source = [
     // streaming is out of scope v1).
     // one server-sent event with its id [D:serve-event-id]
     "type ServerEvent = { id: string; data: string }"
-    "type HttpBody = NoBody | RawJson of seq<string> | Text of string | Stream of seq<string> | Events of seq<ServerEvent> | Form of seq<string * string>"
+    "type HttpBody = NoBody | RawJson of seq<string> | Text of string | Lines of seq<string> | Events of seq<ServerEvent> | Form of seq<string * string>"
     "type HttpRequest = { method: HttpMethod; url: string; auth: Auth; headers: seq<string * string>; secretHeaders: seq<string * Secret>; body: HttpBody; timeout: Duration; insecure: bool }"
     "type HttpResponse = { status: int; headers: seq<string * string>; body: seq<string> }"
+    // an open response [D:http-stream]: the body is read through Http.lines
+    "type HttpStream = { status: int; headers: seq<string * string>; id: int }"
     // the server boundary [D:http-serve] — the ring protocol study's
     // minimal surface. One family: HttpMethod + header pairs + the body
     // union are shared with the client; the server records differ where

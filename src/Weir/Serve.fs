@@ -59,6 +59,10 @@ type SBody =
     // (id, data): a non-empty id rides as the event's `id:` field
     // [D:serve-event-id]
     | RStream of seq<string * string>
+    // plain lines, flushed as produced [D:reply-lines]: the same
+    // incremental write with no event framing; the elements are the
+    // caller's to pull
+    | RLines
 
 type SResp = {
     Status: int
@@ -873,13 +877,15 @@ let beginResponse (ctx: SCtx) (resp: SResp) (onStreamFailure: string -> unit) : 
         | RText s
         | RJson s
         | RForm s -> Some(Encoding.UTF8.GetBytes s)
-        | RStream _ -> None
+        | RStream _
+        | RLines -> None
 
     let typeOf () =
         match resp.Body with
         | RJson _ -> defaultType "application/json"
         | RForm _ -> defaultType "application/x-www-form-urlencoded"
         | RStream _ -> defaultType "text/event-stream"
+        | RLines -> defaultType "text/plain; charset=utf-8"
         // a Text body is text unless the handler says otherwise
         // [D:serve-text-type]: left untyped, a browser sniffs it, and
         // request text echoed into it would run as markup
@@ -904,7 +910,7 @@ let beginResponse (ctx: SCtx) (resp: SResp) (onStreamFailure: string -> unit) : 
                 |> ignore
 
                 None
-            | RStream _, _ ->
+            | (RStream _ | RLines), _ ->
                 // SSE-shaped chunked stream [D:http-serve], buffering off and
                 // a flush per element, so the client sees each before the seq
                 // ends. On HTTP/1.1 weir frames the chunks itself
@@ -923,7 +929,11 @@ let beginResponse (ctx: SCtx) (resp: SResp) (onStreamFailure: string -> unit) : 
                     | null -> ()
                     | f -> f.DisableBuffering()
 
-                    await (out.StartAsync()))
+                    await (out.StartAsync())
+                    // the status and headers go out now, not with the first
+                    // element [D:serve-stream-headers]: a client learns the
+                    // stream is open while the producer still has nothing to say
+                    await (out.Body.FlushAsync()))
                 |> ignore
 
                 Some {
@@ -944,7 +954,12 @@ let beginResponse (ctx: SCtx) (resp: SResp) (onStreamFailure: string -> unit) : 
                             // [D:serve-event-id]
                             let idField = if id = "" then "" else $"id: {id}\n"
 
-                            let event = Encoding.UTF8.GetBytes(idField + fields + "\n")
+                            // a plain line is itself and its break [D:reply-lines]
+                            let event =
+                                if resp.Body = RLines then
+                                    Encoding.UTF8.GetBytes(data + "\n")
+                                else
+                                    Encoding.UTF8.GetBytes(idField + fields + "\n")
 
                             let frame =
                                 if framed then

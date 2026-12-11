@@ -413,7 +413,7 @@ let rec firstMutation (env: Map<string, bool>) (te: TypedExpr) : (Span * string)
     // per-method request record): the request is the pipe's argument
     | TEPipe(reqArg,
              {
-                 Kind = TEVar(("Http.send" | "Http.expect") as sendName)
+                 Kind = TEVar(("Http.send" | "Http.expect" | "Http.stream") as sendName)
              }) ->
         if httpSendIsMutation (Some reqArg) then
             Some(te.Span, httpSendPhrase sendName (Some reqArg))
@@ -424,7 +424,7 @@ let rec firstMutation (env: Map<string, bool>) (te: TypedExpr) : (Span * string)
         // Http.expect) application resolves its method from the request
         // argument
         (match (headOf te).Kind with
-         | TEVar(("Http.send" | "Http.expect") as sendName) ->
+         | TEVar(("Http.send" | "Http.expect" | "Http.stream") as sendName) ->
              let reqArg = Some a
 
              if httpSendIsMutation reqArg then
@@ -500,6 +500,11 @@ let rec private planRefusalRoot (refused: Map<string, string>) (te: TypedExpr) :
         found
             te.Span
             "'Http.expect' with a mutating method is refused inside 'plan' — the request is a pending Op with no response to return; Http.send captures it as the Op"
+    | TEPipe(reqArg, { Kind = TEVar "Http.stream" })
+    | TEApp({ Kind = TEVar "Http.stream" }, reqArg) when httpSendIsKnownMutation reqArg ->
+        found
+            te.Span
+            "'Http.stream' with a mutating method is refused inside 'plan' — the request is a pending Op with no response to return; Http.send captures it as the Op"
     // the fan-out family runs its callbacks on worker threads outside
     // the plan's capture frame [D:plan-refuses-fanout] [D:plan-parallel-refusal]
     | TEVar("|seqPiter") ->

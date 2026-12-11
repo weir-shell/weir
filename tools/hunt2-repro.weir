@@ -678,7 +678,7 @@ let serveFixture port = $$<<<
         match req.path with
         | "/nc" -> HttpServerResponse { status = 204; headers = []; body = Text "should-not-appear" }
         | "/te" -> HttpServerResponse { status = 200; headers = [("Transfer-Encoding", "chunked")]; body = Text "hello" }
-        | "/sse" -> HttpServerResponse { status = 200; headers = []; body = Stream ["a\n\ndata: evil"; "b"] }
+        | "/sse" -> HttpServerResponse { status = 200; headers = []; body = Events (["a\n\ndata: evil"; "b"] |> Seq.map (fun d -> { id = ""; data = d })) }
         | _ -> HttpServerResponse { status = 200; headers = []; body = Text "body-text" }
     within serve srv = { port = Some $port; maxConcurrent = 4; handler = handler }
         printf "GET /nc HTTP/1.1\nHost: 127.0.0.1:$port\nConnection: close\n\n" | python3 rawcli.py $port |> File.write "nc.out"

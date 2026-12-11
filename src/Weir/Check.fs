@@ -54,6 +54,10 @@ let private retiredMember (m: string) (field: string) : string option =
     // readability argument still holds but is outweighed by the same
     // one-name rule that retired filter
     | "Seq", "first" -> Some "weir's first is 'Seq.take' — one name per operation"
+    // one member per wire format [D:reply-lines]
+    | "Reply", "stream" ->
+        Some
+            "'Reply.lines' sends plain lines; for server-sent events use 'Reply.events' (an event with id = \"\" sends no id)"
     // one sum, one mean [D:seq-sum-additive]
     | ("Float" | "Size" | "Duration"), ("sum" | "average") ->
         let does = if field = "sum" then "adds" else "averages"
@@ -79,6 +83,8 @@ let private retiredBare (name: string) : string option =
         Some "renamed 'freeze' (bare; qualified: Seq.freeze) — the result is a frozen snapshot (pulls never re-run)"
     | "defaultTo" -> Some "renamed: use 'Option.defaultValue' (or 'Option.defaultWith' for a thunk)"
     | "first" -> Some "weir's first is 'Seq.take' (bare: 'take') — one name per operation"
+    // the body case went with Reply.stream [D:reply-lines]
+    | "Stream" -> Some "the body case is 'Lines' for plain lines, or 'Events' for server-sent events"
     | _ -> None
 
 // the bare-name inverse [D:structured-fixes]: (bare, qualified) read

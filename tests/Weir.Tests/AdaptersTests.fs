@@ -6865,7 +6865,7 @@ let serveTests =
         test "the shared body union: Stream is a new case beside NoBody/Json/Text" {
             clean
                 [
-                    "let h = fun req -> HttpServerResponse { status = 200; headers = []; body = Stream [\"a\"; \"b\"] }"
+                    "let h = fun req -> HttpServerResponse { status = 200; headers = []; body = Events ([\"a\"; \"b\"] |> Seq.map (fun d -> { id = \"\"; data = d })) }"
                     "within serve srv = { port = Some 80; maxConcurrent = 1; handler = h }"
                     "    print \"ok\""
                 ]

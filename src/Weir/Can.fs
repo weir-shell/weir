@@ -114,7 +114,8 @@ let private fsSide (qual: string) : bool option =
 let private isFsRead (qual: string) = fsSide qual = Some false
 let private isFsWrite (qual: string) = fsSide qual = Some true
 
-let private networkMembers = Set [ "Http.send"; "Http.expect"; "Net.portOpen" ]
+let private networkMembers =
+    Set [ "Http.send"; "Http.expect"; "Http.stream"; "Net.portOpen" ]
 
 // the request constructors — the one-ctor-deep shapes whose literal url
 // a send/expect report can name [D:fetch-retired]

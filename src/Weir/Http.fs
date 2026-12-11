@@ -733,6 +733,67 @@ let transportFailure (timeoutMs: int64) (url: string) (ex: exn) : string * Trans
 ///
 /// `cancel` cuts the request (a lost pfirst race, a REPL ^C); the caller
 /// names why — the transport error then reads as a timeout.
+// build one request message for a hop: `method`/`url`, the current
+// header set (already credential-filtered by the caller loop), the
+// body when the method still carries one, and the UA default.
+let private buildMessage
+    (method: string)
+    (url: string)
+    (headers: (string * string) list)
+    (body: (string * string) option)
+    =
+    let msg = new HttpRequestMessage(HttpMethod(method), url)
+
+    let isContentType (k: string) =
+        String.Equals(k, "Content-Type", StringComparison.OrdinalIgnoreCase)
+
+    // the body is attached before headers so a content-header (e.g. a
+    // caller-set Content-Type override) can land on the content. An
+    // explicit Content-Type WINS over the body kind's default and
+    // exactly one is sent [D:http-content-type-override] — the
+    // User-Agent law; the first caller pair is the one taken
+    match body with
+    | Some(ct, b) ->
+        // bytes, not StringContent: no default text/plain to displace
+        let content = new ByteArrayContent(Text.Encoding.UTF8.GetBytes b)
+
+        let declared =
+            headers |> List.tryPick (fun (k, v) -> if isContentType k then Some v else None)
+
+        content.Headers.TryAddWithoutValidation("Content-Type", defaultArg declared ct)
+        |> ignore
+
+        msg.Content <- content
+    | None -> ()
+
+    for (k, v) in headers do
+        // request headers first; a content header (Content-*) lands on
+        // the content instead — TryAddWithoutValidation keeps the bytes
+        // verbatim (no folding, no re-encoding). Content-Type is
+        // already placed above, once.
+        if isContentType k && msg.Content <> null then
+            ()
+        elif not (msg.Headers.TryAddWithoutValidation(k, v)) then
+            match msg.Content with
+            | null -> ()
+            | c -> c.Headers.TryAddWithoutValidation(k, v) |> ignore
+
+    // the default User-Agent [D:http-ua]: weir/<stamp>, the same
+    // string --version prints — applied at send time, never a field
+    // in Http.defaults, so the request record stays stable across
+    // releases (a pinned/shown request must not break on a version
+    // bump; the cost — show req omits a header the wire carries — is
+    // stated in the docs). A caller's User-Agent is already on the
+    // message (headers and secretHeaders both arrive merged in
+    // req.Headers) and blocks this: header names compare
+    // case-insensitively, so exactly one is ever sent. A default, not
+    // a fixed header — the explicit pair is the override spelling.
+    if not (msg.Headers.Contains "User-Agent") then
+        msg.Headers.TryAddWithoutValidation("User-Agent", $"weir/{Weir.Version.current}")
+        |> ignore
+
+    msg
+
 let rec send (cancel: Threading.CancellationToken) (req: Req) : Result<Resp, string * TransportError> =
     // a URL the transport could not even address is refused here, in
     // weir's words, before a connection is attempted [D:http-url-refused]
@@ -782,67 +843,6 @@ and private sendCheckedAsync
 
             cancelAfterSliced maxTimerMs deadline req.TimeoutMs
             use _cut = cancel.Register(fun () -> deadline.Cancel())
-
-            // build one request message for a hop: `method`/`url`, the current
-            // header set (already credential-filtered by the caller loop), the
-            // body when the method still carries one, and the UA default.
-            let buildMessage
-                (method: string)
-                (url: string)
-                (headers: (string * string) list)
-                (body: (string * string) option)
-                =
-                let msg = new HttpRequestMessage(HttpMethod(method), url)
-
-                let isContentType (k: string) =
-                    String.Equals(k, "Content-Type", StringComparison.OrdinalIgnoreCase)
-
-                // the body is attached before headers so a content-header (e.g. a
-                // caller-set Content-Type override) can land on the content. An
-                // explicit Content-Type WINS over the body kind's default and
-                // exactly one is sent [D:http-content-type-override] — the
-                // User-Agent law; the first caller pair is the one taken
-                match body with
-                | Some(ct, b) ->
-                    // bytes, not StringContent: no default text/plain to displace
-                    let content = new ByteArrayContent(Text.Encoding.UTF8.GetBytes b)
-
-                    let declared =
-                        headers |> List.tryPick (fun (k, v) -> if isContentType k then Some v else None)
-
-                    content.Headers.TryAddWithoutValidation("Content-Type", defaultArg declared ct)
-                    |> ignore
-
-                    msg.Content <- content
-                | None -> ()
-
-                for (k, v) in headers do
-                    // request headers first; a content header (Content-*) lands on
-                    // the content instead — TryAddWithoutValidation keeps the bytes
-                    // verbatim (no folding, no re-encoding). Content-Type is
-                    // already placed above, once.
-                    if isContentType k && msg.Content <> null then
-                        ()
-                    elif not (msg.Headers.TryAddWithoutValidation(k, v)) then
-                        match msg.Content with
-                        | null -> ()
-                        | c -> c.Headers.TryAddWithoutValidation(k, v) |> ignore
-
-                // the default User-Agent [D:http-ua]: weir/<stamp>, the same
-                // string --version prints — applied at send time, never a field
-                // in Http.defaults, so the request record stays stable across
-                // releases (a pinned/shown request must not break on a version
-                // bump; the cost — show req omits a header the wire carries — is
-                // stated in the docs). A caller's User-Agent is already on the
-                // message (headers and secretHeaders both arrive merged in
-                // req.Headers) and blocks this: header names compare
-                // case-insensitively, so exactly one is ever sent. A default, not
-                // a fixed header — the explicit pair is the override spelling.
-                if not (msg.Headers.Contains "User-Agent") then
-                    msg.Headers.TryAddWithoutValidation("User-Agent", $"weir/{Weir.Version.current}")
-                    |> ignore
-
-                msg
 
             // the explicit follow loop [D:secret-redirect]: at each hop, send;
             // on a redirect status with a Location, rebuild for the next hop,
@@ -966,6 +966,235 @@ let sendAsync
     match urlUnsendable req.Url with
     | Some why -> Threading.Tasks.Task.FromResult(Error(why, BadUrl why))
     | None -> sendCheckedAsync cancel req
+
+/// a response opened for reading as it arrives [D:http-stream]: the
+/// status and headers are in, the body is not. `Refused` is the start
+/// of a non-2xx answer's body (its connection already closed); `Lines`
+/// is read once and ends when the peer closes; `Cut` aborts a read in
+/// flight from another thread
+type Opened = {
+    Status: int
+    Headers: (string * string) list
+    Refused: string
+    Lines: seq<string>
+    Cut: unit -> unit
+}
+
+/// send, and return once the response's headers are in. `TimeoutMs`
+/// bounds each wait — the connection, the headers, then the silence
+/// before every line — never the whole exchange [D:http-stream]
+let openStream (cancel: Threading.CancellationToken) (req: Req) : Result<Opened, string * TransportError> =
+    match urlUnsendable req.Url with
+    | Some why -> Error(why, BadUrl why)
+    | None ->
+        let mutable curUrl = req.Url
+        let certChecked = ref false
+        let handler = new HttpClientHandler()
+        handler.AllowAutoRedirect <- false
+        useEnvProxy handler
+
+        handler.ServerCertificateCustomValidationCallback <-
+            (fun _ _ _ errors ->
+                certChecked.Value <- true
+                req.Insecure || errors = Net.Security.SslPolicyErrors.None)
+
+        let client = new HttpClient(handler)
+        client.Timeout <- Threading.Timeout.InfiniteTimeSpan
+        let cts = new Threading.CancellationTokenSource()
+        let mutable live: HttpResponseMessage = null
+        let mutable idled = false
+        let mutable cutByCaller = false
+
+        // the token ends a wait in flight, and the response closes with it
+        let abort () =
+            try
+                cts.Cancel()
+            with _ ->
+                ()
+
+            match live with
+            | null -> ()
+            | r ->
+                try
+                    r.Dispose()
+                with _ ->
+                    ()
+
+        let idleMs = max 1L (min req.TimeoutMs maxTimerMs)
+
+        let timer =
+            new Threading.Timer(
+                (fun _ ->
+                    idled <- true
+                    abort ()),
+                null,
+                idleMs,
+                Threading.Timeout.Infinite
+            )
+
+        let closeAll () =
+            timer.Dispose()
+            abort ()
+            client.Dispose()
+            handler.Dispose()
+
+        let reg =
+            cancel.Register(fun () ->
+                cutByCaller <- true
+                abort ())
+
+        try
+            try
+                let mutable curMethod = req.Method
+                let mutable curHeaders = req.Headers
+                let mutable curBody = req.Body
+                let mutable hops = 0
+                let mutable result: HttpResponseMessage = null
+                let mutable go = true
+
+                while go do
+                    checkEnvProxy curUrl
+                    let msg = buildMessage curMethod curUrl curHeaders curBody
+                    certChecked.Value <- false
+                    let resp = client.Send(msg, HttpCompletionOption.ResponseHeadersRead, cts.Token)
+                    let code = int resp.StatusCode
+                    let location = Option.ofObj resp.Headers.Location
+
+                    match nextHop maxRedirects req.SensitiveHeaders hops curUrl curHeaders code location with
+                    | Follow(nextUrl, kept) ->
+                        resp.Dispose()
+                        hops <- hops + 1
+                        curHeaders <- kept
+                        let m = curMethod.ToUpperInvariant()
+
+                        if
+                            (code = 303 && m <> "GET" && m <> "HEAD")
+                            || ((code = 301 || code = 302) && m = "POST")
+                        then
+                            curMethod <- "GET"
+                            curBody <- None
+
+                        curUrl <- nextUrl
+                    | Exhausted ->
+                        resp.Dispose()
+                        raise (TooManyRedirects(hops, curUrl))
+                    | Final ->
+                        result <- resp
+                        go <- false
+
+                let resp = result
+                live <- resp
+                let status = int resp.StatusCode
+
+                let pairs (hs: Net.Http.Headers.HttpHeaders) = [
+                    for h in hs.NonValidated do
+                        for v in h.Value -> h.Key, v
+                ]
+
+                let headers =
+                    pairs resp.Headers
+                    @ (match resp.Content with
+                       | null -> []
+                       | c -> pairs c.Headers)
+
+                let encoding =
+                    match resp.Content with
+                    | null -> Text.Encoding.UTF8
+                    | c ->
+                        match c.Headers.ContentType with
+                        | null -> Text.Encoding.UTF8
+                        | t when String.IsNullOrWhiteSpace t.CharSet -> Text.Encoding.UTF8
+                        | t ->
+                            let cs = t.CharSet.Trim().Trim('"')
+
+                            try
+                                Text.Encoding.GetEncoding cs
+                            with _ ->
+                                raise (CharsetUnknown(cs, status))
+
+                let host = failingHost curUrl
+                timer.Change(idleMs, Threading.Timeout.Infinite) |> ignore
+                let reader = new IO.StreamReader(resp.Content.ReadAsStream(cts.Token), encoding)
+
+                if status < 200 || status >= 300 then
+                    let buf = Array.zeroCreate<char> 2048
+
+                    let n =
+                        reader.ReadBlockAsync(Memory<char>(buf), cts.Token).AsTask().GetAwaiter().GetResult()
+
+                    reader.Dispose()
+                    closeAll ()
+
+                    Ok {
+                        Status = status
+                        Headers = headers
+                        Refused = String(buf, 0, n)
+                        Lines = Seq.empty
+                        Cut = ignore
+                    }
+                else
+                    let lines =
+                        seq {
+                            try
+                                let mutable more = true
+
+                                while more do
+                                    let line =
+                                        try
+                                            // the cancellable read: a token is what
+                                            // ends a wait for bytes that never come
+                                            reader.ReadLineAsync(cts.Token).AsTask().GetAwaiter().GetResult()
+                                        with ex ->
+                                            if cutByCaller then
+                                                null
+                                            elif idled then
+                                                failwith
+                                                    $"no data from {host} for {fmtMs req.TimeoutMs} — the stream sat silent past the request's timeout, which bounds each wait for a line"
+                                            else
+                                                failwith
+                                                    $"the stream from {host} broke off: {Weir.Types.quoteData (redactUrlsIn (rootMessage ex))}"
+
+                                    if isNull line then
+                                        more <- false
+                                    else
+                                        timer.Change(idleMs, Threading.Timeout.Infinite) |> ignore
+                                        yield line
+                            finally
+                                reader.Dispose()
+                                closeAll ()
+                        }
+
+                    Ok {
+                        Status = status
+                        Headers = headers
+                        Refused = ""
+                        Lines = lines
+                        Cut =
+                            fun () ->
+                                cutByCaller <- true
+                                abort ()
+                    }
+            with ex ->
+                closeAll ()
+
+                match ex with
+                | CharsetUnknown(cs, status) ->
+                    let err = UnknownCharset(cs, status)
+                    Error(transportMessage (failingHost curUrl) err, err)
+                | TooManyRedirects(hops, last) ->
+                    let err = RedirectLoop(hops, last)
+                    Error(transportMessage (failingHost req.Url) err, err)
+                | _ when idled ->
+                    let err = Timeout req.TimeoutMs
+                    Error(transportMessage (failingHost curUrl) err, err)
+                | _ ->
+                    match transportFailure req.TimeoutMs curUrl ex with
+                    | _, TlsUntrusted when req.Insecure || not certChecked.Value ->
+                        transportMessage (failingHost curUrl) TlsHandshake, TlsHandshake
+                    | failure -> failure
+                    |> Error
+        finally
+            reg.Dispose()
 
 /// Basic auth is an encoding, not a prefix: base64(user:pass) [D:http] —
 /// which is why it is a union case the runner encodes, not a header a

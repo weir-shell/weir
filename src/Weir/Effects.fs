@@ -56,6 +56,8 @@ let effectfulQualified =
     Set [
         "Http.send"
         "Http.expect"
+        "Http.stream"
+        "Http.lines"
         "Http.query"
         "Path.glob"
         "Path.globPattern"
@@ -250,7 +252,9 @@ let effectClass (n: string) : EffectClass option =
         | "Self.stdin" -> Some Ambient // reads the process's input stream
         // Http.send/expect: per-method, resolved at the request value (None here)
         | "Http.send"
-        | "Http.expect" -> None
+        | "Http.expect"
+        | "Http.stream" -> None
+        | "Http.lines" -> Some Ambient // reads an open stream
         | "Http.query" -> Some Ambient // the query method — idempotent
         | _ ->
             match n.Split '.' with

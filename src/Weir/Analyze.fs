@@ -31,6 +31,7 @@ let private firstRunEffect (isLetRhs: bool) (te: Check.TypedExpr) : (string * Sp
         match n with
         | "Http.send"
         | "Http.expect"
+        | "Http.stream"
         | "Net.portOpen" -> Some $"'{n}'"
         | _ when quiet.Contains n || (Modules.rowFor n |> Option.exists (fun r -> r.Quiet)) -> None
         | _ when Effects.isCommandReifier n -> None // the command is named at its program slot

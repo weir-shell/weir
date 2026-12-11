@@ -666,6 +666,13 @@
           "pointer": null
         },
         {
+          "name": "lines",
+          "signature": "Http.lines (stream: HttpStream) : seq\u003Cstring\u003E",
+          "summary": "The text of an open stream, one line per element, each as it arrives. Lazy and read once: it ends when the server closes the connection, and raises if the stream sits silent past the request\u0027s \u0060timeout\u0060 or breaks off. Pipe it into an adapter to read a format: \u0060stream |\u003E Http.lines |\u003E from jsonl T\u0060.",
+          "example": null,
+          "pointer": null
+        },
+        {
           "name": "options",
           "signature": "Http.options (url: string) : HttpRequest",
           "summary": "Build an Options request for the url.",
@@ -704,6 +711,13 @@
           "name": "send",
           "signature": "Http.send (request: HttpRequest) : HttpResponse",
           "summary": "Send a request and return the response. A non-2xx status such as 404 is returned, not raised; only network failures raise. A \u0060Json value\u0060 body is sent exactly as \u0060to json\u0060 renders it. Auth values hold Secrets, and show masks them.",
+          "example": null,
+          "pointer": null
+        },
+        {
+          "name": "stream",
+          "signature": "Http.stream (request: HttpRequest) : HttpStream",
+          "summary": "Send a request and return as soon as the response\u0027s headers are in, with the body still unread. Raises on a non-2xx status, as \u0060Http.expect\u0060 does. The result is a handle: read its text with \u0060Http.lines\u0060. Opening and reading are separate so the open, which is finite, can sit under \u0060|\u003E try result\u0060 while the body may never end. For a stream the request\u0027s \u0060timeout\u0060 bounds each wait (the connection, then the silence before each line), not the whole exchange.",
           "example": null,
           "pointer": null
         },
@@ -1281,6 +1295,13 @@
           "pointer": null
         },
         {
+          "name": "lines",
+          "signature": "Reply.lines (status: int) (lines: seq\u003Cstring\u003E) : HttpServerResponse",
+          "summary": "A response with this status whose body is plain text sent a line at a time, each element as it is produced: the way to stream JSON lines, a log or a long download. One element is one line; an element holding a line break fails the stream. The content type is text/plain unless you set one with \u0060Reply.header\u0060. For server-sent events use \u0060Reply.events\u0060.",
+          "example": "[ \u0022one\u0022; \u0022two\u0022 ] |\u003E Reply.lines 200",
+          "pointer": null
+        },
+        {
           "name": "rawJson",
           "signature": "Reply.rawJson (status: int) (lines: seq\u003Cstring\u003E) : HttpServerResponse",
           "summary": "A response with this status and a JSON body that is already rendered: the lines of a document, sent as they are.",
@@ -1292,13 +1313,6 @@
           "signature": "Reply.redirect (status: int) (location: string) : HttpServerResponse",
           "summary": "A response with this status, no body and a \u0060location\u0060 header.",
           "example": "Reply.redirect 302 \u0022/login\u0022",
-          "pointer": null
-        },
-        {
-          "name": "stream",
-          "signature": "Reply.stream (status: int) (events: seq\u003Cstring\u003E) : HttpServerResponse",
-          "summary": "A response with this status whose body is sent as server-sent events, one per element, as each is produced.",
-          "example": "[ \u0022one\u0022; \u0022two\u0022 ] |\u003E Reply.stream 200",
           "pointer": null
         },
         {
@@ -2931,7 +2945,7 @@
     },
     {
       "name": "HttpBody",
-      "summary": "A request or response body: NoBody, RawJson of rendered lines (sent with application/json; \u0060Json value\u0060 builds one from any value \u0060to json\u0060 takes), Text of a string, Form of key/value pairs (percent-encoded), or, in a \u0060within serve\u0060 response, Stream of a seq, sent as server-sent events while it is produced, or Events of a seq of ServerEvent, the same with an id on each.",
+      "summary": "A request or response body: NoBody, RawJson of rendered lines (sent with application/json; \u0060Json value\u0060 builds one from any value \u0060to json\u0060 takes), Text of a string, Form of key/value pairs (percent-encoded), or, in a \u0060within serve\u0060 response, Lines of a seq, sent as plain lines while it is produced, or Events of a seq of ServerEvent, sent as server-sent events.",
       "example": null,
       "pointer": null,
       "kind": "union",
@@ -2949,7 +2963,7 @@
           "payload": "string"
         },
         {
-          "name": "Stream",
+          "name": "Lines",
           "payload": "seq\u003Cstring\u003E"
         },
         {
@@ -3116,6 +3130,27 @@
         {
           "name": "body",
           "type": "HttpBody"
+        }
+      ]
+    },
+    {
+      "name": "HttpStream",
+      "summary": "An open response from \u0060Http.stream\u0060: its status and headers, and an id naming the connection. Its body is not here; \u0060Http.lines\u0060 reads it, once.",
+      "example": null,
+      "pointer": null,
+      "kind": "record",
+      "fields": [
+        {
+          "name": "status",
+          "type": "int"
+        },
+        {
+          "name": "headers",
+          "type": "seq\u003Cstring * string\u003E"
+        },
+        {
+          "name": "id",
+          "type": "int"
         }
       ]
     },

@@ -9525,7 +9525,14 @@ and private serveScope
     // browser drop it
     let eventOf (events: bool) (v: Value) : string * string =
         if not events then
-            "", asString v
+            // one element is one line [D:reply-lines]: a break inside it
+            // would be a second line the reader cannot tell from a real one
+            let line = asString v
+
+            if line.IndexOfAny [| '\r'; '\n' |] >= 0 then
+                failwith $"a line sent by Reply.lines is one line, got \"{quoteData line}\""
+
+            "", line
         else
             match v with
             | VRecord(_, ef) ->
@@ -9578,10 +9585,10 @@ and private serveScope
                 | VUnion("RawJson", Some(VSeq lines)) -> Serve.RJson(lines |> Seq.map asString |> String.concat "\n")
                 // the lazy body [D:http-serve]: kept a seq, pulled and
                 // flushed an element at a time — a slow producer streams
-                // incrementally
-                | VUnion("Stream", Some(VSeq lines)) ->
+                // incrementally; plain lines [D:reply-lines]
+                | VUnion("Lines", Some(VSeq lines)) ->
                     stream <- Some(lines, false)
-                    Serve.RStream Seq.empty
+                    Serve.RLines
                 // events that carry their id [D:serve-event-id]: a client
                 // that reconnects sends the last one back as Last-Event-ID
                 | VUnion("Events", Some(VSeq events)) ->
