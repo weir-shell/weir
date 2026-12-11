@@ -168,6 +168,21 @@ for cfg in [good; bad] do
 
 See [Raising](reference/errors.md#raising).
 
+### Should my function return a `Result`?
+
+Usually not. Let it raise, and let the one caller that decides what a
+failure means end its call with `|> try result`. A step that already
+gives you a `Result` is absorbed with `|> orFail` where you call it.
+The steps then read top to bottom and the failure handling sits in
+one place, which is what a `result { … }` block gives you in F#.
+
+Return a value instead when the outcomes are not one success and one
+message: a union such as `Found | Missing | Forbidden` when the caller
+treats them differently, or a list of `try result` outcomes when you
+want every failure and not just the first.
+
+See [Raise inside, decide at the edge](reference/errors.md#raise-inside-decide-at-the-edge).
+
 ## Names: scripts and the prompt
 
 ### `ls |> map _.name` works at the prompt; why not in my script or init.weir?

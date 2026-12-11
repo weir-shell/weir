@@ -148,6 +148,77 @@ A script's own union cases take precedence over the prelude's: a
 its own `Ok`, while a match on a `try result` value still sees
 `Result`'s cases.
 
+### Raise inside, decide at the edge
+
+The two forms together are weir's way to write a sequence of steps
+that stops at the first failure. Inside, each step raises; the one
+caller that decides what a failure means ends its call with
+`|> try result`. A function that returns a `Result` is absorbed where
+it is called, with `|> orFail`, so the value flows on and the failure
+travels by itself:
+
+```weir
+let since offset =
+    if offset > 3 then Error $"offset {offset} is past the end" else Ok [offset; offset + 1]
+
+let resumed headers =
+    let offset = Map.tryGet "last-event-id" headers |> orFail "no Last-Event-ID" |> Str.toInt
+    let ids = since offset |> orFail
+    ids |> Seq.map (fun id -> $"event {id}")
+
+for id in ["2"; "9"; "x"] do
+    match resumed (Map.ofPairs [("last-event-id", id)]) |> try result with
+    | Ok events -> print $"200 {events |> Str.join ", "}"
+    | Error why -> print $"400 {why}"
+```
+
+`resumed` reads top to bottom with no `match` and no `Result.bind`,
+and all three failures (a missing header, a bad number, an offset past
+the end) reach the one `Error why` arm. Matching on each step's
+`Result` in turn, or threading it through `Result.bind` and
+`Result.map`, gives the same answers with the steps buried in the
+plumbing. Prefer the shape above, and keep `Result` for the edge.
+
+Two cases are not a sequence that stops, and there a `Result` in hand
+is the right tool.
+
+**Every failure, not the first.** To check a whole list and report
+all that is wrong, try each item, then split the outcomes:
+
+```weir
+let portOf text =
+    let n = Str.tryToInt text |> orFail $"'{text}' is not a number"
+    if n < 1 || n > 65535 then fail $"{n} is not a port"
+    n
+
+let checked = ["8080"; "http"; "70000"] |> Seq.map (fun t -> portOf t |> try result) |> Seq.freeze
+let problems = checked |> Seq.choose (fun r -> match r with | Error why -> Some why | Ok _ -> None)
+let ports = checked |> Seq.choose Result.toOption
+print $"{Seq.length ports} good, {Seq.length problems} bad"
+problems |> Seq.iter print
+```
+
+**Failures the caller tells apart.** A raise carries a message, so
+after `try result` there is only text to look at. When "missing" and
+"forbidden" need different handling, return a union that names the
+outcomes and match on it; that is an ordinary value, not an error:
+
+```weir
+type Lookup = Found of string | Missing | Forbidden
+
+let lookup user =
+    match user with
+    | "ada" -> Found "ada@example.org"
+    | "root" -> Forbidden
+    | _ -> Missing
+
+for user in ["ada"; "root"; "bob"] do
+    match lookup user with
+    | Found mail -> print $"200 {mail}"
+    | Missing -> print "404"
+    | Forbidden -> print "403"
+```
+
 ## `fail` and `exit`
 
 `fail "reason"` stops the script with a located error and exit 1.
