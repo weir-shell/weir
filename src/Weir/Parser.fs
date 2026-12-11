@@ -2562,6 +2562,45 @@ let private patAtom =
                 preturn { PKind = PVar w; PSpan = span }
     ]
 
+// a Regex binder whose groups carry types [D:regex-typed-groups]:
+// `(id: int, tab)` — the one pattern position a type is written, since
+// a group is text read as that type. No typed group, no claim: the
+// plain binder is the pattern grammar's
+let private regexGroupTy, private regexGroupTyRef =
+    createParserForwardedToRef<Ty, unit>()
+
+let private regexTypedBinder: Parser<Pattern * RegexGroup option list, unit> =
+    let leaf =
+        patWord
+        .>>. opt (pchar ':' >>. notFollowedBy (pchar ':') >>. ws >>. spanned regexGroupTy .>> ws)
+
+    spanned (str_ws "(" >>. sepBy1 leaf (str_ws ",") .>> pchar ')') .>> ws
+    >>= fun (leaves, span) ->
+        let named =
+            leaves
+            |> List.forall (fun ((w, _), _) -> w = "_" || (w <> "true" && w <> "false" && not (Char.IsUpper w[0])))
+
+        if not named || leaves |> List.forall (snd >> Option.isNone) then
+            fail "no typed group"
+        else
+            let pats =
+                leaves
+                |> List.map (fun ((w, sp), _) -> {
+                    PKind = (if w = "_" then PWildcard else PVar w)
+                    PSpan = sp
+                })
+
+            let groups =
+                leaves
+                |> List.map (fun (_, ty) -> ty |> Option.map (fun (t, at) -> { Written = t; At = at; Read = None }))
+
+            let binder =
+                match pats with
+                | [ one ] -> { one with PSpan = span }
+                | ps -> { PKind = PTuple ps; PSpan = span }
+
+            preturn (binder, groups)
+
 // The Regex position parses any string kind and tags it; the
 // checker enforces raw-only there [D:raw-strings].
 let private regexPatternLit =
@@ -2592,9 +2631,9 @@ let private patCore =
             elif w = "Regex" then
                 // bespoke pattern form, literal-only [D:regex-pattern]
                 choice [
-                    regexPatternLit .>>. patAtom
-                    |>> fun ((pat, litSpan, raw), binder) -> {
-                        PKind = PRegex(pat, litSpan, raw, binder)
+                    regexPatternLit .>>. (attempt regexTypedBinder <|> (patAtom |>> fun b -> b, []))
+                    |>> fun ((pat, litSpan, raw), (binder, groups)) -> {
+                        PKind = PRegex(pat, litSpan, raw, binder, groups)
                         PSpan = {
                             Start = span.Start
                             End = binder.PSpan.End
@@ -5690,6 +5729,7 @@ letRhsCmdRef.Value <-
 ifCondCmdRef.Value <- cmdLineWith false cmdArgIfCond None ambientProxy
 
 let private tySyn, private tySynRef = createParserForwardedToRef<Ty, unit>()
+regexGroupTyRef.Value <- tySyn
 
 // deepen: the type grammar nests through seq<…>/Option<…>/Map<…>/
 // {| … |} exactly like the expression grammar's brackets [D:depth-guard]

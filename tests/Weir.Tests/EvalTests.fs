@@ -323,6 +323,53 @@ let warningTests =
             expectValue "match 5 with | n -> n + 1" (VInt 6L)
         }
         // the Regex pattern [D:regex-pattern] — arity typed at check time
+        test "Regex pattern: a typed group is read as its type, and what it cannot read raises [D:regex-typed-groups]" {
+            let arm (line: string) (binder: string) (body: string) =
+                $"match \"{line}\" with | Regex @\"^(\S*) (\w+)$\" {binder} -> {body} | _ -> \"no match\""
+
+            expectValue (arm "41 x" "(n: int, tag)" "$\"{n + 1} {tag}\"") (VStr "42 x")
+            expectValue (arm "1h30m x" "(d: Duration, _)" "$\"{d}\"") (VStr "1h30m")
+            expectValue (arm "2.5 x" "(f: float, _)" "$\"{f + 0.5}\"") (VStr "3.0")
+            expectValue (arm "true x" "(b: bool, _)" "$\"{not b}\"") (VStr "false")
+            expectValue (arm "x y" "(s: string, t: string)" "s + t") (VStr "xy")
+
+            // Option and Result hold the outcome; an empty group is text that reads as nothing
+            expectValue (arm "12 x" "(n: Option<int>, _)" "$\"{n}\"") (VStr "Some 12")
+            expectValue (arm "zz x" "(n: Option<int>, _)" "$\"{n}\"") (VStr "None")
+            expectValue (arm " x" "(n: Option<int>, _)" "$\"{n}\"") (VStr "None")
+            expectValue (arm "12 x" "(n: Result<int, string>, _)" "$\"{n}\"") (VStr "Ok 12")
+
+            expectValue (arm "zz x" "(n: Result<int, string>, _)" "$\"{n}\"") (VStr "Error \"not an int: 'zz'\"")
+
+            // a bare type raises on matched text it cannot read: the arm is taken, never skipped
+            expectValue
+                $"""({arm "99999999999999999999 x" "(n: int, _)" "$\"{n}\""}) |> try result"""
+                (VUnion("Error", Some(VStr "Regex group 1: not an int: '99999999999999999999'")))
+
+            // the guard sees the read value
+            expectValue (arm "9 x" "(n: int, _) when n > 5" "\"big\"") (VStr "big")
+            expectValue (arm "3 x" "(n: int, _) when n > 5" "\"big\"") (VStr "no match")
+
+            // an enum reads a case's name in any letter case
+            Expect.equal
+                (runOrd "match \"pb\" with | Regex @\"^(\w+)$\" (m: PlainU) -> m == PB | _ -> false")
+                (VBool true)
+                "an enum group"
+
+            let msg (binder: string) =
+                (checkErr $"match \"1 x\" with | Regex @\"^(\S*) (\w+)$\" {binder} -> 1 | _ -> 0").Message
+
+            Expect.stringContains (msg "(n: seq<int>, t)") "a Regex group reads as string, int" "the readable types"
+            Expect.stringContains (msg "(n: Nope, t)") "unknown type 'Nope'" "an unknown type"
+            Expect.stringContains (msg "(n: Result<int, int>, t)") "write Result<_, string>" "the reason is text"
+            Expect.stringContains (msg "(_: int, t)") "a type on '_' reads nothing" "a typed wildcard"
+            Expect.stringContains (msg "(n: int)") "this regex has 2 capture group(s)" "arity still counts"
+
+            // the precedent is the Regex binder's alone
+            match Weir.Parser.parseLine cmdResolver "let g = fun (x: int) -> x in g 1" with
+            | Error m -> Expect.stringContains m "weir infers parameter types" "a lambda parameter takes no type"
+            | Ok _ -> failtest "a lambda parameter's annotation must still refuse"
+        }
         test "Regex pattern: arities 0/1/2 bind statically" {
             expectValue "match \"# x\" with | Regex @\"^#\" () -> \"comment\" | _ -> \"code\"" (VStr "comment")
             expectValue "match \"v13\" with | Regex @\"v(\\d+)\" v -> v | _ -> \"?\"" (VStr "13")

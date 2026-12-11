@@ -1,5 +1,20 @@
 # Changelog
 
+## v0.0.114
+
+### Added
+
+- **A `Regex` pattern's groups can be read as types.** Write the type
+  beside the name: `| Regex @"retry=(\d+) wait=(\S+)" (count: int,
+  wait: Duration) ->` binds an `int` and a `Duration`, where every
+  group used to be a string to convert in the arm. A group reads as
+  `string`, `int`, `float`, `bool`, `Duration`, `Size`, `Instant`, an
+  enum or a validated type. Text that matched but cannot be read is an
+  error naming the group and the text, not a skipped arm. Where the
+  text may be bad, say so in the type: `Option<int>` gives `None` and
+  `Result<Port, string>` gives the reason. A name with no type is a
+  string, as before.
+
 ## v0.0.113
 
 ### Added

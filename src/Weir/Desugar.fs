@@ -343,7 +343,7 @@ let patLeafNames (p: Pattern) : string list =
         | PCons(h, t) ->
             stack.Push h
             stack.Push t
-        | PRegex(_, _, _, binder) -> stack.Push binder
+        | PRegex(_, _, _, binder, _) -> stack.Push binder
         | _ -> ()
 
     List.ofSeq names

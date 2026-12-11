@@ -5726,6 +5726,11 @@ let scalarString (what: string) (v: Value) : string =
     | VFloat f -> formatFloat f
     | v -> unreachable $"the checker rejects {what} {formatValue v}"
 
+// how a typed Regex group's text becomes its value
+// [D:regex-typed-groups]; set where the boundary conversions are
+let private regexGroupReader: (RegexRead -> string -> Result<Value, string>) ref =
+    ref (fun _ _ -> Error "no reader")
+
 let rec private tryBind (p: Pattern) (v: Value) : (string * Value) list option =
     match p.PKind, v with
     | PWildcard, _ -> Some []
@@ -5757,7 +5762,7 @@ let rec private tryBind (p: Pattern) (v: Value) : (string * Value) list option =
     | PCase(ctor, Some argPat, _), VUnion(case, Some payload) -> if ctor = case then tryBind argPat payload else None
     | PCase _, VUnion _ -> None
     | PCase _, v -> unreachable $"the checker rejects constructor patterns on {formatValue v}"
-    | PRegex(pat, _, _, binder), VStr s ->
+    | PRegex(pat, _, _, binder, groups), VStr s ->
         // the cached instance from check time [D:regex-pattern]; group
         // i binds leaf i (an unmatched optional group binds "")
         (match compileRegex pat with
@@ -5768,7 +5773,31 @@ let rec private tryBind (p: Pattern) (v: Value) : (string * Value) list option =
              if not m.Success then
                  None
              else
-                 let group (i: int) = VStr m.Groups[i].Value
+                 // a typed group's text is read as its type
+                 // [D:regex-typed-groups]: a bare type raises on text
+                 // that is not one, Option and Result hold the outcome
+                 let group (i: int) =
+                     let raw = m.Groups[i].Value
+
+                     match List.tryItem (i - 1) groups |> Option.flatten with
+                     | None -> VStr raw
+                     | Some { Read = Some r } ->
+                         // a validated read runs code of its own: the
+                         // match keeps the position
+                         let cur = RunPos.Current
+                         let exact = RunPos.Exact
+                         let read = regexGroupReader.Value r raw
+                         RunPos.Current <- cur
+                         RunPos.Exact <- exact
+
+                         match read, r.Wrap with
+                         | Ok v, RPlain -> v
+                         | Ok v, ROption -> VUnion("Some", Some v)
+                         | Ok v, RResult -> VUnion("Ok", Some v)
+                         | Error _, ROption -> VUnion("None", None)
+                         | Error e, RResult -> VUnion("Error", Some(VStr e))
+                         | Error e, RPlain -> failwith $"Regex group {i}: {e}"
+                     | Some _ -> unreachable "the checker resolves every typed Regex group"
 
                  match binder.PKind with
                  | PUnit
@@ -5776,10 +5805,10 @@ let rec private tryBind (p: Pattern) (v: Value) : (string * Value) list option =
                  | PVar n -> Some [ n, group 1 ]
                  | PTuple ps ->
                      ps
-                     |> List.mapi (fun i sp -> sp, group (i + 1))
-                     |> List.choose (fun (sp, v) ->
+                     |> List.mapi (fun i sp -> sp, i + 1)
+                     |> List.choose (fun (sp, i) ->
                          match sp.PKind with
-                         | PVar n -> Some(n, v)
+                         | PVar n -> Some(n, group i)
                          | _ -> None)
                      |> Some
                  | _ -> unreachable "the checker constrains Regex binders to unit/name/tuple")
@@ -6426,6 +6455,24 @@ let private boundaryScalar (ty: Ty) (raw: string) : Result<Value, string> =
         | _ -> Ok(VStr raw)
 
     wrapped |> Result.map (wrapOpt ty)
+
+regexGroupReader.Value <-
+    fun r raw ->
+        let scalar =
+            match r.Enum with
+            | Some(un, cases) -> enumScalar un cases raw
+            | None -> boundaryScalar r.Scalar raw
+
+        match scalar, r.Validated with
+        | Ok payload, Some(_, id) ->
+            try
+                Ok(validators[id] payload)
+            with
+            | ExitRequest _ -> reraise ()
+            | :? System.OperationCanceledException -> reraise ()
+            | Failure m when m.StartsWith "unreachable:" -> reraise ()
+            | ex -> Error ex.Message
+        | res, _ -> res
 
 let private argvParseValue
     (problems: ArgvProblems)
