@@ -221,7 +221,7 @@ let serveFixture port dir = $<<<
             HttpServerResponse {{
                 status = 200
                 headers = []
-                body = Events ([1; 2] |> Seq.map (fun i -> if i == 1 then "first" else fail "producer died") |> Seq.map (fun d -> { id = ""; data = d }))
+                body = Events ([1; 2] |> Seq.map (fun i -> if i == 1 then "first" else fail "producer died") |> Seq.map (fun d -> {{ id = ""; data = d }}))
             }}
         | "/echo" ->
             let hdrs = req.headers |> Seq.map (fun (k, v) -> $"{{k}}={{v}}") |> Str.join " "
