@@ -346,6 +346,11 @@ let warningTests =
                 $"""({arm "99999999999999999999 x" "(n: int, _)" "$\"{n}\""}) |> try result"""
                 (VUnion("Error", Some(VStr "Regex group 1: not an int: '99999999999999999999'")))
 
+            // a capture far longer than any case name is refused from its
+            // length: no matrix is built over it
+            Expect.equal (Weir.Types.editDistance (System.String('a', 200_000)) "Fast") 199_996 "the lengths answer"
+            Expect.equal (Weir.Types.editDistance "Fsat" "Fast") 2 "near words are still measured"
+
             // the guard sees the read value
             expectValue (arm "9 x" "(n: int, _) when n > 5" "\"big\"") (VStr "big")
             expectValue (arm "3 x" "(n: int, _) when n > 5" "\"big\"") (VStr "no match")
