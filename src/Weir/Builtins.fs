@@ -6880,21 +6880,79 @@ let private httpExpectImpl: Value =
 // the streams `Http.stream` has opened and `Http.lines` has not yet
 // taken [D:http-stream], by the id the handle carries
 let private httpStreams =
-    System.Collections.Concurrent.ConcurrentDictionary<int64, Http.Opened>()
+    System.Collections.Concurrent.ConcurrentDictionary<int64, Http.LineStream>()
 
 let mutable private httpStreamIds = 0L
 
-// open, then read [D:http-stream]: the open is finite — a refused
-// request raises here, where `|> try result` can hold it — and the
-// handle carries no sequence for `try` to drain
-let private httpStreamImpl: Value =
-    VBuiltin(fun reqV ->
+// an opened response as the handle a script holds [D:http-stream]: a
+// refusal raises here, in Http.expect's words, and the handle carries
+// no sequence for `try` to drain
+let private streamHandle (f: (string * Value) list) (opened: Result<Http.Opened, string * Http.TransportError>) =
+    match opened with
+    | Error(msg, Http.TlsUntrusted) -> failwith $"{msg} (a self-signed endpoint can opt out: insecure = true)"
+    | Error(msg, _) -> failwith msg
+    | Ok o when isNull o.Stream ->
+        expectedBody f {
+            Status = o.Status
+            Headers = o.Headers
+            Body = o.Refused
+        }
+    | Ok o ->
+        let id = System.Threading.Interlocked.Increment &httpStreamIds
+        httpStreams[id] <- o.Stream
+
+        VRecord(
+            "HttpStream",
+            [
+                "status", VInt(int64 o.Status)
+                "headers", VSeq(o.Headers |> List.map (fun (k, hv) -> VTuple [ VStr k; VStr hv ]))
+                "id", VInt id
+            ]
+        )
+
+let private planRefusesStream (reqV: Value) : unit =
+    if PlanMode.active () && httpRequestClass reqV = Weir.Effects.Mutation then
+        failwith
+            "inside a plan a mutating request is a pending Op with no response, and Http.stream needs one — Http.send captures it as the Op"
+
+[<System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)>]
+let private openSuspended (reqV: Value) =
+    Microsoft.FSharp.Core.CompilerServices.StateMachineHelpers.__runtimeAsyncReturn (
+        let req, host = prepareRequest reqV
+        Session.checkCancels ()
+        let token = Session.withWaitToken id
+        let waiting = Waiting.start $"{req.Method} {host}"
+
+        let opened =
+            try
+                System.Runtime.CompilerServices.AsyncHelpers.Await(Http.openStreamAsync token req)
+            finally
+                waiting.Dispose()
+
+        Session.checkCancels ()
+        opened
+    )
+
+let private streamSuspended (reqV: Value) : Task<Value> =
+    Microsoft.FSharp.Core.CompilerServices.StateMachineHelpers.__runtimeAsyncReturn (
         match reqV with
         | VRecord("HttpRequest", f) ->
-            if PlanMode.active () && httpRequestClass reqV = Weir.Effects.Mutation then
-                failwith
-                    "inside a plan a mutating request is a pending Op with no response, and Http.stream needs one — Http.send captures it as the Op"
+            let opened = awaitLeaf (openSuspended reqV)
+            streamHandle f opened
+        | v -> unreachable $"the checker rejects 'Http.stream' on {formatValue v}"
+    )
 
+// open, then read [D:http-stream]: a flow awaits the open; anything else
+// takes the blocking form, as Http.send does
+let private httpStreamImpl: Value =
+    suspendingN 1 (fun _ args ->
+        match args with
+        | [ reqV ] when not (PlanMode.active ()) -> streamSuspended reqV
+        | _ -> null)
+    <| VBuiltin(fun reqV ->
+        match reqV with
+        | VRecord("HttpRequest", f) ->
+            planRefusesStream reqV
             let req, host = prepareRequest reqV
             Session.checkCancels ()
 
@@ -6903,29 +6961,76 @@ let private httpStreamImpl: Value =
                     Session.withWaitToken (fun t -> Http.openStream t req))
 
             Session.checkCancels ()
-
-            match opened with
-            | Error(msg, Http.TlsUntrusted) -> failwith $"{msg} (a self-signed endpoint can opt out: insecure = true)"
-            | Error(msg, _) -> failwith msg
-            | Ok o when o.Status < 200 || o.Status >= 300 ->
-                expectedBody f {
-                    Status = o.Status
-                    Headers = o.Headers
-                    Body = o.Refused
-                }
-            | Ok o ->
-                let id = System.Threading.Interlocked.Increment &httpStreamIds
-                httpStreams[id] <- o
-
-                VRecord(
-                    "HttpStream",
-                    [
-                        "status", VInt(int64 o.Status)
-                        "headers", VSeq(o.Headers |> List.map (fun (k, hv) -> VTuple [ VStr k; VStr hv ]))
-                        "id", VInt id
-                    ]
-                )
+            streamHandle f opened
         | v -> unreachable $"the checker rejects 'Http.stream' on {formatValue v}")
+
+// a stream's lines [D:http-stream] [D:async-seq]: a flow pulls through
+// NextAsync and holds no thread while a line is awaited; MoveNext is the
+// same read taken in place. Each wait is a boundary a cancel cuts
+// [D:pfirst-join] [D:repl-interrupt]
+type private HttpLinesEnum(s: Http.LineStream) =
+    let mutable current = VUnit
+
+    let take (line: string) =
+        if isNull line then
+            false
+        else
+            current <- VStr line
+            true
+
+    interface ISuspPull with
+        member _.TryNext() : bool = false
+
+        member _.NextAsync(_: Flow) : Task<bool> =
+            Microsoft.FSharp.Core.CompilerServices.StateMachineHelpers.__runtimeAsyncReturn (
+                Session.checkCancels ()
+                let token = Session.withWaitToken id
+                use _cut = token.Register(fun () -> s.Cut())
+                let line = System.Runtime.CompilerServices.AsyncHelpers.Await(s.NextAsync())
+                Session.checkCancels ()
+                take line
+            )
+
+    interface System.Collections.Generic.IEnumerator<Value> with
+        member _.Current = current
+
+    interface System.Collections.IEnumerator with
+        member _.Current = box current
+
+        member _.MoveNext() =
+            Session.checkCancels ()
+
+            let line =
+                Session.withWaitToken (fun t ->
+                    use _cut = t.Register(fun () -> s.Cut())
+                    s.NextAsync().GetAwaiter().GetResult())
+
+            Session.checkCancels ()
+            take line
+
+        member _.Reset() = raise (System.NotSupportedException())
+
+    interface System.IDisposable with
+        member _.Dispose() = s.Close()
+
+type private HttpLinesSeq(s: Http.LineStream) =
+    let mutable taken = false
+
+    let once () =
+        if taken then
+            failwith
+                "Http.lines: these lines are read as they arrive and cannot be read again — bind what you need from the first pass"
+
+        taken <- true
+        new HttpLinesEnum(s)
+
+    interface ISuspSeq
+
+    interface System.Collections.Generic.IEnumerable<Value> with
+        member _.GetEnumerator() : System.Collections.Generic.IEnumerator<Value> = once ()
+
+    interface System.Collections.IEnumerable with
+        member _.GetEnumerator() : System.Collections.IEnumerator = once ()
 
 let private httpLinesImpl: Value =
     VBuiltin(fun sv ->
@@ -6940,34 +7045,7 @@ let private httpLinesImpl: Value =
             | false, _ ->
                 failwith
                     "Http.lines: this stream's lines were already taken — an open stream is read once; open another with Http.stream"
-            | true, o ->
-                let mutable taken = false
-
-                VSeq(
-                    seq {
-                        if taken then
-                            failwith
-                                "Http.lines: these lines are read as they arrive and cannot be read again — bind what you need from the first pass"
-
-                        taken <- true
-                        use e = o.Lines.GetEnumerator()
-                        let mutable more = true
-
-                        while more do
-                            // each wait for a line is a boundary a cancel cuts
-                            // [D:pfirst-join] [D:repl-interrupt]
-                            Session.checkCancels ()
-
-                            let got =
-                                Session.withWaitToken (fun t ->
-                                    use _cut = t.Register(fun () -> o.Cut())
-                                    e.MoveNext())
-
-                            Session.checkCancels ()
-
-                            if got then yield VStr e.Current else more <- false
-                    }
-                )
+            | true, s -> VSeq(HttpLinesSeq s)
         | v -> unreachable $"the checker rejects 'Http.lines' on {formatValue v}")
 
 // the query-string builder [D:http-s2] — named withQuery so it does not

@@ -967,51 +967,103 @@ let sendAsync
     | Some why -> Threading.Tasks.Task.FromResult(Error(why, BadUrl why))
     | None -> sendCheckedAsync cancel req
 
-/// a response opened for reading as it arrives [D:http-stream]: the
-/// status and headers are in, the body is not. `Refused` is the start
-/// of a non-2xx answer's body (its connection already closed); `Lines`
-/// is read once and ends when the peer closes; `Cut` aborts a read in
-/// flight from another thread
-type Opened = {
-    Status: int
-    Headers: (string * string) list
-    Refused: string
-    Lines: seq<string>
-    Cut: unit -> unit
-}
+/// an open response's text, read a line at a time [D:http-stream]. Each
+/// read is a wait on one token: the idle clock, a cut from another
+/// thread and a close all end it there, so nothing blocks to be ended
+[<AllowNullLiteral>]
+type LineStream
+    (
+        reader: IO.StreamReader,
+        cts: Threading.CancellationTokenSource,
+        idleMs: int64,
+        timeoutMs: int64,
+        host: string,
+        release: unit -> unit
+    ) =
+    let mutable cut = false
+    let mutable closed = false
 
-/// send, and return once the response's headers are in. `TimeoutMs`
-/// bounds each wait — the connection, the headers, then the silence
-/// before every line — never the whole exchange [D:http-stream]
-let openStream (cancel: Threading.CancellationToken) (req: Req) : Result<Opened, string * TransportError> =
-    match urlUnsendable req.Url with
-    | Some why -> Error(why, BadUrl why)
-    | None ->
-        let mutable curUrl = req.Url
-        let certChecked = ref false
-        let handler = new HttpClientHandler()
-        handler.AllowAutoRedirect <- false
-        useEnvProxy handler
+    /// end a read in flight; the stream then reads as ended
+    member _.Cut() : unit =
+        cut <- true
 
-        handler.ServerCertificateCustomValidationCallback <-
-            (fun _ _ _ errors ->
-                certChecked.Value <- true
-                req.Insecure || errors = Net.Security.SslPolicyErrors.None)
+        try
+            cts.Cancel()
+        with _ ->
+            ()
 
-        let client = new HttpClient(handler)
-        client.Timeout <- Threading.Timeout.InfiniteTimeSpan
-        let cts = new Threading.CancellationTokenSource()
-        let mutable live: HttpResponseMessage = null
-        let mutable idled = false
-        let mutable cutByCaller = false
+    member _.Close() : unit =
+        if not closed then
+            closed <- true
 
-        // the token ends a wait in flight, and the response closes with it
-        let abort () =
             try
                 cts.Cancel()
             with _ ->
                 ()
 
+            reader.Dispose()
+            release ()
+
+    /// the next line; null when the peer has closed, or after a cut
+    member this.NextAsync() : Threading.Tasks.Task<string> =
+        Microsoft.FSharp.Core.CompilerServices.StateMachineHelpers.__runtimeAsyncReturn (
+            if closed || cut then
+                null
+            else
+                try
+                    // the clock runs only while a line is awaited
+                    cts.CancelAfter(TimeSpan.FromMilliseconds(float idleMs))
+
+                    let line =
+                        Runtime.CompilerServices.AsyncHelpers.Await(reader.ReadLineAsync(cts.Token).AsTask())
+
+                    cts.CancelAfter Threading.Timeout.InfiniteTimeSpan
+
+                    if isNull line then
+                        this.Close()
+
+                    line
+                with ex ->
+                    let wasCut = cut
+                    this.Close()
+
+                    if wasCut then
+                        null
+                    elif ex :? OperationCanceledException then
+                        failwith
+                            $"no data from {host} for {fmtMs timeoutMs} — the stream sat silent past the request's timeout, which bounds each wait for a line"
+                    else
+                        failwith
+                            $"the stream from {host} broke off: {Weir.Types.quoteData (redactUrlsIn (rootMessage ex))}"
+        )
+
+/// a response opened for reading as it arrives [D:http-stream]: the
+/// status and headers are in, the body is not. `Refused` is the start
+/// of a non-2xx answer's body (its connection already closed, `Stream`
+/// null)
+type Opened = {
+    Status: int
+    Headers: (string * string) list
+    Refused: string
+    Stream: LineStream
+}
+
+/// send, and return once the response's headers are in. `TimeoutMs`
+/// bounds each wait — the connection and headers here, then the silence
+/// before every line — never the whole exchange [D:http-stream]
+let private openStreamCheckedAsync
+    (cancel: Threading.CancellationToken)
+    (req: Req)
+    : Threading.Tasks.Task<Result<Opened, string * TransportError>> =
+    Microsoft.FSharp.Core.CompilerServices.StateMachineHelpers.__runtimeAsyncReturn (
+        let mutable curUrl = req.Url
+        let certChecked = ref false
+        let handler = new HttpClientHandler()
+        let client = new HttpClient(handler)
+        let cts = new Threading.CancellationTokenSource()
+        let mutable live: HttpResponseMessage = null
+
+        let release () =
             match live with
             | null -> ()
             | r ->
@@ -1020,181 +1072,156 @@ let openStream (cancel: Threading.CancellationToken) (req: Req) : Result<Opened,
                 with _ ->
                     ()
 
-        let idleMs = max 1L (min req.TimeoutMs maxTimerMs)
-
-        let timer =
-            new Threading.Timer(
-                (fun _ ->
-                    idled <- true
-                    abort ()),
-                null,
-                idleMs,
-                Threading.Timeout.Infinite
-            )
-
-        let closeAll () =
-            timer.Dispose()
-            abort ()
             client.Dispose()
             handler.Dispose()
 
-        let reg =
-            cancel.Register(fun () ->
-                cutByCaller <- true
-                abort ())
+        let idleMs = max 1L (min req.TimeoutMs maxTimerMs)
 
         try
-            try
-                let mutable curMethod = req.Method
-                let mutable curHeaders = req.Headers
-                let mutable curBody = req.Body
-                let mutable hops = 0
-                let mutable result: HttpResponseMessage = null
-                let mutable go = true
+            handler.AllowAutoRedirect <- false
+            useEnvProxy handler
 
-                while go do
-                    checkEnvProxy curUrl
-                    let msg = buildMessage curMethod curUrl curHeaders curBody
-                    certChecked.Value <- false
-                    let resp = client.Send(msg, HttpCompletionOption.ResponseHeadersRead, cts.Token)
-                    let code = int resp.StatusCode
-                    let location = Option.ofObj resp.Headers.Location
+            handler.ServerCertificateCustomValidationCallback <-
+                (fun _ _ _ errors ->
+                    certChecked.Value <- true
+                    req.Insecure || errors = Net.Security.SslPolicyErrors.None)
 
-                    match nextHop maxRedirects req.SensitiveHeaders hops curUrl curHeaders code location with
-                    | Follow(nextUrl, kept) ->
-                        resp.Dispose()
-                        hops <- hops + 1
-                        curHeaders <- kept
-                        let m = curMethod.ToUpperInvariant()
+            client.Timeout <- Threading.Timeout.InfiniteTimeSpan
+            use _cut = cancel.Register(fun () -> cts.Cancel())
+            cts.CancelAfter(TimeSpan.FromMilliseconds(float idleMs))
 
-                        if
-                            (code = 303 && m <> "GET" && m <> "HEAD")
-                            || ((code = 301 || code = 302) && m = "POST")
-                        then
-                            curMethod <- "GET"
-                            curBody <- None
+            let mutable curMethod = req.Method
+            let mutable curHeaders = req.Headers
+            let mutable curBody = req.Body
+            let mutable hops = 0
+            let mutable result: HttpResponseMessage = null
+            let mutable go = true
 
-                        curUrl <- nextUrl
-                    | Exhausted ->
-                        resp.Dispose()
-                        raise (TooManyRedirects(hops, curUrl))
-                    | Final ->
-                        result <- resp
-                        go <- false
+            while go do
+                checkEnvProxy curUrl
+                let msg = buildMessage curMethod curUrl curHeaders curBody
+                certChecked.Value <- false
 
-                let resp = result
-                live <- resp
-                let status = int resp.StatusCode
+                let resp =
+                    Runtime.CompilerServices.AsyncHelpers.Await(
+                        client.SendAsync(msg, HttpCompletionOption.ResponseHeadersRead, cts.Token)
+                    )
 
-                let pairs (hs: Net.Http.Headers.HttpHeaders) = [
-                    for h in hs.NonValidated do
-                        for v in h.Value -> h.Key, v
-                ]
+                let code = int resp.StatusCode
+                let location = Option.ofObj resp.Headers.Location
 
-                let headers =
-                    pairs resp.Headers
-                    @ (match resp.Content with
-                       | null -> []
-                       | c -> pairs c.Headers)
+                match nextHop maxRedirects req.SensitiveHeaders hops curUrl curHeaders code location with
+                | Follow(nextUrl, kept) ->
+                    resp.Dispose()
+                    hops <- hops + 1
+                    curHeaders <- kept
+                    let m = curMethod.ToUpperInvariant()
 
-                let encoding =
-                    match resp.Content with
+                    if
+                        (code = 303 && m <> "GET" && m <> "HEAD")
+                        || ((code = 301 || code = 302) && m = "POST")
+                    then
+                        curMethod <- "GET"
+                        curBody <- None
+
+                    curUrl <- nextUrl
+                | Exhausted ->
+                    resp.Dispose()
+                    raise (TooManyRedirects(hops, curUrl))
+                | Final ->
+                    result <- resp
+                    go <- false
+
+            let resp = result
+            live <- resp
+            let status = int resp.StatusCode
+
+            let pairs (hs: Net.Http.Headers.HttpHeaders) = [
+                for h in hs.NonValidated do
+                    for v in h.Value -> h.Key, v
+            ]
+
+            let headers =
+                pairs resp.Headers
+                @ (match resp.Content with
+                   | null -> []
+                   | c -> pairs c.Headers)
+
+            let encoding =
+                match resp.Content with
+                | null -> Text.Encoding.UTF8
+                | c ->
+                    match c.Headers.ContentType with
                     | null -> Text.Encoding.UTF8
-                    | c ->
-                        match c.Headers.ContentType with
-                        | null -> Text.Encoding.UTF8
-                        | t when String.IsNullOrWhiteSpace t.CharSet -> Text.Encoding.UTF8
-                        | t ->
-                            let cs = t.CharSet.Trim().Trim('"')
+                    | t when String.IsNullOrWhiteSpace t.CharSet -> Text.Encoding.UTF8
+                    | t ->
+                        let cs = t.CharSet.Trim().Trim('"')
 
-                            try
-                                Text.Encoding.GetEncoding cs
-                            with _ ->
-                                raise (CharsetUnknown(cs, status))
+                        try
+                            Text.Encoding.GetEncoding cs
+                        with _ ->
+                            raise (CharsetUnknown(cs, status))
 
-                let host = failingHost curUrl
-                timer.Change(idleMs, Threading.Timeout.Infinite) |> ignore
-                let reader = new IO.StreamReader(resp.Content.ReadAsStream(cts.Token), encoding)
+            let body =
+                Runtime.CompilerServices.AsyncHelpers.Await(resp.Content.ReadAsStreamAsync(cts.Token))
 
-                if status < 200 || status >= 300 then
-                    let buf = Array.zeroCreate<char> 2048
+            let reader = new IO.StreamReader(body, encoding)
 
-                    let n =
-                        reader.ReadBlockAsync(Memory<char>(buf), cts.Token).AsTask().GetAwaiter().GetResult()
+            if status < 200 || status >= 300 then
+                let buf = Array.zeroCreate<char> 2048
 
-                    reader.Dispose()
-                    closeAll ()
+                let n =
+                    Runtime.CompilerServices.AsyncHelpers.Await(
+                        reader.ReadBlockAsync(Memory<char>(buf), cts.Token).AsTask()
+                    )
 
-                    Ok {
-                        Status = status
-                        Headers = headers
-                        Refused = String(buf, 0, n)
-                        Lines = Seq.empty
-                        Cut = ignore
-                    }
-                else
-                    let lines =
-                        seq {
-                            try
-                                let mutable more = true
+                reader.Dispose()
+                release ()
 
-                                while more do
-                                    let line =
-                                        try
-                                            // the cancellable read: a token is what
-                                            // ends a wait for bytes that never come
-                                            reader.ReadLineAsync(cts.Token).AsTask().GetAwaiter().GetResult()
-                                        with ex ->
-                                            if cutByCaller then
-                                                null
-                                            elif idled then
-                                                failwith
-                                                    $"no data from {host} for {fmtMs req.TimeoutMs} — the stream sat silent past the request's timeout, which bounds each wait for a line"
-                                            else
-                                                failwith
-                                                    $"the stream from {host} broke off: {Weir.Types.quoteData (redactUrlsIn (rootMessage ex))}"
+                Ok {
+                    Status = status
+                    Headers = headers
+                    Refused = String(buf, 0, n)
+                    Stream = null
+                }
+            else
+                cts.CancelAfter Threading.Timeout.InfiniteTimeSpan
 
-                                    if isNull line then
-                                        more <- false
-                                    else
-                                        timer.Change(idleMs, Threading.Timeout.Infinite) |> ignore
-                                        yield line
-                            finally
-                                reader.Dispose()
-                                closeAll ()
-                        }
+                Ok {
+                    Status = status
+                    Headers = headers
+                    Refused = ""
+                    Stream = LineStream(reader, cts, idleMs, req.TimeoutMs, failingHost curUrl, release)
+                }
+        with ex ->
+            release ()
 
-                    Ok {
-                        Status = status
-                        Headers = headers
-                        Refused = ""
-                        Lines = lines
-                        Cut =
-                            fun () ->
-                                cutByCaller <- true
-                                abort ()
-                    }
-            with ex ->
-                closeAll ()
+            match ex with
+            | CharsetUnknown(cs, status) ->
+                let err = UnknownCharset(cs, status)
+                Error(transportMessage (failingHost curUrl) err, err)
+            | TooManyRedirects(hops, last) ->
+                let err = RedirectLoop(hops, last)
+                Error(transportMessage (failingHost req.Url) err, err)
+            | _ ->
+                match transportFailure req.TimeoutMs curUrl ex with
+                | _, TlsUntrusted when req.Insecure || not certChecked.Value ->
+                    transportMessage (failingHost curUrl) TlsHandshake, TlsHandshake
+                | failure -> failure
+                |> Error
+    )
 
-                match ex with
-                | CharsetUnknown(cs, status) ->
-                    let err = UnknownCharset(cs, status)
-                    Error(transportMessage (failingHost curUrl) err, err)
-                | TooManyRedirects(hops, last) ->
-                    let err = RedirectLoop(hops, last)
-                    Error(transportMessage (failingHost req.Url) err, err)
-                | _ when idled ->
-                    let err = Timeout req.TimeoutMs
-                    Error(transportMessage (failingHost curUrl) err, err)
-                | _ ->
-                    match transportFailure req.TimeoutMs curUrl ex with
-                    | _, TlsUntrusted when req.Insecure || not certChecked.Value ->
-                        transportMessage (failingHost curUrl) TlsHandshake, TlsHandshake
-                    | failure -> failure
-                    |> Error
-        finally
-            reg.Dispose()
+let openStreamAsync
+    (cancel: Threading.CancellationToken)
+    (req: Req)
+    : Threading.Tasks.Task<Result<Opened, string * TransportError>> =
+    match urlUnsendable req.Url with
+    | Some why -> Threading.Tasks.Task.FromResult(Error(why, BadUrl why))
+    | None -> openStreamCheckedAsync cancel req
+
+/// the blocking form, for an evaluation that is not a flow — `send`'s shape
+let openStream (cancel: Threading.CancellationToken) (req: Req) : Result<Opened, string * TransportError> =
+    (openStreamAsync cancel req).GetAwaiter().GetResult()
 
 /// Basic auth is an encoding, not a prefix: base64(user:pass) [D:http] —
 /// which is why it is a union case the runner encodes, not a header a

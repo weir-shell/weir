@@ -9530,7 +9530,7 @@ and private serveScope
             let line = asString v
 
             if line.IndexOfAny [| '\r'; '\n' |] >= 0 then
-                failwith $"a line sent by Reply.lines is one line, got \"{quoteData line}\""
+                failwith $"a line sent by Reply.lines is one line, got \"{excerpt line}\""
 
             "", line
         else
