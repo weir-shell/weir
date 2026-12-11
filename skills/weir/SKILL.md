@@ -2913,6 +2913,9 @@ print $"exit={r.exitCode}"
   you a `Result`/`Option` is absorbed with `|> orFail`; the ONE caller
   that handles the failure ends its call with `|> try result`. Do not
   thread steps through `Result.bind`/`Result.map` or nested matches.
+  What sits under `try` must be FINITE — it forces every seq to its
+  left, so an endless stream never returns: decide first, then build
+  the stream (`f x |> try result |> Result.bind open`).
   A value in hand is for the two other cases: EVERY failure, not the
   first (`xs |> Seq.map (fun x -> f x |> try result)`, then split), and
   outcomes the caller tells apart (return a union, `Found | Missing`)
