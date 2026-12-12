@@ -2153,6 +2153,14 @@ let rec private typeBinOp
     | _, ((TNamed _ | TSeq _ | TTuple _ | TUnit) as a), _ ->
         err opSpan $"operator '{op}' is not defined for {formatTy a}"
     | _, (TInt as a), (TInt as b) when a <> b -> mismatch r.Span a b
+    // a function on the left is a call short of its arguments; the two
+    // sides' types differ only in their variables' names
+    | _, (TFun _ as a), _ when
+        (match l.Kind with
+         | TELambda("_", _, _) -> false
+         | _ -> true)
+        ->
+        err l.Span $"operator '{op}' is not defined for a function ({formatTy a}) — this side is missing an argument"
     | _, a, b when a <> b ->
         let shorthandHint =
             let isShorthand (side: TypedExpr) =

@@ -283,6 +283,16 @@ let private runOnMain (run: unit -> int) : int =
     run () |> Session.exitCodeOr
 
 // an update names what moved; the import line is the add's own
+// the scratch a fetched file is checked in before it lands
+// [D:add-validates] must exist: None when it does, else the refusal
+let private scratchRefusal () : string option =
+    try
+        IO.Directory.Delete(IO.Directory.CreateTempSubdirectory("weir-probe-").FullName)
+        None
+    with ex ->
+        Some
+            $"the temporary directory {quoteData (IO.Path.GetTempPath())} cannot be used ({ex.Message}) — the file is checked there before it is written; point TMPDIR at a writable directory"
+
 let mutable private updating = false
 
 // `weir module add` [D:add-module]: resolve, fetch, validate, vendor.
@@ -331,6 +341,9 @@ let private moduleAddCore (spec: string) (flags: string list) : int =
         Console.Error.WriteLine
             $"weir module add: '{name}' derives the alias '{derivedAlias}', a builtin module — pick another --as"
 
+        1
+    elif (scratchRefusal ()).IsSome then
+        Console.Error.WriteLine $"weir module add: {Option.get (scratchRefusal ())}"
         1
     else
         let shortSha (h: string) = h.Substring(0, 12) + "…"
@@ -1079,8 +1092,15 @@ let main argv =
                      Console.Error.WriteLine $"weir schema types: {lockText msg}"
                      1
 
-                 match Contracts.findWeirDir "." with
-                 | Error e -> fail1 $"{e} — vendor the schema first: weir schema add <url> --as {quoteData name}"
+                 match
+                     (match scratchRefusal () with
+                      | Some refusal -> Error refusal
+                      | None ->
+                          Contracts.findWeirDir "."
+                          |> Result.mapError (fun e ->
+                              $"{e} — vendor the schema first: weir schema add <url> --as {quoteData name}"))
+                 with
+                 | Error e -> fail1 e
                  | Ok weirDir ->
                      match Contracts.readLock weirDir with
                      | Error e -> fail1 e
