@@ -770,7 +770,8 @@ print $"exit {r.exitCode} timed={r.elapsed >= 0ms}"
   and `stream |> Http.lines : seq<string>` gives its text a line at a
   time, lazily, ONCE — `… |> Http.stream |> Http.lines |> from jsonl
   T`. There `timeout` bounds each wait for a line, not the whole
-  exchange (silence past it raises). Status is
+  exchange (silence past it raises; a handle left untaken past it
+  is closed). Status is
   DATA (`if resp.status >= 400 then fail …`, a 404 binds); only
   TRANSPORT failure raises. `Http.query` is the QUERY method
   (idempotent, so `retry` around it is safe by definition).

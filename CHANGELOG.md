@@ -22,7 +22,8 @@
   `Http.get url |> Http.stream |> Http.lines |> from jsonl Event`.
   A non-2xx answer raises at `Http.stream`, where `|> try result` can
   catch it without waiting on the body. For a stream, the request's
-  `timeout` bounds each wait for a line, not the whole exchange.
+  `timeout` bounds each wait for a line, not the whole exchange, and
+  a stream whose lines are not taken within it is closed.
 - **`Reply.lines` streams plain lines from a handler.** Each element
   is sent as one line as it is produced: JSON lines, a log, a long
   download. Set the content type with `Reply.header`; an element that
@@ -39,6 +40,8 @@
 - **A streamed reply's status and headers are sent at once.** They
   used to go out with the first element, so a subscriber to a quiet
   source saw nothing until something was published.
+- **`Server.streamErrors` holds the most recent 1,000 errors.** The
+  list used to grow for as long as the server ran.
 
 ## v0.0.113
 

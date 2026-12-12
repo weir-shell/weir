@@ -7543,6 +7543,21 @@ let serveTests =
                 "an int bodyTimeout names Duration"
         }
         // ---- F8: the stream-producer failure channel [D:serve-stream] ----
+        test "the stream-error channel keeps the most recent [D:serve-stream-errors-cap]" {
+            let h = Weir.Serve.start Weir.Serve.Loopback 8209 (limits 1024L)
+
+            try
+                for i in 0 .. Weir.Serve.streamErrorsKept + 1 do
+                    Weir.Serve.recordStreamError h $"e{i}"
+
+                let kept = Weir.Serve.streamErrors h
+                Expect.equal (List.length kept) Weir.Serve.streamErrorsKept "bounded"
+                Expect.equal (List.head kept) "e2" "the oldest are dropped"
+                Expect.equal (List.last kept) $"e{Weir.Serve.streamErrorsKept + 1}" "the newest is kept"
+            finally
+                Weir.Serve.stop h 0
+        }
+
         test "a Stream producer raise records on the handle, not a raise out of the handler" {
             let h = Weir.Serve.start Weir.Serve.Loopback 8207 (limits 1024L)
             Expect.isEmpty (Weir.Serve.streamErrors h) "no errors before a failure"

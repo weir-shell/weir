@@ -983,6 +983,8 @@ type LineStream
     let mutable cut = false
     let mutable closed = false
 
+    member _.IdleMs: int64 = idleMs
+
     /// end a read in flight; the stream then reads as ended
     member _.Cut() : unit =
         cut <- true
