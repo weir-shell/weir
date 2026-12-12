@@ -763,7 +763,14 @@ print $"exit {r.exitCode} timed={r.elapsed >= 0ms}"
   HttpRequest -> seq<string>` is the raising read (`curl
   -sf`'s posture): body out, raises on non-2xx — `Http.get u |>
   Http.expect` is the bare GET read; when the error
-  body is data to inspect, `Http.send` binds it instead. Status is
+  body is data to inspect, `Http.send` binds it instead. A body that
+  may NEVER END (a subscription, a tail) is OPENED then READ:
+  `Http.stream : HttpRequest -> HttpStream` returns once the headers
+  are in (raises on non-2xx, so the open sits under `|> try result`),
+  and `stream |> Http.lines : seq<string>` gives its text a line at a
+  time, lazily, ONCE — `… |> Http.stream |> Http.lines |> from jsonl
+  T`. There `timeout` bounds each wait for a line, not the whole
+  exchange (silence past it raises). Status is
   DATA (`if resp.status >= 400 then fail …`, a 404 binds); only
   TRANSPORT failure raises. `Http.query` is the QUERY method
   (idempotent, so `retry` around it is safe by definition).
@@ -882,12 +889,13 @@ print $"exit {r.exitCode} timed={r.elapsed >= 0ms}"
   compare names case-insensitively, or `req |> Http.header "name"`)/
   `body` (request text). The response `body` is an `HttpBody` — the
   SAME union the `Http` client uses (`NoBody`/`Text`/`RawJson`/
-  `Form`), plus `Stream of seq<string>` (each element flushed as
-  produced, SSE-shaped, so a lazy producer streams incrementally) and
-  `Events of seq<ServerEvent>` (`evs |> Reply.events 200`, `type
-  ServerEvent = { id: string; data: string }` — the same stream with
-  an `id:` on each event; a reconnecting client
-  sends the last one back as `Last-Event-ID`). An OPEN stream holds no
+  `Form`), plus two LAZY bodies, each element flushed as produced:
+  `Lines of seq<string>` (`xs |> Reply.lines 200` — PLAIN lines, one
+  element one line: JSONL, a log; a line break in an element fails
+  the stream) and `Events of seq<ServerEvent>` (`evs |> Reply.events
+  200`, `type ServerEvent = { id: string; data: string }` —
+  server-sent events; `id = ""` sends none; a reconnecting client
+  sends the last id back as `Last-Event-ID`). An OPEN stream holds no
   handler slot and no thread while its producer
   waits. `Reply` builds the
   common responses (the inventory line below). A handler that RAISES
@@ -909,7 +917,7 @@ let route = fun rq ->
     | Get, "/health" -> Reply.text 200 "ok"
     | Post, Regex @"^/topic/([^/]+)$" topic ->
         Reply.text 202 $"queued on {topic}"
-    | Get, "/stream" -> HttpServerResponse { status = 200; headers = []; body = Stream ["a"; "b"; "c"] }
+    | Get, "/stream" -> HttpServerResponse { status = 200; headers = []; body = Lines ["a"; "b"; "c"] }
     | _ -> Reply.text 404 "not found"
 
 within serve srv port=8410 handler=route
@@ -3063,12 +3071,12 @@ not the teaching.
 - `Graph`: `reach`
 - `Frontier`: `fold`
 - `Tree`: `fold` `walk`
-- `Http`: `defaults` `delete` `expect` `get` `head` `header` `headerAll` `options` `patch` `post` `put` `query` `send` `withQuery`
+- `Http`: `defaults` `delete` `expect` `get` `head` `header` `headerAll` `lines` `options` `patch` `post` `put` `query` `send` `stream` `withQuery`
 - `Debug`: `break` `peek`
 - `Log`: `debug` `debugWith` `info` `infoWith` `level` `setLevel` `trace` `traceWith` `warn` `warnWith`
 - `Map`: `add` `count` `get` `has` `keys` `ofPairs` `pairs` `remove` `tryGet` `values`
 - `Net`: `portOpen`
-- `Reply`: `empty` `events` `header` `html` `json` `rawJson` `redirect` `stream` `text` — `evs |> Reply.events 200` is `stream` with an id on each event; a handler's responses: `Reply.text 200 "ok"`, `Reply.json 200 {| ok = true |}` (the value, as `Json` takes it; rendered lines are `Reply.rawJson 200 lines`), `Reply.html 200 page`, `Reply.redirect 302 "/login"`, `events |> Reply.stream 200`; `resp |> Reply.header "k" "v"` adds a header; each an ordinary `HttpServerResponse`
+- `Reply`: `empty` `events` `header` `html` `json` `lines` `rawJson` `redirect` `text` — `xs |> Reply.lines 200` streams plain lines, `evs |> Reply.events 200` server-sent events; a handler's responses: `Reply.text 200 "ok"`, `Reply.json 200 {| ok = true |}` (the value, as `Json` takes it; rendered lines are `Reply.rawJson 200 lines`), `Reply.html 200 page`, `Reply.redirect 302 "/login"`; `resp |> Reply.header "k" "v"` adds a header; each an ordinary `HttpServerResponse`
 - `Result`: `bind` `defaultValue` `isOk` `map` `mapError` `toOption` — what `e |> try result` gives (`Ok v` / `Error msg`)
 - `Option`: `bind` `defaultValue` `defaultWith` `flatten` `isNone` `isSome` `iter` `map` `orElse` `orElseWith`
 - `Path`: `cacheHome` `combine` `configHome` `dir` `extension` `fileName` `glob` `globPattern` `home` `isName` `newTempDir` `normalize` `relativeTo` `stateHome` `stem` `tempRoot` `toName` `under` `which` — `which name : Option<string>` is the full path of the program a command head would run, found as the spawn finds it (a `within env` PATH overlay included); `home`/`configHome`/`stateHome`/`cacheHome` (each `unit -> string`) are home in an EXPRESSION (`File.read $"{Path.home ()}/.bashrc"`); in a COMMAND LINE an unquoted word-leading `~`/`~/…` expands to home at run time (`cat ~/.bashrc`, `~/bin/tool`) — quoted `"~/x"`, `$"…"` and spliced values stay literal, `~user` too. The working directory is `pwd`, a `string` read where it is used; `cd dir` returns the absolute directory it moved to (a bare `cd` statement in a script prints nothing, at top level and in every block — an if/for/function/lambda/`within` body or a match arm; inside a block write its argument as an expression: `cd "/tmp"`, `cd dir`)
@@ -3101,10 +3109,11 @@ the checker's own environment — same contract as above:
 - type `FileChunk`: { `lines` `next` }
 - type `FileLine`: { `line` `end` }
 - type `FileRow`: { `name` `kind` `target` `bytes` `modified` `hidden` `path` }
-- type `HttpBody`: `NoBody` `RawJson` `Text` `Stream` `Events` `Form`
+- type `HttpBody`: `NoBody` `RawJson` `Text` `Lines` `Events` `Form`
 - type `HttpMethod`: `Get` `Post` `Put` `Delete` `Patch` `Head` `Options` `Query` `Other`
 - type `HttpRequest`: { `method` `url` `auth` `headers` `secretHeaders` `body` `timeout` `insecure` }
 - type `HttpResponse`: { `status` `headers` `body` }
+- type `HttpStream`: { `status` `headers` `id` }
 - type `HttpServerRequest`: { `method` `path` `query` `headers` `body` }
 - type `HttpServerResponse`: { `status` `headers` `body` }
 - type `Op`: `WriteFile` `WriteFileAtomic` `DeleteFile` `Copy` `Move` `CopyDir` `MoveDir` `MakeDir` `DeleteDir` `DeleteTree` `HttpSend`

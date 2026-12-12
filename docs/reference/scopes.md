@@ -498,18 +498,34 @@ until stopped
 ### Response
 
 `body` is an `HttpBody`, the same type the `Http` client uses:
-`NoBody`, `Text`, `RawJson`, `Form`, `Stream of seq<string>` or
+`NoBody`, `Text`, `RawJson`, `Form`, `Lines of seq<string>` or
 `Events of seq<ServerEvent>`.
 `Json value` builds a `RawJson` from a value. The `Reply` module
 builds the common responses: `empty`, `text`, `html`, `json`,
-`rawJson`, `stream`, `events`, `redirect`, and `header` to add one
+`rawJson`, `lines`, `events`, `redirect`, and `header` to add one
 header.
 
-`Stream` sends each element as it's produced, as server-sent events:
-one event per element, one `data:` line per line, so a newline can't
-forge an event. If the seq raises partway through, the client gets a
-truncated body (curl exits 18) and the error goes to
-`Server.streamErrors`.
+`Lines` and `Events` are the two streamed bodies: each element is
+sent as it's produced, and the status and headers go out as soon as
+the handler returns, before the first element. If the seq raises
+partway through, the client gets a truncated body (curl exits 18) and
+the error goes to `Server.streamErrors`.
+
+`Lines` sends plain text, one element per line: the way to stream
+JSONL, a log or a long download. The content type is `text/plain`
+unless the handler sets one. An element that holds a line break fails
+the stream, so a reader can rely on one line being one element:
+
+```weir-demo
+let app = fun req ->
+    Seq.initInfinite (fun i -> {| n = i |} |> to json |> Str.join "")
+    |> Reply.lines 200
+    |> Reply.header "Content-Type" "application/x-ndjson"
+```
+
+`Events` sends server-sent events, the format a browser's
+`EventSource` reads: one event per element, one `data:` line per line
+of its data, so a newline can't forge an event.
 
 When the client disconnects, the stream is cut where it is waiting: a
 producer that sleeps or runs a command between elements stops there.
@@ -522,7 +538,7 @@ keep other requests waiting. A producer that is waiting (a
 thread either, so a server can keep many idle streams open. The number
 of open streams isn't capped.
 
-`Events` is a stream whose events carry an id
+An event carries an id
 (`type ServerEvent = { id: string; data: string }`):
 
 ```weir-demo

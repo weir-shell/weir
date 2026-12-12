@@ -1759,6 +1759,38 @@ let item = Http.get $"{api}/items/1" |> Http.expect |> from json Item
 let mine = { Http.get $"{api}/items/1" with auth = Bearer token } |> Http.expect |> from json Item
 ```
 
+`Http.send` and `Http.expect` hand you a response once it is whole.
+For a body that arrives over time, or never ends (a subscription, a
+followed log), open it and then read it:
+
+```weir
+type Tick = { n: int }
+
+let app = fun req -> Seq.initInfinite (fun i -> {| n = i |} |> to json |> Str.join "") |> Reply.lines 200
+
+within serve srv handler=app
+    match Http.get $"http://127.0.0.1:{Server.port srv}/ticks" |> Http.stream |> try result with
+    | Error why -> print $"cannot subscribe: {why}"
+    | Ok stream ->
+        for tick in stream |> Http.lines |> from jsonl Tick |> Seq.take 3 do
+            print $"tick {tick.n}"
+```
+
+`Http.stream` sends the request and returns as soon as the status and
+headers are in. Like `Http.expect` it raises on a non-2xx answer, and
+that is the point of the two steps: the open is finite, so it can sit
+under `|> try result`, which would otherwise try to read an endless
+body to its end. What comes back is a handle with the `status` and
+`headers`. `Http.lines` reads its text, one line per element as each
+arrives, lazily and once; pipe it into an adapter to read a format.
+The sequence ends when the server closes the connection.
+
+For a stream the request's `timeout` bounds each wait, not the whole
+exchange: the connection, then the silence before each line. A stream
+that says nothing for longer raises, so give a subscription to a quiet
+source a generous `timeout`. Reconnecting is yours to write: keep the
+last position you handled and send it with the next request.
+
 To retry after a temporary 5xx, you don't configure the client; you
 use the ordinary `retry` loop. Retrying a read-only request like GET
 or QUERY is safe, since by definition it doesn't change anything on
@@ -2240,7 +2272,7 @@ let handler = fun rq ->
     | Get, "/health" -> Reply.text 200 "ok"
     | Post, Regex @"^/topic/([^/]+)$" topic ->
         Reply.text 202 $"queued on {topic}"
-    | Get, "/events" -> Seq.initInfinite show |> Reply.stream 200
+    | Get, "/ticks" -> Seq.initInfinite show |> Reply.lines 200
     | _ -> Reply.text 404 "not found"
 
 within serve srv port=8080 handler=handler
@@ -2259,16 +2291,18 @@ or piped (`rows |> Reply.json 200`), and renders it as `to json` would;
 `Reply.rawJson 200 lines` sends JSON that's already rendered.
 `Reply.html 200 page` is a text body sent as `text/html`,
 `Reply.redirect 302 "/login"` sets the `location` header, and
-`events |> Reply.stream 200` sends a `Stream` body
-(`Reply.events` when each event carries an id).
+`lines |> Reply.lines 200` sends plain lines as they are produced
+(JSONL, a log), and `events |> Reply.events 200` sends server-sent
+events.
 `Reply.header "cache-control" "no-store"` adds one header to a
 response and keeps the ones it has
 (`Reply.html 200 page |> Reply.header "cache-control" "no-store"`). Each is an ordinary `HttpServerResponse`
 record, so headers are a record update
 (`{ Reply.text 200 "ok" with headers = [("cache-control", "no-store")] }`),
 and anything else is the record written out. Its `body` uses the same
-`HttpBody` union as the client, plus `Stream of seq<string>` for a
-lazy body that's sent in chunks as it's produced.
+`HttpBody` union as the client, plus `Lines of seq<string>` and
+`Events of seq<ServerEvent>` for a lazy body that's sent as it's
+produced.
 
 The options, and what each one is when you leave it out:
 

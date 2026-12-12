@@ -13,7 +13,7 @@ let streamHandler = fun _req ->
         if i > 0 then Duration.sleep 1s
         "ok")
     |> Seq.take 2
-    |> Reply.stream 200
+    |> Seq.map (fun d -> { id = ""; data = d }) |> Reply.events 200
 
 let arm i =
     match mode with

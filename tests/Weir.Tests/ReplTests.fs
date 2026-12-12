@@ -4583,9 +4583,27 @@ let helpUxTests =
             Expect.equal (body "Reply.redirect 302 \"/login\"") (VStr "<none>") "redirect has no body"
 
             Expect.equal
-                (run "match ([ \"a\"; \"b\" ] |> Reply.stream 200).body with | Stream xs -> Seq.length xs | _ -> 0")
+                (run "match ([ \"a\"; \"b\" ] |> Reply.lines 200).body with | Lines xs -> Seq.length xs | _ -> 0")
                 (VInt 2L)
-                "stream"
+                "plain lines [D:reply-lines]"
+
+            // one member per wire format [D:reply-lines]: the retired
+            // member and its body case name both replacements
+            Expect.stringContains
+                (checkErr "[ \"a\" ] |> Reply.stream 200").Message
+                "'Reply.stream' is retired: 'Reply.lines' sends plain lines; for server-sent events use 'Reply.events'"
+                "the retired member"
+
+            Expect.stringContains
+                (checkErr "HttpServerResponse { status = 200; headers = []; body = Stream [ \"a\" ] }").Message
+                "'Stream' is retired: the body case is 'Lines' for plain lines, or 'Events' for server-sent events"
+                "the retired case"
+
+            // open, then read [D:http-stream]: the handle holds no sequence
+            Expect.stringContains
+                (checkErr "Http.get \"http://x\" |> Http.stream |> Seq.length").Message
+                "HttpStream"
+                "a stream is a handle, not its lines"
 
             Expect.equal (run "(Reply.empty 404).headers |> Seq.length") (VInt 0L) "no headers"
 

@@ -6518,7 +6518,8 @@ let httpRequestClass (reqV: Value) : Weir.Effects.EffectClass =
 let effectClassOfCall (name: string) (args: Value list) : Weir.Effects.EffectClass option =
     match name with
     | "Http.send"
-    | "Http.expect" ->
+    | "Http.expect"
+    | "Http.stream" ->
         match args with
         | reqV :: _ -> Some(httpRequestClass reqV)
         // no request in hand (partial application): its class is the
@@ -6547,13 +6548,12 @@ let private httpBodyOf (v: Value) : (string * string) option =
     // curl -d (which strips the newlines)
     | VUnion("RawJson", Some(VSeq lines)) -> Some("application/json", lines |> Seq.map asString |> String.concat "\n")
     | VUnion("Text", Some(VStr s)) -> Some("text/plain", s)
-    // Stream is the server response's chunked case [D:http-serve]; on the
-    // client send path it materializes (request-body streaming is out of
-    // scope v1) — the lines join like Json's, kept well-defined, never a
-    // crash
-    | VUnion("Stream", Some(VSeq lines)) -> Some("text/plain", lines |> Seq.map asString |> String.concat "\n")
+    // Lines is the server response's streamed case [D:reply-lines]; on
+    // the client send path it materializes (request-body streaming is
+    // out of scope v1) — the lines join like Json's
+    | VUnion("Lines", Some(VSeq lines)) -> Some("text/plain", lines |> Seq.map asString |> String.concat "\n")
     // Events is a response's case too [D:serve-event-id]; sent, its data
-    // lines join as Stream's do
+    // lines join as Lines' do
     | VUnion("Events", Some(VSeq events)) ->
         Some(
             "text/plain",
@@ -6877,6 +6877,177 @@ let private httpExpectImpl: Value =
                 expectedBody f (runRequest reqV)
         | v -> unreachable $"the checker rejects 'Http.expect' on {formatValue v}")
 
+// the streams `Http.stream` has opened and `Http.lines` has not yet
+// taken [D:http-stream], by the id the handle carries
+let private httpStreams =
+    System.Collections.Concurrent.ConcurrentDictionary<int64, Http.LineStream>()
+
+let mutable private httpStreamIds = 0L
+
+// an opened response as the handle a script holds [D:http-stream]: a
+// refusal raises here, in Http.expect's words, and the handle carries
+// no sequence for `try` to drain
+let private streamHandle (f: (string * Value) list) (opened: Result<Http.Opened, string * Http.TransportError>) =
+    match opened with
+    | Error(msg, Http.TlsUntrusted) -> failwith $"{msg} (a self-signed endpoint can opt out: insecure = true)"
+    | Error(msg, _) -> failwith msg
+    | Ok o when isNull o.Stream ->
+        expectedBody f {
+            Status = o.Status
+            Headers = o.Headers
+            Body = o.Refused
+        }
+    | Ok o ->
+        let id = System.Threading.Interlocked.Increment &httpStreamIds
+        httpStreams[id] <- o.Stream
+
+        VRecord(
+            "HttpStream",
+            [
+                "status", VInt(int64 o.Status)
+                "headers", VSeq(o.Headers |> List.map (fun (k, hv) -> VTuple [ VStr k; VStr hv ]))
+                "id", VInt id
+            ]
+        )
+
+let private planRefusesStream (reqV: Value) : unit =
+    if PlanMode.active () && httpRequestClass reqV = Weir.Effects.Mutation then
+        failwith
+            "inside a plan a mutating request is a pending Op with no response, and Http.stream needs one — Http.send captures it as the Op"
+
+[<System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)>]
+let private openSuspended (reqV: Value) =
+    Microsoft.FSharp.Core.CompilerServices.StateMachineHelpers.__runtimeAsyncReturn (
+        let req, host = prepareRequest reqV
+        Session.checkCancels ()
+        let token = Session.withWaitToken id
+        let waiting = Waiting.start $"{req.Method} {host}"
+
+        let opened =
+            try
+                System.Runtime.CompilerServices.AsyncHelpers.Await(Http.openStreamAsync token req)
+            finally
+                waiting.Dispose()
+
+        Session.checkCancels ()
+        opened
+    )
+
+let private streamSuspended (reqV: Value) : Task<Value> =
+    Microsoft.FSharp.Core.CompilerServices.StateMachineHelpers.__runtimeAsyncReturn (
+        match reqV with
+        | VRecord("HttpRequest", f) ->
+            let opened = awaitLeaf (openSuspended reqV)
+            streamHandle f opened
+        | v -> unreachable $"the checker rejects 'Http.stream' on {formatValue v}"
+    )
+
+// open, then read [D:http-stream]: a flow awaits the open; anything else
+// takes the blocking form, as Http.send does
+let private httpStreamImpl: Value =
+    suspendingN 1 (fun _ args ->
+        match args with
+        | [ reqV ] when not (PlanMode.active ()) -> streamSuspended reqV
+        | _ -> null)
+    <| VBuiltin(fun reqV ->
+        match reqV with
+        | VRecord("HttpRequest", f) ->
+            planRefusesStream reqV
+            let req, host = prepareRequest reqV
+            Session.checkCancels ()
+
+            let opened =
+                Waiting.during $"{req.Method} {host}" (fun () ->
+                    Session.withWaitToken (fun t -> Http.openStream t req))
+
+            Session.checkCancels ()
+            streamHandle f opened
+        | v -> unreachable $"the checker rejects 'Http.stream' on {formatValue v}")
+
+// a stream's lines [D:http-stream] [D:async-seq]: a flow pulls through
+// NextAsync and holds no thread while a line is awaited; MoveNext is the
+// same read taken in place. Each wait is a boundary a cancel cuts
+// [D:pfirst-join] [D:repl-interrupt]
+type private HttpLinesEnum(s: Http.LineStream) =
+    let mutable current = VUnit
+
+    let take (line: string) =
+        if isNull line then
+            false
+        else
+            current <- VStr line
+            true
+
+    interface ISuspPull with
+        member _.TryNext() : bool = false
+
+        member _.NextAsync(_: Flow) : Task<bool> =
+            Microsoft.FSharp.Core.CompilerServices.StateMachineHelpers.__runtimeAsyncReturn (
+                Session.checkCancels ()
+                let token = Session.withWaitToken id
+                use _cut = token.Register(fun () -> s.Cut())
+                let line = System.Runtime.CompilerServices.AsyncHelpers.Await(s.NextAsync())
+                Session.checkCancels ()
+                take line
+            )
+
+    interface System.Collections.Generic.IEnumerator<Value> with
+        member _.Current = current
+
+    interface System.Collections.IEnumerator with
+        member _.Current = box current
+
+        member _.MoveNext() =
+            Session.checkCancels ()
+
+            let line =
+                Session.withWaitToken (fun t ->
+                    use _cut = t.Register(fun () -> s.Cut())
+                    s.NextAsync().GetAwaiter().GetResult())
+
+            Session.checkCancels ()
+            take line
+
+        member _.Reset() = raise (System.NotSupportedException())
+
+    interface System.IDisposable with
+        member _.Dispose() = s.Close()
+
+type private HttpLinesSeq(s: Http.LineStream) =
+    let mutable taken = false
+
+    let once () =
+        if taken then
+            failwith
+                "Http.lines: these lines are read as they arrive and cannot be read again — bind what you need from the first pass"
+
+        taken <- true
+        new HttpLinesEnum(s)
+
+    interface ISuspSeq
+
+    interface System.Collections.Generic.IEnumerable<Value> with
+        member _.GetEnumerator() : System.Collections.Generic.IEnumerator<Value> = once ()
+
+    interface System.Collections.IEnumerable with
+        member _.GetEnumerator() : System.Collections.IEnumerator = once ()
+
+let private httpLinesImpl: Value =
+    VBuiltin(fun sv ->
+        match sv with
+        | VRecord("HttpStream", f) ->
+            let id =
+                match recGet "id" f with
+                | VInt n -> n
+                | v -> unreachable $"an HttpStream id of {formatValue v}"
+
+            match httpStreams.TryRemove id with
+            | false, _ ->
+                failwith
+                    "Http.lines: this stream's lines were already taken — an open stream is read once; open another with Http.stream"
+            | true, s -> VSeq(HttpLinesSeq s)
+        | v -> unreachable $"the checker rejects 'Http.lines' on {formatValue v}")
+
 // the query-string builder [D:http-s2] — named withQuery so it does not
 // collide with `query` the method constructor. Percent-encodes each key
 // and value: `$"{base}/search?q={term}"` can escape a path or break on a
@@ -6951,6 +7122,9 @@ let private httpMembers: (string * Ty * Value) list =
         "defaults", TNamed("HttpRequest", []), httpDefaults
         "send", TFun(TNamed("HttpRequest", []), TNamed("HttpResponse", [])), httpSendImpl
         "expect", TFun(TNamed("HttpRequest", []), TSeq TStr), httpExpectImpl
+        // the open-then-read pair [D:http-stream]
+        "stream", TFun(TNamed("HttpRequest", []), TNamed("HttpStream", [])), httpStreamImpl
+        "lines", TFun(TNamed("HttpStream", []), TSeq TStr), httpLinesImpl
         "withQuery", TFun(TSeq(TTuple [ TStr; TStr ]), TFun(TStr, TStr)), httpWithQueryImpl
         // anything that carries headers [D:header-any-record]: a client's
         // response, a handler's request, a response being built
@@ -7344,9 +7518,10 @@ let private replyMembers: (string * Ty * Value) list = [
     VBuiltin(fun status ->
         VBuiltin(fun s ->
             replyWith [ "content-type", VStr "text/html; charset=utf-8" ] status (VUnion("Text", Some s))))
-    "stream",
+    // plain lines as they are produced [D:reply-lines]
+    "lines",
     TFun(TInt, TFun(TSeq TStr, replyTy)),
-    VBuiltin(fun status -> VBuiltin(fun events -> replyOf status (VUnion("Stream", Some events))))
+    VBuiltin(fun status -> VBuiltin(fun lines -> replyOf status (VUnion("Lines", Some lines))))
     "events",
     TFun(TInt, TFun(TSeq(TNamed("ServerEvent", [])), replyTy)),
     VBuiltin(fun status -> VBuiltin(fun events -> replyOf status (VUnion("Events", Some events))))
@@ -8504,12 +8679,12 @@ let builtinDocs: Lazy<Map<string, BuiltinDoc>> =
                 (Some "Reply.html 200 \"<h1>ok</h1>\"")
                 None
             |> named [ "status"; "body" ]
-            "Reply.stream",
+            "Reply.lines",
             bd
-                "A response with this status whose body is sent as server-sent events, one per element, as each is produced."
-                (Some "[ \"one\"; \"two\" ] |> Reply.stream 200")
+                "A response with this status whose body is plain text sent a line at a time, each element as it is produced: the way to stream JSON lines, a log or a long download. One element is one line; an element holding a line break fails the stream. The content type is text/plain unless you set one with `Reply.header`. For server-sent events use `Reply.events`."
+                (Some "[ \"one\"; \"two\" ] |> Reply.lines 200")
                 None
-            |> named [ "status"; "events" ]
+            |> named [ "status"; "lines" ]
             "Reply.events",
             bd
                 "A response with this status whose body is sent as server-sent events that carry an id, one per element, as each is produced. A browser's EventSource that reconnects sends the last id it saw as the `Last-Event-ID` request header, so the handler can resume from there. An id is one line."
@@ -9743,6 +9918,18 @@ let builtinDocs: Lazy<Map<string, BuiltinDoc>> =
                 None
                 None
              |> named [ "request" ])
+            "Http.stream",
+            (bd
+                "Send a request and return as soon as the response's headers are in, with the body still unread. Raises on a non-2xx status, as `Http.expect` does. The result is a handle: read its text with `Http.lines`. Opening and reading are separate so the open, which is finite, can sit under `|> try result` while the body may never end. For a stream the request's `timeout` bounds each wait (the connection, then the silence before each line), not the whole exchange."
+                None
+                None
+             |> named [ "request" ])
+            "Http.lines",
+            (bd
+                "The text of an open stream, one line per element, each as it arrives. Lazy and read once: it ends when the server closes the connection, and raises if the stream sits silent past the request's `timeout` or breaks off. Pipe it into an adapter to read a format: `stream |> Http.lines |> from jsonl T`."
+                None
+                None
+             |> named [ "stream" ])
             "Http.header",
             (bd
                 "The first value of a header, or None when it is missing. Takes anything with a `headers` field: a response from `Http.send`, the request a `within serve` handler receives, or a response being built. Header names match case-insensitively, as HTTP requires, so ETag and etag are the same header. For headers that can repeat (Set-Cookie), use Http.headerAll."
@@ -10263,7 +10450,7 @@ let builtinDocs: Lazy<Map<string, BuiltinDoc>> =
                 None
             "HttpBody",
             bd
-                "A request or response body: NoBody, RawJson of rendered lines (sent with application/json; `Json value` builds one from any value `to json` takes), Text of a string, Form of key/value pairs (percent-encoded), or, in a `within serve` response, Stream of a seq, sent as server-sent events while it is produced, or Events of a seq of ServerEvent, the same with an id on each."
+                "A request or response body: NoBody, RawJson of rendered lines (sent with application/json; `Json value` builds one from any value `to json` takes), Text of a string, Form of key/value pairs (percent-encoded), or, in a `within serve` response, Lines of a seq, sent as plain lines while it is produced, or Events of a seq of ServerEvent, sent as server-sent events."
                 None
                 None
             "HttpRequest",
@@ -10274,6 +10461,11 @@ let builtinDocs: Lazy<Map<string, BuiltinDoc>> =
             "HttpResponse",
             bd
                 "What `Http.send` returns: status, headers (one pair per received header line) and body (lines). A non-2xx status is data, not an error; read a header with `Http.header`. Only `Http.send` makes one."
+                None
+                None
+            "HttpStream",
+            bd
+                "An open response from `Http.stream`: its status and headers, and an id naming the connection. Its body is not here; `Http.lines` reads it, once."
                 None
                 None
             "HttpServerRequest",

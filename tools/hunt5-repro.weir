@@ -216,7 +216,7 @@ let d1CutHandler = <<<
         | Error _ -> ()
 
 let d3Server = <<<
-    let route = fun rq -> Seq.initInfinite (fun i -> Duration.sleep 1h; show i) |> Reply.stream 200
+    let route = fun rq -> Seq.initInfinite (fun i -> Duration.sleep 1h; show i) |> Seq.map (fun d -> { id = ""; data = d }) |> Reply.events 200
     within serve srv port=8572 maxConcurrent=2 handler=route
         Duration.sleep 60s
 

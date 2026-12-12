@@ -14,6 +14,31 @@
   text may be bad, say so in the type: `Option<int>` gives `None` and
   `Result<Port, string>` gives the reason. A name with no type is a
   string, as before.
+- **`Http.stream` and `Http.lines` read a response as it arrives.**
+  `Http.send` and `Http.expect` return a response once it is whole, so
+  they could not follow a subscription or a log that never ends.
+  `Http.stream` sends the request and returns when the status and
+  headers are in; `Http.lines` then gives the text one line at a time:
+  `Http.get url |> Http.stream |> Http.lines |> from jsonl Event`.
+  A non-2xx answer raises at `Http.stream`, where `|> try result` can
+  catch it without waiting on the body. For a stream, the request's
+  `timeout` bounds each wait for a line, not the whole exchange.
+- **`Reply.lines` streams plain lines from a handler.** Each element
+  is sent as one line as it is produced: JSON lines, a log, a long
+  download. Set the content type with `Reply.header`; an element that
+  holds a line break fails the stream.
+
+### Changed
+
+- **`Reply.stream` is retired.** It sent each element as a
+  server-sent event, which its name did not say. For server-sent
+  events use `Reply.events`, where an event with `id = ""` sends no
+  id; for plain lines use the new `Reply.lines`. The body case
+  `Stream` is replaced by `Lines` in the same way. A handler that used
+  either gets an error naming both replacements.
+- **A streamed reply's status and headers are sent at once.** They
+  used to go out with the first element, so a subscriber to a quiet
+  source saw nothing until something was published.
 
 ## v0.0.113
 

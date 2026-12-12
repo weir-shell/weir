@@ -16817,7 +16817,7 @@ let quiet () =
 
 let app = fun req ->
     match req.path with
-    | "/quiet" -> quiet () |> Reply.stream 200
+    | "/quiet" -> quiet () |> Seq.map (fun d -> { id = ""; data = d }) |> Reply.events 200
     | "/ids" -> [{ id = "7"; data = "seven" }; { id = ""; data = "bare" }] |> Reply.events 200
     | "/badid" -> [{ id = "a\nb"; data = "x" }] |> Reply.events 200
     | _ ->
@@ -16852,6 +16852,65 @@ echo "$out" | grep -qF "recorded=an event id is one line" || fail "the bad id is
 [ "$(echo "$out" | grep -c '^recorded=')" = 1 ] || fail "a client leaving records no stream error: $out"
 echo "e2e ok: within serve — a stream is cut when its client leaves; Reply.events carries ids, a bad id fails the stream, Last-Event-ID arrives"
 
+# (1d) plain lines out and a streaming read in [D:reply-lines]
+# [D:http-stream]: Reply.lines sends each element as one line with no
+# event framing, Http.stream opens (a refusal raises there, and the open
+# under try does not drain an endless body), Http.lines reads lazily and
+# once, silence past the timeout raises, and the retired member teaches
+cat > "$svdir/lines.weir" <<'WEOF'
+type Envelope = { offset: int; message: string }
+
+let tick i =
+    Duration.sleep 50ms
+    {| offset = i * 10; message = $"msg {i}" |} |> to json |> Str.join ""
+
+let app = fun req ->
+    match req.path with
+    | "/lines" -> Seq.initInfinite id |> Seq.map tick |> Reply.lines 200
+    | "/three" -> ["a"; "b"; "c"] |> Reply.lines 200 |> Reply.header "Content-Type" "application/x-ndjson"
+    | "/slow" -> Seq.initInfinite id |> Seq.map (fun i -> Duration.sleep 5s; $"{i}") |> Reply.lines 200
+    | "/break" -> ["ok"; "two\nlines"] |> Reply.lines 200
+    | "/bad" -> Reply.text 400 "not an offset: x"
+    | _ -> Reply.empty 404
+
+within serve srv handler=app
+    let base = $"http://127.0.0.1:{srv |> Server.port}"
+    let raw = curl -s --max-time 4 -D - $"{base}/three" | complete
+    print $"wire={raw.stdout |> Seq.where (fun l -> l == "a" || l == "b" || l == "c") |> Str.join "|"} ndjson={raw.stdout |> Seq.exists (Str.contains "application/x-ndjson")} sse={raw.stdout |> Seq.exists (Str.startsWith "data:")}"
+    for item in Http.get $"{base}/lines" |> Http.stream |> Http.lines |> from jsonl Envelope |> Seq.take 3 do
+        print $"item={item.offset} {item.message}"
+    let s = Http.get $"{base}/three" |> Http.stream
+    print $"handle={s.status} {s |> Http.header "content-type"} {s |> Http.lines |> Str.join ","}"
+    match Http.get $"{base}/bad" |> Http.stream |> try result with
+    | Error why -> print $"refused={why |> Str.contains "answered 400: not an offset: x"}"
+    | Ok _ -> print "refused=false"
+    match Http.get $"{base}/lines" |> Http.stream |> try result with
+    | Error why -> print $"open-under-try={why}"
+    | Ok stream -> print $"open-under-try={stream |> Http.lines |> Seq.head}"
+    let quiet = { Http.get $"{base}/slow" with timeout = 400ms } |> Http.stream
+    print $"idle={quiet |> Http.lines |> Seq.head |> try result}"
+    let once = Http.get $"{base}/three" |> Http.stream
+    let first = once |> Http.lines |> Seq.freeze
+    print $"once={Seq.length first} {once |> Http.lines |> Seq.length |> try result}"
+    print $"break={Http.get $"{base}/break" |> Http.stream |> Http.lines |> Seq.freeze |> try result}"
+    Server.streamErrors srv |> Seq.iter (fun e -> print $"recorded={e}")
+WEOF
+out=$($BIN "$svdir/lines.weir" 2>&1) || fail "Reply.lines / Http.stream run failed: $out"
+expect "Reply.lines sends plain lines with the handler's content type, no event framing" "wire=a|b|c ndjson=true sse=false" "$out"
+expect "an endless body is read lazily into typed items" "item=20 msg 2" "$out"
+expect "the handle carries the status and headers, and a finite stream ends" 'handle=200 Some "application/x-ndjson" a,b,c' "$out"
+expect "a refused open raises where try can hold it" "refused=true" "$out"
+expect "the open under try does not drain the body" 'open-under-try={"offset":0,"message":"msg 0"}' "$out"
+expect "silence past the timeout raises, naming the wait" 'idle=Error "no data from 127.0.0.1 for 400ms' "$out"
+expect "an open stream is read once" 'once=3 Error "Http.lines: this stream' "$out"
+expect "a broken-off stream is the reader's error" 'break=Error "the stream from 127.0.0.1 broke off' "$out"
+expect "a line break in an element is recorded on the stream-error channel" "recorded=a line sent by Reply.lines is one line" "$out"
+printf '%s\n' 'let r = ["a"] |> Reply.stream 200' 'print $"{r.status}"' > "$svdir/retired.weir"
+rc=0; out=$($BIN check "$svdir/retired.weir" 2>&1) || rc=$?
+[ "$rc" -ne 0 ] || fail "Reply.stream is retired: $out"
+expect "the retired member names both replacements" "'Reply.stream' is retired: 'Reply.lines' sends plain lines; for server-sent events use 'Reply.events'" "$out"
+echo "e2e ok: Reply.lines and Http.stream/Http.lines (plain lines on the wire, a lazy typed read, the open raises and stays finite, idle timeout, read once, a broken stream, Reply.stream retired)"
+
 # (2) streaming: a 5-element Stream body with a delay between elements.
 # The client (curl -N, unbuffered) timestamps each arrival; we assert
 # the first chunk lands well before the last — incremental, not
@@ -16869,7 +16928,7 @@ let handler = fun req ->
     let elems = [1; 2; 3; 4; 5] |> Seq.map (fun i ->
         Duration.sleep 300ms
         \$"chunk-{i}")
-    HttpServerResponse { status = 200; headers = []; body = Stream elems }
+    HttpServerResponse { status = 200; headers = []; body = Events (elems |> Seq.map (fun d -> { id = ""; data = d })) }
 
 within serve srv = { port = Some $svport2; maxConcurrent = 4; handler = handler }
     poll timeout=8s interval=100ms
@@ -16990,7 +17049,7 @@ PYEOF
 cat > "$svdir/stream.weir" <<WEOF
 let handler = fun req ->
     match req.path with
-    | "/half" -> HttpServerResponse { status = 200; headers = []; body = Stream ([1; 2] |> Seq.map (fun i -> if i == 1 then "first" else fail "producer died")) }
+    | "/half" -> HttpServerResponse { status = 200; headers = []; body = Events (([1; 2] |> Seq.map (fun i -> if i == 1 then "first" else fail "producer died")) |> Seq.map (fun d -> { id = ""; data = d })) }
     | _ -> HttpServerResponse { status = 404; headers = []; body = Text "nf" }
 
 within serve srv = { port = Some $svport5; maxConcurrent = 2; handler = handler }
@@ -17422,7 +17481,7 @@ echo "e2e ok: within serve — pipelining (2 and 3 in order), F10 three duplicat
 # [D:serve-stream-truncate]
 svport9=8479
 cat > "$svdir/f8curl.weir" <<WEOF
-let handler = fun req -> HttpServerResponse { status = 200; headers = []; body = Stream ([1; 2] |> Seq.map (fun i -> if i == 1 then "first" else fail "producer died")) }
+let handler = fun req -> HttpServerResponse { status = 200; headers = []; body = Events (([1; 2] |> Seq.map (fun i -> if i == 1 then "first" else fail "producer died")) |> Seq.map (fun d -> { id = ""; data = d })) }
 within serve srv = { port = Some $svport9; maxConcurrent = 2; handler = handler }
     poll timeout=8s interval=100ms
         Net.portOpen $svport9

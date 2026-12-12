@@ -7,7 +7,7 @@ let handler = fun req ->
         HttpServerResponse { status = 200; headers = []; body = Text (d.stdout |> Str.join "") }
     | "/stmt" ->
         sh -c "echo from-handler"
-        HttpServerResponse { status = 200; headers = []; body = Stream ["a"; "b"] }
+        HttpServerResponse { status = 200; headers = []; body = Events (["a"; "b"] |> Seq.map (fun d -> { id = ""; data = d })) }
     | "/hang" ->
         Duration.sleep 30s
         print "unreached"
