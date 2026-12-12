@@ -594,10 +594,17 @@ let start (bind: Bind) (port: int) (lim: Limits) : Handle =
 
         failwith $"serve: cannot listen on {where}:{port} — {why}"
 
+let streamErrorsKept = 1000
+
 /// record a stream-producer failure on the handle [D:serve-stream] — the
 /// designated channel a Stream body's mid-flight raise reports through
 let recordStreamError (h: Handle) (msg: string) : unit =
-    lock h.StreamErrorLock (fun () -> h.StreamErrors.Add msg)
+    lock h.StreamErrorLock (fun () ->
+        // the most recent are kept [D:serve-stream-errors-cap]
+        if h.StreamErrors.Count >= streamErrorsKept then
+            h.StreamErrors.RemoveAt 0
+
+        h.StreamErrors.Add msg)
 
 /// the stream-producer failures seen so far, in occurrence order
 /// [D:serve-stream] — Server.streamErrors reads this

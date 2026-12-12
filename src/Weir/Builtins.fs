@@ -6901,6 +6901,16 @@ let private streamHandle (f: (string * Value) list) (opened: Result<Http.Opened,
         let id = System.Threading.Interlocked.Increment &httpStreamIds
         httpStreams[id] <- o.Stream
 
+        // one nobody takes is closed when the idle clock runs out
+        // [D:http-stream-untaken]
+        System.Threading.Tasks.Task
+            .Delay(System.TimeSpan.FromMilliseconds(float o.Stream.IdleMs))
+            .ContinueWith(fun (_: System.Threading.Tasks.Task) ->
+                match httpStreams.TryRemove id with
+                | true, s -> s.Close()
+                | false, _ -> ())
+        |> ignore
+
         VRecord(
             "HttpStream",
             [
@@ -7044,7 +7054,7 @@ let private httpLinesImpl: Value =
             match httpStreams.TryRemove id with
             | false, _ ->
                 failwith
-                    "Http.lines: this stream's lines were already taken — an open stream is read once; open another with Http.stream"
+                    "Http.lines: this stream is no longer open — its lines were already taken, or it waited untaken past the request's timeout; open another with Http.stream"
             | true, s -> VSeq(HttpLinesSeq s)
         | v -> unreachable $"the checker rejects 'Http.lines' on {formatValue v}")
 
@@ -8644,7 +8654,7 @@ let builtinDocs: Lazy<Map<string, BuiltinDoc>> =
             |> named [ "srv" ]
             "Server.streamErrors",
             bd
-                "Error messages from Stream response bodies that raised partway through (the client received a truncated body for each), from response headers that could not be sent, and from handlers that raised or returned an invalid status (the client received a 500 for each). Empty until one fails. These errors are reported here instead of being raised out of the handler."
+                "Error messages from Stream response bodies that raised partway through (the client received a truncated body for each), from response headers that could not be sent, and from handlers that raised or returned an invalid status (the client received a 500 for each). Empty until one fails. These errors are reported here instead of being raised out of the handler. Holds the most recent 1,000."
                 None
                 (Some "When a Stream body raises, the client's response is cut off and the error is recorded here.")
             |> named [ "srv" ]
@@ -9920,7 +9930,7 @@ let builtinDocs: Lazy<Map<string, BuiltinDoc>> =
              |> named [ "request" ])
             "Http.stream",
             (bd
-                "Send a request and return as soon as the response's headers are in, with the body still unread. Raises on a non-2xx status, as `Http.expect` does. The result is a handle: read its text with `Http.lines`. Opening and reading are separate so the open, which is finite, can sit under `|> try result` while the body may never end. For a stream the request's `timeout` bounds each wait (the connection, then the silence before each line), not the whole exchange."
+                "Send a request and return as soon as the response's headers are in, with the body still unread. Raises on a non-2xx status, as `Http.expect` does. The result is a handle: read its text with `Http.lines`. Opening and reading are separate so the open, which is finite, can sit under `|> try result` while the body may never end. For a stream the request's `timeout` bounds each wait (the connection, then the silence before each line), not the whole exchange. A handle whose lines are not taken within that `timeout` is closed."
                 None
                 None
              |> named [ "request" ])

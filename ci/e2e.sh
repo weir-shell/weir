@@ -16893,6 +16893,9 @@ within serve srv handler=app
     let first = once |> Http.lines |> Seq.freeze
     print $"once={Seq.length first} {once |> Http.lines |> Seq.length |> try result}"
     print $"break={Http.get $"{base}/break" |> Http.stream |> Http.lines |> Seq.freeze |> try result}"
+    let left = { Http.get $"{base}/three" with timeout = 200ms } |> Http.stream
+    Duration.sleep 1s
+    print $"untaken={left |> Http.lines |> Seq.length |> try result}"
     Server.streamErrors srv |> Seq.iter (fun e -> print $"recorded={e}")
 WEOF
 out=$($BIN "$svdir/lines.weir" 2>&1) || fail "Reply.lines / Http.stream run failed: $out"
@@ -16903,6 +16906,7 @@ expect "a refused open raises where try can hold it" "refused=true" "$out"
 expect "the open under try does not drain the body" 'open-under-try={"offset":0,"message":"msg 0"}' "$out"
 expect "silence past the timeout raises, naming the wait" 'idle=Error "no data from 127.0.0.1 for 400ms' "$out"
 expect "an open stream is read once" 'once=3 Error "Http.lines: this stream' "$out"
+expect "a stream left untaken past the timeout is closed" 'untaken=Error "Http.lines: this stream is no longer open' "$out"
 expect "a broken-off stream is the reader's error" 'break=Error "the stream from 127.0.0.1 broke off' "$out"
 expect "a line break in an element is recorded on the stream-error channel" "recorded=a line sent by Reply.lines is one line" "$out"
 printf '%s\n' 'let r = ["a"] |> Reply.stream 200' 'print $"{r.status}"' > "$svdir/retired.weir"
