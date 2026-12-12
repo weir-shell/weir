@@ -15,6 +15,18 @@
   `Result<Port, string>` gives the reason. A name with no type is a
   string, as before.
 
+### Fixed
+
+- **`weir module add` and `weir schema types` no longer crash when the
+  temp directory is unusable.** A `TMPDIR` that does not exist gave
+  an internal error; it now names the directory and the repair.
+- **Three errors say what is wrong, not what the parser expected.**
+  `PATH=/x ls` explains that `ls` is a weir name and gives both
+  spellings (`PATH=/x ^ls`, or `within env`); a `for` header without
+  `do` names the missing `do`; and `Seq.head + Seq.head` says the
+  operand is a function missing an argument, where it used to print
+  `expected seq<'a> -> 'a, got seq<'b> -> 'b`.
+
 ## v0.0.113
 
 ### Added

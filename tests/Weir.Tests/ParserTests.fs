@@ -7898,6 +7898,10 @@ let dumpTeachTests =
                     2,
                     20,
                     "a range endpoint is a literal, a name or a field access — parenthesize a computed one, as in [(n - 1) .. (-m)]"
+                    [ "for l in [1]"; "    print \"a\"" ],
+                    2,
+                    14,
+                    "a for header ends with 'do' — `for x in xs do`, then the body indented below"
                     [ "print (show (3--1))" ],
                     1,
                     16,
