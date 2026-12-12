@@ -12681,6 +12681,10 @@ out=$( cd "$gtdir/proj" && $BIN r2.weir 2>&1 ) || fail "the r2 types read the do
 [ "$out" = '{"cpu":1.5,"mode":1,"on":true,"port":8080,"ratio":0.5}' ] || fail "the r2 round trip: $out"
 echo "e2e ok: schema types — number-or-string and format int-or-string as Yaml, typed and mixed enums, \$id/const/content keywords noted"
 ( cd "$gtdir/proj" && $BIN schema types starship ) >/dev/null || fail "schema types starship"
+rc=0; out=$( cd "$gtdir/proj" && TMPDIR="$gtdir/no-such-tmp" $BIN schema types starship 2>&1 ) || rc=$?
+[ "$rc" -eq 1 ] || fail "schema types with an unusable temp directory exits 1: rc=$rc $out"
+expect "an unusable temp directory is named, not an internal error" "weir schema types: the temporary directory" "$out"
+expect "the repair is named" "point TMPDIR at a writable directory" "$out"
 ssmod="$gtdir/proj/.weir/types/starship.weir"
 for want in "shell: Option<Yaml>" "python_binary: Option<Yaml>" "command: Option<string>" \
     "// note: VecOr_string: anyOf allows array/string — drafted Yaml; a string reads as YStr s, a sequence as YSeq items"; do

@@ -5105,6 +5105,17 @@ let private envPrefixGuard () : Parser<'a, unit> =
         let r = ambientResolver.Value
 
         match next with
+        // the head is a weir name, which a prefix cannot run under
+        | Some(w, sp) when
+            isIdentLike w
+            && r.IsKnown w
+            && not (keywords.Contains w)
+            && not (r.IsCommandCallable w)
+            && (aliasHeadOf r w).IsNone
+            ->
+            failFatallyAtCol
+                sp.Start.Col
+                $"'{w}' is a weir name, not a program, and an environment prefix sets a variable for one program — write `{name}=… ^{w}` for the program of that name, or scope weir code with `within env {name}=…` and an indented body"
         // a head that resolves was refused for another reason — that
         // route's error is the true one
         | Some(w, _) when
@@ -6497,6 +6508,15 @@ let private dumpTeach (r: Resolver) (input: string) (idx: int) (msg: string) : s
         None
     elif others.Length > 0 then
         Some(String.concat " " others)
+    elif
+        msg.Contains "'do'"
+        && System.Text.RegularExpressions.Regex.IsMatch(
+            before,
+            @"\bp?for\s+\S.*?\sin\s(?!.*\bdo\b)",
+            System.Text.RegularExpressions.RegexOptions.Singleline
+        )
+    then
+        Some "a for header ends with 'do' — `for x in xs do`, then the body indented below"
     elif System.Text.RegularExpressions.Regex.IsMatch(rest, @"^-\s+-") then
         Some "a prefix '-' is glued to its operand (-x) — to negate a negative, parenthesize: -(-x)"
     elif rest.StartsWith "-" && beforeT.EndsWith "-" then
