@@ -2388,7 +2388,7 @@ and private patAt (st: St) (withArg: bool) : Pattern =
                         refuse st
                     else
                         {
-                            PKind = PRegex(lit, litSpan, raw, binder)
+                            PKind = PRegex(lit, litSpan, raw, binder, [])
                             PSpan = {
                                 Start = span.Start
                                 End = binder.PSpan.End

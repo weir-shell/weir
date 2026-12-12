@@ -3410,6 +3410,93 @@ let private ambiguousCaseMsg (env: TypeEnv) (ctor: string) (owners: string list)
 
     $"case '{ctor}' is ambiguous — more than one import declares it; write the qualified case: {quotedOrList spellings}"
 
+// how a typed Regex group's text is read [D:regex-typed-groups]: the
+// scalars a boundary converts from text, an enum, a validated type over
+// a scalar — bare (a failed read raises), or under Option / Result
+let private regexGroupRead (env: TypeEnv) (ty: Ty) : Result<RegexRead, string> =
+    let scalar (t: Ty) =
+        match t with
+        | TStr
+        | TInt
+        | TFloat
+        | TBool
+        | TDur
+        | TSize
+        | TInstant -> true
+        | _ -> false
+
+    let inner =
+        match ty with
+        | TNamed("Option", [ t ]) -> Ok(ROption, t)
+        | TNamed("Result", [ t; TStr ]) -> Ok(RResult, t)
+        | TNamed("Result", [ _; e ]) ->
+            Error $"a group read as a Result carries its reason as text — write Result<_, string>, not {formatTy e}"
+        | t -> Ok(RPlain, t)
+
+    inner
+    |> Result.bind (fun (wrap, t) ->
+        let read sc enum validated =
+            Ok {
+                Wrap = wrap
+                Scalar = sc
+                Enum = enum
+                Validated = validated
+            }
+
+        match t with
+        | t when scalar t -> read t None None
+        | TNamed(n, []) ->
+            match typeDefFor env n with
+            | Some(Union {
+                             Validated = Some id
+                             Cases = [ (c, Some pty) ]
+                         }) when scalar pty -> read pty None (Some(c, id))
+            | Some(Union u) when
+                u.Validated.IsNone
+                && u.Params.IsEmpty
+                && u.Cases |> List.forall (snd >> Option.isNone)
+                ->
+                read TStr (Some(n, u.Cases |> List.map fst)) None
+            | None -> Error(unknownTypeMsg env n)
+            | _ -> Error ""
+        | _ -> Error "")
+    |> Result.mapError (fun why ->
+        if why <> "" then
+            why
+        else
+            $"a Regex group reads as string, int, float, bool, Duration, Size, Instant, an enum or a validated type over one of those — bare, or under Option<…> or Result<…, string>; not {formatTy ty}")
+
+/// a match arm's pattern with its typed Regex groups resolved to how
+/// each is read [D:regex-typed-groups]; the pattern has checked
+let rec private resolveRegexGroups (env: TypeEnv) (p: Pattern) : Pattern =
+    let go = resolveRegexGroups env
+
+    let kind =
+        match p.PKind with
+        | PRegex(pat, litSpan, raw, binder, groups) when not groups.IsEmpty ->
+            let groups =
+                groups
+                |> List.map (
+                    Option.map (fun g ->
+                        match
+                            canonTy env g.At g.Written
+                            |> Result.mapError (fun _ -> "")
+                            |> Result.bind (regexGroupRead env)
+                        with
+                        | Ok r -> { g with Read = Some r }
+                        | Error _ -> g)
+                )
+
+            PRegex(pat, litSpan, raw, binder, groups)
+        | PTuple ps -> PTuple(List.map go ps)
+        | PSeqList ps -> PSeqList(List.map go ps)
+        | PRecord fs -> PRecord(fs |> List.map (fun (f, sub) -> f, go sub))
+        | PCase(c, Some arg, q) -> PCase(c, Some(go arg), q)
+        | PCons(h, t) -> PCons(go h, go t)
+        | k -> k
+
+    { p with PKind = kind }
+
 let rec private checkPattern (ctx: Ctx) (env: TypeEnv) (ty: Ty) (p: Pattern) : Result<(string * Ty) list, TypeError> =
     // a name binds once in a pattern [D:pattern-binds-once]: the second
     // would silently win
@@ -3484,7 +3571,7 @@ and private checkPatternShape (ctx: Ctx) (env: TypeEnv) (ty: Ty) (p: Pattern) : 
             (match ty with
              | TSeq elem -> mapOk (checkPattern ctx env elem) ps |> Result.map List.concat
              | ty -> err p.PSpan $"seq patterns need a seq value; this one has type {formatTy ty}")
-        | PRegex(pat, litSpan, raw, binder) ->
+        | PRegex(pat, litSpan, raw, binder, groups) ->
             // check-time compilation [D:regex-pattern]: an invalid literal
             // is a check error, and the binder's arity must equal the
             // engine's own capture count (non-capturing groups excluded by
@@ -3531,9 +3618,44 @@ and private checkPatternShape (ctx: Ctx) (env: TypeEnv) (ty: Ty) (p: Pattern) : 
                                 | PVar n -> Some n
                                 | _ -> None)
 
-                        match firstDup names with
-                        | Some d -> err binder.PSpan $"duplicate binder '{d}'"
-                        | None -> Ok(names |> List.map (fun n -> n, TStr)))
+                        // a typed group binds its written type
+                        // [D:regex-typed-groups]; the others, string
+                        let typed =
+                            if groups.IsEmpty then
+                                ls |> List.map (fun _ -> Ok TStr)
+                            else
+                                groups
+                                |> List.map (function
+                                    | None -> Ok TStr
+                                    | Some g ->
+                                        canonTy env g.At g.Written
+                                        |> Result.bind (fun t ->
+                                            match regexGroupRead env t with
+                                            | Ok _ -> Ok t
+                                            | Error why -> err g.At why))
+
+                        let typedWildcard =
+                            if groups.IsEmpty then
+                                None
+                            else
+                                List.zip ls groups
+                                |> List.tryPick (fun (sp, g) ->
+                                    match sp.PKind, g with
+                                    | PWildcard, Some g -> Some g.At
+                                    | _ -> None)
+
+                        match firstDup names, typedWildcard with
+                        | Some d, _ -> err binder.PSpan $"duplicate binder '{d}'"
+                        | None, Some at ->
+                            err at "a type on '_' reads nothing — name the group to read it, or drop the type"
+                        | None, None ->
+                            mapOk id typed
+                            |> Result.map (fun tys ->
+                                List.zip ls tys
+                                |> List.choose (fun (sp, t) ->
+                                    match sp.PKind with
+                                    | PVar n -> Some(n, t)
+                                    | _ -> None)))
             | ty -> err p.PSpan $"Regex patterns need a string value; this one has type {formatTy ty}"
         | PUnit ->
             match ty with
@@ -7611,7 +7733,9 @@ let rec private infer (ctx: Ctx) (env: TypeEnv) (expr: Expr) : Result<TypedExpr,
 
                 let! trest = mapOk checkArm rest
 
-                let tarms = (pat0, tguard0, tbody0) :: trest
+                let tarms =
+                    (pat0, tguard0, tbody0) :: trest
+                    |> List.map (fun (p, g, b) -> resolveRegexGroups env p, g, b)
                 // re-resolve: a constructor pattern may have typed the
                 // scrutinee var during arm checking [D:match-scrutinee-infer]
                 do!

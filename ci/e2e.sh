@@ -10129,6 +10129,43 @@ echo "$errout" | grep -qF "argv words do not concatenate" || fail "glued-tail te
 errout=$(printf 'echo --flag="quoted v"
 ' | checkPiped 2>&1) && fail "glued quote must reject"
 echo "$errout" | grep -qF "argv words do not concatenate" || fail "glued-quote teaching: $errout"
+# typed Regex groups [D:regex-typed-groups]: a group read as its type, a
+# validated type from a module, and a failed read that raises at the match
+rxdir=$(mkweirtmp)
+cat > "$rxdir/m.weir" <<'WEOF'
+module M
+
+pub type Port = Port of int
+    validate n = if n < 1 || n > 65535 then fail $"{n} is not a port"
+pub type Mode = Fast | Slow
+WEOF
+cat > "$rxdir/rx.weir" <<'WEOF'
+import "./m.weir" as M
+
+let read line =
+    match line with
+    | Regex @"^(\w+) port=(\d+)$" (mode: M.Mode, port: M.Port) -> $"{mode} {port}"
+    | Regex @"^wait=(\S*)$" (wait: Option<Duration>) -> $"wait {wait}"
+    | Regex @"^try=(\d*)$" (port: Result<M.Port, string>) -> $"try {port}"
+    | other -> $"unparsed {other}"
+
+for line in ["slow port=8080"; "wait=1m30s"; "wait=soon"; "try=70000"; "nope"] do
+    print (read line)
+print (read "fast port=70000")
+WEOF
+rxrc=0; rxout=$($BIN "$rxdir/rx.weir" 2>&1) || rxrc=$?
+expect "an enum and a validated group read as their types" 'Slow Port 8080' "$rxout"
+expect "an Option group that reads is Some" 'wait Some (1m30s)' "$rxout"
+expect "an Option group that does not read is None" 'wait None' "$rxout"
+expect "a Result group carries the validated type's reason" 'try Error "70000 is not a port"' "$rxout"
+expect "an arm no regex matches is still the fall-through" 'unparsed nope' "$rxout"
+[ "$rxrc" -ne 0 ] || fail "matched text a bare type cannot read must raise: $rxout"
+expect "the failed read names the group and the reason, at the match" "rx.weir:4:5: error: Regex group 2: 70000 is not a port" "$rxout"
+printf '%s\n' 'let f = fun (x: int) -> x' 'print (f 1)' > "$rxdir/ann.weir"
+rxrc=0; rxout=$($BIN check "$rxdir/ann.weir" 2>&1) || rxrc=$?
+[ "$rxrc" -ne 0 ] || fail "a parameter's annotation must still refuse: $rxout"
+expect "the type is a Regex binder's alone" "weir infers parameter types" "$rxout"
+echo "e2e ok: typed regex groups (scalars, an enum and a validated type across a module, Option and Result outcomes, a failed read raises at the match, params stay inferred)"
 # a single-quoted literal that ends a plain word joins it [D:glued-single-quote]
 out=$(printf "printf '%%s|' --name='a b' -o jsonpath='{.x}{\"\\\\n\"}' k='' end\n" | runPiped 2>&1) || fail "a glued single-quoted literal must run: $out"
 [ "$out" = '--name=a b|-o|jsonpath={.x}{"\n"}|k=|end|' ] || fail "the literal joins its word, byte for byte: $out"

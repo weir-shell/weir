@@ -1791,21 +1791,28 @@ module MonitorDefs =
         | _ -> []
 #endif
 
+// a suggestion is at most two edits away, and the lengths alone put a
+// floor under the distance: text far longer than a candidate is answered
+// from the lengths, never by a matrix over it [D:regex-typed-groups]
 let editDistance (a: string) (b: string) : int =
-    let d = Array2D.create (a.Length + 1) (b.Length + 1) 0
+    if abs (a.Length - b.Length) > 2 then
+        abs (a.Length - b.Length)
+    else
 
-    for i in 0 .. a.Length do
-        d[i, 0] <- i
+        let d = Array2D.create (a.Length + 1) (b.Length + 1) 0
 
-    for j in 0 .. b.Length do
-        d[0, j] <- j
+        for i in 0 .. a.Length do
+            d[i, 0] <- i
 
-    for i in 1 .. a.Length do
-        for j in 1 .. b.Length do
-            let cost = if a[i - 1] = b[j - 1] then 0 else 1
-            d[i, j] <- min (min (d[i - 1, j] + 1) (d[i, j - 1] + 1)) (d[i - 1, j - 1] + cost)
+        for j in 0 .. b.Length do
+            d[0, j] <- j
 
-    d[a.Length, b.Length]
+        for i in 1 .. a.Length do
+            for j in 1 .. b.Length do
+                let cost = if a[i - 1] = b[j - 1] then 0 else 1
+                d[i, j] <- min (min (d[i - 1, j] + 1) (d[i, j - 1] + 1)) (d[i - 1, j - 1] + cost)
+
+        d[a.Length, b.Length]
 
 let didYouMean (name: string) (candidates: seq<string>) : string =
     candidates

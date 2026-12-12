@@ -80,6 +80,10 @@ skill lines and targeted hints).
 ## stranded
 
 ## owed (cross-repo)
+- 2026-12-11 | typed Regex groups -> weir-shell/tree-sitter-weir |
+  [D:regex-typed-groups]: a `Regex` binder name may carry a type,
+  `(n: int, wait: Duration)`. The external tree-sitter grammar's
+  pattern rule owes the `name: type` leaf.
 - 2026-12-11 | `pub` before `type` -> weir-shell/tree-sitter-weir |
   [D:pub-types]: the in-repo grammars paint `pub` as a keyword when it
   stands directly before `type` (rule `pub-type`). The external

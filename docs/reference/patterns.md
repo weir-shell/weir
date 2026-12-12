@@ -247,6 +247,52 @@ match "cache=42" with
 | _ -> print "unparsed"
 ```
 
+### Typed groups
+
+A name in the binder may carry a type, and the group's text is then
+read as that type. This is the one place a pattern takes a type: a
+captured group is text coming into the program, like a field `from
+json` reads, so the type is written where it crosses.
+
+```weir
+match "retry=3 wait=1m30s" with
+| Regex @"retry=(\d+) wait=(\S+)" (count: int, wait: Duration) -> print $"{count + 1} tries, {wait} apart"
+| _ -> print "unparsed"
+```
+
+A group can be read as `string`, `int`, `float`, `bool`, `Duration`,
+`Size`, `Instant`, an enum (a union whose cases carry nothing, matched
+by name in any letter case) or a validated type over one of those,
+which runs its `validate`. A name with no type is a string, as before.
+One typed group needs the parentheses: `(n: int)`.
+
+The regex decides whether the arm is taken; the type says what the
+piece is. So text that matched but cannot be read is an error, not a
+skipped arm: either the pattern is too loose or the data is wrong, and
+both should be seen. The error names the group and the text
+(`Regex group 1: not an int: '99999999999999999999'`).
+
+When a group may legitimately hold something unreadable, say so in the
+type. `Option` gives `None`, and `Result<_, string>` gives the reason:
+
+```weir
+type Port = Port of int
+    validate n = if n < 1 || n > 65535 then fail $"{n} is not a port"
+
+for text in ["port=8080"; "port=70000"; "port="] do
+    match text with
+    | Regex @"^port=(\d*)$" (port: Result<Port, string>) ->
+        match port with
+        | Ok p -> print $"listening on {p}"
+        | Error why -> print $"bad port: {why}"
+    | _ -> print "unparsed"
+```
+
+A group that took no part in the match, or matched nothing, is the
+empty string: unreadable as an `int`, and `None` as an `Option<int>`.
+Types are written in a `Regex` binder only; a function's parameters
+are still inferred.
+
 ## `function`
 
 `function` is a lambda that matches on its argument — short for

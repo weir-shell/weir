@@ -34,12 +34,36 @@ and PatternKind =
     // not a general active-pattern mechanism. The literal is kept
     // verbatim (its backslashes belong to the regex engine); litSpan
     // aims check errors at the literal, not the whole pattern.
-    | PRegex of pattern: string * litSpan: Span * raw: bool * binder: Pattern
+    // `groups` lines up with the binder's leaves when any carries a type,
+    // and is empty when none does [D:regex-typed-groups]
+    | PRegex of pattern: string * litSpan: Span * raw: bool * binder: Pattern * groups: RegexGroup option list
     // seq patterns [D:seq-patterns]: F#'s list spelling, seq semantics,
     // bounded force at the match site
     | PSeqNil
     | PCons of head: Pattern * tail: Pattern
     | PSeqList of elems: Pattern list
+
+// a typed Regex group [D:regex-typed-groups]: the type as written, and
+// once checked how its text is read — the scalar it converts to (a
+// validated type's payload), an enum's cases, a validated type's case
+// and validator, and whether a failed read raises or is a value
+and RegexGroup = {
+    Written: Ty
+    At: Span
+    Read: RegexRead option
+}
+
+and RegexRead = {
+    Wrap: RegexWrap
+    Scalar: Ty
+    Enum: (string * string list) option
+    Validated: (string * string) option
+}
+
+and RegexWrap =
+    | RPlain
+    | ROption
+    | RResult
 
 /// the names a pattern binds, in source order, each with its own span
 let rec patternBinders (p: Pattern) : (string * Span) list =
@@ -49,7 +73,7 @@ let rec patternBinders (p: Pattern) : (string * Span) list =
     | PSeqList ps -> List.collect patternBinders ps
     | PRecord fs -> fs |> List.collect (fun (_, sub) -> patternBinders sub)
     | PCase(_, Some arg, _) -> patternBinders arg
-    | PRegex(_, _, _, binder) -> patternBinders binder
+    | PRegex(_, _, _, binder, _) -> patternBinders binder
     | PCons(h, t) -> patternBinders h @ patternBinders t
     | _ -> []
 
@@ -497,7 +521,7 @@ let patChildren (p: Pattern) : Pattern list =
     | PSeqList ps -> ps
     | PRecord fields -> fields |> List.map snd
     | PCase(_, arg, _) -> Option.toList arg
-    | PRegex(_, _, _, binder) -> [ binder ]
+    | PRegex(_, _, _, binder, _) -> [ binder ]
     | PCons(h, t) -> [ h; t ]
 
 // every Pattern embedded in a yaml template — the `for` binders
@@ -1039,7 +1063,16 @@ let rec sexprPat (p: Pattern) : string =
         + " }"
     | PCase(c, None, q) -> qualCase q c
     | PCase(c, Some arg, q) -> $"({qualCase q c} {sexprPat arg})"
-    | PRegex(pat, _, _, binder) -> $"(regex \"{pat}\" {sexprPat binder})"
+    | PRegex(pat, _, _, binder, []) -> $"(regex \"{pat}\" {sexprPat binder})"
+    | PRegex(pat, _, _, binder, groups) ->
+        let tys =
+            groups
+            |> List.map (function
+                | Some g -> formatTy g.Written
+                | None -> "_")
+            |> String.concat " "
+
+        $"(regex \"{pat}\" {sexprPat binder} : {tys})"
     | PSeqNil -> "[]"
     | PCons(h, t) -> $"({sexprPat h} :: {sexprPat t})"
     | PSeqList ps -> "[" + (ps |> List.map sexprPat |> String.concat "; ") + "]"

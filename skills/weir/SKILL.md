@@ -479,8 +479,17 @@ print $"""tok {s}"""
   equal the capture count — `()` for 0, one name for 1, a tuple for n
   (non-capturing `(?:...)` does not count). NAMED groups `(?<x>...)`
   (and Python's `(?P<x>...)`) REJECT: weir names captures at the BINDER, not in the pattern
-  (lookbehind `(?<=`/`(?<!` is fine). Groups bind as STRINGS;
-  convert in the arm. Regex arms never complete a match. Computed
+  (lookbehind `(?<=`/`(?<!` is fine). Groups bind as STRINGS — or a
+  binder name carries a TYPE and the text is read as it:
+  `| Regex @"(\d+) (\S+)" (n: int, wait: Duration) ->`; one typed
+  group needs the parens, `(n: int)`. Readable: `string` `int` `float`
+  `bool` `Duration` `Size` `Instant`, an enum (case name, any letter
+  case), a validated type over one (runs `validate`). Text that
+  MATCHED but cannot be read RAISES (`Regex group 1: not an int: 'x'`)
+  — the arm is never skipped; write `Option<int>` for `None` or
+  `Result<T, string>` for the reason when the text may be bad. The
+  ONLY pattern position that takes a type (params stay inferred).
+  Regex arms never complete a match. Computed
   hashing/encoding: `Str.sha256` (lowercase hex of UTF-8 bytes;
   `Str.sha1`/`Bytes.sha1`/`File.sha1` the same shape, for protocols
   that name SHA-1 — git ids, legacy checksums — never for security),
@@ -2904,6 +2913,9 @@ print $"exit={r.exitCode}"
   you a `Result`/`Option` is absorbed with `|> orFail`; the ONE caller
   that handles the failure ends its call with `|> try result`. Do not
   thread steps through `Result.bind`/`Result.map` or nested matches.
+  What sits under `try` must be FINITE — it forces every seq to its
+  left, so an endless stream never returns: decide first, then build
+  the stream (`f x |> try result |> Result.bind open`).
   A value in hand is for the two other cases: EVERY failure, not the
   first (`xs |> Seq.map (fun x -> f x |> try result)`, then split), and
   outcomes the caller tells apart (return a union, `Found | Missing`)
