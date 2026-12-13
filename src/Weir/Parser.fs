@@ -6510,11 +6510,15 @@ let private dumpTeach (r: Resolver) (input: string) (idx: int) (msg: string) : s
         Some(String.concat " " others)
     elif
         msg.Contains "'do'"
-        && System.Text.RegularExpressions.Regex.IsMatch(
-            before,
-            @"\bp?for\s+\S.*?\sin\s(?!.*\bdo\b)",
-            System.Text.RegularExpressions.RegexOptions.Singleline
-        )
+        && (try
+                System.Text.RegularExpressions.Regex.IsMatch(
+                    before,
+                    @"\bp?for\s+\S.*?\sin\s(?!.*\bdo\b)",
+                    System.Text.RegularExpressions.RegexOptions.Singleline,
+                    System.TimeSpan.FromMilliseconds 100.0
+                )
+            with :? System.Text.RegularExpressions.RegexMatchTimeoutException ->
+                false)
     then
         Some "a for header ends with 'do' — `for x in xs do`, then the body indented below"
     elif System.Text.RegularExpressions.Regex.IsMatch(rest, @"^-\s+-") then

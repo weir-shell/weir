@@ -7960,6 +7960,12 @@ let dumpTeachTests =
                 Expect.equal (d.Message.Replace("\r\n", " ").Replace("\n", " ")) msg $"{lines}"
                 Expect.equal (d.Line, d.Col) (line, col) $"site: {lines}"
         }
+        test "a long for header is answered promptly" {
+            let line = "for a in f \"" + String.replicate 4000 "for b in c " + "do\""
+            let sw = System.Diagnostics.Stopwatch.StartNew()
+            one [ line ] |> ignore
+            Expect.isLessThan sw.Elapsed.TotalSeconds 10.0 "the header match is time-bounded"
+        }
         test "run words them the same (the run resolver)" {
             for src, needle in
                 [
