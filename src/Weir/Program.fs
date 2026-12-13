@@ -290,8 +290,10 @@ let private scratchRefusal () : string option =
         IO.Directory.Delete(IO.Directory.CreateTempSubdirectory("weir-probe-").FullName)
         None
     with ex ->
+        let var = if OperatingSystem.IsWindows() then "TMP" else "TMPDIR"
+
         Some
-            $"the temporary directory {quoteData (IO.Path.GetTempPath())} cannot be used ({ex.Message}) — the file is checked there before it is written; point TMPDIR at a writable directory"
+            $"the temporary directory {quoteData (IO.Path.GetTempPath())} cannot be used ({ex.Message}) — the file is checked there before it is written; point {var} at a writable directory"
 
 let mutable private updating = false
 
