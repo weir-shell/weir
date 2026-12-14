@@ -531,7 +531,9 @@ let c11Argv d =
 let ctlCReplHangupIdle d =
     let run = ptyRun d "8" (c11Argv d) [promptReady; "HANGUP"; "SLEEP 2000"]
     let err = linesOf $"{d}/err" |> Str.join "\n"
-    sigExit run.code 1 && not (err |> Str.contains "internal error")
+    let ok = sigExit run.code 1 && not (err |> Str.contains "internal error")
+    if not ok then printerr $"control-repl-hangup-idle: EXIT {run.code} after {run.exitMs}ms, stderr '{err |> oneLine}', session '{run.text |> oneLine}'"
+    ok
 
 let h3r5c11 d =
     let mark = markOf 20 11
