@@ -15884,6 +15884,83 @@ efout=$(cd "$efdir" && $BIN a.weir --name x --format ymal 2>&1) || efrc=$?
 echo "$efout" | grep -qF "a.weir: --format: not a Format: 'ymal' — expected one of: Json, Yaml, Table. Did you mean 'Yaml'?" || fail "enum flags: a wrong word names the choices: $efout"
 echo "e2e ok: Args.load enum flags (--help lists the words, a case reads by name in any letter case, absent is None, a wrong word is a usage error naming the choices)"
 
+# ---- Args.load's one operand [D:args-positional] ---------------------------
+apdir=$(mkweirtmp)
+cat > "$apdir/tool.weir" <<'WEOF'
+/// Lists a directory.
+type Cli = {
+    /// the directory to list
+    [<Positional>]
+    dir: string
+    verbose: bool
+    count: Option<int>
+}
+let cli = Args.load Cli
+print $"{cli.dir} {cli.verbose} {cli.count}"
+WEOF
+cat > "$apdir/many.weir" <<'WEOF'
+type Cli = { [<Positional>] files: seq<string>; c: bool }
+let cli = Args.load Cli
+print $"{cli.files |> Seq.freeze} {cli.c}"
+WEOF
+cat > "$apdir/sub.weir" <<'WEOF'
+type Level = Low | High
+type Port = Port of int
+    validate n = if n < 1 then fail $"not a port: {n}"
+type Deploy = {
+    /// where to
+    [<Positional>]
+    target: Option<string>
+    force: bool
+}
+type Scale = { [<Positional>] levels: seq<Level> }
+type Listen = { [<Positional>] [<Default 8080>] port: Port }
+type Login = { [<Positional>] token: Secret }
+type Cmd = Deploy of Deploy | Scale of Scale | Listen of Listen | Login of Login
+type Cli = { verbose: bool; cmd: Cmd }
+let cli = Args.load Cli
+match cli.cmd with
+| Deploy d -> print $"deploy {d.target} {d.force} {cli.verbose}"
+| Scale s -> print $"scale {s.levels |> Seq.freeze}"
+| Listen l -> print $"listen {l.port}"
+| Login _ -> print "login"
+WEOF
+aprun() { ( cd "$apdir" && NO_COLOR=1 $BIN "$@" 2>&1 ); }
+[ "$(aprun tool.weir -v ./x)" = "./x true None" ] || fail "operand: after a flag: $(aprun tool.weir -v ./x)"
+[ "$(aprun tool.weir ./x -v)" = "./x true None" ] || fail "operand: before a flag: $(aprun tool.weir ./x -v)"
+[ "$(aprun tool.weir -- -1)" = "-1 false None" ] || fail "operand: a dash-led operand after --"
+[ "$(aprun tool.weir -- --help)" = "--help false None" ] || fail "operand: --help after -- is operand text"
+[ "$(aprun many.weir a b -- -c --d)" = '["a"; "b"; "-c"; "--d"] false' ] || fail "operand: a seq takes all, flags end at --: $(aprun many.weir a b -- -c --d)"
+[ "$(aprun many.weir)" = '[] false' ] || fail "operand: a seq rests at empty"
+aprc=0; apout=$(aprun tool.weir --verbos --count q) || aprc=$?
+[ "$aprc" = 2 ] || fail "operand: a usage error exits 2, got $aprc: $apout"
+expect "one run reports the mistyped flag" "tool.weir: unknown flag '--verbos'. Did you mean '--verbose'?" "$apout"
+expect "…the bad int" "tool.weir: --count: not an int: 'q'" "$apout"
+expect "…and the missing operand" "tool.weir: missing argument <dir>" "$apout"
+expect "the operand's help row follows" "  <dir>                       required — the directory to list" "$apout"
+apout=$(aprun tool.weir a b) && fail "operand: a second operand is refused"
+expect "a surplus operand names the one already taken" "tool.weir: unexpected argument 'b' — <dir> is already 'a'" "$apout"
+apout=$(aprun tool.weir -1) && fail "operand: -1 before -- is refused"
+expect "a dash-led operand is told about --" "tool.weir: unexpected argument '-1' — an argument that starts with '-' goes after '--'" "$apout"
+echo "$apout" | grep -qF "missing argument" && fail "operand: a dash-led stray is not also reported missing: $apout"
+apout=$(aprun tool.weir --help) || fail "operand: --help: $apout"
+expect "the usage line shows the operand" "usage: tool.weir [flags] <dir>" "$apout"
+expect "many: the usage line shows a seq operand" "usage: many.weir [flags] [<files>...]" "$(aprun many.weir --help)"
+[ "$(aprun sub.weir deploy prod -v --force)" = 'deploy Some "prod" true true' ] || fail "operand: a payload operand under a subcommand: $(aprun sub.weir deploy prod -v --force)"
+[ "$(aprun sub.weir -v deploy)" = 'deploy None false true' ] || fail "operand: an optional operand rests at None"
+[ "$(aprun sub.weir scale low HIGH)" = 'scale [Low; High]' ] || fail "operand: an enum seq reads case names: $(aprun sub.weir scale low HIGH)"
+[ "$(aprun sub.weir listen)" = 'listen Port 8080' ] || fail "operand: a default fills an absent operand: $(aprun sub.weir listen)"
+apout=$(aprun sub.weir listen 0) && fail "operand: a validated operand refuses"
+expect "a validated operand's refusal names it" "sub.weir: <port>: not a port: 0" "$apout"
+apout=$(aprun sub.weir login s3cret extra) && fail "operand: a second Secret operand is refused"
+expect "a Secret operand is not echoed" "sub.weir: unexpected argument — <token> takes one value" "$apout"
+echo "$apout" | grep -qF "s3cret" && fail "operand: a Secret operand leaked: $apout"
+expect "case help shows the operand slot" "usage: sub.weir deploy [flags] [<target>]" "$(aprun sub.weir deploy --help)"
+printf '%s\n' 'type Cli = { [<Positional>] src: string; [<Positional>] dst: string }' 'let cli = Args.load Cli' 'print cli.src' > "$apdir/two.weir"
+aprc=0; apout=$(aprun check two.weir) || aprc=$?
+[ "$aprc" -ne 0 ] || fail "operand: two operands are a check error"
+expect "two operands name the flags reshape" "name them as flags instead (--src / --dst)" "$apout"
+
 # ---- the homepage quotes the compiler [D:hero] ----------------------------
 # site/src/pages/index.astro quotes four outputs verbatim; all are pinned
 # here against live runs so the homepage cannot go stale while green (the

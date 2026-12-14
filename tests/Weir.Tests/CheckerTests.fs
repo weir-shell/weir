@@ -572,12 +572,7 @@ let typedArgvTests =
                 "derive the same flag '--dry-run'"
                 ""
         }
-        test "Positional RETURNED for signatures — inert on weir's own CLIs [D:command-signatures]" {
-            // the drop's archaeology stands (weir scripts take flags;
-            // its one receipt was contract-mimicry) — but a signature
-            // describes a foreign tool, and foreign CLIs have operands.
-            // Registered again: legal-and-inert here (the attribute
-            // law), meaningful only inside .weir/sigs files
+        test "Positional declares on a field and takes no argument [D:command-signatures]" {
             let e = argvEnv |> declare "type WithPos = { [<Positional>] target: string }"
             Expect.isTrue (Map.containsKey "WithPos" e.Types) "declares clean"
 

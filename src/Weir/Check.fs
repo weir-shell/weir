@@ -4515,6 +4515,7 @@ let rec private validatedChain (env: TypeEnv) (ty: Ty) (ids: string list) (last:
 let private flatFieldInner (fty: Ty) =
     match fty with
     | TNamed("Option", [ t ]) -> t, (fun b -> TNamed("Option", [ b ]))
+    | TSeq t -> t, TSeq
     | t -> t, id
 
 /// a flat boundary refuses a validated field over an optional payload
@@ -5893,11 +5894,26 @@ let rec private infer (ctx: Ctx) (env: TypeEnv) (expr: Expr) : Result<TypedExpr,
                                      | _ -> None
                                  | _ -> None
 
+                             // the operand's enum is written bare, or as a seq
+                             // of it [D:args-positional]; its own field is no
+                             // subcommand slot
+                             let enumAt (def: RecordDef) (f: string) ft =
+                                 match enumFlagOf ft, ft with
+                                 | Some e, _ -> Some e
+                                 | None, (TNamed(n, []) | TSeq(TNamed(n, []))) when
+                                     Argv.positionalOf def |> Option.exists (fun (p, _) -> p = f)
+                                     ->
+                                     match typeDefFor env n with
+                                     | Some(Union u) when u.Params.IsEmpty -> Some(n, u)
+                                     | _ -> None
+                                 | _ -> None
+
                              let enumsOf (defs: RecordDef list) =
                                  defs
-                                 |> List.collect (fun d -> d.Fields)
-                                 |> List.choose (fun (_, ft) ->
-                                     enumFlagOf ft |> Option.map (fun (n, u) -> n, u.Cases |> List.map fst))
+                                 |> List.collect (fun d ->
+                                     d.Fields
+                                     |> List.choose (fun (f, ft) ->
+                                         enumAt d f ft |> Option.map (fun (n, u) -> n, u.Cases |> List.map fst)))
                                  |> Map.ofList
 
                              let validateFields span (label: string) (def: RecordDef) =
@@ -5906,12 +5922,20 @@ let rec private infer (ctx: Ctx) (env: TypeEnv) (expr: Expr) : Result<TypedExpr,
                                  let enumProblem =
                                      def.Fields
                                      |> List.tryPick (fun (f, ft) ->
-                                         enumFlagOf ft
+                                         enumAt def f ft
                                          |> Option.bind (fun (n, u) ->
                                              match u.Cases |> List.tryFind (fun (_, p) -> p.IsSome) with
                                              | Some(c, _) ->
+                                                 let what =
+                                                     if
+                                                         Argv.positionalOf def |> Option.exists (fun (p, _) -> p = f)
+                                                     then
+                                                         "an operand is one word, so an enum operand"
+                                                     else
+                                                         "a flag's value is one word, so an enum flag"
+
                                                  Some
-                                                     $"{label}'{f}': a flag's value is one word, so an enum flag needs 0-arity cases; case '{c}' of {n} carries a payload"
+                                                     $"{label}'{f}': {what} needs 0-arity cases; case '{c}' of {n} carries a payload"
                                              | None ->
                                                  u.Cases
                                                  |> List.groupBy (fun (c, _) -> c.ToLowerInvariant())
@@ -5929,10 +5953,11 @@ let rec private infer (ctx: Ctx) (env: TypeEnv) (expr: Expr) : Result<TypedExpr,
                                          Fields =
                                              def.Fields
                                              |> List.map (fun (f, ft) ->
-                                                 if (enumFlagOf ft).IsSome then
-                                                     f, TNamed("Option", [ TStr ])
-                                                 else
-                                                     f, ft)
+                                                 match enumAt def f ft, ft with
+                                                 | None, _ -> f, ft
+                                                 | Some _, TSeq _ -> f, TSeq TStr
+                                                 | Some _, TNamed("Option", _) -> f, TNamed("Option", [ TStr ])
+                                                 | Some _, _ -> f, TStr)
                                  }
 
                                  // Default cells / field shapes / flag collisions —
@@ -5996,7 +6021,9 @@ let rec private infer (ctx: Ctx) (env: TypeEnv) (expr: Expr) : Result<TypedExpr,
                                          def.Fields
                                          |> List.choose (fun (f, ft) ->
                                              match ft with
-                                             | TNamed(n, []) ->
+                                             | TNamed(n, []) when
+                                                 not (Argv.positionalOf def |> Option.exists (fun (p, _) -> p = f))
+                                                 ->
                                                  match typeDefFor env n with
                                                  | Some(Union u) when u.Params.IsEmpty -> Some(f, u)
                                                  | _ -> None
@@ -6035,6 +6062,16 @@ let rec private infer (ctx: Ctx) (env: TypeEnv) (expr: Expr) : Result<TypedExpr,
                                                               $"'{uf}' is the subcommand slot: no flag derives there, so Default has no meaning"
                                                       | None -> Ok())
 
+                                                 // beside the slot an operand would swallow a
+                                                 // mistyped command [D:args-positional]
+                                                 do!
+                                                     (match Argv.positionalOf sharedDef with
+                                                      | Some(p, _) ->
+                                                          err
+                                                              arg.Span
+                                                              $"'{p}' is [<Positional>] beside the subcommand slot '{uf}' — a mistyped command would be taken as the operand; declare it in a case's payload record"
+                                                      | None -> Ok())
+
                                                  do! validateFields arg.Span "" sharedDef
                                                  let! payloads = unionPayloads arg.Span udef
 
@@ -6055,7 +6092,8 @@ let rec private infer (ctx: Ctx) (env: TypeEnv) (expr: Expr) : Result<TypedExpr,
                                                      payloads
                                                      |> Map.toList
                                                      |> List.tryPick (fun (_, rdef) ->
-                                                         (rdef.Fields |> List.map (fun (f, _) -> Argv.kebabFlag f))
+                                                         (Argv.flagFields rdef
+                                                          |> List.map (fun (f, _) -> Argv.kebabFlag f))
                                                          @ (Argv.mintedFlags rdef |> List.map snd)
                                                          |> List.tryPick (fun k ->
                                                              if Set.contains k sharedFlags then
@@ -10372,10 +10410,9 @@ let private attrRegistry: Map<string, (AttrArg option -> string option) * AttrPo
              | _ -> Some "expects a one-character string, e.g. [<Short \"c\">]"),
              [ FieldPos ])
             "NoShort", (noArg, [ FieldPos ])
-            // [<Positional>] exists for signatures [D:command-signatures]:
-            // foreign CLIs have operands and a signature describes theirs
-            // (the earlier removal concerned weir's own CLIs); inert
-            // everywhere else, per the attribute law
+            // an operand: a foreign tool's in a signature
+            // [D:command-signatures], the script's own one at Args.load
+            // [D:args-positional]
             "Positional", (noArg, [ FieldPos ])
             // [<Doc>] is retired [D:doc-help] — a `///` above the field is the one
             // source; a stale `[<Doc "x">]` is now the ordinary unknown-attribute
