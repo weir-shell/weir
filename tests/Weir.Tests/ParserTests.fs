@@ -7898,6 +7898,10 @@ let dumpTeachTests =
                     2,
                     20,
                     "a range endpoint is a literal, a name or a field access — parenthesize a computed one, as in [(n - 1) .. (-m)]"
+                    [ "for l in [1]"; "    print \"a\"" ],
+                    2,
+                    14,
+                    "a for header ends with 'do' — `for x in xs do`, then the body indented below"
                     [ "print (show (3--1))" ],
                     1,
                     16,
@@ -7955,6 +7959,12 @@ let dumpTeachTests =
                 let d = one lines
                 Expect.equal (d.Message.Replace("\r\n", " ").Replace("\n", " ")) msg $"{lines}"
                 Expect.equal (d.Line, d.Col) (line, col) $"site: {lines}"
+        }
+        test "a long for header is answered promptly" {
+            let line = "for a in f \"" + String.replicate 4000 "for b in c " + "do\""
+            let sw = System.Diagnostics.Stopwatch.StartNew()
+            one [ line ] |> ignore
+            Expect.isLessThan sw.Elapsed.TotalSeconds 10.0 "the header match is time-bounded"
         }
         test "run words them the same (the run resolver)" {
             for src, needle in

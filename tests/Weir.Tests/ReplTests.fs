@@ -1693,6 +1693,11 @@ let replEchoTests =
             Expect.equal (checkErr "show (fun x -> x)").Message "show cannot render functions; this is 'a -> 'a" "show"
 
             Expect.equal
+                (checkErr "Seq.head + Seq.head").Message
+                "operator '+' is not defined for a function (seq<'a> -> 'a) — this side is missing an argument"
+                "a function operand"
+
+            Expect.equal
                 (checkErr "let f x = x < Ok 1 in 0").Message
                 "operator '<' is not defined for Result<int, 'a>"
                 "an open left side is no mismatch"
@@ -4342,6 +4347,12 @@ let envPrefixTests =
                 (parseErr "if true then FOO=1 else ()")
                 "'FOO=…' is not an assignment"
                 "a block statement"
+        }
+        test "a prefix before a weir name teaches the two spellings" {
+            Expect.stringContains
+                (parseErr "FOO=/x print \"a\"")
+                "'print' is a weir name, not a program"
+                "a weir name is not run under a prefix"
         }
         test "the head slot looks through prefixes (tint and Tab agree)" {
             Expect.equal (Weir.Complete.headSlotAt "EDITOR=nano ") Weir.Complete.HeadSlot.Stmt "statement"

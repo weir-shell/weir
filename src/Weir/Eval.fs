@@ -7592,19 +7592,22 @@ let inline private armInterp
 // and its value is forced there — a lazy seq would otherwise raise
 // after `try` returned. exit and weir's own internal errors pass through
 /// where a raise came from, for `try located` [D:try-located]: the run
-/// that knows the files sets it; null in a session with no positions
-let mutable raiseOrigin: System.Func<exn, struct ((string * int * int) * (string * int * int) list)> =
-    null
+/// that knows the files sets it; null in a session with no positions.
+/// Per run, so two runs in one process each read their own
+let private raiseOriginSlot =
+    System.Threading.AsyncLocal<System.Func<exn, struct ((string * int * int) * (string * int * int) list)>>()
+
+let setRaiseOrigin (f: System.Func<exn, struct ((string * int * int) * (string * int * int) list)>) : unit =
+    raiseOriginSlot.Value <- f
 
 let private raisedValue (ex: exn) : Value =
     let at (file: string, line: int, col: int) =
         VRecord("RaisedAt", [ "file", VStr file; "line", VInt(int64 line); "col", VInt(int64 col) ])
 
     let struct (origin, callers) =
-        if isNull raiseOrigin then
-            struct (("", 0, 0), [])
-        else
-            raiseOrigin.Invoke ex
+        match raiseOriginSlot.Value with
+        | null -> struct (("", 0, 0), [])
+        | origin -> origin.Invoke ex
 
     VRecord(
         "Raised",

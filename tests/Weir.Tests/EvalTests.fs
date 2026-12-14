@@ -7274,6 +7274,30 @@ let tryTests =
 
                 Expect.equal (Weir.Script.run entry []) 0 "the self-checking script runs clean")
         }
+        test "try located reads its own run's positions while another run starts [D:try-located]" {
+            withTempDir "weir-try-located-two" (fun dir ->
+                let slow = Path.Combine(dir, "slow.weir")
+
+                File.WriteAllLines(
+                    slow,
+                    [
+                        "let late () ="
+                        "    Duration.sleep 600ms"
+                        "    fail \"boom\""
+                        "match late () |> try located with"
+                        "| Ok () -> fail \"no raise\""
+                        "| Error e -> if e.at.line <> 3 then fail $\"line {e.at.line}\""
+                    ]
+                )
+
+                let other = Path.Combine(dir, "other.weir")
+                File.WriteAllLines(other, [ "let n = 1"; "if n <> 1 then fail \"unreached\"" ])
+
+                let first = System.Threading.Tasks.Task.Run(fun () -> Weir.Script.run slow [])
+                System.Threading.Thread.Sleep 200
+                Expect.equal (Weir.Script.run other []) 0 "the second run"
+                Expect.equal first.Result 0 "the first run still finds its raise")
+        }
         test "Diff.of names each difference by its path; equal values give no lines [D:diff-of]" {
             let lines src =
                 match run $"{src} |> Str.join \"|\"" with
