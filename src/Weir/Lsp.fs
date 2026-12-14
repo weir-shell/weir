@@ -1299,7 +1299,7 @@ let private sigFlagField (si: Sigs.SigInfo) (words: string list) (w: string) =
                         if w.StartsWith "--" then
                             let name = w.Substring(2).Split('=')[0]
 
-                            rd.Fields
+                            Weir.Argv.flagFields rd
                             |> List.map fst
                             |> List.tryFind (fun f -> Weir.Argv.kebabFlag f = name)
                         elif w.Length = 2 && w.StartsWith "-" then

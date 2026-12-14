@@ -2468,12 +2468,31 @@ match Args.load Cmd with // no argv here: "missing command — one of:" and the 
 | Status -> print "status"
 ```
 
-There are no positional arguments. Pass everything as a flag
-(`pull --subdir libx`), for the same reason records beat tuples: a
-name is easier to read than a position you have to count.
-`[<Positional>]` on an `Args.load` field is a check error; it only
-describes a foreign tool's operands in a [command
-signature](tooling.md#command-signatures).
+One operand needs no name; two do. A record may mark one field
+`[<Positional>]`, and that field is read from the argument that is not
+a flag:
+
+```weir
+type Cli = {
+    /// the directory to list
+    [<Positional>]
+    dir: Option<string>
+    verbose: bool
+}
+let cli = Args.load Cli
+print $"{cli.dir |> Option.defaultValue "."} {cli.verbose}"
+```
+
+`tool.weir -v ./x` and `tool.weir ./x -v` load the same record. The
+field's type says how many operands there are: `string` is exactly
+one, `Option<string>` is zero or one, and `seq<string>` is zero or
+more. An argument that starts with `-` is always read as a flag, so an
+operand like `-1` goes after `--`, which ends the flags:
+`tool.weir -- -1`.
+
+A second positional is a check error. Past one operand, pass each as a
+flag (`cp.weir --from a --to b`), for the same reason records beat
+tuples: a name is easier to read than a position you have to count.
 
 You only lose the typed, help-generating route, though. To read
 arguments your own way, `Args.flag "--clean" "-c"` and

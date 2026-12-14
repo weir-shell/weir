@@ -5910,6 +5910,13 @@ let private validateFlat
             match build f ids inner with
             | VUnit -> f, VUnit
             | built -> f, VUnion("Some", Some built)
+        | ids, VSeq items ->
+            let built = items |> Seq.map (build f ids) |> List.ofSeq
+
+            if List.contains VUnit built then
+                f, VUnit
+            else
+                f, VSeq built
         | ids, v -> f, build f ids v)
 
 // ---- Args.load [D:typed-argv] ------------------------------------
@@ -5958,9 +5965,9 @@ let private argvUsageLinesWith (flagShorts: Map<string, string>) (def: RecordDef
     // [D:env-inline-type]
     let fields =
         if def.Name.StartsWith "{|" then
-            def.Fields |> List.sortBy (fun (f, _) -> Argv.kebabFlag f)
+            Argv.flagFields def |> List.sortBy (fun (f, _) -> Argv.kebabFlag f)
         else
-            def.Fields
+            Argv.flagFields def
 
     fields
     |> List.collect (fun (f, ty) ->
@@ -6006,8 +6013,57 @@ let private argvUsageLinesWith (flagShorts: Map<string, string>) (def: RecordDef
         else
             [ sprintf "%-30s%s" left right ])
 
+// the operand's row [D:args-positional], in the flags' column
+let private argvOperandLines (def: RecordDef) : string list =
+    match Argv.positionalOf def with
+    | None -> []
+    | Some(f, ty) ->
+        let left = "  " + Argv.operandName f
+
+        let need =
+            match ty, Argv.defaultOf def f with
+            | TNamed("Option", _), _ -> "optional"
+            | TSeq _, _ -> "zero or more"
+            | _, Some(AStr s) -> $"default: {argvDefaultText s}"
+            | _, Some(AInt n) -> $"default: {n}"
+            | _, Some(ADur n) -> $"default: {formatDuration n}"
+            | _, Some(AFloat fl) -> $"default: {formatFloat fl}"
+            | _, Some(ASize b) -> $"default: {formatSize b}"
+            | _, _ -> "required"
+
+        let right =
+            [ need; Argv.docOf def f |> Option.defaultValue "" ]
+            |> List.filter (fun s -> s <> "")
+            |> String.concat " — "
+
+        if left.Length + 2 > 30 then
+            [ left; sprintf "%30s%s" "" right ]
+        else
+            [ sprintf "%-30s%s" left right ]
+
+// how the usage line writes the operand: `<dir>`, `[<dir>]`, `[<dir>...]`
+let private argvOperandSlot (def: RecordDef) : string =
+    match Argv.positionalOf def with
+    | None -> ""
+    | Some(f, TSeq _) -> $" [{Argv.operandName f}...]"
+    | Some(f, TNamed("Option", _)) -> $" [{Argv.operandName f}]"
+    | Some(f, _) when (Argv.defaultOf def f).IsSome -> $" [{Argv.operandName f}]"
+    | Some(f, _) -> " " + Argv.operandName f
+
+let private argvHasFlags (def: RecordDef) : bool = not (Argv.flagFields def).IsEmpty
+
+// a case's sections: its operand, then its flags
+let private argvCaseSections (name: string) (shorts: Map<string, string>) (rdef: RecordDef) : string list =
+    (match argvOperandLines rdef with
+     | [] -> []
+     | rows -> $"{name} argument:" :: rows)
+    @ (if argvHasFlags rdef then
+           $"{name} flags:" :: argvUsageLinesWith shorts rdef
+       else
+           [])
+
 let private argvUsageLines (def: RecordDef) : string list =
-    argvUsageLinesWith (fst (Argv.shortTables def)) def
+    argvOperandLines def @ argvUsageLinesWith (fst (Argv.shortTables def)) def
 
 // the per-case flag scope [D:shared-flags]: shared and payload fields
 // together — short derivation runs over the union of both, so a
@@ -6144,10 +6200,13 @@ let argvUsage (target: ArgsTarget) (argv: string list) : string =
     match target with
     | ArgsRecord def ->
         let head =
-            if def.Fields.IsEmpty then
+            [
                 $"usage: {usageProg ()}".TrimEnd()
-            else
-                $"usage: {usageProg ()}[flags]"
+                (if argvHasFlags def then "[flags]" else "")
+                (argvOperandSlot def).TrimStart()
+            ]
+            |> List.filter (fun part -> part <> "")
+            |> String.concat " "
 
         String.concat "\n" (head :: descBlock (typeDesc def.Docs) (argvUsageLines def))
     | ArgsUnion(udef, payloads) ->
@@ -6160,7 +6219,7 @@ let argvUsage (target: ArgsTarget) (argv: string list) : string =
             udef.Cases
             |> List.collect (fun (c, _) ->
                 match payloadOf c with
-                | Some rdef -> $"{c.ToLowerInvariant()} flags:" :: argvUsageLines rdef
+                | Some rdef -> argvCaseSections (c.ToLowerInvariant()) (fst (Argv.shortTables rdef)) rdef
                 | None -> [])
 
         // case-scoped help when the case token leads [D:shared-flags],
@@ -6179,11 +6238,13 @@ let argvUsage (target: ArgsTarget) (argv: string list) : string =
             | Some rdef ->
                 String.concat
                     "\n"
-                    ($"usage: {usageProg ()}{name} [flags]"
-                     :: descBlock desc ($"{name} flags:" :: argvUsageLines rdef))
+                    ($"usage: {usageProg ()}{name}{flagsSlot (argvHasFlags rdef)}{argvOperandSlot rdef}"
+                     :: descBlock desc (argvCaseSections name (fst (Argv.shortTables rdef)) rdef))
             | None -> String.concat "\n" ($"usage: {usageProg ()}{name}" :: descBlock desc [])
         | None ->
-            let anyFlags = udef.Cases |> List.exists (fun (c, _) -> (payloadOf c).IsSome)
+            let anyFlags =
+                udef.Cases
+                |> List.exists (fun (c, _) -> payloadOf c |> Option.exists argvHasFlags)
 
             String.concat
                 "\n"
@@ -6200,12 +6261,12 @@ let argvUsage (target: ArgsTarget) (argv: string list) : string =
             fst (Argv.shortTables (scopeDef sharedDef (payloadOf c p)))
 
         let hasCaseFlags c p =
-            payloadOf c p |> Option.exists (fun rdef -> not rdef.Fields.IsEmpty)
+            payloadOf c p |> Option.exists argvHasFlags
 
         let caseBlock c p =
             match payloadOf c p with
             | Some rdef when not rdef.Fields.IsEmpty ->
-                $"{c.ToLowerInvariant()} flags:" :: argvUsageLinesWith (scopeShortsFor c p) rdef
+                argvCaseSections (c.ToLowerInvariant()) (scopeShortsFor c p) rdef
             | _ -> []
 
         // case-scoped help when a case token rides along [D:shared-flags]
@@ -6227,7 +6288,9 @@ let argvUsage (target: ArgsTarget) (argv: string list) : string =
 
             String.concat
                 "\n"
-                ($"usage: {usageProg ()}{c.ToLowerInvariant()}{flagsSlot (hasGlobals || hasCaseFlags c p)}"
+                ($"usage: {usageProg ()}{c.ToLowerInvariant()}{flagsSlot (hasGlobals || hasCaseFlags c p)}{payloadOf c p
+                                                                                                           |> Option.map argvOperandSlot
+                                                                                                           |> Option.defaultValue System.String.Empty}"
                  :: descBlock (caseDesc udef payloads c) (globals @ caseBlock c p))
         | None ->
             // the global section shows a derived short only when it holds
@@ -6324,10 +6387,12 @@ let private argvUsageFail
 // the help lines of the named fields, in declaration order, with the
 // scope's shorts
 let private argvFlagLinesOf (shorts: Map<string, string>) (def: RecordDef) (fields: string list) : string list =
-    argvUsageLinesWith shorts {
+    let named = {
         def with
             Fields = def.Fields |> List.filter (fun (f, _) -> List.contains f fields)
     }
+
+    argvOperandLines named @ argvUsageLinesWith shorts named
 
 // the three argv-boundary rules — one implementation each, shared by
 // the record and shared-flags twins [D:argv-rules]. The accumulators
@@ -6360,9 +6425,13 @@ let private argvFill
                 match ty with
                 | TBool -> f, VBool false
                 | TNamed("Option", _) -> f, VUnion("None", None)
+                | TSeq _ -> f, VSeq []
                 // a flag whose value was refused is already named — one
                 // problem per flag [D:args-usage-error]
                 | _ when problems.Names f -> f, VUnit
+                | _ when Argv.positionalOf def |> Option.exists (fun (p, _) -> p = f) ->
+                    problems.AddFor(f, $"missing argument {Argv.operandName f}")
+                    f, VUnit
                 | _ ->
                     problems.AddFor(f, $"missing required flag '--{Argv.kebabFlag f}'")
                     f, VUnit)
@@ -6547,7 +6616,8 @@ let private attachedShortMessage (t: string) (shorts: Map<string, ShortOwner>) (
 // minted --no-X twins ride the index as negative entries
 // [D:default-attr]; they join did-you-mean via the same list
 let private argvLongFlags (def: RecordDef) : (string * (string * Ty * bool)) list =
-    (def.Fields |> List.map (fun (f, ty) -> "--" + Argv.kebabFlag f, (f, ty, false)))
+    (Argv.flagFields def
+     |> List.map (fun (f, ty) -> "--" + Argv.kebabFlag f, (f, ty, false)))
     @ (Argv.mintedFlags def |> List.map (fun (f, m) -> "--" + m, (f, TBool, true)))
 
 let private argvFields
@@ -6556,7 +6626,81 @@ let private argvFields
     (values: System.Collections.Generic.Dictionary<string, Value>)
     : (string * Value) list =
     argvFill problems def values
-    |> validateFlat (fun f m -> problems.AddFor(f, m)) (fun f -> "--" + Argv.kebabFlag f) def
+    |> validateFlat
+        (fun f m -> problems.AddFor(f, m))
+        (fun f ->
+            if Argv.positionalOf def |> Option.exists (fun (p, _) -> p = f) then
+                Argv.operandName f
+            else
+                "--" + Argv.kebabFlag f)
+        def
+
+// a dash-led number (`-1`, `-0.5`): the operand a reader most likely meant
+let private argvIsNumber (t: string) : bool =
+    t.StartsWith "-"
+    && (System.Double.TryParse(
+           t,
+           System.Globalization.NumberStyles.Float,
+           System.Globalization.CultureInfo.InvariantCulture
+        )
+        |> fst)
+
+// what a dash-led stray is told when the record takes an operand
+let private argvDashHint = " — an argument that starts with '-' goes after '--'"
+
+// the one operand's collector [D:args-positional]: the field's type is
+// its arity — a seq takes every operand, anything else exactly one. A
+// record without an operand refuses each token as before
+type private ArgvOperand
+    (problems: ArgvProblems, def: RecordDef, values: System.Collections.Generic.Dictionary<string, Value>) =
+    let slot = Argv.positionalOf def
+    let many = ResizeArray<Value>()
+    let mutable first: string option = None
+
+    let secret =
+        match slot with
+        | Some(_, (TSecret | TNamed("Option", [ TSecret ]) | TSeq TSecret)) -> true
+        | _ -> false
+
+    member _.Declared = slot.IsSome
+
+    member _.Take(raw: string) : unit =
+        match slot with
+        | None -> problems.Add $"unexpected argument '{quoteData raw}'"
+        | Some(f, TSeq elem) ->
+            match boundaryScalar elem raw with
+            | Ok v -> many.Add v
+            | Error e -> problems.AddFor(f, $"{Argv.operandName f}: {e}")
+        | Some(f, ty) ->
+            match first with
+            // a Secret operand is never echoed [D:args-unknown-flag-no-echo]
+            | Some _ when secret -> problems.Add $"unexpected argument — {Argv.operandName f} takes one value"
+            | Some taken ->
+                problems.Add
+                    $"unexpected argument '{quoteData raw}' — {Argv.operandName f} is already '{quoteData taken}'"
+            | None ->
+                first <- Some raw
+
+                match boundaryScalar ty raw with
+                | Ok v -> values[f] <- v
+                | Error e -> problems.AddFor(f, $"{Argv.operandName f}: {e}")
+
+    // the token an unknown flag took off the line may have been the
+    // operand: it is named once, not also reported missing
+    member _.Withheld(msg: string) : unit =
+        match slot with
+        | Some(f, ty) when first.IsNone && not (problems.Names f) ->
+            match ty with
+            | TSeq _
+            | TNamed("Option", _) -> problems.Add msg
+            | _ when (Argv.defaultOf def f).IsSome -> problems.Add msg
+            | _ -> problems.AddFor(f, msg)
+        | _ -> problems.Add msg
+
+    member _.Finish() : unit =
+        match slot with
+        | Some(f, TSeq _) -> values[f] <- VSeq(List.ofSeq many)
+        | _ -> ()
 
 let private argvUnknownCommand (problems: ArgvProblems) (tok: string) (words: string list) : unit =
     match didYouMean tok words with
@@ -6581,9 +6725,17 @@ let private argvParseRecord (helpScope: string) (def: RecordDef) (tokens: string
     let tyOf n =
         Map.tryFind n longIndex |> Option.map (fun (_, ty, _) -> ty)
 
+    let operand = ArgvOperand(problems, def, values)
+    let dashHint = if operand.Declared then argvDashHint else ""
+
     let rec go tokens =
         match tokens with
         | [] -> ()
+        // the one terminator [D:args-positional]: all after it is operand text
+        | "--" :: rest when operand.Declared -> rest |> List.iter operand.Take
+        | "-" :: rest when operand.Declared ->
+            operand.Withheld $"unexpected argument '-'{dashHint}"
+            go rest
         | (t: string) :: rest when t.StartsWith "--" ->
             match Map.tryFind t longIndex with
             | Some(f, ty, neg) -> consume f ty neg t rest
@@ -6598,14 +6750,20 @@ let private argvParseRecord (helpScope: string) (def: RecordDef) (tokens: string
             | Some(AmbiguousShort candidates) ->
                 problems.Add $"""'{quoteData t}' is ambiguous: {String.concat ", " candidates}"""
                 unknownValue t rest
+            | None when operand.Declared && argvIsNumber t ->
+                operand.Withheld $"unexpected argument '{quoteData t}'{dashHint}"
+                go rest
             | None ->
-                problems.Add $"unknown flag '{quoteData t}'"
+                problems.Add $"unknown flag '{quoteData t}'{dashHint}"
                 unknownValue t rest
+        | t :: rest when operand.Declared && argvIsNumber t ->
+            operand.Withheld $"unexpected argument '{quoteData t}'{dashHint}"
+            go rest
         | t :: rest when t.StartsWith "-" && t.Length > 2 ->
-            problems.Add(attachedShortMessage t shortIndex tyOf)
+            problems.Add(attachedShortMessage t shortIndex tyOf + dashHint)
             unknownValue t rest
         | t :: rest ->
-            problems.Add $"unexpected argument '{quoteData t}'"
+            operand.Take t
             go rest
 
     // the value after an unknown flag is reported, never echoed — it may
@@ -6613,7 +6771,7 @@ let private argvParseRecord (helpScope: string) (def: RecordDef) (tokens: string
     and unknownValue t rest =
         match rest with
         | v :: rest' when argvIsFlagShaped t && argvIsValue v ->
-            problems.Add(argvAfterUnknown t)
+            operand.Withheld(argvAfterUnknown t)
             go rest'
         | _ -> go rest
 
@@ -6632,6 +6790,7 @@ let private argvParseRecord (helpScope: string) (def: RecordDef) (tokens: string
             | [] -> problems.AddFor(f, $"flag '{flagTok}' needs a value")
 
     go tokens
+    operand.Finish()
 
     let fields = argvFields problems def values
 
@@ -6700,11 +6859,24 @@ let private argvLoadShared
         |> Option.orElse (Map.tryFind n payloadLong)
         |> Option.map (fun (_, ty, _) -> ty)
 
+    // the selected case's operand [D:args-positional]; none before the
+    // command, where a bare word is the command
+    let operand =
+        ArgvOperand(problems, (payloadDef |> Option.defaultValue (Argv.sharedOf sharedDef "")), payloadValues)
+
+    let dashHint = if operand.Declared then argvDashHint else ""
+
     let rec go i (ts: string list) =
         match ts with
         | [] -> ()
         | _ :: rest when i = caseIdx -> go (i + 1) rest
+        | "--" :: rest when i > caseIdx && operand.Declared -> rest |> List.iter operand.Take
+        | "-" :: rest when i > caseIdx && operand.Declared ->
+            operand.Withheld $"unexpected argument '-'{dashHint}"
+            go (i + 1) rest
         | t :: rest ->
+            let after = if i > caseIdx then dashHint else ""
+
             let byLong (flag: string) =
                 match Map.tryFind flag sharedLong with
                 | Some(f, ty, neg) -> Choice1Of3(sharedValues, f, ty, neg)
@@ -6724,8 +6896,11 @@ let private argvLoadShared
                         Choice2Of3 false
                     | None -> Choice2Of3 true
                 elif t.StartsWith "-" && t.Length > 2 then
-                    problems.Add(attachedShortMessage t scopeShorts tyOf)
+                    problems.Add(attachedShortMessage t scopeShorts tyOf + after)
                     Choice2Of3 false
+                elif i > caseIdx then
+                    operand.Take t
+                    Choice3Of3()
                 else
                     problems.Add $"unexpected argument '{quoteData t}'"
                     Choice3Of3()
@@ -6766,18 +6941,23 @@ let private argvLoadShared
                     go (i + 1) rest
                 else
                     if report then
-                        problems.Add(unknownFlagMessage t cands tyOf)
+                        problems.Add(unknownFlagMessage t cands tyOf + (if t.StartsWith "--" then "" else after))
 
                     // the value after an unknown flag is reported, never
                     // echoed [D:args-unknown-flag-no-echo]
                     match rest with
                     | v :: rest' when i + 1 <> caseIdx && argvIsFlagShaped t && argvIsValue v ->
-                        problems.Add(argvAfterUnknown t)
+                        if i > caseIdx then
+                            operand.Withheld(argvAfterUnknown t)
+                        else
+                            problems.Add(argvAfterUnknown t)
+
                         go (i + 2) rest'
                     | _ -> go (i + 1) rest
             | Choice3Of3() -> go (i + 1) rest
 
     go 0 argv
+    operand.Finish()
 
     (match caseAt, selected with
      | None, _ -> problems.AddCommands "missing command — one of:"
@@ -6817,7 +6997,10 @@ let private argvLoadShared
 // the argv boundary over a given argv [D:typed-argv] (Args.load reads
 // Session.ScriptArgs through it)
 let argvLoadWith (target: ArgsTarget) (argv: string list) : Value =
-    if List.contains "--help" argv || List.contains "-h" argv then
+    // after `--` a `--help` is operand text [D:args-positional]
+    let flagged = argv |> List.takeWhile (fun t -> t <> "--")
+
+    if List.contains "--help" flagged || List.contains "-h" flagged then
         // the `///` doc text is the script's data [D:tty-help-sanitize]
         printfn "%s" (argvUsage target argv |> sanitizeIfTty System.Console.IsOutputRedirected)
         raise (ExitRequest 0)

@@ -4777,18 +4777,41 @@ let sweepFindingTests =
         diagsIn file lines |> List.map (fun d -> d.Message)
 
     testList "sweep findings [D:sweep-findings]" [
-        test "[<Positional>] on an Args.load field is refused, not silently inert" {
+        test "[<Positional>] on an Args.load field is the one operand [D:args-positional]" {
             let m =
                 msgs "p.weir" [
                     "type Cli = {"
                     "    [<Positional>]"
                     "    target: string"
+                    "    verbose: bool"
                     "}"
                     "let cli = Args.load Cli"
-                    "print cli.target"
+                    "print $\"{cli.target} {cli.verbose}\""
                 ]
 
-            Expect.exists m (fun s -> s.Contains "has [<Positional>], which only describes a tool's operands") "refused"
+            Expect.isEmpty m "accepted"
+        }
+        test "each refused operand shape names its repair [D:args-positional]" {
+            for decl, needle in
+                [
+                    [ "type Cli = { [<Positional>] src: string; [<Positional>] dst: string }" ],
+                    "'src' and 'dst' are both [<Positional>] — a record takes one operand"
+                    [ "type Cli = { [<Positional>] on: bool }" ], "presence has no operand spelling"
+                    [ "type Cli = { [<Positional>] on: Option<bool> }" ], "presence has no operand spelling"
+                    [ "type Cli = { [<Positional>] [<Short \"d\">] dir: string }" ], "which derives no flag"
+                    [ "type Cli = { [<Positional>] [<NoShort>] dir: string }" ], "which derives no flag"
+                    [ "type Cli = { [<Positional>] [<Default \"x\">] dir: Option<string> }" ],
+                    "optional with a default IS a default"
+                    [ "type Cli = { [<Positional>] [<Default \"x\">] dirs: seq<string> }" ],
+                    "a seq operand rests at empty"
+                    [ "type Cli = { dirs: seq<string> }" ], "only the [<Positional>] operand takes several"
+                    [ "type C = A | B"; "type Cli = { [<Positional>] dir: string; cmd: C }" ],
+                    "'dir' is [<Positional>] beside the subcommand slot 'cmd'"
+                    [ "type L = Lo of int | Hi"; "type Cli = { [<Positional>] l: L }" ],
+                    "an enum operand needs 0-arity cases"
+                ] do
+                let m = msgs "p.weir" (decl @ [ "let cli = Args.load Cli"; "print $\"{cli}\"" ])
+                Expect.exists m (fun s -> s.Contains needle) $"{decl}: {m}"
         }
         // B31: `--help` belongs to the usage text
         test "an Args.load field deriving --help is refused as reserved" {

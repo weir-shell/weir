@@ -409,8 +409,9 @@ For ordering ([Types](types.md#constraints)):
   union numbers every case or none) — the type then sorts and compares
   with `<`, `>`, `<=`, `>=`
 
-And `[<Positional>]`, in signature files only, where a foreign CLI's
-operands need describing.
+And `[<Positional>]` marks an operand: a foreign CLI's in a signature
+file, and the one operand of a script's own
+[`Args.load`](boundaries.md#the-operand) record.
 
 A typo is a check error with a did-you-mean:
 

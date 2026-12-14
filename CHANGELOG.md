@@ -29,6 +29,15 @@
   download. Set the content type with `Reply.header`; an element that
   holds a line break fails the stream.
 
+- **`Args.load` takes one positional argument.** Mark a field
+  `[<Positional>]` and it is read from the argument that is not a
+  flag: `tool.weir -v ./x` and `tool.weir ./x -v` load the same record.
+  The field's type says how many: `string` is exactly one,
+  `Option<string>` zero or one, `seq<string>` zero or more. `--` ends
+  the flags, so `tool.weir -- -1` passes `-1` as the operand. A record
+  takes at most one; past that, name them as flags. With subcommands
+  the operand goes in a case's record. It used to be a check error.
+
 ### Changed
 
 - **`Reply.stream` is retired.** It sent each element as a

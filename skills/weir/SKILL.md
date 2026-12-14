@@ -236,9 +236,9 @@ let q = ["{\"items\": []}"] |> from json Page // generic: name the instance, Pag
   `Args.load` REJECTS it (flags DERIVE; `[<Short>]`/`[<NoShort>]` are
   the naming controls), and two fields resolving to one wire key
   refuse at the declaration. The name set is CLOSED — an unregistered
-  name is a check error with a did-you-mean. `[<Positional>]` belongs
-  to command-signature files; on an `Args.load` field it is a check
-  error — scripts take flags. Attributes attach to record fields,
+  name is a check error with a did-you-mean. `[<Positional>]` marks an
+  operand: a foreign tool's in a command-signature file, the script's
+  ONE own at `Args.load` (below). Attributes attach to record fields,
   union cases, and union type declarations (an attribute line above
   `type` binds to it); a registered name in the wrong position names
   its home. The table: docs/reference/lexical.md#attributes.
@@ -2710,8 +2710,18 @@ print $"{fixed} {Path.isName fixed}"
   first top-level `Args.load`/`Env.load` is a check warning
   — it would run on `--help` too; load first. `--help` prints derived usage (short truth +
   the `///` doc's first line), exit 0, even on invalid invocations; a
-  field deriving `--help` is a check error (reserved). No
-  positionals — spell operands as flags. The untyped floor:
+  field deriving `--help` is a check error (reserved). ONE OPERAND
+  needs no name, two do: at most one field is `[<Positional>]`, and its
+  TYPE is its arity — `T` exactly one, `Option<T>` zero or one,
+  `seq<T>` zero or more (`T` a flag's scalar, a 0-arity enum written
+  bare, a validated type; never `bool`). It derives no flag and no
+  short (`[<Short>]`/`[<NoShort>]` on it refuse); `[<Default v>]`
+  fills an absent scalar one. Flags are read before and after it; `--`
+  is the only terminator (all after it is operand text, so `-1` or `-`
+  as an operand is `tool -- -1`). With subcommands it lives in a
+  case's payload record, never beside the slot. Help writes `<dir>`,
+  `[<dir>]`, `[<dir>...]`; errors say `missing argument <dir>`. Two
+  ordered operands (`cp src dst`) are flags (`--from`/`--to`). The untyped floor:
   `Args.flag "--clean" "-c"` (bool), `Args.value "--out"`
   (Option of the next token). For a small script the record can be
   INLINE: `Args.load {| verbose: bool; out:
@@ -2735,6 +2745,26 @@ print $"{cli.clean} {cli.port}"
 type Cli = { env: string }
 let cli = Args.load Cli // no argv: "missing required flag '--env'" — collected, strict
 print cli.env
+```
+
+```weir-error
+// no argv here: "missing argument <dir>", exit 2
+type Cli = { [<Positional>] dir: string; verbose: bool }
+let cli = Args.load Cli
+print $"{cli.dir} {cli.verbose}"
+```
+
+```weir
+type Cli = { [<Positional>] files: seq<string>; verbose: bool }
+let cli = Args.load Cli
+print $"{cli.files |> Seq.length} {cli.verbose}"
+```
+
+```weir-error
+// one operand per record: two would need an order to remember
+type Cli = { [<Positional>] src: string; [<Positional>] dst: string }
+let cli = Args.load Cli
+print cli.src
 ```
 
 ```weir-error

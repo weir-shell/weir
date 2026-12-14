@@ -44,6 +44,18 @@ let private attrOf (def: RecordDef) (field: string) (attr: string) =
     |> Map.tryFind field
     |> Option.bind (List.tryFind (fun (n, _) -> n = attr))
 
+// the one operand [D:args-positional]: the field carrying
+// [<Positional>], which derives no flag and no short
+let positionalOf (def: RecordDef) : (string * Ty) option =
+    def.Fields |> List.tryFind (fun (f, _) -> (attrOf def f "Positional").IsSome)
+
+// the fields that derive flags: all but the operand [D:args-positional]
+let flagFields (def: RecordDef) : (string * Ty) list =
+    def.Fields |> List.filter (fun (f, _) -> (attrOf def f "Positional").IsNone)
+
+// how the operand is written in usage and messages: `<dir>`
+let operandName (field: string) : string = "<" + kebabFlag field + ">"
+
 // the derived --help text for a field: the `///` doc's first line
 // [D:doc-help]. There is no separate `[<Doc>]` attribute — one source,
 // so hover and --help agree by construction. The runner populates
@@ -59,7 +71,7 @@ let defaultOf (def: RecordDef) (field: string) : AttrArg option =
 // Default-true bools mint their `--no-X` twin — the minted names
 // join collision checks and did-you-mean, never short derivation
 let mintedFlags (def: RecordDef) : (string * string) list =
-    def.Fields
+    flagFields def
     |> List.choose (fun (f, ty) ->
         match ty, defaultOf def f with
         | TBool, Some(ABool true) -> Some(f, "no-" + kebabFlag f)
@@ -69,7 +81,7 @@ let mintedFlags (def: RecordDef) : (string * string) list =
 // derivation: the derived short retires, --help is the truth.
 // 'h' never derives (reserved; [<Short "h">] rejects at attachment)
 let shortTables (def: RecordDef) : Map<string, string> * Map<string, ShortOwner> =
-    let flagged = def.Fields |> List.map (fun (f, _) -> f, "--" + kebabFlag f)
+    let flagged = flagFields def |> List.map (fun (f, _) -> f, "--" + kebabFlag f)
 
     let explicits =
         flagged
@@ -187,13 +199,20 @@ let private badArgsDefault (label: string) (def: RecordDef) : string option =
                     + f
                     + "': optional with a default IS a default — drop the Option or the attribute"
                 )
+            | TSeq _, _ ->
+                Some
+                    $"{label}'{f}': a seq operand rests at empty, so [<Default>] has nothing to fill — drop the attribute"
             | ft, _ -> Some $"{label}'{f}': the Default literal does not match the field, which is {formatTy ft}")
 
 let private badArgsShape (label: string) (def: RecordDef) : string option =
+    let operand = positionalOf def |> Option.map fst
+
     let badShape =
         def.Fields
-        |> List.tryFind (fun (_, ft) ->
+        |> List.tryFind (fun (f, ft) ->
             match ft with
+            // the operand's type is its arity [D:args-positional]
+            | TSeq(TStr | TInt | TFloat | TDur | TSize | TInstant | TSecret) when operand = Some f -> false
             | TStr
             | TInt
             | TFloat
@@ -208,15 +227,23 @@ let private badArgsShape (label: string) (def: RecordDef) : string option =
     match badShape with
     | Some(f, TNamed("Option", [ TBool ])) ->
         Some $"{label}'{f}' is Option<bool>: a presence flag is already optional; use bool"
-    | Some(f, ft) ->
+    | Some(f, (TSeq _ as ft)) when operand = Some f ->
         Some
-            $"{label}Args.load fields must be string, int, float, bool, Duration, Size, Instant, Secret, or Option of those; an Option of an enum union is a flag that takes a case's name; '{f}' is {formatTy ft}"
+            $"{label}'{f}' is {formatTy ft}: an operand's elements are string, int, float, Duration, Size, Instant, Secret, an enum or a validated type"
+    | Some(f, ft) ->
+        let several =
+            match ft with
+            | TSeq _ -> " — only the [<Positional>] operand takes several"
+            | _ -> ""
+
+        Some
+            $"{label}Args.load fields must be string, int, float, bool, Duration, Size, Instant, Secret, or Option of those; an Option of an enum union is a flag that takes a case's name; '{f}' is {formatTy ft}{several}"
     | None -> None
 
 let private dupFlag (label: string) (def: RecordDef) : string option =
     let flags =
         // minted --no-X twins join the namespace [D:default-attr]
-        (def.Fields |> List.map (fun (f, _) -> f, kebabFlag f)) @ mintedFlags def
+        (flagFields def |> List.map (fun (f, _) -> f, kebabFlag f)) @ mintedFlags def
 
     match flags |> List.groupBy snd |> List.tryFind (fun (_, g) -> g.Length > 1) with
     | Some(flag, (a, _) :: (b, _) :: _) -> Some $"{label}fields '{a}' and '{b}' derive the same flag '--{flag}'"
@@ -240,20 +267,28 @@ let private wireAtArgs (label: string) (def: RecordDef) : string option =
                 $"{label}'{name}' carries [<Wire>], which Args.load does not take — a flag is DERIVED from the field name; name it with [<Short \"c\">] or suppress it with [<NoShort>]"
         | _ -> None)
 
-// [<Positional>] describes a FOREIGN CLI's operands in a signature
-// [D:command-signatures]; on Args.load it would read as a positional
-// argument and silently do nothing — refused where a reader would expect it
+// the operand's own rules [D:args-positional]: one per record (two
+// operands need names), no presence type, no flag spelling to shorten
 let private positionalAtArgs (label: string) (def: RecordDef) : string option =
-    def.Fields
-    |> List.tryPick (fun (f, _) ->
-        attrOf def f "Positional"
-        |> Option.map (fun _ ->
-            $"{label}'{f}' has [<Positional>], which only describes a tool's operands in a command signature — a weir script's own arguments are flags (--{f}); for free arguments read Self.args"))
+    let operands =
+        def.Fields |> List.filter (fun (f, _) -> (attrOf def f "Positional").IsSome)
+
+    match operands with
+    | (a, _) :: (b, _) :: _ ->
+        Some
+            $"{label}'{a}' and '{b}' are both [<Positional>] — a record takes one operand, since two would need an order to remember; name them as flags instead (--{kebabFlag a} / --{kebabFlag b})"
+    | [ (f, (TBool | TNamed("Option", [ TBool ]))) ] ->
+        Some
+            $"{label}'{f}' is a [<Positional>] bool: presence has no operand spelling — drop the attribute and it is the flag --{kebabFlag f}"
+    | [ (f, _) ] when (attrOf def f "Short").IsSome || (attrOf def f "NoShort").IsSome ->
+        Some
+            $"{label}'{f}' is [<Positional>], which derives no flag — [<Short>] and [<NoShort>] have nothing to name there; drop one or the other"
+    | _ -> None
 
 // `--help` is the usage text's own flag (as `-h` its short): a field
 // deriving it would be shadowed and never set, so it is refused
 let private helpAtArgs (label: string) (def: RecordDef) : string option =
-    def.Fields
+    flagFields def
     |> List.tryPick (fun (f, _) ->
         if kebabFlag f = "help" then
             Some

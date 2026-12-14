@@ -10519,7 +10519,8 @@ let attrDocs: Map<string, string> =
     Map.ofList [
         "Short", "[<Short \"c\">] — the flag's one-character short form (Args.load); overrides the derived letter"
         "NoShort", "[<NoShort>] — suppress this flag's short form (Args.load)"
-        "Positional", "[<Positional>] — a signature's operand, not a flag (command signatures)"
+        "Positional",
+        "[<Positional>] — an operand, not a flag: the one operand of an Args.load record (its type is its arity: T one, Option<T> zero or one, seq<T> any number), or a tool's operand in a command signature"
         "Default", "[<Default v>] — the value used when the flag/env var is absent (Args.load/Env.load)"
         "Wire",
         "[<Wire \"key\">] — the field's (or tagged case's) wire key, when it differs from the weir name (json/yaml/env)"

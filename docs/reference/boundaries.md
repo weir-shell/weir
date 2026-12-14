@@ -78,9 +78,46 @@ or uses the network would still run on `--help` or a bad argument, so
 `weir check` warns (`effect-before-args`). Reads, printing, function
 definitions and a `within` whose body holds the load don't count.
 
-There are no positional arguments; pass operands as flags. To parse
-arguments by hand, `Args.flag` and `Args.value` scan the raw
+To parse arguments by hand, `Args.flag` and `Args.value` scan the raw
 `Self.args`.
+
+### The operand
+
+A record takes at most one operand: the field marked `[<Positional>]`.
+It derives no flag and no short. Its type is its arity:
+
+| Field type | Operands | Usage line |
+|---|---|---|
+| `T` | exactly one | `<dir>` |
+| `Option<T>` | zero or one | `[<dir>]` |
+| `seq<T>` | zero or more | `[<dir>...]` |
+
+`T` is any type a flag's value can have, an enum written bare, or a
+validated type; a `bool` is refused. `[<Default v>]` fills an absent
+`T`.
+
+```weir
+type Cli = { [<Positional>] files: seq<string>; verbose: bool }
+let cli = Args.load Cli
+print $"{cli.files |> Seq.length} {cli.verbose}"
+```
+
+Flags are read on both sides of the operand. `--` is the only
+terminator: everything after the first one is operand text, so
+`tool.weir a -- -c --d` gives `["a"; "-c"; "--d"]`. Before it, an
+argument that starts with `-` is always a flag, and the error for an
+unknown one names `--`.
+
+A missing operand, a surplus one and one that does not read as its
+type join the same usage error as flag problems. A `Secret` operand is
+never echoed.
+
+With subcommands the operand belongs to a case's payload record. On
+the record that holds the subcommand field it is a check error, since
+a mistyped command would be read as the operand.
+
+Two operands in an order (`cp src dst`) are not supported: name them
+as flags.
 
 ## Subcommands
 
