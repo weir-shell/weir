@@ -28,6 +28,7 @@ happen.
 | `# comment` | `// comment`, on its own line or after code (with a space before it) |
 | `cmd a \` + newline | indent the next line instead; a trailing `\` is an error that tells you so |
 | `find … -exec cmd {} \;` | `find … -exec cmd {} ";"` (no backslash escapes in commands, so quote the word) |
+| `--format='a b'`, `-o jsonpath='{.items[0]}'` | the same: a single-quoted piece that ends a word joins it, and nothing inside is read. A double-quoted piece does not join (`--flag="v"` is an error); quote the whole word, `"--flag=v"` |
 | `\ls` (skip the alias) | `^ls` runs the program from PATH |
 | `[ "$a" != "$b" ]` | `a <> b` (`!=` is an error that points you to `<>`) |
 | `cp "$f" "$f.bak"` | `cp $f $"{f}.bak"` |

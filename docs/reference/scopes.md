@@ -418,7 +418,8 @@ the block's body finishes, which suits tests and one-shot exchanges.
 With it, the server runs until Ctrl+C or SIGTERM, then drains.
 
 The handle supports `Server.port` (the bound port), `Server.running`
-and `Server.streamErrors`.
+and `Server.streamErrors`, which holds the most recent 1,000 errors
+(see [Failures](#failures)).
 
 `within serve` is refused inside `plan`: its handlers run on the
 server's threads, outside the capture.

@@ -1,5 +1,38 @@
 # Spike Notes
 
+## `[<Positional>]` on `Args.load` — the one operand (2026-12-14)
+
+[D:args-positional]. The typed path for operands was dropped in July
+([D:drop-positional]) because its one receipt was a model reproducing
+git's CLI, and refused outright in October ([D:sweep-findings]). What
+reopened it was weir's own ports, sized for the `sd` port:
+
+- `ring/probes/p3.weir` and `p4.weir` spell `Self.args |>
+  Seq.exactlyOne` for one directory, and so give up `--help`, typed
+  parsing and the collected usage error for a single word. These are
+  the receipts.
+- `asdf/bin/asdf.weir` was weighed and is NOT one: the dispatcher
+  forwards a raw tail (flags in it would be eaten without `--`), and
+  `where`/`list` take two ordered operands.
+- `docker-postgres/bin/entrypoint.weir` is not one either: Docker
+  supplies `cmd args…` and cannot insert `--`.
+
+The law that kept the feature small: one operand needs no name, two
+do. With at most one positional per record there is no order to
+define, and names-beat-positions still rules everything past it. The
+field's type is its arity, so no second attribute was needed.
+
+Two choices made while building, beyond the rulings:
+
+- A dash-led number or a lone `-` before `--` is reported once, with
+  the `--` repair, and not also as a missing operand; an unknown `-x`
+  reports both, since it may be a mistyped flag.
+- An enum operand is written bare, which makes that field no
+  subcommand slot. `Uuid` is not accepted, as no flag accepts it.
+
+Left out on purpose, re-askable with receipts: several ordered
+operands, and stop-at-first-operand or raw pass-through without `--`.
+
 ## Intel macOS dropped at the first .NET 11 release (2026-11-10)
 
 v0.0.85's build job died in Apple's linker: the .NET 11.0.0 osx-x64

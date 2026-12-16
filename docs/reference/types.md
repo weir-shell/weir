@@ -303,6 +303,12 @@ let e = Email "x" // 'Email' is validated — build it with Email.create (it rai
 - **Reading is public.** Patterns destructure the value anywhere —
   `match`, `let (Email raw) = e`, `let f (Email raw) = …`, bare or
   qualified ([Patterns](patterns.md#matching-validated-types)).
+- **A name shared with a built-in module.** In the file that declares
+  a validated `type Dir = Dir of string`, `Dir.create` is the type's
+  constructor, whatever the case is called, and the built-in
+  `Dir.create` has no spelling there. A type without `validate`, and a
+  validated type reached through an import (`M.Dir.create`), leave the
+  built-in alone.
 - **Single-case only.** A union of several cases composes validated
   payloads (`type Contact = Mail of Email | Call of Phone` can only be
   built from valid values) and needs no validator of its own; so does

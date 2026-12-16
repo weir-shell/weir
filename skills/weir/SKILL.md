@@ -900,9 +900,10 @@ print $"exit {r.exitCode} timed={r.elapsed >= 0ms}"
   handler slot and no thread while its producer
   waits. `Reply` builds the
   common responses (the inventory line below). A handler that RAISES
-  answers 500; that failure, and a `Stream` producer that raises
+  answers 500; that failure, and a streamed reply whose producer raises
   mid-body (the client sees a truncated body), surface through
-  `Server.streamErrors srv` — never raised out of the handler. The
+  `Server.streamErrors srv` (the most recent 1,000) — never raised out
+  of the handler. The
   handle surface is `Server.port` (the port actually BOUND)/
   `Server.running`/`Server.streamErrors` — no `stop` (the scope IS the
   teardown). Refused inside `plan`. BOUNDED OUT v1: TLS (reverse-proxy
