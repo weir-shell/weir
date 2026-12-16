@@ -1336,8 +1336,20 @@ misses to `""` and filter them out later:
     |> Seq.iter print
 ```
 
-`function` is shorthand for `fun x -> match x with`. Captured groups
-are strings; convert them yourself (`Str.tryToInt`).
+`function` is shorthand for `fun x -> match x with`. A captured group
+is a string unless you write a type beside its name, and then it is
+read as that type:
+
+```weir
+match "retry=3 wait=250ms" with
+| Regex @"retry=(\d+) wait=(\S+)" (count: int, wait: Duration) -> print $"{count + 1} tries, {wait} apart"
+| _ -> print "unparsed"
+```
+
+Text that matched but cannot be read as the type is an error, not a
+skipped arm. Where the text may be bad, say so in the type:
+`Option<int>` gives `None`, and `Result<int, string>` gives the
+reason. See [Typed groups](reference/patterns.md#typed-groups).
 
 The `Regex` pattern only accepts raw strings: `@"..."`, or
 `"""..."""` if the regex contains quotes. An ordinary string with
@@ -2337,8 +2349,9 @@ weir prints the `serving on …` line only when there is no block. A
 block is where you say what you want said, as the examples above do.
 
 The server handle has only `Server.port`, `Server.running` and
-`Server.streamErrors` (the errors of `Stream` bodies that failed
-partway). There's no `stop`: the server stops when the block ends.
+`Server.streamErrors` (handler failures and the errors of streamed
+replies that failed partway; it keeps the most recent 1,000). There's
+no `stop`: the server stops when the block ends.
 `until stopped` holds it open until Ctrl+C or SIGTERM, then lets
 running requests finish; without it, the server closes as soon as
 the block's body is done. It accepts connections from this machine
@@ -2346,8 +2359,9 @@ only, unless `bind=Server.any` (every interface, as a container needs)
 or `bind=(ServerBind.create "<ip>")` says otherwise.
 
 TLS, routing libraries and WebSockets are left out on purpose. Put a
-reverse proxy in front, `match` on the path, and use `Stream`
-(server-sent events) where you'd want to push data to the client.
+reverse proxy in front, `match` on the path, and use `Reply.events`
+(server-sent events) or `Reply.lines` where you'd want to push data
+to the client.
 
 ## Secrets: tokens that cannot leak into logs
 
@@ -2453,6 +2467,12 @@ and exit code 2, with no weir source location. Load the arguments
 first thing: `weir check` warns about a file write, a command or a
 network call above the first `Args.load`, because it would still run
 on `--help`.
+
+A flag that takes one of a fixed set of words is an `Option` of a
+union whose cases carry nothing. With `type Format = Json | Yaml` and
+a field `format: Option<Format>`, `--format yaml` gives `Some Yaml`,
+in any letter case; `--help` lists the words and a wrong one names
+the choices. Your `match` on it is checked like any other.
 
 For subcommands, declare a union whose cases hold records. The first
 argument picks the case, and the rest are parsed as that case's
@@ -3228,6 +3248,13 @@ messages with a level to stderr. `WEIR_LOG=debug weir script.weir`
 shows more detail for one run without editing anything, and
 `WEIR_LOG=off` turns the log off. Stdout is exactly the same at every
 level, because logging never writes to it.
+
+A script can set the level itself, from a `--verbose` flag or a CI's
+debug mode: `Log.setLevel Debug` applies for the rest of the run,
+whatever `WEIR_LOG` said, and `Log.level ()` reads it. The levels are
+the cases of the built-in `LogLevel` (`Trace`, `Debug`, `Info`,
+`Warn`, `Off`), so a misspelled one is a check error. A command the
+script starts still reads `WEIR_LOG`.
 
 `printerr` and `fail` always get through, whatever the level. That's
 why there's no `Log.error`: an error you could hide with an

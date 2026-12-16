@@ -135,15 +135,15 @@ stop it. That is deliberate.
 - **A command signature checks your command line, not the binary.**
   `#sig tool` makes the checker reject unknown flags. It does not
   control which `tool` the OS finds: a hostile one earlier on `PATH`
-  still runs. `weir verify` compares `--version` output, which a wrapper
-  can forward.
+  still runs. `weir lock verify` compares `--version` output, which a
+  wrapper can forward.
 - **A vendored contract changes what the checker accepts, nothing at
   run time.** A wrong schema cannot execute code, since contracts are
   data read by weir's own parser, but it can make the checker pass
   something it should not. Contracts are therefore pinned by sha256 in a
   checked-in lockfile, vendored as readable source, and fetched only by
-  an explicit `weir add` or `weir restore`, never during check,
-  completion or a run.
+  an explicit `weir module|sig|schema add` or `weir lock restore`,
+  never during check, completion or a run.
 
 ### Secrets
 
