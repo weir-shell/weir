@@ -1614,7 +1614,7 @@ let private sigilKnownHead: Parser<Expr, unit> =
             many1Satisfy isIdentCont
             >>. failFatallyAt
                     at
-                    $"'{w}' is a weir name, not a program — $(…) runs a program and captures its output; call {w} as weir code, or write $(^{w} …) for a program of that name"
+                    $"'{w}' is a weir name, not a program — $(…) runs a program and captures its output; call {w} as weir code — `({w} …)`, without the `$` — or write $(^{w} …) for a program of that name"
         else
             fail "not a known head"
 
@@ -6610,7 +6610,7 @@ let private dumpTeach (r: Resolver) (input: string) (idx: int) (msg: string) : s
         let w = (rx @"^([A-Za-z_][A-Za-z0-9_]*)" rest).Value
 
         Some
-            $"'{w}' is a weir name, not a program — $(…) runs a program and captures its output; call {w} as weir code, or write $(^{w} …) for a program of that name"
+            $"'{w}' is a weir name, not a program — $(…) runs a program and captures its output; call {w} as weir code — `({w} …)`, without the `$` — or write $(^{w} …) for a program of that name"
     elif rest.StartsWith ")" && beforeT.EndsWith "(" then
         Some "an empty '()' is not a command argument — quote literal text: \"()\""
     elif rest.StartsWith ":" && not (rest.StartsWith "::") && parenDepth > 0 then

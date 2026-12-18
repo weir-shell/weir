@@ -5275,10 +5275,7 @@ let agentFindingsTests =
 
             let capture = msgs "echo --type Story --body $(xs |> Str.join \"\\n\")"
 
-            Expect.isTrue
-                (capture
-                 |> List.exists (fun m -> m.Contains "'xs' is a weir name, not a program"))
-                $"{capture}"
+            Expect.isTrue (capture |> List.exists (fun m -> m.Contains "`(xs …)`, without the `$`")) $"{capture}"
         }
         test "$@\" stays the parked interpolated-verbatim cell, not a splat" {
             // lookahead lets $@ splat and $@"..." coexist; the quote form
@@ -8038,7 +8035,7 @@ let dumpTeachTests =
                     [ "let x = $(ls)" ],
                     1,
                     11,
-                    "'ls' is a weir name, not a program — $(…) runs a program and captures its output; call ls as weir code, or write $(^ls …) for a program of that name"
+                    "'ls' is a weir name, not a program — $(…) runs a program and captures its output; call ls as weir code — `(ls …)`, without the `$` — or write $(^ls …) for a program of that name"
                     [ "echo ()" ], 1, 7, "an empty '()' is not a command argument — quote literal text: \"()\""
                     [ "let n = (echo a | exec)" ],
                     1,

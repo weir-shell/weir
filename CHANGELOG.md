@@ -19,6 +19,9 @@
   `tool --type Story --body ($x |> f)` was refused with "'--' is not
   an operator", pointing at the first flag. It now gives the error the
   same line gives at the top level, at the argument that is wrong.
+- **`$(xs |> f)` on a weir name points at the expression form.** The
+  refusal said the name is not a program; it now also names the
+  spelling that was meant: `(xs |> f)`, without the `$`.
 - **A sequence passed as one argument names the two spellings.**
   `echo $xs` with a `seq<string>` said "command arguments must be
   strings, ints or bools"; it now names `$@xs` (each element its own
