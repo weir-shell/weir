@@ -148,6 +148,13 @@ let private grantedRhsRanges =
 let private chainTeach =
     new System.Threading.ThreadLocal<(string * Span) option>(fun () -> None)
 
+// a fatal the command route raised past its head in a block body: the
+// body's attempt turns it into a backtrack and the expression route's
+// error would win. Remembered per line; reported when the line fails at
+// an earlier word [D:cmd-route-teach]
+let private cmdRouteTeach =
+    new System.Threading.ThreadLocal<(string * int64) option>(fun () -> None)
+
 let private inGrantedRange (off: int64) : bool =
     grantedRhsRanges.Value |> Seq.exists (fun struct (s, e) -> off >= s && off < e)
 
@@ -483,6 +490,8 @@ let private envAtom: Parser<Expr, unit> =
             Reply(ReplyStatus.Error, NoErrorMessages)
         elif stream.Peek 1 = '{' then
             fatal bashBracesTeach
+        elif stream.Peek 1 = '*' && (isIdentStart (stream.Peek 2) || stream.Peek 2 = '(') then
+            fatal "`$*xs` joins a seq into one word of a command; in an expression that is `xs |> Str.join \"\\n\"`"
         elif not (isIdentStart (stream.Peek 1)) then
             Reply(ReplyStatus.Error, NoErrorMessages)
         else
@@ -1605,7 +1614,7 @@ let private sigilKnownHead: Parser<Expr, unit> =
             many1Satisfy isIdentCont
             >>. failFatallyAt
                     at
-                    $"'{w}' is a weir name, not a program — $(…) runs a program and captures its output; call {w} as weir code, or write $(^{w} …) for a program of that name"
+                    $"'{w}' is a weir name, not a program — $(…) runs a program and captures its output; call {w} as weir code — `({w} …)`, without the `$` — or write $(^{w} …) for a program of that name"
         else
             fail "not a known head"
 
@@ -4660,6 +4669,27 @@ let private stmtElem: Parser<Choice<Expr, Expr>, unit> =
                      <|> preturn (Choice2Of2 e))
                         stream
 
+    let cmdTry: Parser<Expr, unit> =
+        fun stream ->
+            let start = stream.Index
+            let reply = cmdTry stream
+
+            if reply.Status = ReplyStatus.FatalError && stream.Index > start then
+                let rec firstMessage (l: ErrorMessageList) =
+                    if isNull l then
+                        None
+                    else
+                        match l.Head with
+                        | :? ErrorMessage.Message as m when not (m.String.Contains internalLabelMarker) -> Some m.String
+                        | _ -> firstMessage l.Tail
+
+                match firstMessage reply.Error, cmdRouteTeach.Value with
+                | Some _, Some(_, at) when at >= stream.Index -> ()
+                | Some m, _ -> cmdRouteTeach.Value <- Some(m, stream.Index)
+                | None, _ -> ()
+
+            reply
+
     choice [
         foreignKeywordGuard ()
         attempt (cmdTry |>> Choice1Of2)
@@ -4911,6 +4941,36 @@ let private spliceSplat: Parser<Expr, unit> =
     |>> (fun (inner, span) -> { Kind = ESplat inner; Span = span })
     .>> ws
 
+// $*name / $*(expr) — the join splice [D:join-splice]: ONE word, the
+// seq<string>'s elements joined with a line break; an empty seq is one
+// empty word. Sugar for `(Str.join "\n" xs)`, so the checker and the
+// spawn boundary see an ordinary string argument
+let private spliceJoin: Parser<Expr, unit> =
+    lookAhead (pstring "$*")
+    >>. notMidWord
+            "a join splice cannot join a word under construction — pass it as its own argument (`--flag $*xs`), or build the word: `$\"--flag={xs |> Str.join \"\\n\"}\"`"
+    >>. spanned (
+        (attempt (pstring "$*" >>. spanned rawWord)
+         .>>. many (attempt (pchar '.' >>. spanned rawWord))
+         |>> fun ((n, sp), fields) ->
+             fields
+             |> List.fold
+                 (fun target (f, fsp) -> {
+                     Kind = EField(target, f, fsp)
+                     Span = { Start = sp.Start; End = fsp.End }
+                 })
+                 { Kind = EVar n; Span = sp })
+        <|> (pstring "$*"
+             >>. ((pchar '(' >>. ws >>. withExprParen true (clearStmtLetCmd seqExpr)
+                   .>> ws
+                   .>> pchar ')')
+                  <?> "a name or (expr) after '$*' — the join splice"))
+    )
+    |>> (fun (inner, span) ->
+        let at k = { Kind = k; Span = span }
+        at (EApp(at (EApp(at (EVar "|strJoin"), at (EStr "\n"))), inner)))
+    .>> ws
+
 let private isTildeWord = Desugar.isTildeWord
 let private tildeExpr = Desugar.tildeExpr
 
@@ -5018,6 +5078,7 @@ let private cmdArgStops (stopAtIn: bool) (stopAtThen: bool) (stopAtElse: bool) =
         lookAhead (pstring "$\"") >>. notGluedPiece >>. interpLit
         lookAhead (pstring "$(") >>. notGluedPiece >>. captureSigil
         spliceSplat
+        spliceJoin
         spliceVar
         lookAhead (pchar '(') >>. notGluedPiece >>. parens
         lookAhead (satisfy cmdWordChar) >>. notGluedPiece >>. bareword
@@ -6549,7 +6610,7 @@ let private dumpTeach (r: Resolver) (input: string) (idx: int) (msg: string) : s
         let w = (rx @"^([A-Za-z_][A-Za-z0-9_]*)" rest).Value
 
         Some
-            $"'{w}' is a weir name, not a program — $(…) runs a program and captures its output; call {w} as weir code, or write $(^{w} …) for a program of that name"
+            $"'{w}' is a weir name, not a program — $(…) runs a program and captures its output; call {w} as weir code — `({w} …)`, without the `$` — or write $(^{w} …) for a program of that name"
     elif rest.StartsWith ")" && beforeT.EndsWith "(" then
         Some "an empty '()' is not a command argument — quote literal text: \"()\""
     elif rest.StartsWith ":" && not (rest.StartsWith "::") && parenDepth > 0 then
@@ -6592,12 +6653,27 @@ let private oracleMode =
 let private colOf (p: Pos) : int option = if p.Line = 1 then Some p.Col else None
 
 let private viaGrammar (r: Resolver) (input: string) : Result<Stmt, ParseFailure> =
+    cmdRouteTeach.Value <- None
+
     match run stmtShared input with
     | Success(s, _, _) -> Result.Ok s
     | Failure(_, _, _) when chainTeach.Value.IsSome ->
         let m, sp = chainTeach.Value.Value
 
         Result.Error { Message = m; Col = colOf sp.Start }
+    | Failure(_, err, _) when
+        (match cmdRouteTeach.Value with
+         | Some(_, at) ->
+             // a whole word further, or both errors name the same word
+             err.Position.Line = 1L
+             && at > err.Position.Index
+             && at <= int64 input.Length
+             && input.Substring(int err.Position.Index, int (at - err.Position.Index)).Contains ' '
+         | None -> false)
+        ->
+        let m, at = cmdRouteTeach.Value.Value
+
+        Result.Error { Message = m; Col = Some(int at + 1) }
     | Failure(msg, err, _) ->
         let col =
             if err.Position.Line = 1L then

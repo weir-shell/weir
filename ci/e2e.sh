@@ -8708,6 +8708,26 @@ print $"{rs} {n}"' 2>&1) && fail "a bracket a pipe line leaves open must be refu
 echo "$plb" | grep -qF "opened at line 3 is still open" || fail "the open-bracket naming drifted: $plb"
 echo "e2e ok: pipe-line brackets — a bracket opened at the end of a |>, arm or else line takes the multi-line rules"
 
+# the join splice [D:join-splice]: `$*xs` is one word, a line per element;
+# an empty seq is one empty word; a seq passed as `$xs` names both splices;
+# a block body reports the command line's own error [D:cmd-route-teach]
+jsp=$($BIN -e 'type I = { title: string; todo: seq<string> }
+let issues = [ { title = "t"; todo = ["a"; "b"] } ]
+let none = []
+for i in issues do
+    printf "[%s] [%s] [%s] [%s]\n" $i.title $*i.todo $*none $*(i.todo |> Seq.map (fun s -> s + "!"))' 2>&1) || fail "a join splice must pass one word: $jsp"
+[ "$jsp" = "[t] [a
+b] [] [a!
+b!]" ] || fail "join splice drifted: $jsp"
+jsp=$($BIN -e 'let xs = ["a"]
+echo $xs' 2>&1) && fail "a seq as one argument must be refused: $jsp"
+echo "$jsp" | grep -qF '`$*xs` joins them' || fail "the seq-argument teaching drifted: $jsp"
+jsp=$($BIN -e 'let xss = [["a"]]
+for xs in xss do
+    echo --type Story --body ($xs |> Str.join "\n")' 2>&1) && fail "a splice inside an argument paren must be refused: $jsp"
+echo "$jsp" | grep -qF 'in an expression the binding is just `xs`' || fail "a block body must report the command line's own error: $jsp"
+echo "e2e ok: join splice — \$*xs is one word; a seq argument names both splices; a block body keeps the command line's error"
+
 $BIN fmt --check "$adir/attrs.weir" >/dev/null 2>&1 || fail "fmt must accept attributed record decls"
 echo "e2e ok: fmt roundtrips attribute lists"
 

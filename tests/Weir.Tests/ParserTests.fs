@@ -5214,6 +5214,69 @@ let agentFindingsTests =
             | Error msg -> Expect.stringContains msg "cannot join a word under construction" ""
             | Ok _ -> failtest "the mid-word splat must reject"
         }
+        test "join splice: $*name and $*(expr) are one word, Str.join over a line break [D:join-splice]" {
+            match Weir.Parser.parseLine cmdResolver "echo --body $*i.todo" with
+            | Ok(SCmd e) -> Expect.stringContains (Weir.Ast.sexpr e) "|strJoin" ""
+            | other -> failtest $"expected the join splice, got {other}"
+
+            match Weir.Parser.parseLine cmdResolver "echo $*([\"a\"])" with
+            | Ok(SCmd e) -> Expect.stringContains (Weir.Ast.sexpr e) "|strJoin" ""
+            | other -> failtest $"expected the expr join splice, got {other}"
+
+            Expect.isEmpty
+                (errorMsgsIn "js.weir" [
+                    "let xs = [\"a\"; \"b\"]"
+                    "let none = []"
+                    "echo $*xs $*none $*(xs |> Seq.map (fun s -> s + \"!\"))"
+                ])
+                ""
+        }
+        test "join splice teachings: the type, mid-word, and expression position [D:join-splice]" {
+            let msgOf lines =
+                diagsIn "pin.weir" lines
+                |> List.tryPick (fun d -> if d.Severity = "error" then Some d.Message else None)
+
+            match msgOf [ "let ns = [1; 2]"; "echo $*ns" ] with
+            | Some m -> Expect.stringContains m "$* joins a seq<string>; this is seq<int>" ""
+            | None -> failtest "expected the seq<int> rejection"
+
+            match msgOf [ "let s = \"x\""; "echo $*s" ] with
+            | Some m -> Expect.stringContains m "one value? use $x" ""
+            | None -> failtest "expected the scalar rejection"
+
+            match Weir.Parser.parseLine cmdResolver "echo --flag=$*fs" with
+            | Error msg -> Expect.stringContains msg "a join splice cannot join a word under construction" ""
+            | Ok _ -> failtest "the mid-word join splice must reject"
+
+            match Weir.Parser.parseStmt "let y = $*xs" with
+            | Error msg -> Expect.stringContains msg "in an expression that is `xs |> Str.join" ""
+            | Ok _ -> failtest "$* outside argv must be a parse error"
+        }
+        test "a seq<string> argument names both splices" {
+            let msgs = errorMsgsIn "sa.weir" [ "let xs = [\"a\"]"; "echo $xs" ]
+
+            Expect.isTrue
+                (msgs
+                 |> List.exists (fun m -> m.Contains "`$@xs` passes each element" && m.Contains "`$*xs` joins them"))
+                $"{msgs}"
+        }
+        test "a command line's own error in a block body beats the expression reading [D:cmd-route-teach]" {
+            let msgs body =
+                errorMsgsIn "cr.weir" [ "let xss = [[\"a\"]]"; "for xs in xss do"; "    " + body ]
+
+            let dollar = msgs "echo --type Story --body ($xs |> Str.join \"\\n\")"
+
+            Expect.isTrue
+                (dollar
+                 |> List.exists (fun m -> m.Contains "in an expression the binding is just `xs`"))
+                $"{dollar}"
+
+            Expect.isFalse (dollar |> List.exists (fun m -> m.Contains "is not an operator")) $"{dollar}"
+
+            let capture = msgs "echo --type Story --body $(xs |> Str.join \"\\n\")"
+
+            Expect.isTrue (capture |> List.exists (fun m -> m.Contains "`(xs …)`, without the `$`")) $"{capture}"
+        }
         test "$@\" stays the parked interpolated-verbatim cell, not a splat" {
             // lookahead lets $@ splat and $@"..." coexist; the quote form
             // is not yet a feature, so it errors as an unknown token — not
@@ -7972,7 +8035,7 @@ let dumpTeachTests =
                     [ "let x = $(ls)" ],
                     1,
                     11,
-                    "'ls' is a weir name, not a program — $(…) runs a program and captures its output; call ls as weir code, or write $(^ls …) for a program of that name"
+                    "'ls' is a weir name, not a program — $(…) runs a program and captures its output; call ls as weir code — `(ls …)`, without the `$` — or write $(^ls …) for a program of that name"
                     [ "echo ()" ], 1, 7, "an empty '()' is not a command argument — quote literal text: \"()\""
                     [ "let n = (echo a | exec)" ],
                     1,

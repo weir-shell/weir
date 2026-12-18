@@ -107,6 +107,16 @@ echo tagged $marker (40 + 2)
 echo files: $@(["a.txt"; "b.txt"])
 ```
 
+`$*xs` is the one-word twin of `$@xs`: the elements of a `seq<string>`
+joined with a line break, as one argument. An empty seq is one empty
+argument. For any other separator, splice the expression:
+`(xs |> Str.join ", ")`.
+
+```weir
+let todo = ["buy milk"; "call home"]
+echo --body $*todo
+```
+
 A splice can read a record field path: `$cli.tag`, `$cli.out.dir`,
 `$@cli.files`, or a dynamic head `^$cli.bin`. It is still one word (one
 program, for a head). Only an identifier extends the path, so `$x.`

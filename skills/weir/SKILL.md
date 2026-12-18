@@ -1727,7 +1727,10 @@ Path.glob "*" |> Seq.map (File)
   `$f.bak` on a string is a check error naming `$"{f}.bak"`. `$@xs` (and
   `$@(expr)`) is N words — the argv splat, each `seq<string>` element
   one word, never re-split, never re-joined (no injection either
-  way). `$@xs` is to `$x` what `yield!` is to `yield`. An empty seq
+  way). `$@xs` is to `$x` what `yield!` is to `yield`. `$*xs` (and
+  `$*(expr)`) is ONE word: the `seq<string>` joined with `"\n"` (an
+  empty seq is one empty word) — `--body $*i.todo`; any other
+  separator is `(xs |> Str.join ", ")`. An empty seq
   contributes ZERO words (`git fetch $@qf origin` with `qf = []`
   drops nothing) — the typed replacement for bash's conditional-flag
   idiom. `$@` demands `seq<string>` exactly (a scalar or `seq<int>`

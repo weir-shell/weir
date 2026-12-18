@@ -2,8 +2,30 @@
 
 ## v0.0.115
 
+### Added
+
+- **`$*xs` passes a sequence as one argument.** The elements of a
+  `seq<string>` are joined with a line break into a single word:
+  `jira issue create --body $*i.todo`. It is the one-word twin of
+  `$@xs`, which passes each element as its own word. `$*(expr)` takes
+  an expression, and an empty sequence is one empty argument. Unlike
+  bash's `"$*"`, the separator is a line break, not a space; for any
+  other separator, write `(xs |> Str.join ", ")`.
+
 ### Fixed
 
+- **A mistake in a command's argument is reported as itself inside a
+  block.** In a `for`, `if` or lambda body,
+  `tool --type Story --body ($x |> f)` was refused with "'--' is not
+  an operator", pointing at the first flag. It now gives the error the
+  same line gives at the top level, at the argument that is wrong.
+- **`$(xs |> f)` on a weir name points at the expression form.** The
+  refusal said the name is not a program; it now also names the
+  spelling that was meant: `(xs |> f)`, without the `$`.
+- **A sequence passed as one argument names the two spellings.**
+  `echo $xs` with a `seq<string>` said "command arguments must be
+  strings, ints or bools"; it now names `$@xs` (each element its own
+  word) and `$*xs` (one word).
 - **A bracket opened at the end of a `|>`, arm or `else` line continues
   on the lines below.** `|> Seq.map (fun x -> {` with the fields
   underneath and `})` back at the pipe's indent was a parse error
