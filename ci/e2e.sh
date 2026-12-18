@@ -8676,6 +8676,38 @@ c.write 1' 2>&1) && fail "a body let with no body must be refused: $blb"
 echo "$blb" | grep -qF "this let needs a body" || fail "the let-needs-a-body teaching drifted: $blb"
 echo "e2e ok: bracket lambda bodies — record fields, list elements and anonymous fields take statement bodies; a bodiless let is refused"
 
+# a bracket opened at the end of a `|>`, arm or `else` line continues below
+# it [D:multiline-brackets]: line breaks separate, the closer sits anywhere
+plb=$($BIN -e 'type R = { a: int; b: int }
+let pick x =
+    match x with
+    | 1 -> {
+        a = x
+        b = x * 2
+      }
+    | _ -> { a = 0; b = 0 }
+let rs =
+    [1; 2]
+    |> Seq.map (fun x -> {
+        a = x
+        b = x * 2
+    })
+    |> Seq.map (fun r -> [
+        r.a
+        r.b
+        ])
+    |> Seq.freeze
+print $"{rs} {(pick 1).b}"' 2>&1) || fail "a bracket opened at a pipe line's end must continue below it: $plb"
+[ "$plb" = "[[1; 2]; [2; 4]] 2" ] || fail "pipe-line bracket drifted: $plb"
+plb=$($BIN -e 'let rs =
+    [1; 2]
+    |> Seq.append [
+        3
+let n = 5
+print $"{rs} {n}"' 2>&1) && fail "a bracket a pipe line leaves open must be refused: $plb"
+echo "$plb" | grep -qF "opened at line 3 is still open" || fail "the open-bracket naming drifted: $plb"
+echo "e2e ok: pipe-line brackets — a bracket opened at the end of a |>, arm or else line takes the multi-line rules"
+
 $BIN fmt --check "$adir/attrs.weir" >/dev/null 2>&1 || fail "fmt must accept attributed record decls"
 echo "e2e ok: fmt roundtrips attribute lists"
 

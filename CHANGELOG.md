@@ -1,5 +1,18 @@
 # Changelog
 
+## v0.0.115
+
+### Fixed
+
+- **A bracket opened at the end of a `|>`, arm or `else` line continues
+  on the lines below.** `|> Seq.map (fun x -> {` with the fields
+  underneath and `})` back at the pipe's indent was a parse error
+  pointing at the last field; so were `|> Seq.append [`, `| 1 -> {`
+  and `else [`. These lines now follow the same rules as any other
+  multi-line record or list: a line break separates entries and the
+  closer sits at any indent. A bracket such a line leaves open is
+  named by its line.
+
 ## v0.0.114
 
 ### Added

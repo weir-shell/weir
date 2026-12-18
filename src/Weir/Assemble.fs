@@ -3144,9 +3144,11 @@ let assembleWith (onMisaligned: int -> int -> unit) (numbered: (int * string) li
                                                                 let (_, _, _, restore) = List.last ps
                                                                 restore, restore
 
-                                                        Ok(
-                                                            Some {
+                                                        bracketFold lineNo indent p.Brackets piece
+                                                        |> Result.bind (fun brackets ->
+                                                            closeBodiesAbove brackets.Length {
                                                                 p with
+                                                                    Brackets = brackets
                                                                     Buf =
                                                                         applyJoin
                                                                             // until/always join at the sentinel:
@@ -3187,10 +3189,8 @@ let assembleWith (onMisaligned: int -> int -> unit) (numbered: (int * string) li
                                                                     Compounds =
                                                                         compounds
                                                                         |> List.filter (fun (_, _, d) -> d <= depth)
-                                                            },
-                                                            acc,
-                                                            blankSinceHead
-                                                        )
+                                                            }
+                                                            |> Result.map (fun q -> Some q, acc, blankSinceHead))
                                             else
                                                 match p.Lets with
                                                 | (k, letLine) :: _ when indent < k -> noBody letLine
