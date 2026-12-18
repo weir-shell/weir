@@ -225,6 +225,8 @@ let q = ["{\"items\": []}"] |> from json Page // generic: name the instance, Pag
   head line's end, entries one level in, closer alone at the head's
   indent — `type Cli = {` / four-space fields / `}`. The aligned
   style (`{ x` with column-aligned fields) stays accepted.
+  The opener may end any line, a `|>` stage, match arm or `else`
+  included: `|> Seq.map (fun x -> {` / fields / `})`.
 - Record fields take attributes, F#'s syntax: `[<Short "c">]`,
   `[<NoShort>]`, `[<Default v>]`, `[<Wire "type">]` — `;`-separated
   lists, literal args only (string/int/bool). Attributes are

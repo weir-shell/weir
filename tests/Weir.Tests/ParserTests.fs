@@ -673,6 +673,53 @@ let bracketContinuationTests =
         | Ok lls -> failtest $"expected an assembly error, got {lls |> List.map (fun l -> l.Text)}"
 
     testList "Bracket continuation" [
+        test "a bracket opened at the end of a `|>` line continues below it, its closer at any indent" {
+            Expect.equal
+                (joined [
+                    "let rs ="
+                    "    [1; 2]"
+                    "    |> Seq.map (fun x -> {"
+                    "        a = x"
+                    "        b = x * 2"
+                    "    })"
+                    "    |> Seq.map (fun r -> ["
+                    "        r.a"
+                    "        r.b"
+                    "        ])"
+                ])
+                "let rs = [1; 2] |> Seq.map (fun x -> { a = x ; b = x * 2 }) |> Seq.map (fun r -> [ r.a ; r.b ])"
+                ""
+        }
+        test "an arm line and an else line open a bracket the same way" {
+            Expect.isEmpty
+                (errorMsgsIn "pb.weir" [
+                    "type R = { a: int; b: int }"
+                    "let f x ="
+                    "    match x with"
+                    "    | 1 -> {"
+                    "        a = x"
+                    "        b = x * 2"
+                    "      }"
+                    "    | _ -> { a = 0; b = 0 }"
+                    "let g c ="
+                    "    if c then ["
+                    "        1"
+                    "        2"
+                    "    ]"
+                    "    else ["
+                    "        3"
+                    "        4"
+                    "    ]"
+                    "print $\"{(f 1).b} {g true}\""
+                ])
+                ""
+        }
+        test "a bracket a `|>` line leaves open is named when the statement ends" {
+            Expect.stringContains
+                (assembleErr [ "let rs ="; "    [1; 2]"; "    |> Seq.append ["; "        3"; "let n = 5" ])
+                "the '[' opened at line 3 is still open"
+                ""
+        }
         test "type declaration fields join as siblings" {
             Expect.equal
                 (joined [
