@@ -353,7 +353,12 @@ let colorizeReplWith (isAlias: string -> bool) (isKnown: string -> bool) (line: 
                 i <- i + 1
 
                 // `$@name` is one splice, as `$name` is [D:argv-splat]
-                if line[i - 1] = '$' && i < line.Length && free i && line[i] = '@' then
+                if
+                    line[i - 1] = '$'
+                    && i < line.Length
+                    && free i
+                    && (line[i] = '@' || (cmdMode && line[i] = '*'))
+                then
                     codes[i] <- Some "36"
                     i <- i + 1
 
@@ -364,7 +369,7 @@ let colorizeReplWith (isAlias: string -> bool) (isKnown: string -> bool) (line: 
                         cmdMode <- false
 
                 if
-                    (line[i - 1] = '$' || line[i - 1] = '@')
+                    (line[i - 1] = '$' || line[i - 1] = '@' || line[i - 1] = '*')
                     && i < line.Length
                     && free i
                     && isIdentStart line[i]

@@ -110,6 +110,8 @@ let libraryDesugars: (string * string * string) list = [
     "|seqMap", "Seq", "map"
     "|seqFreeze", "Seq", "freeze"
     "|seqAppend", "Seq", "append"
+    // `$*xs` [D:join-splice]
+    "|strJoin", "Str", "join"
     "|seqRange", "Seq", "range"
     "|seqItem", "Seq", "item"
     // `xs[^n]` [D:range-slicing]: classified as Seq.item; its value is

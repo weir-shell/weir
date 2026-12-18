@@ -1411,6 +1411,9 @@ arguments, and none of them is split on spaces:
 
 `git add $@(Path.glob "*.txt" |> Seq.freeze)`
 
+To pass it as one argument instead, a line per element, use `$*`:
+`jira issue create --body $*todo`.
+
 A relative pattern uses the directory you're in when the sequence is
 read, unless `Path.glob` was called inside `within cd`, which it then
 keeps. The sequence is lazy: the files are listed again each time

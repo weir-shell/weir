@@ -1380,6 +1380,10 @@ let private spliceAdmit (ctx: Ctx) (env: TypeEnv) (site: SpliceSite) (span: Span
                     "Bytes cannot splice into argv — bytes are not text; Bytes.toBase64 b for a text form, or File.writeBytes and pass the path"
             | TInstant ->
                 err span "an Instant's argv form depends on the program; pass Instant.epochMs t or show t deliberately"
+            | TSeq TStr ->
+                err
+                    span
+                    "a command argument is one word; this one is seq<string> — `$@xs` passes each element as its own word, `$*xs` joins them with line breaks into one"
             | ty -> err span $"command arguments must be strings, ints or bools; this one is {formatTy ty}"
 
 // vars discharge their pendings the moment they resolve — no trial
@@ -7585,6 +7589,27 @@ let rec private infer (ctx: Ctx) (env: TypeEnv) (expr: Expr) : Result<TypedExpr,
                         | (TStr | TInt | TBool) as t ->
                             return! err a.Span $"$@ splices a seq<string>; this is {formatTy t} — one value? use $x"
                         | t -> return! err a.Span $"$@ splices a seq<string>; this is {formatTy t}"
+                    }
+                // `$*xs` [D:join-splice]: the splat's twin teachings
+                | EApp({
+                           Kind = EApp({ Kind = EVar "|strJoin" }, _)
+                       },
+                       inner) ->
+                    result {
+                        let! tinner = infer ctx env inner
+
+                        match resolve ctx tinner.Ty with
+                        | TVar _
+                        | TSeq TStr
+                        | TSeq(TVar _) -> return! checkScalarSplice ctx env CmdArg a
+                        | TSeq t ->
+                            return!
+                                err
+                                    a.Span
+                                    $"$* joins a seq<string>; this is seq<{formatTy t}> — map show or interpolate per element"
+                        | (TStr | TInt | TBool) as t ->
+                            return! err a.Span $"$* joins a seq<string>; this is {formatTy t} — one value? use $x"
+                        | t -> return! err a.Span $"$* joins a seq<string>; this is {formatTy t}"
                     }
                 // `$HOME.bak`: with a path the name is no environment read
                 // [D:env-sigil], and an uppercase name that is neither a
