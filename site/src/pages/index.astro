@@ -38,7 +38,9 @@ const inside = [
   ["weir test", "the test runner"],
   ["weir lsp", "the language server, for any editor"],
   ["weir dap", "the debugger"],
-  ["weir add", "modules, command signatures and schemas, locked"],
+  ["weir module add", "vendor a module, locked"],
+  ["weir sig add", "a command's signature, from the installed binary"],
+  ["weir schema add", "an external contract, locked"],
 ];
 const insideLabel = "one binary for Linux, macOS and Windows, nothing else to install";
 const labels = [...scenes.map((scene) => scene.label), insideLabel];
