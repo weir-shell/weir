@@ -2754,6 +2754,18 @@ let private fromExpr =
             // generic name's args [D:wire-generics], and the Map< > wrap's
             // two slots [D:map-values])
             (anonShape |>> fun fs -> FromAnon fs, false)
+            // `from regex @"…" T` [D:from-regex]: the literal, then the
+            // record its groups fill, in field order
+            <|> (regexPatternLit
+                 .>>. (identSpanned
+                       >>= fun (w, wspan) ->
+                           if Char.IsUpper w[0] then
+                               adapterName w
+                           else
+                               failFatallyAtCol
+                                   wspan.Start.Col
+                                   $"'{w}' is not a declared record name — after the pattern comes the record its groups fill: from regex @\"(\\S+) (\\d+)\" Hit")
+                 |>> fun ((pat, litSpan, raw), name) -> FromPattern(pat, litSpan, raw, FromName name), false)
             // `as` after the format word is the REPL directive's
             // spelling leaking into a file [D:infer-one-shot] —
             // recognized whole first so the fatal fires outside the

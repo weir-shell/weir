@@ -4,6 +4,14 @@
 
 ### Added
 
+- **`from regex` reads a record per line.**
+  `File.read "access.log" |> from regex @"^(\S+) .* (\d{3})$" Hit`
+  runs each line through the pattern and fills `Hit`'s fields from the
+  capture groups, in the order the fields are declared. Each group is
+  read as its field's type (`int`, `Duration`, an enum, `Option<…>`
+  and so on). The pattern, the group count and the field types are
+  checked before the script runs. A line that does not match is an
+  error naming its number.
 - **`from node T` reads a `Yaml` node into a record.** The typed
   reading that `from yaml T` does on text now works on a node, whether
   it came from `Yaml.parse` or was built in a script:
@@ -55,6 +63,10 @@
   multi-line record or list: a line break separates entries and the
   closer sits at any indent. A bracket such a line leaves open is
   named by its line.
+- **A read error under a `Secret`-holding type no longer prints a
+  document's mapping key.** A failure under a `Map<string, T>` or
+  `seq<string * T>` named the entry by its key (`field 'm["acct-123"].n'`);
+  the place now ends at `m[…]`, in `from json`, `jsonl` and `from node`.
 
 ## v0.0.114
 

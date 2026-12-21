@@ -2575,6 +2575,13 @@
       "pointer": "Use it as a pipe stage: \u0060YMap [(\u0022n\u0022, YInt 1)] |\u003E from node Tick\u0060."
     },
     {
+      "name": "from regex",
+      "signature": null,
+      "summary": "Read each line through a regex into a declared record: \u0060from regex @\u0022\u2026\u0022 T\u0060. The pattern\u0027s capture groups fill T\u0027s fields in the order they are declared, one group per field, and each group\u0027s text is read as the field\u0027s type: string, int, float, bool, Duration, Size, Instant, an enum or a validated type, bare or under Option or Result. The pattern and the field count are checked before the script runs. A blank line is skipped; a line the pattern does not match is an error naming its number, so keep the matching lines first with \u0060Seq.where (Str.isMatch \u2026)\u0060 when the text is mixed. Lazy, one record per line.",
+      "example": null,
+      "pointer": "Use it as a pipe stage: \u0060File.read \u0022access.log\u0022 |\u003E from regex @\u0022^(\\S\u002B) .* (\\d{3})$\u0022 Hit\u0060."
+    },
+    {
       "name": "from table",
       "signature": null,
       "summary": "Parse column-aligned tool output (a header row followed by aligned rows) into declared records, giving a seq\u003CT\u003E. Columns are cut at the header positions, not at every space, so a value with spaces (\u0060Up 2 hours\u0060) stays whole; headers are separated by 2 or more spaces (\u0060CONTAINER ID\u0060 is one column). Fields match headers by their letters and digits, ignoring case (\u0060podTemplateHash\u0060 matches \u0060POD-TEMPLATE-HASH\u0060); \u0060[\u003CWire \u0022HEADER\u0022\u003E]\u0060 matches a header exactly. Cells are trimmed and converted to the field type (string, int, float, bool); for an Option field, an empty or \u0060\u003Cnone\u003E\u0060 cell becomes None. Extra columns and blank lines are ignored, and errors report the line and column. Reading only; there is no \u0060to table\u0060.",
