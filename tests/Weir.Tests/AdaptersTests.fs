@@ -10390,6 +10390,72 @@ let fromNodeTests =
         }
     ]
 
+let fromRegexTests =
+    let msgs lines = errorMsgsIn "r.weir" lines
+    let kv = "type KV = { k: string; v: int }"
+
+    let has (needle: string) (ms: string list) =
+        Expect.isTrue (ms |> List.exists (fun m -> m.Contains needle)) $"expected '{needle}', got {ms}"
+
+    testSequenced
+    <| testList "from regex [D:from-regex]" [
+        test "each line fills the record, a group per field in declaration order, read as the field's type" {
+            let td =
+                Path.Combine(Path.GetTempPath(), "weir-rx-" + System.Guid.NewGuid().ToString "N")
+
+            Directory.CreateDirectory td |> ignore
+
+            let lines = [
+                "type Level = Info | Warn | Error"
+                "type Hit = { ip: string; status: int; took: Option<Duration>; level: Level }"
+                "let log = [\"10.0.0.1 200 12ms Info\"; \"\"; \"10.0.0.2 500 - error\"]"
+                "let hits = log |> from regex @\"^(\\S+) (\\d{3}) (\\S+) (\\w+)$\" Hit |> Seq.freeze"
+                "if show hits <> \"[{ ip = \\\"10.0.0.1\\\"; status = 200; took = Some (12ms); level = Info }; { ip = \\\"10.0.0.2\\\"; status = 500; took = None; level = Error }]\" then fail (show hits)"
+                "let two = Seq.initInfinite (fun i -> $\"k{i} {i}\") |> from regex @\"^(\\w+) (\\d+)$\" KV |> Seq.take 2 |> Seq.map (fun r -> r.v) |> Seq.sum"
+                "if two <> 1 then fail (show two)"
+                "match [\"a 1\"; \"junk\"] |> from regex @\"^(\\w+) (\\d+)$\" KV |> Seq.freeze |> try result with"
+                "| Error m when Str.startsWith \"from regex: line 2: junk does not match\" m -> ()"
+                "| other -> fail (show other)"
+                "match [\"a 99999999999999999999\"] |> from regex @\"^(\\w+) (\\d+)$\" KV |> Seq.freeze |> try result with"
+                "| Error m when Str.startsWith \"from regex: line 1: field 'v': \" m -> ()"
+                "| other -> fail (show other)"
+            ]
+
+            try
+                let f = Path.Combine(td, "v.weir")
+                File.WriteAllLines(f, kv :: lines)
+                Expect.isEmpty (msgs (kv :: lines)) "checks clean"
+                Expect.equal (Weir.Script.run f []) 0 "runs clean"
+            finally
+                Directory.Delete(td, true)
+        }
+        test "the pattern, its group count and the field types are checked before anything runs" {
+            let use' (stage: string) = [ kv; $"print (show ([\"a 1\"] |> {stage} |> Seq.freeze))" ]
+
+            msgs (use' "from regex @\"^(\\w+) \\d+$\" KV")
+            |> has "this regex has 1 capture group(s) and 'KV' has 2 field(s) (k, v)"
+
+            msgs (use' "from regex @\"^(?<k>\\w+) (?<v>\\d+)$\" KV")
+            |> has "the fields of 'KV' name the groups"
+
+            msgs (use' "from regex \"^(\\\\w+) (\\\\d+)$\" KV")
+            |> has "regex literals are raw"
+
+            msgs (use' "from regex @\"^(\\w+ (\\d+)$\" KV") |> has "invalid regex"
+
+            msgs (use' "from regex KV")
+            |> has "'from regex' takes a raw pattern and a record name"
+
+            msgs (use' "from jsonl @\"x\" KV") |> has "a pattern belongs to 'from regex'"
+
+            msgs [
+                "type S = { k: string; v: seq<int> }"
+                "print (show ([\"a 1\"] |> from regex @\"^(\\w+) (\\d+)$\" S |> Seq.freeze))"
+            ]
+            |> has "field 'v' of 'S': a group reads as string, int"
+        }
+    ]
+
 let tomlTests =
     let suiteRoot =
         let rec up (d: System.IO.DirectoryInfo) =

@@ -2868,7 +2868,8 @@ and private fromExpr (st: St) : Expr =
     keyword st "from" |> ignore
     let fmt, _ = identSpanned st
 
-    if isNull' fmt then
+    // `from regex` carries a literal [D:from-regex]: the grammar's form
+    if isNull' fmt || fmt = "regex" then
         refuse st
     else
         let streamW = keyword st "stream"

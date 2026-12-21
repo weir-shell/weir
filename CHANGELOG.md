@@ -4,6 +4,14 @@
 
 ### Added
 
+- **`from regex` reads a record per line.**
+  `File.read "access.log" |> from regex @"^(\S+) .* (\d{3})$" Hit`
+  runs each line through the pattern and fills `Hit`'s fields from the
+  capture groups, in the order the fields are declared. Each group is
+  read as its field's type (`int`, `Duration`, an enum, `Option<…>`
+  and so on). The pattern, the group count and the field types are
+  checked before the script runs. A line that does not match is an
+  error naming its number.
 - **`from node T` reads a `Yaml` node into a record.** The typed
   reading that `from yaml T` does on text now works on a node, whether
   it came from `Yaml.parse` or was built in a script:

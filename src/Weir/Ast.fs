@@ -278,6 +278,9 @@ type FromShape =
     // slot — the checker refuses a non-string key; the value is a
     // record shape or any wire-crossable type [D:map-values]
     | FromMap of key: Ty * inner: FromShape
+    // `from regex @"…" T` [D:from-regex]: the literal, its span and
+    // rawness, and the record its groups fill
+    | FromPattern of pat: string * litSpan: Span * raw: bool * inner: FromShape
     // a non-record value type, only under FromMap [D:map-values]
     | FromTy of Ty
 
@@ -1166,6 +1169,8 @@ let rec sexpr (e: Expr) : string =
     | EOrFailForm None -> "(orFail)"
     | EOrFailForm(Some m) -> $"(orFail {sexpr m})"
     | EFrom(fmt, None, _, _) -> $"(from {fmt})"
+    | EFrom(fmt, Some(FromPattern(pat, _, _, FromName ty)), _, _) -> $"(from {fmt} @\"{pat}\" {ty})"
+    | EFrom(fmt, Some(FromPattern _), _, _) -> $"(from {fmt} …)"
     | EFrom(fmt, Some(FromName ty), false, true) -> $"(from {fmt} stream {ty})"
     | EFrom(fmt, Some(FromName ty), false, _) -> $"(from {fmt} {ty})"
     | EFrom(fmt, Some(FromName ty), true, _) -> $"(from {fmt} seq<{ty}>)"
@@ -1189,7 +1194,8 @@ let rec sexpr (e: Expr) : string =
             | FromApp(n, args) -> formatTy (TNamed(n, args))
             | FromAnon fields -> anonRecordName fields
             | FromTy ty -> formatTy ty
-            | FromMap _ -> "…"
+            | FromMap _
+            | FromPattern _ -> "…"
 
         $"(from {fmt} Map<{formatTy k}, {shape}>)"
     | EFrom(fmt, Some(FromTy ty), _, _) -> $"(from {fmt} {formatTy ty})"

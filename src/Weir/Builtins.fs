@@ -10306,6 +10306,11 @@ let builtinDocs: Lazy<Map<string, BuiltinDoc>> =
                 "Read a `Yaml` node into a declared record, the same way `from yaml` does: nested records for maps, seqs for sequences, Option for a key that may be missing, [<Wire \"key\">] for a key that differs from its field, a tagged union by its tag. The node can come from `Yaml.parse` or be built in a script, so a function that turns any text into nodes gets typed reading for free. An error names the field path. One node gives one value; map it over many."
                 None
                 (Some "Use it as a pipe stage: `YMap [(\"n\", YInt 1)] |> from node Tick`.")
+            "from regex",
+            bd
+                "Read each line through a regex into a declared record: `from regex @\"…\" T`. The pattern's capture groups fill T's fields in the order they are declared, one group per field, and each group's text is read as the field's type: string, int, float, bool, Duration, Size, Instant, an enum or a validated type, bare or under Option or Result. The pattern and the field count are checked before the script runs. A blank line is skipped; a line the pattern does not match is an error naming its number, so keep the matching lines first with `Seq.where (Str.isMatch …)` when the text is mixed. Lazy, one record per line."
+                None
+                (Some "Use it as a pipe stage: `File.read \"access.log\" |> from regex @\"^(\\S+) .* (\\d{3})$\" Hit`.")
             "from xml",
             bd
                 "Parse one XML document (a .csproj, .slnx or any XML) into a declared record. The root element is the record, and each field matches a child element by local name (a default xmlns is ignored). Use [<Attr>] to read an attribute, [<Elem \"X\">] for a repeated child, and a nested record for a child element. All values are text: fields are string, Option<string>, a record, or a seq of these, so declare a number as string and convert it with Str.toInt. Reading only; there is no `to xml`."

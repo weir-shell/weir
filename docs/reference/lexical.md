@@ -68,7 +68,7 @@ A keyword can't be used as a name — `let let = 1` is refused with
 | reserved for a helpful error | `return`, `while` |
 
 After `within` comes the kind of scope: `cd`, `env`, `lock`, `proc`, `serve`, `tmp`.
-Data is read with `from` (`csv`, `json`, `jsonl`, `node`, `table`, `toml`, `xml`, `yaml`) and written with `to`
+Data is read with `from` (`csv`, `json`, `jsonl`, `node`, `regex`, `table`, `toml`, `xml`, `yaml`) and written with `to`
 (`csv`, `json`, `jsonl`, `yaml`). A `within`'s block may end with `until stopped`.
 These words are special only in those positions; anywhere else they are
 ordinary names.

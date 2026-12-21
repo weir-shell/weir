@@ -6,6 +6,7 @@
       "json",
       "jsonl",
       "node",
+      "regex",
       "table",
       "toml",
       "xml",

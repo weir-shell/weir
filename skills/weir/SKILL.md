@@ -2163,6 +2163,8 @@ doc |> Yaml.merge p |> to yaml |> Seq.iter print
   `Yaml.parse`) into a record or tagged union by the YAML field law;
   errors name the field path. Many: `nodes |> Seq.map (from node T)`.
   A `YStr` never fits `int`/`bool`; `Yaml.plain "80"` is untyped text.
+- `lines |> from regex @"(\S+) (\d+)" T`: a record per line, one
+  group per field in declaration order, typed as Regex groups are.
 - TOML is a READ-ONLY typed boundary: `from toml T` reads
   ONE document (TOML 1.1, so 1.0 too) into a record or tagged union —
   the YAML field law (records, seqs, `Option`, `[<Wire "key">]`,
