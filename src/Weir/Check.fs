@@ -199,6 +199,8 @@ and TypedKind =
     | TEFromYaml of tyName: string * shape: Yaml.Shape * stream: bool
     // from toml T [D:from-toml]: the yaml shape, read through the toml parser
     | TEFromToml of tyName: string * shape: Yaml.Shape
+    // from node T [D:from-node]: the same shape, read from a Yaml node
+    | TEFromNode of tyName: string * shape: Yaml.Shape
     // `e |> try [result]` [D:try-form]: e evaluated inside a capture
     | TETry of body: TypedExpr * mode: TryMode
     // `e |> orFail [msg]` [D:orfail-form]: `site` is a unit node at the
@@ -7168,7 +7170,14 @@ let rec private infer (ctx: Ctx) (env: TypeEnv) (expr: Expr) : Result<TypedExpr,
             do!
                 // the stream cardinality word is YAML's [D:wire-unions] —
                 // json's stream form is the thing literally named jsonl
-                if fmt = "toml" && (seqOf || mapOf || streamOf) then
+                if fmt = "node" && (seqOf || mapOf || streamOf) then
+                    // one node, one value [D:from-node]
+                    let n = defaultArg tyName "T"
+
+                    err
+                        expr.Span
+                        $"'from node' reads one node into one value — write from node {n}, and map it over many: nodes |> Seq.map (from node {n})"
+                elif fmt = "toml" && (seqOf || mapOf || streamOf) then
                     // a TOML document is one table [D:from-toml]
                     let n = defaultArg tyName "T"
                     err expr.Span $"'from toml' reads one document, and its top level is a table — write from toml {n}"
@@ -7425,6 +7434,37 @@ let rec private infer (ctx: Ctx) (env: TypeEnv) (expr: Expr) : Result<TypedExpr,
                             expr.Span
                             $"'{name}' is an untagged union — a union crosses the wire with [<Tag \"field\">] on its declaration"
                 | None -> return! err expr.Span (unknownTypeMsg env name)
+            // from node T reads a Yaml node -> T [D:from-node]: the yaml
+            // shape and binder, over a node a script built or parsed
+            | "node", Some name ->
+                let nodeShape ty =
+                    yamlShape expr.Span env Set.empty "" ty
+                    |> Result.mapError (fun e -> {
+                        e with
+                            Message = e.Message.Replace("yaml", "node")
+                    })
+
+                match typeDefFor env name with
+                | Some def when
+                    (match def with
+                     | Record d -> d.Params.IsEmpty
+                     | Union u -> u.Tag.IsSome || u.Validated.IsSome)
+                    ->
+                    let! shape = nodeShape (TNamed(name, []))
+
+                    return {
+                        Kind = TEFromNode(name, shape)
+                        Ty = TFun(TNamed("Yaml", []), TNamed(name, []))
+                        Span = expr.Span
+                    }
+                | Some(Record _) -> return! err expr.Span $"'from node' needs a monomorphic record; '{name}' is generic"
+                | Some(Union _) ->
+                    return!
+                        err
+                            expr.Span
+                            $"'{name}' is an untagged union — a union crosses the wire with [<Tag \"field\">] on its declaration"
+                | None -> return! err expr.Span (unknownTypeMsg env name)
+            | "node", None -> return! err expr.Span "'from node' needs a record name, e.g. from node Tick"
             | "toml", None ->
                 return!
                     err
@@ -7522,7 +7562,8 @@ let rec private infer (ctx: Ctx) (env: TypeEnv) (expr: Expr) : Result<TypedExpr,
                         expr.Span
                         "'from csv' needs a row record name, e.g. from csv Order — it yields seq<Order>; #infer drafts one from a sample"
             | fmt, _ ->
-                return! err expr.Span $"unknown format '{fmt}'; available: json, jsonl, yaml, toml, xml, table, csv"
+                return!
+                    err expr.Span $"unknown format '{fmt}'; available: json, jsonl, yaml, toml, xml, table, csv, node"
         }
     | ETo _ -> err expr.Span "'to json' / 'to yaml' can only be used as a pipe stage, e.g. xs |> to json"
     | EYaml(tpl, schema, patchBy) ->
@@ -9361,6 +9402,7 @@ let childExprs (te: TypedExpr) : TypedExpr list =
     | TEFrom _
     | TEFromYaml _
     | TEFromToml _
+    | TEFromNode _
     | TETo _ -> []
     | TETry(b, _) -> [ b ]
     | TEOrFail(b, m, site) -> b :: (Option.toList m @ [ site ])
@@ -9466,6 +9508,7 @@ let tryPickChild (f: TypedExpr -> 'a option) (te: TypedExpr) : 'a option =
     | TEFrom _
     | TEFromYaml _
     | TEFromToml _
+    | TEFromNode _
     | TETo _
     | TEDur _
     | TEFloat _
@@ -9610,6 +9653,7 @@ let iterChildren (f: TypedExpr -> unit) (te: TypedExpr) : unit =
     | TEFrom _
     | TEFromYaml _
     | TEFromToml _
+    | TEFromNode _
     | TETo _
     | TEDur _
     | TEFloat _

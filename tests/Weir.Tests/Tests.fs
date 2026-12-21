@@ -54,6 +54,7 @@ let allTests =
         runsCommandReifierTests
         hoverReflowTests
         tomlTests
+        fromNodeTests
         tryTests
         callSiteTests
         orFailTests

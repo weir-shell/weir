@@ -2159,6 +2159,9 @@ let p = yaml patch
         tier: $-
 doc |> Yaml.merge p |> to yaml |> Seq.iter print
 ```
+- `node |> from node T` reads ONE `Yaml` node (built, or from
+  `Yaml.parse`) into a record or tagged union by the YAML field law;
+  errors name the field path. Many: `nodes |> Seq.map (from node T)`.
 - TOML is a READ-ONLY typed boundary: `from toml T` reads
   ONE document (TOML 1.1, so 1.0 too) into a record or tagged union —
   the YAML field law (records, seqs, `Option`, `[<Wire "key">]`,

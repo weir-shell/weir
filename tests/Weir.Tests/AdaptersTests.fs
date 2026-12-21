@@ -10300,6 +10300,82 @@ let httpDxTests =
 
 // from toml [D:from-toml] — the vendored toml-test suite (TOML 1.1.0 file
 // list), truncation robustness, and the yaml-binder path
+let fromNodeTests =
+    // a self-checking script: it `fail`s on any wrong value
+    let runs (lines: string list) label =
+        let td =
+            Path.Combine(Path.GetTempPath(), "weir-node-" + System.Guid.NewGuid().ToString "N")
+
+        Directory.CreateDirectory td |> ignore
+
+        try
+            let f = Path.Combine(td, "v.weir")
+            File.WriteAllLines(f, lines)
+            Expect.isEmpty (errorMsgsIn "v.weir" lines) $"{label}: checks clean"
+            Expect.equal (Weir.Script.run f []) 0 $"{label}: runs clean"
+        finally
+            Directory.Delete(td, true)
+
+    let expectErr (expr: string) (expected: string) =
+        $"match {expr} |> try result with | Error m when m == {expected} -> () | other -> fail (show other)"
+
+    let types = [
+        "type Port = { name: string; port: int }"
+        "type Svc = { name: string; up: bool; ports: seq<Port>; note: Option<string>; labels: seq<string * string> }"
+    ]
+
+    testSequenced
+    <| testList "from node [D:from-node]" [
+        test "a node built in a script reads as the declared record, the yaml field law" {
+            runs
+                (types
+                 @ [
+                     "let node = YMap [(\"name\", YStr \"api\"); (\"up\", YBool true); (\"ports\", YSeq [YMap [(\"name\", YStr \"http\"); (\"port\", YInt 80)]]); (\"labels\", YMap [(\"tier\", YStr \"web\")]); (\"extra\", YNull)]"
+                     "let s = node |> from node Svc"
+                     "if s.name <> \"api\" || not s.up then fail (show s)"
+                     "if (s.ports |> Seq.map (fun p -> p.port) |> Seq.sum) <> 80 then fail (show s)"
+                     "if s.note <> None then fail (show s)"
+                     "if (s.labels |> Seq.map (fun (k, v) -> k + \"=\" + v) |> Str.join \",\") <> \"tier=web\" then fail (show s)"
+                 ])
+                "built"
+        }
+        test "a parsed node reads the same way, and one decoder maps over many" {
+            runs
+                (types
+                 @ [
+                     "let s = [\"name: db\"; \"up: false\"; \"ports: []\"] |> Yaml.parse |> from node Svc"
+                     "if s.name <> \"db\" || s.up then fail (show s)"
+                     "let names = [YMap [(\"name\", YStr \"a\"); (\"port\", YInt 1)]; YMap [(\"name\", YStr \"b\"); (\"port\", YInt 2)]] |> Seq.map (from node Port) |> Seq.map (fun p -> p.name) |> Str.join \",\""
+                     "if names <> \"a,b\" then fail names"
+                 ])
+                "parsed"
+        }
+        test "a failure names the field path, there being no line" {
+            runs
+                (types
+                 @ [
+                     expectErr
+                         "(YMap [(\"name\", YStr \"api\"); (\"up\", YBool true); (\"ports\", YSeq [YMap [(\"name\", YStr \"http\"); (\"port\", YStr \"eighty\")]])] |> from node Svc)"
+                         "\"from node: ports[0].port: a YStr is a string; this field expects int\""
+                     expectErr
+                         "(YMap [(\"name\", YStr \"http\")] |> from node Port)"
+                         "\"from node: missing field 'port' in 'Port' — if the field is sometimes absent, declare it Option<…>; a type drafted from a sample only sees what the sample had\""
+                     expectErr "(YSeq [] |> from node Port)" "\"from node: expected a mapping (Port), got a sequence\""
+                 ])
+                "errors"
+        }
+        test "the input is a node, and one node is one value" {
+            let lines = types @ [ "let s = [\"name: x\"] |> from node Port"; "print (show s)" ]
+            let msgs = errorMsgsIn "n.weir" lines
+            Expect.isTrue (msgs |> List.exists (fun m -> m.Contains "expected Yaml, got seq<string>")) $"{msgs}"
+
+            let many =
+                errorMsgsIn "m.weir" (types @ [ "let s = YSeq [] |> from node seq<Port>"; "print (show s)" ])
+
+            Expect.isTrue (many |> List.exists (fun m -> m.Contains "nodes |> Seq.map (from node Port)")) $"{many}"
+        }
+    ]
+
 let tomlTests =
     let suiteRoot =
         let rec up (d: System.IO.DirectoryInfo) =

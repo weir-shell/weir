@@ -2561,6 +2561,13 @@
       "pointer": "Use it as a pipe stage: \u0060xs |\u003E from jsonl Config\u0060."
     },
     {
+      "name": "from node",
+      "signature": null,
+      "summary": "Read a \u0060Yaml\u0060 node into a declared record, the same way \u0060from yaml\u0060 does: nested records for maps, seqs for sequences, Option for a key that may be missing, [\u003CWire \u0022key\u0022\u003E] for a key that differs from its field, a tagged union by its tag. The node can come from \u0060Yaml.parse\u0060 or be built in a script, so a function that turns any text into nodes gets typed reading for free. An error names the field path. One node gives one value; map it over many.",
+      "example": null,
+      "pointer": "Use it as a pipe stage: \u0060YMap [(\u0022n\u0022, YInt 1)] |\u003E from node Tick\u0060."
+    },
+    {
       "name": "from table",
       "signature": null,
       "summary": "Parse column-aligned tool output (a header row followed by aligned rows) into declared records, giving a seq\u003CT\u003E. Columns are cut at the header positions, not at every space, so a value with spaces (\u0060Up 2 hours\u0060) stays whole; headers are separated by 2 or more spaces (\u0060CONTAINER ID\u0060 is one column). Fields match headers by their letters and digits, ignoring case (\u0060podTemplateHash\u0060 matches \u0060POD-TEMPLATE-HASH\u0060); \u0060[\u003CWire \u0022HEADER\u0022\u003E]\u0060 matches a header exactly. Cells are trimmed and converted to the field type (string, int, float, bool); for an Option field, an empty or \u0060\u003Cnone\u003E\u0060 cell becomes None. Extra columns and blank lines are ignored, and errors report the line and column. Reading only; there is no \u0060to table\u0060.",
