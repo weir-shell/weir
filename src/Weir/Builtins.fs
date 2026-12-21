@@ -2970,6 +2970,47 @@ let private chunkImpl: Value =
                         })
             | v, _ -> unreachable $"the checker rejects 'chunkBySize' on {formatValue v}"))
 
+// blocks between marker elements [D:seq-split-when]: the marker is
+// dropped, an empty block is not a block
+let private splitWhenImpl: Value =
+    VBuiltin(fun pred ->
+        VBuiltin(fun s ->
+            match s with
+            | VSeq items ->
+                let susp = maySuspend pred
+
+                stagedWith susp items (fun () ->
+                    let buf = ResizeArray<Value>()
+
+                    let k (x: Value) (r: Value) : Step =
+                        match r with
+                        | VBool true when buf.Count > 0 ->
+                            let block = VSeq(buf.ToArray() :> seq<Value>)
+                            buf.Clear()
+                            Emit block
+                        | VBool true -> Skip
+                        | VBool false ->
+                            buf.Add x
+                            Skip
+                        | v -> unreachable $"the checker rejects a non-bool predicate result: {formatValue v}"
+
+                    let st =
+                        if susp then
+                            stageCalling (fun () -> pred) k
+                        else
+                            stage (fun x -> k x (apply pred x))
+
+                    {
+                        st with
+                            Finish =
+                                fun () ->
+                                    if buf.Count > 0 then
+                                        [ VSeq(buf.ToArray() :> seq<Value>) ]
+                                    else
+                                        []
+                    })
+            | v -> unreachable $"the checker rejects 'splitWhen' on {formatValue v}"))
+
 let private takeWhileImpl: Value =
     VBuiltin(fun pred ->
         VBuiltin(fun s ->
@@ -3572,6 +3613,7 @@ let private seqMembers: (string * Ty * Value) list = [
     "indexed", TFun(TSeq tA, TSeq(TTuple [ TInt; tA ])), indexedImpl
     "rev", TFun(TSeq tA, TSeq tA), revImpl
     "chunkBySize", TFun(TInt, TFun(TSeq tA, TSeq(TSeq tA))), chunkImpl
+    "splitWhen", TFun(TFun(tA, TBool), TFun(TSeq tA, TSeq(TSeq tA))), splitWhenImpl
     "takeWhile", TFun(TFun(tA, TBool), TFun(TSeq tA, TSeq tA)), takeWhileImpl
     "skipWhile", TFun(TFun(tA, TBool), TFun(TSeq tA, TSeq tA)), skipWhileImpl
     "countBy", TFun(TFun(tA, tB), TFun(TSeq tA, TSeq(TTuple [ tB; TInt ]))), countByImpl
@@ -8906,6 +8948,12 @@ let builtinDocs: Lazy<Map<string, BuiltinDoc>> =
                 (Some "[1; 2; 3; 4; 5] |> Seq.chunkBySize 2 |> Seq.map Seq.freeze |> Seq.freeze")
                 None
             |> named [ "n"; "xs" ]
+            "Seq.splitWhen",
+            bd
+                "Split into blocks at each element the predicate marks, lazily: the marker is dropped and the elements between two markers are one block. Empty blocks are skipped, so repeated, leading and trailing markers add nothing. The way to read text whose records are separated by a line, such as a blank one."
+                (Some "[\"a\"; \"b\"; \"\"; \"c\"] |> Seq.splitWhen Str.isEmpty |> Seq.map Seq.freeze |> Seq.freeze")
+                None
+            |> named [ "pred"; "xs" ]
             "Seq.takeWhile",
             bd
                 "The leading elements for which the predicate holds, lazily; stops at the first one that fails."

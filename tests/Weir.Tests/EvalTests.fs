@@ -1594,6 +1594,18 @@ let chooseTests =
                 "[1..5] |> Seq.chunkBySize 2 |> Seq.map Seq.sum |> Seq.map (fun x -> $\"{x}\") |> Str.join \",\""
                 (VStr "3,7,5")
 
+            // blocks between markers [D:seq-split-when]: the marker is
+            // dropped; repeated, leading and trailing markers add no block
+            expectValue
+                "[0; 0; 1; 2; 0; 0; 3; 0] |> Seq.splitWhen (fun x -> x == 0) |> Seq.map Seq.sum |> Seq.map (fun x -> $\"{x}\") |> Str.join \",\""
+                (VStr "3,3")
+
+            expectValue "[] |> Seq.splitWhen (fun x -> x == 0) |> Seq.length" (VInt 0L)
+
+            expectValue
+                "let xs = [1; 0; 2] |> Seq.splitWhen (fun x -> x == 0) in Seq.length xs + Seq.length xs"
+                (VInt 4L)
+
             expectValue
                 "[1; 2; 3] |> Seq.collect (fun x -> (Seq.initInfinite id) |> Seq.take x) |> Seq.take 4 |> Seq.map (fun x -> $\"{x}\") |> Str.join \",\""
                 (VStr "0,0,1,0")
@@ -5006,6 +5018,10 @@ let seqGapsTests =
         pullPin "indexed" 3 "(Seq.initInfinite id) |> Seq.indexed |> Seq.map (fun (i, x) -> i) |> Seq.take 2"
         pullPin "chunkBySize" 4 "(Seq.initInfinite id) |> Seq.chunkBySize 3 |> Seq.take 1 |> Seq.map Seq.freeze"
         pullPin "takeWhile" 4 "(Seq.initInfinite id) |> Seq.takeWhile (fun x -> x < 2)"
+        pullPin
+            "splitWhen"
+            4
+            "(Seq.initInfinite id) |> Seq.splitWhen (fun x -> x % 3 == 2) |> Seq.take 1 |> Seq.map Seq.freeze"
         pullPin "skipWhile" 4 "(Seq.initInfinite id) |> Seq.skipWhile (fun x -> x < 2) |> Seq.take 1"
         pullPin "scan" 3 "(Seq.initInfinite id) |> Seq.scan (fun acc x -> acc + x) 0 |> Seq.take 2"
         pullPin "distinctBy" 3 "(Seq.initInfinite id) |> Seq.distinctBy (fun x -> x) |> Seq.take 2"

@@ -211,7 +211,7 @@ by default:
 - transform: `map`, `where`, `collect`, `fold`, `reduce`, `scan`
 - order: `sort`, `sortBy`, `max`, `minBy`
 - group: `groupBy`, `countBy`, `distinctBy`
-- slice and search: `indexed`, `chunkBySize`, `takeWhile`, `find`,
+- slice and search: `indexed`, `chunkBySize`, `splitWhen`, `takeWhile`, `find`,
   `pick`, and their `try` variants
 
 `Seq.sum` and `Seq.average` work on ints, floats, sizes and durations
