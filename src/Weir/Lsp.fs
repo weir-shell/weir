@@ -2921,7 +2921,7 @@ let private adapterFormHover (text: string) (jcol: int) : string option =
     match wordAt text jcol with
     | Some "from" ->
         Some(
-            "from <adapter> [T] — parse a text line stream into typed values. Adapters: "
+            "from <adapter> [T] — parse a text line stream (or, for node, a Yaml node) into typed values. Adapters: "
             + (Builtins.adapterNames "from" |> String.concat ", ")
         )
     | Some "to" ->
