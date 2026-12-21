@@ -2478,6 +2478,13 @@
           "summary": "Parse one YAML document (the same strict subset) into Yaml nodes without a declared type. Every key is kept, including ones \u0060from yaml T\u0060 would drop. Scalar types follow the same rules as in a \u0060yaml\u0060 block: unquoted true/3/1.5 become YBool/YInt/YFloat, quoted or block scalars become YStr, and empty values become YNull.",
           "example": "[\u0022replicas: 3\u0022] |\u003E Yaml.parse",
           "pointer": null
+        },
+        {
+          "name": "plain",
+          "signature": "Yaml.plain (text: string) : Yaml",
+          "summary": "The node a piece of text is when nothing says its type, read as an unquoted YAML scalar is: \u002280\u0022 is a YInt, \u00220.5\u0022 a YFloat, \u0022true\u0022 a YBool and anything else a YStr. For a function that splits text into keys and values and leaves the typing to \u0060from node T\u0060: a field declared \u0060int\u0060 takes \u002280\u0022, a field declared \u0060string\u0060 takes it too, as its text. Empty text is an empty string.",
+          "example": "Yaml.plain \u002280\u0022",
+          "pointer": null
         }
       ]
     }

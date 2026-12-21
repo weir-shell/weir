@@ -8268,8 +8268,19 @@ let private inferShapeImpl (fmt: Infer.Format) : Value =
             VStr(Infer.inferShapeText Parser.keywords taken fmt "Root" lines)
         | v -> unreachable $"the checker rejects 'inferShape' on {formatValue v}")
 
+// text as an unquoted scalar reads it [D:yaml-plain]: the node a framing
+// function makes from a string it has not typed; empty text is an empty
+// string, there being no document to be absent from
+let private yamlPlainImpl: Value =
+    VBuiltin(fun v ->
+        match v with
+        | VStr "" -> VUnion("YStr", Some(VStr ""))
+        | VStr s -> yamlScalarValue s false
+        | v -> unreachable $"the checker rejects 'Yaml.plain' on {formatValue v}")
+
 let private yamlModuleMembers: (string * Ty * Value) list = [
     "parse", TFun(TSeq TStr, TNamed("Yaml", [])), yamlParseImpl
+    "plain", TFun(TStr, TNamed("Yaml", [])), yamlPlainImpl
     "merge", TFun(TNamed("YamlPatch", []), TFun(TNamed("Yaml", []), TNamed("Yaml", []))), yamlMergeImpl
     "inferShape", TFun(TSeq TStr, TStr), inferShapeImpl Infer.Yaml
 ]
@@ -10322,6 +10333,12 @@ let builtinDocs: Lazy<Map<string, BuiltinDoc>> =
                 (Some "[\"replicas: 3\"] |> Yaml.parse")
                 None
              |> named [ "lines" ])
+            "Yaml.plain",
+            (bd
+                "The node a piece of text is when nothing says its type, read as an unquoted YAML scalar is: \"80\" is a YInt, \"0.5\" a YFloat, \"true\" a YBool and anything else a YStr. For a function that splits text into keys and values and leaves the typing to `from node T`: a field declared `int` takes \"80\", a field declared `string` takes it too, as its text. Empty text is an empty string."
+                (Some "Yaml.plain \"80\"")
+                None
+             |> named [ "text" ])
             "Yaml.merge",
             (bd
                 "Apply a `yaml patch` block to a document. The patch's structure says where each change goes: mappings are merged recursively; sequence items are appended if missing, or updated/removed by the key given with `by=<key>`; scalars are replaced; `$-` removes a key or a matching item. The order of entries does not matter and applying a patch twice changes nothing more. Write the result with `to yaml`."

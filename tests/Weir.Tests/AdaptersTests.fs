@@ -10364,6 +10364,20 @@ let fromNodeTests =
                  ])
                 "errors"
         }
+        test "Yaml.plain is text nothing has typed: the field decides [D:yaml-plain]" {
+            runs
+                [
+                    "type Ev = { id: Option<int>; data: string; live: bool }"
+                    "if show (Yaml.plain \"80\", Yaml.plain \"0.5\", Yaml.plain \"true\", Yaml.plain \"x y\", Yaml.plain \"\") <> \"(YInt 80, YFloat (0.5), YBool true, YStr \\\"x y\\\", YStr \\\"\\\")\" then fail \"plain\""
+                    "let node pairs = pairs |> Seq.map (fun (k, v) -> (k, Yaml.plain v)) |> YMap"
+                    "let e = node [(\"id\", \"1\"); (\"data\", \"42\"); (\"live\", \"true\")] |> from node Ev"
+                    "if e.id <> Some 1 || e.data <> \"42\" || not e.live then fail (show e)"
+                    expectErr
+                        "(node [(\"id\", \"x\"); (\"data\", \"d\"); (\"live\", \"true\")] |> from node Ev)"
+                        "\"from node: id: a YStr is a string; this field expects int\""
+                ]
+                "plain"
+        }
         test "the input is a node, and one node is one value" {
             let lines = types @ [ "let s = [\"name: x\"] |> from node Port"; "print (show s)" ]
             let msgs = errorMsgsIn "n.weir" lines

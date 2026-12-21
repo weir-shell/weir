@@ -248,6 +248,10 @@ print $"{p.name} {p.port}"
 - A `YStr` is a string: it is refused for an `int`, `float` or `bool`
   field, as a quoted YAML scalar is. A `YInt` or `YFloat` reads into a
   `string` field as its text.
+- `Yaml.plain text` makes the node for text nothing has typed yet,
+  read as an unquoted YAML scalar is: `Yaml.plain "80"` fits an `int`
+  field and a `string` field alike. Use it when splitting text into
+  keys and values; empty text is an empty string.
 - An error names the field path, since a node has no line:
   `from node: ports[0].port: a YStr is a string; this field expects int`.
 - One node gives one value. For many, map it:

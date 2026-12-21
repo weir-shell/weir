@@ -2162,6 +2162,7 @@ doc |> Yaml.merge p |> to yaml |> Seq.iter print
 - `node |> from node T` reads ONE `Yaml` node (built, or from
   `Yaml.parse`) into a record or tagged union by the YAML field law;
   errors name the field path. Many: `nodes |> Seq.map (from node T)`.
+  A `YStr` never fits `int`/`bool`; `Yaml.plain "80"` is untyped text.
 - TOML is a READ-ONLY typed boundary: `from toml T` reads
   ONE document (TOML 1.1, so 1.0 too) into a record or tagged union —
   the YAML field law (records, seqs, `Option`, `[<Wire "key">]`,
@@ -3108,7 +3109,7 @@ not the teaching.
 - `Uuid`: `fromBytes` `instant` `max` `nil` `ns` `parse` `toBytes` `toString` `tryParse` `v4` `v5` `v7` `v7At` `version`
 - `Json`: `inferShape`
 - `Table`: `inferShape` `render`
-- `Yaml`: `parse` `merge` `inferShape`
+- `Yaml`: `parse` `plain` `merge` `inferShape`
 - `Graph`: `reach`
 - `Frontier`: `fold`
 - `Tree`: `fold` `walk`
