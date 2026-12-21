@@ -10378,6 +10378,31 @@ let fromNodeTests =
                 ]
                 "plain"
         }
+        test
+            "under a Secret-holding type a failure withholds the document's text, the top level included [D:from-secret-excerpt]" {
+            let withheldAt (place: string) =
+                $"\"from node: {place}: the value does not read as its declared type, <excerpt withheld: the type holds a Secret>\""
+
+            runs
+                [
+                    "[<Tag \"kind\">]"
+                    "type Cred = | Token of {| token: Secret |} | Pass of {| pass: Secret |}"
+                    "type Pin = Pin of string validate p = if Str.length p <> 4 then fail $\"not a pin: {p}\""
+                    "type Vault = { pin: Pin; key: Secret }"
+                    "type Box = { cred: Cred; n: int }"
+                    expectErr
+                        "(YMap [(\"kind\", YStr \"S3CRET\"); (\"token\", YStr \"t\")] |> from node Cred)"
+                        (withheldAt "the top level")
+                    expectErr
+                        "(YMap [(\"n\", YInt 1); (\"cred\", YMap [(\"kind\", YStr \"S3CRET\")])] |> from node Box)"
+                        (withheldAt "cred")
+                    expectErr
+                        "(YMap [(\"pin\", YStr \"S3CRET\"); (\"key\", YStr \"k\")] |> from node Vault)"
+                        (withheldAt "pin")
+                    expectErr "(YSeq [YStr \"S3CRET\"] |> from node Vault)" (withheldAt "the top level")
+                ]
+                "withheld"
+        }
         test "the input is a node, and one node is one value" {
             let lines = types @ [ "let s = [\"name: x\"] |> from node Port"; "print (show s)" ]
             let msgs = errorMsgsIn "n.weir" lines

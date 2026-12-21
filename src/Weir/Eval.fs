@@ -5452,9 +5452,20 @@ and private nodeFromRaw (shape: Yaml.Shape) : Value =
             else
                 "from node: " + msg.Substring "from yaml: ".Length
 
+        // under a Secret-holding type the detail is withheld here, by the
+        // place and not by the message's shape [D:from-secret-excerpt]: a
+        // top-level failure has no path for withholdDetail to keep
+        let withheld (path: string) =
+            let place = if path = "" then "the top level" else path
+            failwith $"from node: {place}: the value does not read as its declared type, {secretExcerpt}"
+
+        let secret = shapeHoldsSecret shape
+
         try
             yamlConvert shape (nodeOfValue v)
         with
+        | YamlInvalid(path, _, _) when secret -> withheld path
+        | Failure _ when secret -> withheld ""
         | YamlInvalid(path, _, msg) ->
             let at = if path = "" then "" else $"{path}: "
             failwith (worded $"from node: {at}{msg}")
