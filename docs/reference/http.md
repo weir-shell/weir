@@ -104,6 +104,44 @@ within serve srv handler=app
 - **Reconnecting is yours.** Keep the last position you handled and
   send it with the next request.
 
+### Server-sent events
+
+An event stream is blocks of `key: value` lines with a blank line
+after each. `Seq.splitWhen` cuts the blocks as they
+arrive, and [`from node T`](adapters.md#nodes-from-node-t) reads each
+into a record:
+
+```weir
+type Event = { event: Option<string>; id: Option<int>; data: string }
+type Tick = { n: int }
+
+let events lines =
+    lines
+    |> Seq.splitWhen Str.isEmpty
+    |> Seq.map (fun block ->
+        let fields = block |> Seq.choose (function | Regex @"^([^:]+): ?(.*)$" (k, v) -> Some (k, v) | _ -> None) |> Seq.freeze
+        let data = fields |> Seq.where (fun (k, _) -> k == "data") |> Seq.map (fun (_, v) -> v) |> Str.join "\n"
+        let rest = fields |> Seq.where (fun (k, _) -> k <> "data") |> Seq.map (fun (k, v) -> (k, Yaml.plain v))
+        YMap (Seq.append [("data", YStr data)] rest |> Seq.freeze) |> from node Event)
+
+let feed = Seq.initInfinite (fun i -> [": keep-alive"; "event: tick"; $"id: {i}"; $"data: {{\"n\": {i}}}"; ""]) |> Seq.collect id
+let app = fun rq -> feed |> Reply.lines 200
+
+within serve srv handler=app
+    match Http.get $"http://127.0.0.1:{Server.port srv}/events" |> Http.stream |> try result with
+    | Error why -> print $"cannot subscribe: {why}"
+    | Ok stream ->
+        for ev in stream |> Http.lines |> events |> Seq.take 3 do
+            let tick = [ev.data] |> from json Tick
+            print $"{ev.event} {ev.id} n={tick.n}"
+```
+
+- A `:` line is a comment and matches no field. Several `data` lines
+  are one value, joined with a line break.
+- `Yaml.plain` leaves the typing to the record: `id` reads as an
+  `int` here and would read as a `string` under another type.
+- `id` is the position to send as `Last-Event-ID` when reconnecting.
+
 Waiting on a line holds no thread, so a handler that relays an
 upstream stream, or a fan-out over many subscriptions, costs no thread
 per idle reader.
