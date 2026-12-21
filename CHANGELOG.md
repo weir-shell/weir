@@ -4,6 +4,13 @@
 
 ### Added
 
+- **`Seq.splitWhen` cuts a sequence into blocks.** Text whose records
+  are separated by a marker line, such as a blank one, reads as
+  `lines |> Seq.splitWhen Str.isEmpty`: each run of lines between two
+  markers is one block, and the marker itself is dropped. Empty blocks
+  are skipped, so repeated, leading and trailing markers add nothing.
+  It is lazy, so it works on a stream that never ends, such as
+  `Http.lines`.
 - **`$*xs` passes a sequence as one argument.** The elements of a
   `seq<string>` are joined with a line break into a single word:
   `jira issue create --body $*i.todo`. It is the one-word twin of

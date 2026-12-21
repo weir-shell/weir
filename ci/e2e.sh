@@ -15092,6 +15092,20 @@ if ! diff "$refdump/reference.json" "$ROOT/site/src/data/reference.json" > /dev/
 fi
 echo "e2e ok: reference dump current (docs-json == committed site data)"
 
+# ---- Seq.splitWhen: blocks between marker lines [D:seq-split-when] ----------
+sw=$($BIN -e 'type Tick = { n: int }
+let raw = ["id: 1"; "data: {\"n\": 1}"; ""; ": keep-alive"; ""; "data: {\"n\":"; "data: 2}"; ""]
+let ticks =
+    raw
+    |> Seq.splitWhen Str.isEmpty
+    |> Seq.map (Seq.choose (fun l -> Str.trySplitOnce "data: " l |> Option.map (fun (_, d) -> d)) >> Str.join "")
+    |> Seq.where Str.nonEmpty
+    |> from jsonl Tick
+    |> Seq.freeze
+print $"{ticks}"' 2>&1) || fail "Seq.splitWhen must cut blocks at blank lines: $sw"
+[ "$sw" = "[{ n = 1 }; { n = 2 }]" ] || fail "Seq.splitWhen drifted: $sw"
+echo "e2e ok: Seq.splitWhen — blocks between marker lines, marker dropped, empty blocks skipped"
+
 # ---- Str.fields: the piped-column idiom on the shipped binary [D:str-fields]
 # a kubectl-shaped fixture piped into a script that reads Self.stdin —
 # whitespace runs collapse, so column 2 is Seq.item 1, no regex

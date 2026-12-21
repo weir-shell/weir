@@ -1817,6 +1817,13 @@
           "pointer": null
         },
         {
+          "name": "splitWhen",
+          "signature": "Seq.splitWhen (pred: \u0027a -\u003E bool) (xs: seq\u003C\u0027a\u003E) : seq\u003Cseq\u003C\u0027a\u003E\u003E",
+          "summary": "Split into blocks at each element the predicate marks, lazily: the marker is dropped and the elements between two markers are one block. Empty blocks are skipped, so repeated, leading and trailing markers add nothing. The way to read text whose records are separated by a line, such as a blank one.",
+          "example": "[\u0022a\u0022; \u0022b\u0022; \u0022\u0022; \u0022c\u0022] |\u003E Seq.splitWhen Str.isEmpty |\u003E Seq.map Seq.freeze |\u003E Seq.freeze",
+          "pointer": null
+        },
+        {
           "name": "sum",
           "signature": "Seq.sum (xs: seq\u003C\u0027a\u003E) : \u0027a",
           "summary": "Add up the elements: ints, floats, Durations or Sizes, and the total is the same type. An empty sequence sums to that type\u0027s zero. Raises on integer overflow or a non-finite float total.",
