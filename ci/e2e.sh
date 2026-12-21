@@ -15120,21 +15120,6 @@ print (show (YMap [("name", YStr "api"); ("ports", YSeq [YMap [("name", YStr "ht
 echo "$fn" | grep -qF 'from node: ports[0].port: a YStr is a string; this field expects int' || fail "from node must name the field path: $fn"
 echo "e2e ok: from node — a built or parsed node reads as the declared record; a failure names the field path"
 
-# ---- from regex: a record per line [D:from-regex] --------------------------
-fr=$($BIN -e 'type Level = Info | Warn | Error
-type Hit = { ip: string; status: int; took: Option<Duration>; level: Level }
-let log = ["10.0.0.1 200 12ms Info"; ""; "10.0.0.2 500 - error"]
-let hits = log |> from regex @"^(\S+) (\d{3}) (\S+) (\w+)$" Hit |> Seq.freeze
-print $"{hits |> Seq.where (fun h -> h.status >= 500) |> Seq.map (fun h -> h.ip) |> Str.join ","} {show (hits |> Seq.map (fun h -> h.took) |> Seq.freeze)}"' 2>&1) || fail "from regex must read a record per line: $fr"
-[ "$fr" = "10.0.0.2 [Some (12ms); None]" ] || fail "from regex drifted: $fr"
-fr=$($BIN -e 'type KV = { k: string; v: int }
-print (show (["a 1"; "junk"] |> from regex @"^(\w+) (\d+)$" KV |> Seq.freeze))' 2>&1) && fail "a line the pattern does not match must be refused: $fr"
-echo "$fr" | grep -qF 'from regex: line 2: junk does not match' || fail "from regex must name the unmatched line: $fr"
-fr=$($BIN -e 'type KV = { k: string; v: int }
-print (show (["a 1"] |> from regex @"^(\w+) \d+$" KV |> Seq.freeze))' 2>&1) && fail "a group count off the field count must be refused at check: $fr"
-echo "$fr" | grep -qF "this regex has 1 capture group(s) and 'KV' has 2 field(s)" || fail "the group-count teaching drifted: $fr"
-echo "e2e ok: from regex — a record per line, groups to fields in order; an unmatched line and a wrong group count are named"
-
 # ---- Str.fields: the piped-column idiom on the shipped binary [D:str-fields]
 # a kubectl-shaped fixture piped into a script that reads Self.stdin —
 # whitespace runs collapse, so column 2 is Seq.item 1, no regex

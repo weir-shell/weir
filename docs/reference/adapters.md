@@ -228,32 +228,6 @@ The `yaml` template literal (checked structure, splices as nodes,
 `schema=`) is covered in the [guide](../GUIDE.md#commands-and-processes);
 vendoring schemas is on the [tooling page](../tooling.md#yaml-schemas).
 
-## Lines by pattern: `from regex`
-
-`from regex @"…" T` reads one record per line: the pattern's capture
-groups fill `T`'s fields in the order they are declared.
-
-```weir
-type Level = Info | Warn | Error
-type Hit = { ip: string; status: int; took: Option<Duration>; level: Level }
-let log = ["10.0.0.1 200 12ms Info"; "10.0.0.2 500 - error"]
-let hits = log |> from regex @"^(\S+) (\d{3}) (\S+) (\w+)$" Hit
-print $"{hits |> Seq.where (fun h -> h.status >= 500) |> Seq.length}"
-```
-
-- One group per field. The group count, the pattern and the field
-  types are checked before the script runs. Named groups are refused,
-  as everywhere in weir: the record's fields name them.
-- A group's text is read as its field's type: `string`, `int`,
-  `float`, `bool`, `Duration`, `Size`, `Instant`, an enum or a
-  validated type. Under `Option` text that cannot be read is `None`;
-  under `Result<_, string>` it is the reason; bare, it is an error
-  naming the line and the field.
-- A blank line is skipped. A line the pattern does not match is an
-  error naming its number; when the text is mixed, keep the matching
-  lines first: `|> Seq.where (Str.isMatch @"…")`.
-- It is lazy, so it reads a stream as it arrives.
-
 ## Nodes: `from node T`
 
 `from node T` reads one `Yaml` node into a declared record or tagged

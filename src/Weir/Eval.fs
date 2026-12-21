@@ -6611,54 +6611,6 @@ let private boundaryScalar (ty: Ty) (raw: string) : Result<Value, string> =
 
     wrapped |> Result.map (wrapOpt ty)
 
-// from regex @"…" T [D:from-regex]: one record per line, group i the
-// i-th field's text; a blank line is no record, a line the pattern does
-// not match is refused by its number
-let private regexFromImpl (name: string) (pat: string) (fields: (string * RegexRead) list) : Value =
-    VBuiltin(fun v ->
-        match v with
-        | VSeq lines ->
-            let rx =
-                match compileRegex pat with
-                | Ok rx -> rx
-                | Error msg -> unreachable $"the checker rejects invalid regex literals: {msg}"
-
-            VSeq(
-                lines
-                |> Seq.mapi (fun i l -> i + 1, l)
-                |> Seq.choose (fun (lineNo, l) ->
-                    match l with
-                    | VStr s when s.Trim() = "" -> None
-                    | VStr s ->
-                        let m = regexGuarded pat s (fun () -> rx.Match s)
-
-                        if not m.Success then
-                            failwith
-                                $"from regex: line {lineNo}: {quoteData (Types.excerpt s)} does not match @\"{Types.excerpt pat}\" — keep the lines that do first: |> Seq.where (Str.isMatch @\"…\")"
-
-                        let fieldValues =
-                            fields
-                            |> List.mapi (fun gi (f, r) ->
-                                let raw = m.Groups[gi + 1].Value
-                                let cur = RunPos.Current
-                                let exact = RunPos.Exact
-                                let read = regexGroupReader.Value r raw
-                                RunPos.Current <- cur
-                                RunPos.Exact <- exact
-
-                                match read, r.Wrap with
-                                | Ok v, RPlain -> f, v
-                                | Ok v, ROption -> f, VUnion("Some", Some v)
-                                | Ok v, RResult -> f, VUnion("Ok", Some v)
-                                | Error _, ROption -> f, VUnion("None", None)
-                                | Error e, RResult -> f, VUnion("Error", Some(VStr e))
-                                | Error e, RPlain -> failwith $"from regex: line {lineNo}: field '{f}': {e}")
-
-                        Some(VRecord(name, fieldValues))
-                    | v -> unreachable $"the checker rejects 'from regex' on non-string elements: {formatValue v}")
-            )
-        | v -> unreachable $"the checker rejects 'from regex' on {formatValue v}")
-
 regexGroupReader.Value <-
     fun r raw ->
         let scalar =
@@ -8641,7 +8593,6 @@ and private evalNode (env: Scope) (te: TypedExpr) : Value =
     | TEFromYaml(_, shape, stream) -> yamlFromImpl shape stream
     | TEFromToml(_, shape) -> tomlFromImpl shape
     | TEFromNode(_, shape) -> nodeFromImpl shape
-    | TEFromRegex(name, pat, fields) -> regexFromImpl name pat fields
     | TEYaml(tpl, _, patchBy) ->
         // a patch district wraps its tree with the merge key — the
         // wrapper ctor cannot be produced from user code or from parsed

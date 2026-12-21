@@ -201,9 +201,6 @@ and TypedKind =
     | TEFromToml of tyName: string * shape: Yaml.Shape
     // from node T [D:from-node]: the same shape, read from a Yaml node
     | TEFromNode of tyName: string * shape: Yaml.Shape
-    // from regex @"…" T [D:from-regex]: the literal and, per field in
-    // declaration order, how its group's text is read
-    | TEFromRegex of tyName: string * pat: string * fields: (string * RegexRead) list
     // `e |> try [result]` [D:try-form]: e evaluated inside a capture
     | TETry of body: TypedExpr * mode: TryMode
     // `e |> orFail [msg]` [D:orfail-form]: `site` is a unit node at the
@@ -502,9 +499,6 @@ let rec private canonShape (env: TypeEnv) (span: Span) (shape: FromShape) : Resu
     | FromMap(k, inner) ->
         canonTy env span k
         |> Result.bind (fun k' -> canonShape env span inner |> Result.map (fun i -> FromMap(k', i)))
-    | FromPattern(pat, litSpan, raw, inner) ->
-        canonShape env span inner
-        |> Result.map (fun i -> FromPattern(pat, litSpan, raw, i))
     | FromAnon fields ->
         let n = anonRecordName fields
 
@@ -7093,72 +7087,6 @@ let rec private infer (ctx: Ctx) (env: TypeEnv) (expr: Expr) : Result<TypedExpr,
                     Span = expr.Span
                 }
         }
-    // from regex @"…" T [D:from-regex]: each line through the pattern,
-    // its groups filling T's fields in declaration order, each read as
-    // a typed Regex group is [D:regex-typed-groups]
-    | EFrom("regex", shape, seqOf, streamOf) ->
-        result {
-            let! shape = shape |> optOk (canonShape env expr.Span)
-            let example = "lines |> from regex @\"(\\S+) (\\d+)\" Hit"
-
-            match shape with
-            | Some(FromPattern(_, litSpan, false, _)) ->
-                return!
-                    err
-                        litSpan
-                        "regex literals are raw: use @\"...\" (or \"\"\"...\"\"\" for patterns containing quotes)"
-            | Some(FromPattern(pat, litSpan, true, FromName name)) when not seqOf && not streamOf ->
-                match compileRegex pat with
-                | Error msg ->
-                    let msg =
-                        msg.Replace(
-                            "weir names captures at the binder, not in the pattern: use a plain (…) group and name it in the binder list",
-                            $"the fields of '{name}' name the groups, in the order they are declared: use plain (…) groups"
-                        )
-
-                    return! err litSpan $"invalid regex: {msg}"
-                | Ok rx ->
-                    match typeDefFor env name with
-                    | Some(Record def) when def.Params.IsEmpty ->
-                        let arity = rx.GetGroupNumbers().Length - 1
-
-                        if arity <> def.Fields.Length then
-                            let names = def.Fields |> List.map fst |> String.concat ", "
-
-                            return!
-                                err
-                                    litSpan
-                                    $"this regex has {arity} capture group(s) and '{name}' has {def.Fields.Length} field(s) ({names}) — one group per field, in the order the fields are declared"
-                        else
-                            let! fields =
-                                def.Fields
-                                |> mapOk (fun (f, fty) ->
-                                    match regexGroupRead env fty with
-                                    | Ok r -> Ok(f, r)
-                                    | Error why ->
-                                        err
-                                            expr.Span
-                                            ($"field '{f}' of '{name}': " + why.Replace("a Regex group", "a group")))
-
-                            return {
-                                Kind = TEFromRegex(name, pat, fields)
-                                Ty = TFun(TSeq TStr, TSeq(TNamed(name, [])))
-                                Span = expr.Span
-                            }
-                    | Some(Record _) ->
-                        return! err expr.Span $"'from regex' needs a monomorphic record; '{name}' is generic"
-                    | Some(Union _) ->
-                        return!
-                            err
-                                expr.Span
-                                $"'{name}' is a union — 'from regex' fills a record, one field per capture group"
-                    | None -> return! err expr.Span (unknownTypeMsg env name)
-            | _ ->
-                return!
-                    err
-                        expr.Span
-                        $"'from regex' takes a raw pattern and a record name, and reads one record per line: {example}"
-        }
     | EFrom(fmt, shape, seqOf, streamOf) ->
         result {
             let! shape = shape |> optOk (canonShape env expr.Span)
@@ -7194,8 +7122,6 @@ let rec private infer (ctx: Ctx) (env: TypeEnv) (expr: Expr) : Result<TypedExpr,
                 // value-type read is its own arm [D:map-values]
                 | Some(FromTy ty) -> Ok(Some(formatTy ty))
                 | Some(FromName n) -> Ok(Some n)
-                | Some(FromPattern(_, litSpan, _, _)) ->
-                    err litSpan $"'from {fmt}' takes no pattern — a pattern belongs to 'from regex'"
                 | Some(FromApp(n, args)) ->
                     // a generic record instantiated in the slot
                     // [D:wire-generics]: json/jsonl/yaml read it through
@@ -7637,9 +7563,7 @@ let rec private infer (ctx: Ctx) (env: TypeEnv) (expr: Expr) : Result<TypedExpr,
                         "'from csv' needs a row record name, e.g. from csv Order — it yields seq<Order>; #infer drafts one from a sample"
             | fmt, _ ->
                 return!
-                    err
-                        expr.Span
-                        $"unknown format '{fmt}'; available: json, jsonl, yaml, toml, xml, table, csv, node, regex"
+                    err expr.Span $"unknown format '{fmt}'; available: json, jsonl, yaml, toml, xml, table, csv, node"
         }
     | ETo _ -> err expr.Span "'to json' / 'to yaml' can only be used as a pipe stage, e.g. xs |> to json"
     | EYaml(tpl, schema, patchBy) ->
@@ -9479,7 +9403,6 @@ let childExprs (te: TypedExpr) : TypedExpr list =
     | TEFromYaml _
     | TEFromToml _
     | TEFromNode _
-    | TEFromRegex _
     | TETo _ -> []
     | TETry(b, _) -> [ b ]
     | TEOrFail(b, m, site) -> b :: (Option.toList m @ [ site ])
@@ -9586,7 +9509,6 @@ let tryPickChild (f: TypedExpr -> 'a option) (te: TypedExpr) : 'a option =
     | TEFromYaml _
     | TEFromToml _
     | TEFromNode _
-    | TEFromRegex _
     | TETo _
     | TEDur _
     | TEFloat _
@@ -9732,7 +9654,6 @@ let iterChildren (f: TypedExpr -> unit) (te: TypedExpr) : unit =
     | TEFromYaml _
     | TEFromToml _
     | TEFromNode _
-    | TEFromRegex _
     | TETo _
     | TEDur _
     | TEFloat _
