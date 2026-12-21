@@ -3729,9 +3729,15 @@ let private jsonDocRead
     (top: JsonTop)
     (defs: Map<string, RecordDef>)
     (udefs: Map<string, UnionDef>)
+    (holdsSecret: bool)
     (shown: string)
     (text: string)
     : Value =
+    // a key the document chose is its text, as the excerpt is
+    // [D:from-secret-excerpt]
+    let keyed (k: string) =
+        if holdsSecret then "[…]" else $"[\"{k}\"]"
+
     use doc =
         match parseJsonBounded text with
         | Ok d -> d
@@ -3814,7 +3820,7 @@ let private jsonDocRead
                 // forced before the document disposes; a repeated key
                 // last-wins at its first position [D:mapping-dupkeys]
                 jsonLastWins prop
-                |> List.map (fun (k, el) -> VTuple [ VStr k; readValue $"{name}[\"{k}\"]" v el ])
+                |> List.map (fun (k, el) -> VTuple [ VStr k; readValue $"{name}{keyed k}" v el ])
                 |> List.toSeq
                 |> VSeq
         | TSeq elem ->
@@ -3839,7 +3845,7 @@ let private jsonDocRead
                     $"{who}: field '{name}' expected an object ({formatTy ty}), got {jsonKindName prop.ValueKind} in: {shown}"
 
             prop.EnumerateObject()
-            |> Seq.fold (fun m p -> Map.add (VStr p.Name) (readValue $"{name}[\"{p.Name}\"]" inner p.Value) m) Map.empty
+            |> Seq.fold (fun m p -> Map.add (VStr p.Name) (readValue $"{name}{keyed p.Name}" inner p.Value) m) Map.empty
             |> VMap
         | TNamed("Yaml", []) -> jsonYamlNode $"{who}: field '{name}'" prop
         | TNamed(n, []) when defs.ContainsKey n ->
@@ -3902,8 +3908,14 @@ let private jsonDocRead
                         |> List.map (fun (c, _) -> Types.caseWire udef c)
                         |> String.concat ", "
 
+                    let is =
+                        if holdsSecret then
+                            ""
+                        else
+                            $" is '{quoteData tagValue}', which"
+
                     failwith
-                        $"{who}: tag '{prefix}{tagField}' is '{quoteData tagValue}', which matches no case of {udef.Name} (cases: {cases}) in: {shown}"
+                        $"{who}: tag '{prefix}{tagField}'{is} matches no case of {udef.Name} (cases: {cases}) in: {shown}"
 
     // one object element -> one row (the param shadows the document
     // root on purpose: the field readers below say `root` either way);
@@ -4029,7 +4041,7 @@ let private jsonDocRead
         match root.ValueKind with
         | System.Text.Json.JsonValueKind.Object ->
             root.EnumerateObject()
-            |> Seq.fold (fun m p -> Map.add (VStr p.Name) (readValue $"[\"{p.Name}\"]" ty p.Value) m) Map.empty
+            |> Seq.fold (fun m p -> Map.add (VStr p.Name) (readValue (keyed p.Name) ty p.Value) m) Map.empty
             |> VMap
         | k ->
             failwith
@@ -4046,10 +4058,12 @@ let private jsonDocRead
                 |> Seq.fold
                     (fun m p ->
                         if p.Value.ValueKind <> System.Text.Json.JsonValueKind.Object then
-                            failwith
-                                $"{who}: key \"{p.Name}\" expected an object ({topName}), got {jsonKindName p.Value.ValueKind} in: {shown}"
+                            let key = if holdsSecret then "a key" else $"key \"{p.Name}\""
 
-                        Map.add (VStr p.Name) (readTopEl $"[\"{p.Name}\"]." p.Value) m)
+                            failwith
+                                $"{who}: {key} expected an object ({topName}), got {jsonKindName p.Value.ValueKind} in: {shown}"
+
+                        Map.add (VStr p.Name) (readTopEl $"{keyed p.Name}." p.Value) m)
                     Map.empty
                 |> VMap
             | System.Text.Json.JsonValueKind.Array ->
@@ -4098,9 +4112,9 @@ let private jsonDocRead
 // document can still raise: an escape naming a lone surrogate
 // (`"\ud800"`) is valid JSON grammar but not text — named in weir's
 // words, never System.Text.Json's [D:json-boundary]
-let private jsonDoc who wantSeq wantMap top defs udefs (shown: string) text =
+let private jsonDoc who wantSeq wantMap top defs udefs holdsSecret (shown: string) text =
     try
-        jsonDocRead who wantSeq wantMap top defs udefs shown text
+        jsonDocRead who wantSeq wantMap top defs udefs holdsSecret shown text
     with :? System.InvalidOperationException ->
         failwith
             $"{who}: a string escape is a lone surrogate (\\uD800-\\uDFFF without its pair), which is not text, in: {shown}"
@@ -4869,22 +4883,12 @@ let private lineText (who: string) (l: Value) : string =
 // codec's `got '…'`, a validator's own message — so it is withheld,
 // unless the message already says so
 let private withholdDetail (msg: string) : string =
-    let kept =
-        if msg.Contains secretExcerpt || msg.Contains "detail withheld" then
-            msg
-        else
-            match msg.Split(": ", 3) with
-            | [| who; place; _ |] -> $"{who}: {place}: the value does not read as its declared type, {secretExcerpt}"
-            | _ -> msg
-
-    // a `["key"]` segment of the place is the document's own key, not a
-    // declared name: the place ends there
-    match kept.IndexOf "[\"" with
-    | -1 -> kept
-    | at ->
-        let head = kept.Substring(0, at)
-        let quote = if head.Contains " '" then "'" else ""
-        $"{head}[…]{quote}: the value does not read as its declared type, {secretExcerpt}"
+    if msg.Contains secretExcerpt || msg.Contains "detail withheld" then
+        msg
+    else
+        match msg.Split(": ", 3) with
+        | [| who; place; _ |] -> $"{who}: {place}: the value does not read as its declared type, {secretExcerpt}"
+        | _ -> msg
 
 // the same for every element of a read that yields lazily
 let private withholding (v: Value) : Value =
@@ -4952,7 +4956,7 @@ and private fromAdapterRaw
                 if text.Trim() = "" then
                     failwith "from json: empty input — expected one JSON document"
 
-                jsonDoc "from json" seqOf mapOf top defs udefs (cite (jsonSnippet text)) text
+                jsonDoc "from json" seqOf mapOf top defs udefs holdsSecret (cite (jsonSnippet text)) text
             | v -> unreachable $"the checker rejects 'from' on {formatValue v}")
     // one document per element -> seq<T> (NDJSON, `to json`'s shape)
     | "jsonl" ->
@@ -4966,7 +4970,7 @@ and private fromAdapterRaw
                     |> Seq.choose (fun l ->
                         match l with
                         | VStr s when s.Trim() = "" -> None
-                        | VStr s -> Some(jsonDoc "from jsonl" false false top defs udefs (cite s) s)
+                        | VStr s -> Some(jsonDoc "from jsonl" false false top defs udefs holdsSecret (cite s) s)
                         | v -> unreachable $"the checker rejects 'from' on non-string elements: {formatValue v}")
                 )
             | v -> unreachable $"the checker rejects 'from' on {formatValue v}")
@@ -5117,31 +5121,34 @@ let private yamlLeadingZeroRefusal (line: int) (raw: string) (asInt: bool) : Val
 // a yaml/toml validation failure on its way out [D:validated-types]: the
 // path grows as it passes each mapping field and sequence item, and the
 // adapter's entry point turns it into its located error
-exception private YamlInvalid of path: string * line: int * msg: string
+// `place` is the path without the document's own text: a mapping key
+// read as data is `[…]` there [D:from-secret-excerpt]
+exception private YamlInvalid of path: string * place: string * line: int * msg: string
 
 // a node built in weir has no line [D:from-node]: its failures carry 0,
 // and the path is what locates them
 let private lineless = "from yaml: line 0: "
 
-let private yamlUnder (seg: string) (f: unit -> Value) : Value =
+let private yamlUnderAs (seg: string) (shown: string) (f: unit -> Value) : Value =
+    let joined (seg: string) (path: string) =
+        if path = "" then seg
+        elif path.StartsWith "[" then seg + path
+        else seg + "." + path
+
     try
         f ()
     with
-    | YamlInvalid(path, line, msg) ->
-        let joined =
-            if path = "" then seg
-            elif path.StartsWith "[" then seg + path
-            else seg + "." + path
+    | YamlInvalid(path, place, line, msg) -> raise (YamlInvalid(joined seg path, joined shown place, line, msg))
+    | Failure msg when msg.StartsWith lineless -> raise (YamlInvalid(seg, shown, 0, msg.Substring lineless.Length))
 
-        raise (YamlInvalid(joined, line, msg))
-    | Failure msg when msg.StartsWith lineless -> raise (YamlInvalid(seg, 0, msg.Substring lineless.Length))
+let private yamlUnder (seg: string) (f: unit -> Value) : Value = yamlUnderAs seg seg f
 
 /// a yaml-family conversion with its validation failures located: the
 /// line, the field path, the validator's message
 let private yamlLocated (who: string) (f: unit -> Value) : Value =
     try
         f ()
-    with YamlInvalid(path, line, msg) ->
+    with YamlInvalid(path, _, line, msg) ->
         let at = if path = "" then "" else $"{path}: "
         failwith $"{who}: line {line}: {at}{msg}"
 
@@ -5163,7 +5170,7 @@ let rec private yamlConvertWith
     | Yaml.SValid(_, id, inner), n ->
         match runCreate id (yamlConvert inner n) with
         | Ok v -> v
-        | Error msg -> raise (YamlInvalid("", Yaml.nodeLine n, msg))
+        | Error msg -> raise (YamlInvalid("", "", Yaml.nodeLine n, msg))
     | Yaml.SOpt _, Yaml.NNull _ -> VUnion("None", None)
     | Yaml.SOpt inner, n -> VUnion("Some", Some(yamlConvert inner n))
     | Yaml.SInt, Yaml.NScalar(raw, quoted, line) ->
@@ -5318,7 +5325,8 @@ let rec private yamlConvertWith
     | Yaml.SPairs inner, Yaml.NMap(entries, _) ->
         VSeq(
             entries
-            |> List.map (fun (k, v) -> VTuple [ VStr k; yamlUnder $"[\"{k}\"]" (fun () -> yamlConvert inner v) ])
+            |> List.map (fun (k, v) ->
+                VTuple [ VStr k; yamlUnderAs $"[\"{k}\"]" "[…]" (fun () -> yamlConvert inner v) ])
             |> List.toSeq
         )
     | Yaml.SPairs _, Yaml.NNull _ -> VSeq Seq.empty
@@ -5465,8 +5473,8 @@ and private nodeFromRaw (shape: Yaml.Shape) : Value =
         // under a Secret-holding type the detail is withheld here, by the
         // place and not by the message's shape [D:from-secret-excerpt]: a
         // top-level failure has no path for withholdDetail to keep
-        let withheld (path: string) =
-            let place = if path = "" then "the top level" else path
+        let withheld (place: string) =
+            let place = if place = "" then "the top level" else place
             failwith $"from node: {place}: the value does not read as its declared type, {secretExcerpt}"
 
         let secret = shapeHoldsSecret shape
@@ -5474,9 +5482,9 @@ and private nodeFromRaw (shape: Yaml.Shape) : Value =
         try
             yamlConvert shape (nodeOfValue v)
         with
-        | YamlInvalid(path, _, _) when secret -> withheld path
+        | YamlInvalid(_, place, _, _) when secret -> withheld place
         | Failure _ when secret -> withheld ""
-        | YamlInvalid(path, _, msg) ->
+        | YamlInvalid(path, _, _, msg) ->
             let at = if path = "" then "" else $"{path}: "
             failwith (worded $"from node: {at}{msg}")
         | Failure msg when msg.StartsWith "from yaml: " -> failwith (worded (relabel msg)))

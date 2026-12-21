@@ -58,7 +58,11 @@
 - **A read error under a `Secret`-holding type no longer prints a
   document's mapping key.** A failure under a `Map<string, T>` or
   `seq<string * T>` named the entry by its key (`field 'm["acct-123"].n'`);
-  the place now ends at `m[…]`, in `from json`, `jsonl` and `from node`.
+  the entry is now `m[…].n`, in `from json`, `jsonl` and `from node`.
+- **A tag that matches no case is not quoted under a `Secret`-holding
+  type.** `from json` and `jsonl` printed the tag's value (`tag 'kind'
+  is 'hunter2', which matches no case…`); the message now names the
+  tag field and the cases only.
 
 ## v0.0.114
 

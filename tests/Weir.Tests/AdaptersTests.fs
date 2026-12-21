@@ -10403,10 +10403,10 @@ let fromNodeTests =
                     "type Keyed = { m: seq<string * Vault> }"
                     expectErr
                         "(YMap [(\"m\", YMap [(\"S3CRET\", YMap [(\"pin\", YInt 1)])])] |> from node Keyed)"
-                        (withheldAt "m[…]")
+                        (withheldAt "m[…].pin")
                     expectErr
                         "([\"{\\\"m\\\": {\\\"S3CRET\\\": {\\\"pin\\\": 1}}}\"] |> from json {| m: Map<string, Vault> |})"
-                        "\"from json: field 'm[…]': the value does not read as its declared type, <excerpt withheld: the type holds a Secret>\""
+                        "\"from json: field 'm[…].pin' expected string, got a number in: <excerpt withheld: the type holds a Secret>\""
                 ]
                 "withheld"
         }
