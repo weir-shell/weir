@@ -111,7 +111,7 @@ contexts:
         2: "keyword.other.within-kind.weir"
 
   adapter-word:
-    - match: "\\b(from|to)[ \\t]+(jsonl|json|yaml|toml|xml|table|csv)(?:[ \\t]+(stream))?\\b"
+    - match: "\\b(from|to)[ \\t]+(jsonl|json|yaml|toml|xml|table|csv|node)(?:[ \\t]+(stream))?\\b"
       captures:
         1: "keyword.control.weir"
         2: "keyword.other.adapter.weir"

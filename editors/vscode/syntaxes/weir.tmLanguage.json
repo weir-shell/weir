@@ -265,7 +265,7 @@
       }
     },
     "adapter-word": {
-      "match": "\\b(from|to)[ \\t]+(jsonl|json|yaml|toml|xml|table|csv)(?:[ \\t]+(stream))?\\b",
+      "match": "\\b(from|to)[ \\t]+(jsonl|json|yaml|toml|xml|table|csv|node)(?:[ \\t]+(stream))?\\b",
       "captures": {
         "1": {
           "name": "keyword.control.weir"

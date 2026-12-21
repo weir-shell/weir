@@ -2478,6 +2478,13 @@
           "summary": "Parse one YAML document (the same strict subset) into Yaml nodes without a declared type. Every key is kept, including ones \u0060from yaml T\u0060 would drop. Scalar types follow the same rules as in a \u0060yaml\u0060 block: unquoted true/3/1.5 become YBool/YInt/YFloat, quoted or block scalars become YStr, and empty values become YNull.",
           "example": "[\u0022replicas: 3\u0022] |\u003E Yaml.parse",
           "pointer": null
+        },
+        {
+          "name": "plain",
+          "signature": "Yaml.plain (text: string) : Yaml",
+          "summary": "The node a piece of text is when nothing says its type, read as an unquoted YAML scalar is: \u002280\u0022 is a YInt, \u00220.5\u0022 a YFloat, \u0022true\u0022 a YBool and anything else a YStr. For a function that splits text into keys and values and leaves the typing to \u0060from node T\u0060: a field declared \u0060int\u0060 takes \u002280\u0022, a field declared \u0060string\u0060 takes it too, as its text. Empty text is an empty string.",
+          "example": "Yaml.plain \u002280\u0022",
+          "pointer": null
         }
       ]
     }
@@ -2559,6 +2566,13 @@
       "summary": "Parse JSON lines (NDJSON, one document per line, as \u0060to jsonl\u0060 writes) into declared records.",
       "example": null,
       "pointer": "Use it as a pipe stage: \u0060xs |\u003E from jsonl Config\u0060."
+    },
+    {
+      "name": "from node",
+      "signature": null,
+      "summary": "Read a \u0060Yaml\u0060 node into a declared record, the same way \u0060from yaml\u0060 does: nested records for maps, seqs for sequences, Option for a key that may be missing, [\u003CWire \u0022key\u0022\u003E] for a key that differs from its field, a tagged union by its tag. The node can come from \u0060Yaml.parse\u0060 or be built in a script, so a function that turns any text into nodes gets typed reading for free. An error names the field path. One node gives one value; map it over many.",
+      "example": null,
+      "pointer": "Use it as a pipe stage: \u0060YMap [(\u0022n\u0022, YInt 1)] |\u003E from node Tick\u0060."
     },
     {
       "name": "from table",

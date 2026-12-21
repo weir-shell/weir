@@ -5,6 +5,7 @@
       "csv",
       "json",
       "jsonl",
+      "node",
       "table",
       "toml",
       "xml",

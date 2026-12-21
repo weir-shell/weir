@@ -5109,16 +5109,22 @@ let private yamlLeadingZeroRefusal (line: int) (raw: string) (asInt: bool) : Val
 // adapter's entry point turns it into its located error
 exception private YamlInvalid of path: string * line: int * msg: string
 
+// a node built in weir has no line [D:from-node]: its failures carry 0,
+// and the path is what locates them
+let private lineless = "from yaml: line 0: "
+
 let private yamlUnder (seg: string) (f: unit -> Value) : Value =
     try
         f ()
-    with YamlInvalid(path, line, msg) ->
+    with
+    | YamlInvalid(path, line, msg) ->
         let joined =
             if path = "" then seg
             elif path.StartsWith "[" then seg + path
             else seg + "." + path
 
         raise (YamlInvalid(joined, line, msg))
+    | Failure msg when msg.StartsWith lineless -> raise (YamlInvalid(seg, 0, msg.Substring lineless.Length))
 
 /// a yaml-family conversion with its validation failures located: the
 /// line, the field path, the validator's message
@@ -5394,6 +5400,65 @@ and private yamlFromRaw (shape: Yaml.Shape) (stream: bool) : Value =
                 failwith
                     $"from yaml: reads one document; this input has {List.length docs} documents — read a stream with 'from yaml stream T'"
         | v -> unreachable $"the checker rejects 'from yaml' on {formatValue v}")
+
+// the public node union back into the binder's tree [D:from-node]: a
+// YStr is a string as a quoted scalar is, a number keeps the text it was
+// read from; no node has a line
+let rec private nodeOfValue (v: Value) : Yaml.Node =
+    let text (fallback: string) =
+        match yamlPlainText v with
+        | Some t -> t
+        | None -> fallback
+
+    match v with
+    | VUnion("YStr", Some(VStr s)) ->
+        match yamlPlainText v with
+        | Some t -> Yaml.NScalar(t, false, 0)
+        | None -> Yaml.NScalar(s, true, 0)
+    | VUnion("YInt", Some(VInt n)) -> Yaml.NScalar(text (string n), false, 0)
+    | VUnion("YFloat", Some(VFloat f)) -> Yaml.NScalar(text (formatFloat f), false, 0)
+    | VUnion("YBool", Some(VBool b)) -> Yaml.NScalar((if b then "true" else "false"), false, 0)
+    | VUnion("YNull", None) -> Yaml.NNull 0
+    | VUnion("YSeq", Some(VSeq items)) -> Yaml.NSeq(items |> Seq.map nodeOfValue |> List.ofSeq, 0)
+    | VUnion("YMap", Some(VSeq pairs)) ->
+        Yaml.NMap(
+            pairs
+            |> Seq.map (fun p ->
+                match p with
+                | VTuple [ VStr k; n ] -> k, nodeOfValue n
+                | v -> unreachable $"a YMap entry is a (string, Yaml) pair; got {formatValue v}")
+            |> List.ofSeq,
+            0
+        )
+    | v -> unreachable $"the checker rejects 'from node' on {formatValue v}"
+
+// from node T [D:from-node]: the yaml binder over a node a script built
+// or parsed — failures name the field path, there being no line
+let rec private nodeFromImpl (shape: Yaml.Shape) : Value =
+    if shapeHoldsSecret shape then
+        withholding (nodeFromRaw shape)
+    else
+        nodeFromRaw shape
+
+and private nodeFromRaw (shape: Yaml.Shape) : Value =
+    VBuiltin(fun v ->
+        // a YStr is the node's own word for what yaml calls quoted
+        let worded (msg: string) =
+            msg.Replace("a quoted scalar is a string", "a YStr is a string")
+
+        let relabel (msg: string) =
+            if msg.StartsWith lineless then
+                "from node: " + msg.Substring lineless.Length
+            else
+                "from node: " + msg.Substring "from yaml: ".Length
+
+        try
+            yamlConvert shape (nodeOfValue v)
+        with
+        | YamlInvalid(path, _, msg) ->
+            let at = if path = "" then "" else $"{path}: "
+            failwith (worded $"from node: {at}{msg}")
+        | Failure msg when msg.StartsWith "from yaml: " -> failwith (worded (relabel msg)))
 
 // from toml T [D:from-toml]: the toml parser builds the yaml node tree and
 // the yaml binder converts it — the binder's messages are relabelled
@@ -8506,6 +8571,7 @@ and private evalNode (env: Scope) (te: TypedExpr) : Value =
     | TEFrom(fmt, top, defs, udefs, seqOf, mapOf) -> fromAdapter fmt seqOf mapOf top defs udefs
     | TEFromYaml(_, shape, stream) -> yamlFromImpl shape stream
     | TEFromToml(_, shape) -> tomlFromImpl shape
+    | TEFromNode(_, shape) -> nodeFromImpl shape
     | TEYaml(tpl, _, patchBy) ->
         // a patch district wraps its tree with the merge key — the
         // wrapper ctor cannot be produced from user code or from parsed

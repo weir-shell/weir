@@ -228,6 +228,35 @@ The `yaml` template literal (checked structure, splices as nodes,
 `schema=`) is covered in the [guide](../GUIDE.md#commands-and-processes);
 vendoring schemas is on the [tooling page](../tooling.md#yaml-schemas).
 
+## Nodes: `from node T`
+
+`from node T` reads one `Yaml` node into a declared record or tagged
+union. The node can come from `Yaml.parse` or be built in a script, so
+a function that turns some other text format into nodes gets the typed
+reading without writing it:
+
+```weir
+type Port = { name: string; port: int }
+let node = YMap [("name", YStr "http"); ("port", YInt 80)]
+let p = node |> from node Port
+print $"{p.name} {p.port}"
+```
+
+- The fields are read as `from yaml` reads them: nested records for
+  maps, seqs for sequences, `Option` for a key that may be missing,
+  `[<Wire "key">]`, codecs, tagged unions and validated types.
+- A `YStr` is a string: it is refused for an `int`, `float` or `bool`
+  field, as a quoted YAML scalar is. A `YInt` or `YFloat` reads into a
+  `string` field as its text.
+- `Yaml.plain text` makes the node for text nothing has typed yet,
+  read as an unquoted YAML scalar is: `Yaml.plain "80"` fits an `int`
+  field and a `string` field alike. Use it when splitting text into
+  keys and values; empty text is an empty string.
+- An error names the field path, since a node has no line:
+  `from node: ports[0].port: a YStr is a string; this field expects int`.
+- One node gives one value. For many, map it:
+  `nodes |> Seq.map (from node Port)`.
+
 ## TOML
 
 `from toml T` reads one TOML document — a `Cargo.toml`, a

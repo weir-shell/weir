@@ -8268,8 +8268,19 @@ let private inferShapeImpl (fmt: Infer.Format) : Value =
             VStr(Infer.inferShapeText Parser.keywords taken fmt "Root" lines)
         | v -> unreachable $"the checker rejects 'inferShape' on {formatValue v}")
 
+// text as an unquoted scalar reads it [D:yaml-plain]: the node a framing
+// function makes from a string it has not typed; empty text is an empty
+// string, there being no document to be absent from
+let private yamlPlainImpl: Value =
+    VBuiltin(fun v ->
+        match v with
+        | VStr "" -> VUnion("YStr", Some(VStr ""))
+        | VStr s -> yamlScalarValue s false
+        | v -> unreachable $"the checker rejects 'Yaml.plain' on {formatValue v}")
+
 let private yamlModuleMembers: (string * Ty * Value) list = [
     "parse", TFun(TSeq TStr, TNamed("Yaml", [])), yamlParseImpl
+    "plain", TFun(TStr, TNamed("Yaml", [])), yamlPlainImpl
     "merge", TFun(TNamed("YamlPatch", []), TFun(TNamed("Yaml", []), TNamed("Yaml", []))), yamlMergeImpl
     "inferShape", TFun(TSeq TStr, TStr), inferShapeImpl Infer.Yaml
 ]
@@ -10290,6 +10301,11 @@ let builtinDocs: Lazy<Map<string, BuiltinDoc>> =
                 "Parse one TOML document (TOML 1.1, so every 1.0 file too) into a declared record, the same way `from yaml` does: nested records for tables, seqs for arrays and arrays of tables, Option for a key that may be missing, [<Wire \"key\">] for a key that is not a weir name (`current-context`, `requires-python`). Duplicate keys and redefined tables are errors, with the line. A date or time is read as its text; an offset date-time can be read into an Instant field with [<Iso8601>]. Reading only; there is no `to toml`."
                 None
                 (Some "Use it as a pipe stage: `File.read \"Cargo.toml\" |> from toml Cargo`.")
+            "from node",
+            bd
+                "Read a `Yaml` node into a declared record, the same way `from yaml` does: nested records for maps, seqs for sequences, Option for a key that may be missing, [<Wire \"key\">] for a key that differs from its field, a tagged union by its tag. The node can come from `Yaml.parse` or be built in a script, so a function that turns any text into nodes gets typed reading for free. An error names the field path. One node gives one value; map it over many."
+                None
+                (Some "Use it as a pipe stage: `YMap [(\"n\", YInt 1)] |> from node Tick`.")
             "from xml",
             bd
                 "Parse one XML document (a .csproj, .slnx or any XML) into a declared record. The root element is the record, and each field matches a child element by local name (a default xmlns is ignored). Use [<Attr>] to read an attribute, [<Elem \"X\">] for a repeated child, and a nested record for a child element. All values are text: fields are string, Option<string>, a record, or a seq of these, so declare a number as string and convert it with Str.toInt. Reading only; there is no `to xml`."
@@ -10317,6 +10333,12 @@ let builtinDocs: Lazy<Map<string, BuiltinDoc>> =
                 (Some "[\"replicas: 3\"] |> Yaml.parse")
                 None
              |> named [ "lines" ])
+            "Yaml.plain",
+            (bd
+                "The node a piece of text is when nothing says its type, read as an unquoted YAML scalar is: \"80\" is a YInt, \"0.5\" a YFloat, \"true\" a YBool and anything else a YStr. For a function that splits text into keys and values and leaves the typing to `from node T`: a field declared `int` takes \"80\", a field declared `string` takes it too, as its text. Empty text is an empty string."
+                (Some "Yaml.plain \"80\"")
+                None
+             |> named [ "text" ])
             "Yaml.merge",
             (bd
                 "Apply a `yaml patch` block to a document. The patch's structure says where each change goes: mappings are merged recursively; sequence items are appended if missing, or updated/removed by the key given with `by=<key>`; scalars are replaced; `$-` removes a key or a matching item. The order of entries does not matter and applying a patch twice changes nothing more. Write the result with `to yaml`."

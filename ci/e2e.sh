@@ -15106,6 +15106,20 @@ print $"{ticks}"' 2>&1) || fail "Seq.splitWhen must cut blocks at blank lines: $
 [ "$sw" = "[{ n = 1 }; { n = 2 }]" ] || fail "Seq.splitWhen drifted: $sw"
 echo "e2e ok: Seq.splitWhen — blocks between marker lines, marker dropped, empty blocks skipped"
 
+# ---- from node T: the typed reading over a node [D:from-node] --------------
+fn=$($BIN -e 'type Port = { name: string; port: int }
+type Svc = { name: string; ports: seq<Port>; note: Option<string> }
+let node = YMap [("name", YStr "api"); ("ports", YSeq [YMap [("name", YStr "http"); ("port", YInt 80)]])]
+let s = node |> from node Svc
+let parsed = ["name: db"; "port: 5432"] |> Yaml.parse |> from node Port
+print $"{s.name} {s.ports |> Seq.map (fun p -> p.port) |> Seq.sum} {show s.note} {parsed.port}"' 2>&1) || fail "from node must read a node into a record: $fn"
+[ "$fn" = "api 80 None 5432" ] || fail "from node drifted: $fn"
+fn=$($BIN -e 'type Port = { name: string; port: int }
+type Svc = { name: string; ports: seq<Port> }
+print (show (YMap [("name", YStr "api"); ("ports", YSeq [YMap [("name", YStr "http"); ("port", YStr "eighty")]])] |> from node Svc))' 2>&1) && fail "a YStr in an int field must be refused: $fn"
+echo "$fn" | grep -qF 'from node: ports[0].port: a YStr is a string; this field expects int' || fail "from node must name the field path: $fn"
+echo "e2e ok: from node — a built or parsed node reads as the declared record; a failure names the field path"
+
 # ---- Str.fields: the piped-column idiom on the shipped binary [D:str-fields]
 # a kubectl-shaped fixture piped into a script that reads Self.stdin —
 # whitespace runs collapse, so column 2 is Seq.item 1, no regex

@@ -4,6 +4,20 @@
 
 ### Added
 
+- **`from node T` reads a `Yaml` node into a record.** The typed
+  reading that `from yaml T` does on text now works on a node, whether
+  it came from `Yaml.parse` or was built in a script:
+  `YMap [("name", YStr "http"); ("port", YInt 80)] |> from node Port`.
+  A function that turns another text format into nodes gets records,
+  `Option`, tagged unions and validated types without writing a
+  decoder. An error names the field path, as in
+  `from node: ports[0].port: a YStr is a string; this field expects int`.
+  One node gives one value; for many, `nodes |> Seq.map (from node T)`.
+- **`Yaml.plain` makes a node from untyped text.** A function that
+  splits text into keys and values has only strings, and a `YStr` is
+  refused for an `int` or `bool` field. `Yaml.plain "80"` is read the
+  way an unquoted YAML scalar is, so the field's declared type decides:
+  it fits an `int` field as 80 and a `string` field as "80".
 - **`Seq.splitWhen` cuts a sequence into blocks.** Text whose records
   are separated by a marker line, such as a blank one, reads as
   `lines |> Seq.splitWhen Str.isEmpty`: each run of lines between two
