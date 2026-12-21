@@ -4869,12 +4869,22 @@ let private lineText (who: string) (l: Value) : string =
 // codec's `got '…'`, a validator's own message — so it is withheld,
 // unless the message already says so
 let private withholdDetail (msg: string) : string =
-    if msg.Contains secretExcerpt || msg.Contains "detail withheld" then
-        msg
-    else
-        match msg.Split(": ", 3) with
-        | [| who; place; _ |] -> $"{who}: {place}: the value does not read as its declared type, {secretExcerpt}"
-        | _ -> msg
+    let kept =
+        if msg.Contains secretExcerpt || msg.Contains "detail withheld" then
+            msg
+        else
+            match msg.Split(": ", 3) with
+            | [| who; place; _ |] -> $"{who}: {place}: the value does not read as its declared type, {secretExcerpt}"
+            | _ -> msg
+
+    // a `["key"]` segment of the place is the document's own key, not a
+    // declared name: the place ends there
+    match kept.IndexOf "[\"" with
+    | -1 -> kept
+    | at ->
+        let head = kept.Substring(0, at)
+        let quote = if head.Contains " '" then "'" else ""
+        $"{head}[…]{quote}: the value does not read as its declared type, {secretExcerpt}"
 
 // the same for every element of a read that yields lazily
 let private withholding (v: Value) : Value =

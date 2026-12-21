@@ -63,6 +63,10 @@
   multi-line record or list: a line break separates entries and the
   closer sits at any indent. A bracket such a line leaves open is
   named by its line.
+- **A read error under a `Secret`-holding type no longer prints a
+  document's mapping key.** A failure under a `Map<string, T>` or
+  `seq<string * T>` named the entry by its key (`field 'm["acct-123"].n'`);
+  the place now ends at `m[…]`, in `from json`, `jsonl` and `from node`.
 
 ## v0.0.114
 
