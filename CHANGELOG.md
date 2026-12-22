@@ -4,17 +4,17 @@
 
 ### Added
 
-- **`from node T` reads a `Yaml` node into a record.** The typed
+- **`from node T` reads a `DNode` into a record.** The typed
   reading that `from yaml T` does on text now works on a node, whether
   it came from `Yaml.parse` or was built in a script:
-  `YMap [("name", YStr "http"); ("port", YInt 80)] |> from node Port`.
+  `DMap [("name", DStr "http"); ("port", DInt 80)] |> from node Port`.
   A function that turns another text format into nodes gets records,
   `Option`, tagged unions and validated types without writing a
   decoder. An error names the field path, as in
-  `from node: ports[0].port: a YStr is a string; this field expects int`.
+  `from node: ports[0].port: a DStr is a string; this field expects int`.
   One node gives one value; for many, `nodes |> Seq.map (from node T)`.
 - **`Yaml.plain` makes a node from untyped text.** A function that
-  splits text into keys and values has only strings, and a `YStr` is
+  splits text into keys and values has only strings, and a `DStr` is
   refused for an `int` or `bool` field. `Yaml.plain "80"` is read the
   way an unquoted YAML scalar is, so the field's declared type decides:
   it fits an `int` field as 80 and a `string` field as "80".
@@ -32,6 +32,18 @@
   an expression, and an empty sequence is one empty argument. Unlike
   bash's `"$*"`, the separator is a line break, not a space; for any
   other separator, write `(xs |> Str.join ", ")`.
+
+### Changed
+
+- **The node type is `DNode`, with cases `DStr`, `DInt`, `DFloat`,
+  `DBool`, `DNull`, `DSeq` and `DMap`.** It was `Yaml` with `Y` cases;
+  `from node T` reads data that never was YAML, so the name no longer
+  fits. The old names still check and run everywhere a script writes
+  them, so nothing needs editing. What changes is what weir prints:
+  `show` of a node, error messages and `#infer` drafts now use the `D`
+  names, so a script or test that compares that text needs the new
+  spelling. The `Yaml` module (`Yaml.parse`, `Yaml.plain`, `Yaml.merge`)
+  and `YamlPatch` are unchanged.
 
 ### Fixed
 

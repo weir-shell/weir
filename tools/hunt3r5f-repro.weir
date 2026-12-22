@@ -2152,7 +2152,7 @@ let b2Float1_1 v = Str.isMatch @"^[-+]?([0-9][0-9_]*)?\.[0-9.]*([eE][-+][0-9]+)?
 let b2Script = [
     "type R = { a: float; b: float; c: float }"
     "{ a = 0.00001; b = 1e21; c = 1.5e300 } |> to yaml |> Seq.iter print"
-    "{| v = YFloat 1e-7 |} |> to yaml |> Seq.iter print"
+    "{| v = DFloat 1e-7 |} |> to yaml |> Seq.iter print"
     "let back = { a = 0.00001; b = 1e21; c = 1.5e300 } |> to yaml |> from yaml R"
     "print $\"BACK {Float.near back.a 0.00001 1e-12} {Float.near back.b 1e21 1e9} {Float.near back.c 1.5e300 1e288}\""
 ]
@@ -2254,7 +2254,7 @@ let h3r5b6 d =
         let t = fText d "u6"
         let back = fRead d "u6" """{"n": 18446744073709551615, "k": 1}"""
         let cases = [
-            ($"""an int beyond int64 into an int field: the hint must point at Yaml, not float (exit {codeOf r}: {hint |> oneLine})""", codeOf r <> 0 && (hint |> Str.contains "Yaml") && not (hint |> Str.contains "declare it float"))
+            ($"""an int beyond int64 into an int field: the hint must point at DNode, not float (exit {codeOf r}: {hint |> oneLine})""", codeOf r <> 0 && (hint |> Str.contains "DNode") && not (hint |> Str.contains "declare it float"))
             fAddGen (add, gen)
             ($"""format uint64 drafts a plain int ('{t |> Seq.where (Str.contains " n:") |> joined}')""", not (fHasField t "n" "int"))
             ($"""18446744073709551615 through the drafted uint64 field loses its digits (exit {codeOf back}: {diagOf back |> oneLine})""", codeOf back == 0 && (outOf back |> Str.contains "\"n\":18446744073709551615"))
@@ -2331,15 +2331,15 @@ let h3r5f3 d =
         ($"from xml refuses {label} ('{got}')", got == $"Ok ({{ Title = \"{want}\" }})"))
     |> failing
 
-// ---- H3R5-F4: try / try result drop a Yaml node's bigint digits ------------------
+// ---- H3R5-F4: try / try result drop a DNode's bigint digits ------------------
 
 let f4Script = [
     "let doc = [\"{\\\"id\\\": 18446744073709551616}\"]"
-    "print $\"LET {doc |> from json {| id: Yaml |} |> to json |> Str.join \"\"}\""
-    "match doc |> from json {| id: Yaml |} |> try result with"
+    "print $\"LET {doc |> from json {| id: DNode |} |> to json |> Str.join \"\"}\""
+    "match doc |> from json {| id: DNode |} |> try result with"
     "| Ok w -> print $\"RESULT {w |> to json |> Str.join \"\"}\""
     "| Error m -> print $\"RESULT error {m}\""
-    "match doc |> from json {| id: Yaml |} |> try with"
+    "match doc |> from json {| id: DNode |} |> try with"
     "| Some w -> print $\"TRY {w |> to json |> Str.join \"\"}\""
     "| None -> print \"TRY none\""
 ]

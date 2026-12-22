@@ -30,10 +30,10 @@ type Shape =
     | SSeq of Shape
     // seq<string * X> — an open mapping (labels/annotations)
     | SPairs of Shape
-    // the opaque `Yaml` node [D:yaml-empty-flow]: a field whose shape is
+    // the opaque `DNode` [D:yaml-empty-flow]: a field whose shape is
     // undecided (e.g. #infer's empty-mapping fallback) reads structure
-    // whole into the public Yaml union — the read sibling of the write
-    // side, which already renders Yaml nodes directly
+    // whole into the public DNode union — the read sibling of the write
+    // side, which already renders DNodes directly
     | SNode
     // a tagged union [D:wire-unions]: the tag field picks the case;
     // cases carry (name, tagValue, payload record shape option); other
@@ -48,7 +48,7 @@ type Shape =
     | SValid of name: string * id: string * payload: Shape
 
 // the internal node tree — quotedness and positions ride here; the
-// public `Yaml` union (prelude) carries neither, because construction
+// public `DNode` union (prelude) carries neither, because construction
 // never needs them and typed conversion does
 type Node =
     | NScalar of raw: string * quoted: bool * line: int

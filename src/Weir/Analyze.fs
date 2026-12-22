@@ -534,7 +534,7 @@ let private analyzeLinesBare
                 // did you mean 'xr'?"; check's command reading
                 // must surface the same candidate
                 // a missing program suggests programs — externals and
-                // lowercase user bindings; a constructor (YMap) is never
+                // lowercase user bindings; a constructor (DMap) is never
                 // a plausible command (PLAN-dx-review D5)
                 // the name never suggests itself: a forced head that is a
                 // binding's own name (`^tool` beside `let tool = …`) is

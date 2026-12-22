@@ -6101,9 +6101,9 @@ let agentFindingsTests =
             // statement while a plain paren is open — the lambda
             // closer's rule extended to ordinary applications
             match
-                Weir.Assemble.assemble [ 1, "let v ="; 2, "    YMap("; 3, "        [(\"a\", YStr \"x\")]"; 4, "    )" ]
+                Weir.Assemble.assemble [ 1, "let v ="; 2, "    DMap("; 3, "        [(\"a\", DStr \"x\")]"; 4, "    )" ]
             with
-            | Ok [ ll ] -> Expect.equal ll.Text "let v = YMap( [(\"a\", YStr \"x\")] )" "the closer joins"
+            | Ok [ ll ] -> Expect.equal ll.Text "let v = DMap( [(\"a\", DStr \"x\")] )" "the closer joins"
             | other -> failtest $"expected one logical line, got {other}"
 
             // …and in a nested arm body: the ported-port shape — a
@@ -6115,11 +6115,11 @@ let agentFindingsTests =
             clean [
                 "let build tag ="
                 "    if tag == \"map\" then"
-                "        YMap("
-                "            [(\"a\", YStr \"x\")]"
+                "        DMap("
+                "            [(\"a\", DStr \"x\")]"
                 "        )"
                 "    else"
-                "        YStr \"plain\""
+                "        DStr \"plain\""
                 "build \"map\" |> to yaml |> Seq.iter print"
             ]
 
@@ -6127,10 +6127,10 @@ let agentFindingsTests =
                 "let build tag ="
                 "    match tag with"
                 "    | \"map\" ->"
-                "        YMap("
-                "            [(\"a\", YStr \"x\")]"
+                "        DMap("
+                "            [(\"a\", DStr \"x\")]"
                 "        )"
-                "    | _ -> YStr \"plain\""
+                "    | _ -> DStr \"plain\""
                 "build \"map\" |> to yaml |> Seq.iter print"
             ]
 
@@ -6140,8 +6140,8 @@ let agentFindingsTests =
             match
                 Weir.Assemble.assemble [
                     1, "let outer ="
-                    2, "    let inner = YMap("
-                    3, "        [(\"a\", YStr \"x\")]"
+                    2, "    let inner = DMap("
+                    3, "        [(\"a\", DStr \"x\")]"
                     4, "    )"
                     5, "    inner"
                 ]
@@ -6149,7 +6149,7 @@ let agentFindingsTests =
             | Ok [ ll ] ->
                 Expect.equal
                     ll.Text
-                    "let outer = let inner = YMap( [(\"a\", YStr \"x\")] ) in inner"
+                    "let outer = let inner = DMap( [(\"a\", DStr \"x\")] ) in inner"
                     "the in-join waits for the closer"
             | other -> failtest $"expected one logical line, got {other}"
 
@@ -9646,7 +9646,7 @@ let moduleSignatureTests =
                     "b.weir",
                     [
                         "module B"
-                        "let a : Yaml -> Yaml"
+                        "let a : DNode -> DNode"
                         "let a y = y"
                         "let b : Retry -> int"
                         "let b r = r.attempts"

@@ -1084,7 +1084,7 @@ let ctlYamlRoundTrip d =
 let f4Cases = [
     ("a seq<seq<int>> field", ["type T = { ys: seq<seq<int>> }"; "let v = { ys = [[1; 2]; [3]] }"; "let back = v |> to yaml |> from yaml T"])
     ("a seq<seq<string>> in records in a top-level seq", ["type T = { m: seq<seq<string>> }"; "let v = [{ m = [[\"a\"; \"b\"]; [\"c\"]] }]"; "let back = v |> to yaml |> from yaml seq<T>"])
-    ("a nested YSeq in a Yaml field", ["type T = { v: Yaml }"; "let v = { v = YSeq [YSeq [YInt 1; YInt 2]; YSeq [YStr \"x\"]] }"; "let back = v |> to yaml |> from yaml T"])
+    ("a nested DSeq in a DNode field", ["type T = { v: DNode }"; "let v = { v = DSeq [DSeq [DInt 1; DInt 2]; DSeq [DStr \"x\"]] }"; "let back = v |> to yaml |> from yaml T"])
 ]
 
 let roundTrips d tag (label, src) =

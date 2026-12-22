@@ -3223,15 +3223,15 @@ let private decodeCoded (where: string) (c: Codec) (text: string option) (num: i
     | Seconds -> VDur(seconds (needInt "seconds"))
     | ByteCount -> VSize(needInt "a byte count")
 
-// a JSON value as a `Yaml` node [D:json-yaml-field]: JSON is a YAML
-// subset, so an opaque `Yaml` field reads any subtree whole — object
-// -> YMap (document order), array -> YSeq, and a number by the YAML
-// scalar rule (integer-shaped -> YInt, else YFloat). A repeated key
+// a JSON value as a `DNode` [D:json-yaml-field]: JSON is a YAML
+// subset, so an opaque `DNode` field reads any subtree whole — object
+// -> DMap (document order), array -> DSeq, and a number by the YAML
+// scalar rule (integer-shaped -> DInt, else DFloat). A repeated key
 // last-wins at its first position, as records and Map read it
-// [D:json-yaml-dupkeys] — a YMap holding both would write YAML weir
+// [D:json-yaml-dupkeys] — a DMap holding both would write YAML weir
 // itself refuses.
-// an integer past int64 in an opaque Yaml node [D:yaml-node-bigint]
-// reads as YFloat (its nearest value, for code that matches it) and
+// an integer past int64 in an opaque DNode [D:yaml-node-bigint]
+// reads as DFloat (its nearest value, for code that matches it) and
 // remembers its digits by node identity, so a write of that same node
 // emits the digits, not the float; a node built in weir has none.
 // A plain number whose text weir would not write back the same way —
@@ -3276,7 +3276,7 @@ let private yamlFloat (f: float) : string =
         mant + "e" + exp
 
 let yamlFloatNode (raw: string) (f: float) : Value =
-    let node = VUnion("YFloat", Some(VFloat f))
+    let node = VUnion("DFloat", Some(VFloat f))
 
     if integerShaped raw then
         withSourceText (raw.TrimStart '+') node
@@ -3288,7 +3288,7 @@ let yamlFloatNode (raw: string) (f: float) : Value =
 /// those as strings, and an untouched round trip rewrites none
 /// [D:yaml-float-text]
 let yamlPlainFloatNode (raw: string) (f: float) : Value =
-    let node = VUnion("YFloat", Some(VFloat f))
+    let node = VUnion("DFloat", Some(VFloat f))
 
     if integerShaped raw || yamlFloat f <> raw then
         withSourceText raw node
@@ -3306,12 +3306,12 @@ let private yamlRadixBig (raw: string) : System.Numerics.BigInteger =
             + System.Numerics.BigInteger(System.Uri.FromHex c))
         System.Numerics.BigInteger.Zero
 
-/// the decimal digits of an integer past int64 a YFloat node was read
+/// the decimal digits of an integer past int64 a DFloat node was read
 /// from (decimal with any leading zeros, 0x, 0o) [D:yaml-node-bigint] —
 /// None for a float's own text, which writes its value
 let yamlBigIntText (node: Value) : string option =
     match node with
-    | VUnion("YFloat", _) ->
+    | VUnion("DFloat", _) ->
         match yamlSourceText.TryGetValue node with
         | true, t when integerShaped t ->
             Some(System.Numerics.BigInteger.Parse(t, System.Globalization.CultureInfo.InvariantCulture).ToString())
@@ -3397,7 +3397,7 @@ let rec private jsonYamlNode (where: string) (e: System.Text.Json.JsonElement) :
     match e.ValueKind with
     | System.Text.Json.JsonValueKind.Object ->
         VUnion(
-            "YMap",
+            "DMap",
             Some(
                 VSeq(
                     jsonLastWins e
@@ -3406,23 +3406,23 @@ let rec private jsonYamlNode (where: string) (e: System.Text.Json.JsonElement) :
             )
         )
     | System.Text.Json.JsonValueKind.Array ->
-        VUnion("YSeq", Some(VSeq(e.EnumerateArray() |> Seq.map (jsonYamlNode where) |> List.ofSeq)))
-    | System.Text.Json.JsonValueKind.String -> VUnion("YStr", Some(VStr(e.GetString())))
-    | System.Text.Json.JsonValueKind.True -> VUnion("YBool", Some(VBool true))
-    | System.Text.Json.JsonValueKind.False -> VUnion("YBool", Some(VBool false))
+        VUnion("DSeq", Some(VSeq(e.EnumerateArray() |> Seq.map (jsonYamlNode where) |> List.ofSeq)))
+    | System.Text.Json.JsonValueKind.String -> VUnion("DStr", Some(VStr(e.GetString())))
+    | System.Text.Json.JsonValueKind.True -> VUnion("DBool", Some(VBool true))
+    | System.Text.Json.JsonValueKind.False -> VUnion("DBool", Some(VBool false))
     | System.Text.Json.JsonValueKind.Number ->
         let raw = e.GetRawText()
 
         match System.Int64.TryParse raw with
-        | true, n -> VUnion("YInt", Some(VInt n))
+        | true, n -> VUnion("DInt", Some(VInt n))
         | _ ->
             match parseFloat raw with
             | Ok f -> yamlFloatNode raw f
             | Error _ -> failwith $"{where}: number {quoteData raw} is out of float range"
-    | _ -> VUnion("YNull", None)
+    | _ -> VUnion("DNull", None)
 
 // a mapping's keys are unique on the wire [D:mapping-dupkeys]: a pair
-// seq or YMap holding a key twice would write a document weir reads
+// seq or DMap holding a key twice would write a document weir reads
 // last-wins (json) or refuses (yaml) — the writer refuses, naming it
 let private refuseDupKeys (who: string) (keys: string seq) =
     let seen = System.Collections.Generic.HashSet<string>()
@@ -3579,9 +3579,9 @@ let private jsonLine
             writer.WriteStartObject()
             writeFields rname fields guide
             writer.WriteEndObject()
-        // a `Yaml` node writes as the JSON it denotes [D:json-yaml-field]
+        // a `DNode` writes as the JSON it denotes [D:json-yaml-field]
         // — after the tagged arm, which owns any user case names
-        | VUnion("YMap", Some(VSeq entries)) ->
+        | VUnion("DMap", Some(VSeq entries)) ->
             entries
             |> Seq.choose (function
                 | VTuple [ VStr k; _ ] -> Some k
@@ -3595,16 +3595,16 @@ let private jsonLine
                 | VTuple [ VStr k; v ] ->
                     writer.WritePropertyName k
                     write None v
-                | v -> unreachable $"a YMap entry is a pair, not {formatValue v}"
+                | v -> unreachable $"a DMap entry is a pair, not {formatValue v}"
 
             writer.WriteEndObject()
-        | VUnion("YSeq", Some(VSeq items)) ->
+        | VUnion("DSeq", Some(VSeq items)) ->
             writer.WriteStartArray()
             items |> Seq.iter (write None)
             writer.WriteEndArray()
-        | VUnion("YFloat", _) when (yamlBigIntText v).IsSome -> writer.WriteRawValue((yamlBigIntText v).Value)
-        | VUnion(("YStr" | "YInt" | "YFloat" | "YBool"), Some scalar) -> write None scalar
-        | VUnion("YNull", None) -> writer.WriteNullValue()
+        | VUnion("DFloat", _) when (yamlBigIntText v).IsSome -> writer.WriteRawValue((yamlBigIntText v).Value)
+        | VUnion(("DStr" | "DInt" | "DFloat" | "DBool"), Some scalar) -> write None scalar
+        | VUnion("DNull", None) -> writer.WriteNullValue()
         | v -> unreachable $"the checker rejects 'to json' on {formatValue v}"
 
     // the field loop, shared by records and tagged payloads
@@ -3766,7 +3766,7 @@ let private jsonDocRead
                 else
                     // a float would round it [D:yaml-node-bigint]
                     failwith
-                        $"{who}: field '{name}': {excerpt raw} is out of int range (int64) — declare it Yaml to keep its digits (a float would round them)"
+                        $"{who}: field '{name}': {excerpt raw} is out of int range (int64) — declare it DNode to keep its digits (a float would round them)"
         | TFloat, System.Text.Json.JsonValueKind.Number ->
             // integer-shaped numbers widen here [D:floats-boundaries]:
             // JSON has one number type, and this is a parse, not weir
@@ -3847,7 +3847,7 @@ let private jsonDocRead
             prop.EnumerateObject()
             |> Seq.fold (fun m p -> Map.add (VStr p.Name) (readValue $"{name}{keyed p.Name}" inner p.Value) m) Map.empty
             |> VMap
-        | TNamed("Yaml", []) -> jsonYamlNode $"{who}: field '{name}'" prop
+        | TNamed("DNode", []) -> jsonYamlNode $"{who}: field '{name}'" prop
         | TNamed(n, []) when defs.ContainsKey n ->
             if prop.ValueKind <> System.Text.Json.JsonValueKind.Object then
                 failwith
@@ -3975,9 +3975,9 @@ let private jsonDocRead
                     // only sees what the sample had [D:schema-types]
                     failwith
                         $"{who}: missing field '{shownName}'{wireNote} in: {shown} — if the field is sometimes absent, declare it Option<{formatTy ty}>; a type drafted from a sample only sees what the sample had"
-                // a null is a `Yaml` node like any other, as `from yaml`
+                // a null is a `DNode` like any other, as `from yaml`
                 // reads it [D:json-yaml-field]
-                | TNamed("Yaml", []) when isNull -> VUnion("YNull", None)
+                | TNamed("DNode", []) when isNull -> VUnion("DNull", None)
                 | _ when isNull ->
                     failwith
                         $"{who}: field '{shownName}' is null; declare it Option<{formatTy ty}> to allow it, in: {shown}"
@@ -5028,35 +5028,35 @@ and private fromAdapterRaw
 // tree; every error carries the node's line (the in-house parser's
 // positions — something YamlDotNet's messages lacked)
 // the typeless scalar/node rules [D:yaml-nodes] — pure and
-// dependency-free, so the typed `Yaml`-field read (yamlConvert's
+// dependency-free, so the typed `DNode`-field read (yamlConvert's
 // SNode) and the district/Yaml.parse path share one implementation
 let yamlScalarValue (raw: string) (quoted: bool) : Value =
     // the single typeless scalar rule — the district and Yaml.parse
     // agree by construction [D:yaml-nodes]
     if not quoted && raw = "" then
-        VUnion("YNull", None)
+        VUnion("DNull", None)
     elif not quoted && (raw = "true" || raw = "false") then
-        VUnion("YBool", Some(VBool(raw = "true")))
+        VUnion("DBool", Some(VBool(raw = "true")))
     elif not quoted && yamlCoreNonFinite raw then
-        // no float holds it: the text rides a YStr and writes back
+        // no float holds it: the text rides a DStr and writes back
         // plain [D:yaml-number-text]
-        withSourceText raw (VUnion("YStr", Some(VStr raw)))
+        withSourceText raw (VUnion("DStr", Some(VStr raw)))
     else
         match (if quoted then None else yamlCoreRadixInt raw) with
-        | Some(Some n) -> withSourceText raw (VUnion("YInt", Some(VInt n)))
+        | Some(Some n) -> withSourceText raw (VUnion("DInt", Some(VInt n)))
         // past int64 a radix int is the decimal's sibling: its nearest
         // float, the text kept [D:yaml-float-text]
         | Some None ->
             let f = float (yamlRadixBig raw)
 
             if System.Double.IsFinite f then
-                withSourceText raw (VUnion("YFloat", Some(VFloat f)))
+                withSourceText raw (VUnion("DFloat", Some(VFloat f)))
             else
-                withSourceText raw (VUnion("YStr", Some(VStr raw)))
+                withSourceText raw (VUnion("DStr", Some(VStr raw)))
         | None ->
             match (if quoted then (false, 0L) else System.Int64.TryParse raw) with
-            | true, n when yamlLeadingZero raw -> withSourceText raw (VUnion("YInt", Some(VInt n)))
-            | true, n -> VUnion("YInt", Some(VInt n))
+            | true, n when yamlLeadingZero raw -> withSourceText raw (VUnion("DInt", Some(VInt n)))
+            | true, n -> VUnion("DInt", Some(VInt n))
             | _ ->
                 // unquoted float-shaped literals self-type [D:floats-boundaries]
                 // — `cpu: 1.5` must not render as "1.5" (same as int;
@@ -5064,24 +5064,24 @@ let yamlScalarValue (raw: string) (quoted: bool) : Value =
                 match (if quoted then Error "" else parseFloat raw) with
                 | Ok f -> yamlPlainFloatNode raw f
                 // a 1.2 number past float range (1e400): no float holds it,
-                // so the text rides a YStr and writes back plain, as .inf
+                // so the text rides a DStr and writes back plain, as .inf
                 // does [D:yaml-float-text]
                 | Error _ when not quoted && yamlCoreNumberRx.IsMatch raw ->
-                    withSourceText raw (VUnion("YStr", Some(VStr raw)))
-                | Error _ -> VUnion("YStr", Some(VStr raw))
+                    withSourceText raw (VUnion("DStr", Some(VStr raw)))
+                | Error _ -> VUnion("DStr", Some(VStr raw))
 
 let rec yamlNodeValue (node: Yaml.Node) : Value =
     // the typeless read [D:yaml-nodes]: parsed structure into the
-    // public Yaml union — no tombstone or patch ctor can ever come
+    // public DNode union — no tombstone or patch ctor can ever come
     // from here
     match node with
-    | Yaml.NNull _ -> VUnion("YNull", None)
-    | Yaml.NBlock(text, _) -> VUnion("YStr", Some(VStr text))
+    | Yaml.NNull _ -> VUnion("DNull", None)
+    | Yaml.NBlock(text, _) -> VUnion("DStr", Some(VStr text))
     | Yaml.NScalar(raw, quoted, _) -> yamlScalarValue raw quoted
-    | Yaml.NSeq(items, _) -> VUnion("YSeq", Some(VSeq(items |> List.map yamlNodeValue |> List.toSeq)))
+    | Yaml.NSeq(items, _) -> VUnion("DSeq", Some(VSeq(items |> List.map yamlNodeValue |> List.toSeq)))
     | Yaml.NMap(entries, _) ->
         VUnion(
-            "YMap",
+            "DMap",
             Some(
                 VSeq(
                     entries
@@ -5185,10 +5185,10 @@ let rec private yamlConvertWith
                 | Some(Some n) -> VInt n
                 | Some None ->
                     failwith
-                        $"from yaml: line {line}: '{quoteData raw}' is out of int range (int64) — declare the field Yaml to keep its text"
+                        $"from yaml: line {line}: '{quoteData raw}' is out of int range (int64) — declare the field DNode to keep its text"
                 | None when integerShaped raw ->
                     failwith
-                        $"from yaml: line {line}: '{quoteData raw}' is out of int range (int64) — declare the field Yaml to keep its digits (a float would round them)"
+                        $"from yaml: line {line}: '{quoteData raw}' is out of int range (int64) — declare the field DNode to keep its digits (a float would round them)"
                 | None -> failwith $"from yaml: line {line}: expected int, got '{quoteData raw}'"
     | Yaml.SBool, Yaml.NScalar(raw, quoted, line) ->
         // exactly true/false (Env.load's rule: `yes`/`on`/`1` are
@@ -5330,8 +5330,8 @@ let rec private yamlConvertWith
             |> List.toSeq
         )
     | Yaml.SPairs _, Yaml.NNull _ -> VSeq Seq.empty
-    // the opaque `Yaml` field reads structure whole [D:yaml-empty-flow]
-    // — an empty `{}` is YMap [], an empty `[]` is YSeq [], and any
+    // the opaque `DNode` field reads structure whole [D:yaml-empty-flow]
+    // — an empty `{}` is DMap [], an empty `[]` is DSeq [], and any
     // node passes through
     | Yaml.SNode, n -> yamlNodeValue n
     | shape, node ->
@@ -5420,7 +5420,7 @@ and private yamlFromRaw (shape: Yaml.Shape) (stream: bool) : Value =
         | v -> unreachable $"the checker rejects 'from yaml' on {formatValue v}")
 
 // the public node union back into the binder's tree [D:from-node]: a
-// YStr is a string as a quoted scalar is, a number keeps the text it was
+// DStr is a string as a quoted scalar is, a number keeps the text it was
 // read from; no node has a line
 let rec private nodeOfValue (v: Value) : Yaml.Node =
     let text (fallback: string) =
@@ -5429,22 +5429,22 @@ let rec private nodeOfValue (v: Value) : Yaml.Node =
         | None -> fallback
 
     match v with
-    | VUnion("YStr", Some(VStr s)) ->
+    | VUnion("DStr", Some(VStr s)) ->
         match yamlPlainText v with
         | Some t -> Yaml.NScalar(t, false, 0)
         | None -> Yaml.NScalar(s, true, 0)
-    | VUnion("YInt", Some(VInt n)) -> Yaml.NScalar(text (string n), false, 0)
-    | VUnion("YFloat", Some(VFloat f)) -> Yaml.NScalar(text (formatFloat f), false, 0)
-    | VUnion("YBool", Some(VBool b)) -> Yaml.NScalar((if b then "true" else "false"), false, 0)
-    | VUnion("YNull", None) -> Yaml.NNull 0
-    | VUnion("YSeq", Some(VSeq items)) -> Yaml.NSeq(items |> Seq.map nodeOfValue |> List.ofSeq, 0)
-    | VUnion("YMap", Some(VSeq pairs)) ->
+    | VUnion("DInt", Some(VInt n)) -> Yaml.NScalar(text (string n), false, 0)
+    | VUnion("DFloat", Some(VFloat f)) -> Yaml.NScalar(text (formatFloat f), false, 0)
+    | VUnion("DBool", Some(VBool b)) -> Yaml.NScalar((if b then "true" else "false"), false, 0)
+    | VUnion("DNull", None) -> Yaml.NNull 0
+    | VUnion("DSeq", Some(VSeq items)) -> Yaml.NSeq(items |> Seq.map nodeOfValue |> List.ofSeq, 0)
+    | VUnion("DMap", Some(VSeq pairs)) ->
         Yaml.NMap(
             pairs
             |> Seq.map (fun p ->
                 match p with
                 | VTuple [ VStr k; n ] -> k, nodeOfValue n
-                | v -> unreachable $"a YMap entry is a (string, Yaml) pair; got {formatValue v}")
+                | v -> unreachable $"a DMap entry is a (string, DNode) pair; got {formatValue v}")
             |> List.ofSeq,
             0
         )
@@ -5460,9 +5460,9 @@ let rec private nodeFromImpl (shape: Yaml.Shape) : Value =
 
 and private nodeFromRaw (shape: Yaml.Shape) : Value =
     VBuiltin(fun v ->
-        // a YStr is the node's own word for what yaml calls quoted
+        // a DStr is the node's own word for what yaml calls quoted
         let worded (msg: string) =
-            msg.Replace("a quoted scalar is a string", "a YStr is a string")
+            msg.Replace("a quoted scalar is a string", "a DStr is a string")
 
         let relabel (msg: string) =
             if msg.StartsWith lineless then
@@ -5522,9 +5522,9 @@ and private tomlFromRaw (shape: Yaml.Shape) : Value =
                     )
         | v -> unreachable $"the checker rejects 'from toml' on {formatValue v}")
 
-// the renderer: value-driven (records/seqs/scalars/Option/Yaml nodes).
+// the renderer: value-driven (records/seqs/scalars/Option/DNodes).
 // Record fields render alphabetically (the VRecord representation's
-// existing rule — same as to json); YMap preserves its own order (the
+// existing rule — same as to json); DMap preserves its own order (the
 // user-controlled escape). A None field omits its key; a None element
 // renders `null` (both per the json-option split).
 type private Rendered =
@@ -5577,7 +5577,7 @@ let private renderString (s: string) : Rendered =
         Inline(Yaml.renderScalar s)
 
 // nesting ceiling [D:yaml-depth]: yamlRender recurses once per level,
-// so a value built iteratively (a Seq.fold nesting a YSeq) overflows the
+// so a value built iteratively (a Seq.fold nesting a DSeq) overflows the
 // native stack with an uncatchable StackOverflow — the tool must never
 // crash on hostile data. 100 sits far above any real tree (kubectl nests
 // ~10) and safely below the stack crash floor: yamlRender's heavy frames
@@ -5667,26 +5667,26 @@ let rec private yamlRender
     | VStr s -> renderString s
     // the canonical text [D:wire-table], quoted when YAML would misread it
     | VUuid g -> renderString (formatUuid g)
-    | VUnion("YStr", Some(VStr s)) ->
+    | VUnion("DStr", Some(VStr s)) ->
         match yamlPlainText v with
         | Some t -> Inline t
         | None -> renderString s
-    | VUnion("YInt", Some(VInt n)) -> Inline(yamlPlainText v |> Option.defaultWith (fun () -> string n))
-    | VUnion("YFloat", Some(VFloat f)) -> Inline(yamlPlainText v |> Option.defaultWith (fun () -> yamlFloat f))
-    | VUnion("YBool", Some(VBool b)) -> Inline(if b then "true" else "false")
-    | VUnion("YNull", None) -> Inline ""
-    // empty Yaml collections render as the empty flow forms so they
+    | VUnion("DInt", Some(VInt n)) -> Inline(yamlPlainText v |> Option.defaultWith (fun () -> string n))
+    | VUnion("DFloat", Some(VFloat f)) -> Inline(yamlPlainText v |> Option.defaultWith (fun () -> yamlFloat f))
+    | VUnion("DBool", Some(VBool b)) -> Inline(if b then "true" else "false")
+    | VUnion("DNull", None) -> Inline ""
+    // empty DNode collections render as the empty flow forms so they
     // round-trip [D:yaml-empty-flow] — a bare `key:` reads back as null
-    | VUnion("YSeq", Some(VSeq items)) when Seq.isEmpty items -> Inline "[]"
-    | VUnion("YMap", Some(VSeq pairs)) when Seq.isEmpty pairs -> Inline "{}"
-    | VUnion("YSeq", Some(VSeq items)) -> Block(renderSeq None (List.ofSeq items))
-    | VUnion("YMap", Some(VSeq pairs)) ->
+    | VUnion("DSeq", Some(VSeq items)) when Seq.isEmpty items -> Inline "[]"
+    | VUnion("DMap", Some(VSeq pairs)) when Seq.isEmpty pairs -> Inline "{}"
+    | VUnion("DSeq", Some(VSeq items)) -> Block(renderSeq None (List.ofSeq items))
+    | VUnion("DMap", Some(VSeq pairs)) ->
         let entries =
             pairs
             |> Seq.map (fun p ->
                 match p with
                 | VTuple [ VStr k; v ] -> k, v, None
-                | v -> unreachable $"the checker rejects YMap over {formatValue v}")
+                | v -> unreachable $"the checker rejects DMap over {formatValue v}")
             |> List.ofSeq
 
         refuseDupKeys "to yaml" (entries |> List.map (fun (k, _, _) -> k))
@@ -8800,7 +8800,7 @@ and private evalNode (env: Scope) (te: TypedExpr) : Value =
     | TESplat _ -> unreachable "$@ splat outside command arguments (checker confines it to argv)"
 
 
-// the yaml district's evaluator [D:yaml-district]: builds Yaml nodes —
+// the yaml district's evaluator [D:yaml-district]: builds DNodes —
 // the lift is value-driven (the checker already enforced the liftable
 // rule), a None splice omits its entry/item, `for` instantiates its
 // body per element (binder = bindPattern, a lambda param's machinery),
@@ -8941,21 +8941,21 @@ and private evalRepeat
 
 and private liftYaml (v: Value) : Value option =
     match v with
-    | VStr s -> Some(VUnion("YStr", Some(VStr s)))
-    | VInt n -> Some(VUnion("YInt", Some(VInt n)))
-    | VFloat f -> Some(VUnion("YFloat", Some(VFloat f)))
-    | VBool b -> Some(VUnion("YBool", Some(VBool b)))
-    | VUnion(("YStr" | "YInt" | "YFloat" | "YBool" | "YNull" | "YSeq" | "YMap"), _) -> Some v
+    | VStr s -> Some(VUnion("DStr", Some(VStr s)))
+    | VInt n -> Some(VUnion("DInt", Some(VInt n)))
+    | VFloat f -> Some(VUnion("DFloat", Some(VFloat f)))
+    | VBool b -> Some(VUnion("DBool", Some(VBool b)))
+    | VUnion(("DStr" | "DInt" | "DFloat" | "DBool" | "DNull" | "DSeq" | "DMap"), _) -> Some v
     | VUnion("Some", Some inner) -> liftYaml inner
     | VUnion("None", None) -> None
     | VSeq items ->
         Some(
             VUnion(
-                "YSeq",
+                "DSeq",
                 Some(
                     VSeq(
                         items
-                        |> Seq.map (fun i -> liftYaml i |> Option.defaultValue (VUnion("YNull", None)))
+                        |> Seq.map (fun i -> liftYaml i |> Option.defaultValue (VUnion("DNull", None)))
                         |> List.ofSeq
                         |> List.toSeq
                     )
@@ -8966,17 +8966,17 @@ and private liftYaml (v: Value) : Value option =
         // as with sortBy, a polymorphic splice's constraint is
         // enforced here at runtime
         failwith
-            $"yaml splice: got {formatValue v}; splices take string/int/float/bool, a Yaml node, Option of one, or a seq of those"
+            $"yaml splice: got {formatValue v}; splices take string/int/float/bool, a DNode, Option of one, or a seq of those"
 
 and private evalYamlTpl (env: Scope) (tpl: Check.TypedYamlTpl) : Value =
     match tpl with
     // block scalar content never self-types: it is always a string
     // [D:block-scalars]
-    | Check.TYtBlock(text, _) -> VUnion("YStr", Some(VStr text))
+    | Check.TYtBlock(text, _) -> VUnion("DStr", Some(VStr text))
     | Check.TYtScalar(raw, quoted, _) -> yamlScalarValue raw quoted
     | Check.TYtDrop _ -> VUnion("|ydrop", None)
-    | Check.TYtSplice te -> liftYaml (evalIn env te) |> Option.defaultValue (VUnion("YNull", None))
-    | Check.TYtSeq(items, _) -> VUnion("YSeq", Some(VSeq(evalYamlItems env items |> List.toSeq)))
+    | Check.TYtSplice te -> liftYaml (evalIn env te) |> Option.defaultValue (VUnion("DNull", None))
+    | Check.TYtSeq(items, _) -> VUnion("DSeq", Some(VSeq(evalYamlItems env items |> List.toSeq)))
     | Check.TYtMap(entries, _) ->
         let pairs = evalYamlEntries env entries
         let seen = System.Collections.Generic.HashSet<string>()
@@ -8985,7 +8985,7 @@ and private evalYamlTpl (env: Scope) (tpl: Check.TypedYamlTpl) : Value =
             if not (seen.Add k) then
                 failwith $"yaml: duplicate key '{quoteData k}' (generated at runtime)"
 
-        VUnion("YMap", Some(VSeq(pairs |> List.map (fun (k, v) -> VTuple [ VStr k; v ]) |> List.toSeq)))
+        VUnion("DMap", Some(VSeq(pairs |> List.map (fun (k, v) -> VTuple [ VStr k; v ]) |> List.toSeq)))
 
 and private evalYamlEntries (env: Scope) (entries: Check.TypedYamlTplEntry list) : (string * Value) list =
     entries
@@ -9029,7 +9029,7 @@ and private evalYamlItems (env: Scope) (items: Check.TypedYamlTplItem list) : Va
             | VUnion("None", None) -> []
             | VSeq inner ->
                 inner
-                |> Seq.map (fun i -> liftYaml i |> Option.defaultValue (VUnion("YNull", None)))
+                |> Seq.map (fun i -> liftYaml i |> Option.defaultValue (VUnion("DNull", None)))
                 |> List.ofSeq
             | v -> liftYaml v |> Option.map List.singleton |> Option.defaultValue []
         | Check.TYtItem t -> [ evalYamlTpl env t ]

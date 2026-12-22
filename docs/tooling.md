@@ -677,7 +677,7 @@ the drafted type breaks. The schema knows what no sample can.
 | a `$ref` with sibling `properties`/`required` (JSON Schema 2020-12) | one merged record, with a note |
 | an `allOf` of one `$ref` plus annotations | flattened (common in Kubernetes schemas) |
 | a `const` | its type (`type`, or the value's own kind) |
-| a field that refers back to its own definition | `Yaml`, with a note: a weir record is a finite tree, so the subtree is read whole as an untyped node |
+| a field that refers back to its own definition | `DNode`, with a note: a weir record is a finite tree, so the subtree is read whole as an untyped node |
 
 Enums:
 
@@ -685,16 +685,16 @@ Enums:
   (string unions are planned)
 - an enum under `type: boolean`, `integer` or `number`, or of values
   that are all one such kind, becomes `bool`, `int` or `float`
-- an enum mixing kinds becomes `Yaml`
+- an enum mixing kinds becomes `DNode`
 - a `null` among the values makes it `Option<…>`
 
-Fields that can hold more than one kind become `Yaml`, which reads
+Fields that can hold more than one kind become `DNode`, which reads
 each value as what it is and writes it back unchanged to JSON and
 YAML:
 
 - integer or string: `anyOf` of the two, `x-kubernetes-int-or-string`
   (Kubernetes ports), or `type: string` with `format: int-or-string`.
-  `8080` reads as `YInt 8080`, `"25%"` as `YStr "25%"`.
+  `8080` reads as `DInt 8080`, `"25%"` as `DStr "25%"`.
 - number or string, such as a Kubernetes quantity (`cpu: 1` or
   `cpu: "500m"`)
 - a `oneOf` with one alternative per JSON kind (a string or an object,

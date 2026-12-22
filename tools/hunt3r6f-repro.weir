@@ -1131,7 +1131,7 @@ let lspAt d name src positions =
 let f3Src = <<<
     let xs = ["a"]
     let fl = 1.5
-    let y = YStr "a"
+    let y = DStr "a"
     let o = Some 2
     let m = {| k = 1 |}
     let d = yaml

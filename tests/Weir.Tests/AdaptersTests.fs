@@ -665,10 +665,10 @@ let boundaryTests =
 
         test "yaml value-domain answers, pinned: Show renders, Eq refuses by the no-seq rule [D:yaml-v1]" {
             // the bless-note questions, answered by the existing machinery
-            Expect.equal (run "show (YMap [(\"a\", YInt 1)])") (VStr "YMap ([(\"a\", YInt 1)])") "Show recurses"
+            Expect.equal (run "show (DMap [(\"a\", DInt 1)])") (VStr "DMap ([(\"a\", DInt 1)])") "Show recurses"
 
             Expect.stringContains
-                (checkErr "YStr \"a\" == YStr \"a\"").Message
+                (checkErr "DStr \"a\" == DStr \"a\"").Message
                 "cannot be compared"
                 "Eq refuses via no-seq"
         }
@@ -727,8 +727,8 @@ let boundaryTests =
                 "keys follow the same law"
 
             Expect.equal
-                (run "show (YMap [(\"v\", YStr \"+.5\")] |> to yaml |> from yaml {| v: Yaml |})")
-                (VStr "{ v = YStr \"+.5\" }")
+                (run "show (DMap [(\"v\", DStr \"+.5\")] |> to yaml |> from yaml {| v: DNode |})")
+                (VStr "{ v = DStr \"+.5\" }")
                 "weir's own reader reads the string back"
         }
 
@@ -745,25 +745,25 @@ let boundaryTests =
                 "the key reads back"
         }
 
-        test "an integer past int64 in a Yaml node keeps its digits on write [D:yaml-node-bigint]" {
+        test "an integer past int64 in a DNode keeps its digits on write [D:yaml-node-bigint]" {
             Expect.equal
                 (run
-                    "[\"{\\\"id\\\": 18446744073709551615, \\\"n\\\": -12345678901234567890123}\"] |> from json {| id: Yaml; n: Yaml |} |> to json |> Str.join \"\"")
+                    "[\"{\\\"id\\\": 18446744073709551615, \\\"n\\\": -12345678901234567890123}\"] |> from json {| id: DNode; n: DNode |} |> to json |> Str.join \"\"")
                 (VStr "{\"id\":18446744073709551615,\"n\":-12345678901234567890123}")
                 "json -> json keeps the digits"
 
             Expect.equal
-                (run "[\"id: 18446744073709551615\"] |> from yaml {| id: Yaml |} |> to yaml |> Str.join \"\"")
+                (run "[\"id: 18446744073709551615\"] |> from yaml {| id: DNode |} |> to yaml |> Str.join \"\"")
                 (VStr "id: 18446744073709551615")
                 "yaml -> yaml keeps the digits"
 
             Expect.equal
-                (run "show ([\"id: 18446744073709551615\"] |> from yaml {| id: Yaml |})")
-                (VStr "{ id = YFloat (1.8446744073709552e+19) }")
+                (run "show ([\"id: 18446744073709551615\"] |> from yaml {| id: DNode |})")
+                (VStr "{ id = DFloat (1.8446744073709552e+19) }")
                 "the node still matches as its nearest float"
 
             Expect.equal
-                (run "YMap [(\"f\", YFloat 1e19)] |> to yaml |> Str.join \"\"")
+                (run "DMap [(\"f\", DFloat 1e19)] |> to yaml |> Str.join \"\"")
                 (VStr "f: 1.0e+19")
                 "a node built in weir writes its float (a 1.1 float: dot, signed exponent)"
         }
@@ -814,11 +814,11 @@ let boundaryTests =
             | other -> failtest $"unexpected: {other}"
         }
 
-        test "to yaml: YMap preserves order; record fields render alphabetically [D:yaml-v1]" {
+        test "to yaml: DMap preserves order; record fields render alphabetically [D:yaml-v1]" {
             Expect.equal
-                (run "YMap [(\"zeta\", YStr \"z\"); (\"alpha\", YInt 1)] |> to yaml" |> forceSeq)
+                (run "DMap [(\"zeta\", DStr \"z\"); (\"alpha\", DInt 1)] |> to yaml" |> forceSeq)
                 [ VStr "zeta: z"; VStr "alpha: 1" ]
-                "YMap is the user-controlled order escape"
+                "DMap is the user-controlled order escape"
         }
 
         test "yaml roundtrip: a nested tree with Option and pair-seq labels survives [D:yaml-v1]" {
@@ -880,7 +880,7 @@ let boundaryTests =
 
             Expect.equal
                 (evalStr "show ([\"x: NULL\"; \"y: Nullx\"; \"z: ~/a\"] |> Yaml.parse)")
-                (VStr "YMap ([(\"x\", YNull); (\"y\", YStr \"Nullx\"); (\"z\", YStr \"~/a\")])")
+                (VStr "DMap ([(\"x\", DNull); (\"y\", DStr \"Nullx\"); (\"z\", DStr \"~/a\")])")
                 "only the exact words are null"
 
             let ex =
@@ -1340,12 +1340,12 @@ let boundaryTests =
             expectValue
                 "[\"replicas: 3\"; \"name: web\"; \"live: true\"] |> Yaml.parse"
                 (VUnion(
-                    "YMap",
+                    "DMap",
                     Some(
                         VSeq [
-                            VTuple [ VStr "replicas"; VUnion("YInt", Some(VInt 3L)) ]
-                            VTuple [ VStr "name"; VUnion("YStr", Some(VStr "web")) ]
-                            VTuple [ VStr "live"; VUnion("YBool", Some(VBool true)) ]
+                            VTuple [ VStr "replicas"; VUnion("DInt", Some(VInt 3L)) ]
+                            VTuple [ VStr "name"; VUnion("DStr", Some(VStr "web")) ]
+                            VTuple [ VStr "live"; VUnion("DBool", Some(VBool true)) ]
                         ]
                     )
                 ))
@@ -1385,12 +1385,12 @@ let boundaryTests =
         }
 
         test "to yaml: a value deeper than the cap teaches instead of crashing [D:yaml-depth]" {
-            // a Seq.fold-nested YSeq is the StackOverflow shape (exit 134)
+            // a Seq.fold-nested DSeq is the StackOverflow shape (exit 134)
             // — past the emitter cap it is a clean boundary error
             let ex =
                 Expect.throwsC
                     (fun () ->
-                        run "[1..2000] |> Seq.fold (fun acc _ -> YSeq [acc]) (YInt 1) |> to yaml"
+                        run "[1..2000] |> Seq.fold (fun acc _ -> DSeq [acc]) (DInt 1) |> to yaml"
                         |> ignore)
                     id
 
@@ -1398,7 +1398,7 @@ let boundaryTests =
 
             // 50 deep renders fine — the cap sits above real trees
             let ok =
-                run "[1..50] |> Seq.fold (fun acc _ -> YSeq [acc]) (YInt 1) |> to yaml"
+                run "[1..50] |> Seq.fold (fun acc _ -> DSeq [acc]) (DInt 1) |> to yaml"
                 |> forceSeq
 
             Expect.isNonEmpty ok "a 50-deep value renders"
@@ -1610,7 +1610,7 @@ let boundaryTests =
             match Weir.Parser.parseLine realResolver bad with
             | Ok(SLet(_, e)) ->
                 match typecheck env e with
-                | Ok te -> Expect.equal te.Ty (TNamed("Yaml", [])) "a district types as Yaml"
+                | Ok te -> Expect.equal te.Ty (TNamed("DNode", [])) "a district types as DNode"
                 | Error terr -> failtest (formatError terr)
             | other -> failtest $"unexpected: {other}"
 
@@ -1641,7 +1641,7 @@ let boundaryTests =
                 match typecheck env e with
                 | Ok te ->
                     match Weir.Eval.eval valueEnv te with
-                    | Weir.Eval.VUnion("YMap", Some(Weir.Eval.VSeq pairs)) ->
+                    | Weir.Eval.VUnion("DMap", Some(Weir.Eval.VSeq pairs)) ->
                         let keys =
                             pairs
                             |> Seq.map (fun p ->
@@ -1651,7 +1651,7 @@ let boundaryTests =
                             |> List.ofSeq
 
                         Expect.equal keys [ "kind"; "count"; "labels" ] "None omitted; for nested under labels"
-                    | v -> failtest $"expected YMap, got {v}"
+                    | v -> failtest $"expected DMap, got {v}"
                 | Error terr -> failtest (formatError terr)
             | other -> failtest $"unexpected: {other}"
         }
@@ -1703,16 +1703,16 @@ let boundaryTests =
 
             let rec keys (v: Weir.Eval.Value) : string list =
                 match v with
-                | Weir.Eval.VUnion("YMap", Some(Weir.Eval.VSeq pairs)) ->
+                | Weir.Eval.VUnion("DMap", Some(Weir.Eval.VSeq pairs)) ->
                     pairs
                     |> Seq.collect (fun p ->
                         match p with
                         | Weir.Eval.VTuple [ Weir.Eval.VStr k; inner ] -> k :: keys inner
                         | _ -> failtest "bad pair")
                     |> List.ofSeq
-                | Weir.Eval.VUnion("YSeq", Some(Weir.Eval.VSeq items)) -> items |> Seq.collect keys |> List.ofSeq
-                | Weir.Eval.VUnion("YStr", Some(Weir.Eval.VStr s)) -> [ $"={s}" ]
-                | Weir.Eval.VUnion("YInt", Some(Weir.Eval.VInt n)) -> [ $"={n}" ]
+                | Weir.Eval.VUnion("DSeq", Some(Weir.Eval.VSeq items)) -> items |> Seq.collect keys |> List.ofSeq
+                | Weir.Eval.VUnion("DStr", Some(Weir.Eval.VStr s)) -> [ $"={s}" ]
+                | Weir.Eval.VUnion("DInt", Some(Weir.Eval.VInt n)) -> [ $"={n}" ]
                 | _ -> []
 
             match Weir.Parser.parseLine realResolver src with
@@ -2943,8 +2943,8 @@ let boundaryTests =
             Expect.stringContains g.Text "an enum of 'Pending', 'Running'" "the enum note lists the values"
             // anyOf int-or-string → the opaque node + a note naming the cases
             // [D:schema-int-or-string]
-            Expect.stringContains g.Text "port: Option<Yaml>" "IntOrString drafts Yaml"
-            Expect.stringContains g.Text "allows integer/string — drafted Yaml" "the IntOrString note names both kinds"
+            Expect.stringContains g.Text "port: Option<DNode>" "IntOrString drafts DNode"
+            Expect.stringContains g.Text "allows integer/string — drafted DNode" "the IntOrString note names both kinds"
             // a keyword wire key rides the sanitizer
             Expect.stringContains g.Text "[<Wire \"type\">]\n    kind: Option<string>" "keyword keys ride [<Wire>]"
             // scalars
@@ -3034,14 +3034,14 @@ let boundaryTests =
                 | Ok g -> g
                 | Error e -> failtest e
 
-            // a self-ref field drafts the opaque Yaml node with a note, and
+            // a self-ref field drafts the opaque DNode with a note, and
             // `from json` reads the subtree whole [D:json-yaml-field]
-            Expect.stringContains cyc.Text "items: Option<seq<Yaml>>" cyc.Text
+            Expect.stringContains cyc.Text "items: Option<seq<DNode>>" cyc.Text
             Expect.stringContains cyc.Text "name: Option<string>" "the finite fields stay"
 
             Expect.stringContains
                 cyc.Text
-                "items: refers back to its own definition — drafted Yaml"
+                "items: refers back to its own definition — drafted DNode"
                 "the cycle note fires"
 
             let ds =
@@ -3061,7 +3061,7 @@ let boundaryTests =
                 $"from json admits the generated type: {ds}"
 
             // a definition that is nothing but its own cycle still drafts:
-            // the cycle is a Yaml node
+            // the cycle is a DNode
             match
                 genAs
                     None
@@ -3069,7 +3069,7 @@ let boundaryTests =
                            "definitions": { "Loop": { "type": "object", "properties": {
                              "next": { "$ref": "#/definitions/Loop" } } } } }"""
             with
-            | Ok g -> Expect.stringContains g.Text "next: Option<Yaml>" g.Text
+            | Ok g -> Expect.stringContains g.Text "next: Option<DNode>" g.Text
             | Error e -> failtest e
 
             // an unrepresentable top level refuses with the located reason
@@ -3105,12 +3105,12 @@ let boundaryTests =
                 match typecheck env e with
                 | Ok te ->
                     match Weir.Eval.eval valueEnv te with
-                    | Weir.Eval.VUnion("YMap", Some(Weir.Eval.VSeq pairs)) ->
+                    | Weir.Eval.VUnion("DMap", Some(Weir.Eval.VSeq pairs)) ->
                         let vals =
                             pairs
                             |> Seq.map (fun p ->
                                 match p with
-                                | Weir.Eval.VTuple [ Weir.Eval.VStr k; Weir.Eval.VUnion("YStr", Some(Weir.Eval.VStr v)) ] ->
+                                | Weir.Eval.VTuple [ Weir.Eval.VStr k; Weir.Eval.VUnion("DStr", Some(Weir.Eval.VStr v)) ] ->
                                     k, v
                                 | other -> failtest $"bad pair {other}")
                             |> Map.ofSeq
@@ -3120,7 +3120,7 @@ let boundaryTests =
                         Expect.equal vals["glued"] "a#b" "no whitespace before # — part of the scalar"
                         Expect.equal vals["joined"] "x # y" "a # inside a splice hole is expression text"
                         Expect.equal vals["script"] "echo hi # bytes\n" "block content stays bytes"
-                    | v -> failtest $"expected YMap, got {v}"
+                    | v -> failtest $"expected DMap, got {v}"
                 | Error terr -> failtest (formatError terr)
             | other -> failtest $"unexpected: {other}"
         }
@@ -3146,14 +3146,14 @@ let boundaryTests =
                 match typecheck env e with
                 | Ok te ->
                     match Weir.Eval.eval valueEnv te with
-                    | Weir.Eval.VUnion("YMap", Some(Weir.Eval.VSeq pairs)) ->
+                    | Weir.Eval.VUnion("DMap", Some(Weir.Eval.VSeq pairs)) ->
                         let text =
                             match Seq.head pairs with
                             | Weir.Eval.VTuple [ Weir.Eval.VStr "data"
-                                                 Weir.Eval.VUnion("YMap", Some(Weir.Eval.VSeq inner)) ] ->
+                                                 Weir.Eval.VUnion("DMap", Some(Weir.Eval.VSeq inner)) ] ->
                                 match Seq.head inner with
                                 | Weir.Eval.VTuple [ Weir.Eval.VStr "s.sh"
-                                                     Weir.Eval.VUnion("YStr", Some(Weir.Eval.VStr t)) ] -> t
+                                                     Weir.Eval.VUnion("DStr", Some(Weir.Eval.VStr t)) ] -> t
                                 | other -> failtest $"expected s.sh block, got {other}"
                             | other -> failtest $"expected data mapping, got {other}"
 
@@ -3161,7 +3161,7 @@ let boundaryTests =
                             text
                             "#!/bin/sh\necho $name and $(1 + 2)\n\nfor x in xs\nkey: value shaped\n    deeper\n"
                             "splice-lookalikes, for-lines, blanks, key-shapes — all bytes"
-                    | v -> failtest $"expected YMap, got {v}"
+                    | v -> failtest $"expected DMap, got {v}"
                 | Error terr -> failtest (formatError terr)
             | other -> failtest $"unexpected: {other}"
         }
@@ -4877,7 +4877,7 @@ let formatSurfaceTests =
                 with e ->
                     e.Message
 
-            Expect.stringContains m "is out of int range (int64) — declare it Yaml" ""
+            Expect.stringContains m "is out of int range (int64) — declare it DNode" ""
             Expect.isFalse (m.Contains "decimal") "the overflow is named for what it is"
         }
         test "a decimal into int still teaches float" {
@@ -5058,7 +5058,7 @@ let yamlSeqTests =
             Expect.stringContains msg "line 3: duplicate key 'b'" "the joined document's line"
 
             let parsed = runLive "[\"a: 1\\nb: x\"] |> Yaml.parse |> show"
-            Expect.equal parsed (VStr "YMap ([(\"a\", YInt 1); (\"b\", YStr \"x\")])") "Yaml.parse too"
+            Expect.equal parsed (VStr "DMap ([(\"a\", DInt 1); (\"b\", DStr \"x\")])") "Yaml.parse too"
 
             Expect.stringContains
                 (Weir.Infer.inferShapeText Set.empty Set.empty Weir.Infer.Yaml "Root" [ "a: 1\nb: x" ])
@@ -10330,7 +10330,7 @@ let fromNodeTests =
             runs
                 (types
                  @ [
-                     "let node = YMap [(\"name\", YStr \"api\"); (\"up\", YBool true); (\"ports\", YSeq [YMap [(\"name\", YStr \"http\"); (\"port\", YInt 80)]]); (\"labels\", YMap [(\"tier\", YStr \"web\")]); (\"extra\", YNull)]"
+                     "let node = DMap [(\"name\", DStr \"api\"); (\"up\", DBool true); (\"ports\", DSeq [DMap [(\"name\", DStr \"http\"); (\"port\", DInt 80)]]); (\"labels\", DMap [(\"tier\", DStr \"web\")]); (\"extra\", DNull)]"
                      "let s = node |> from node Svc"
                      "if s.name <> \"api\" || not s.up then fail (show s)"
                      "if (s.ports |> Seq.map (fun p -> p.port) |> Seq.sum) <> 80 then fail (show s)"
@@ -10345,7 +10345,7 @@ let fromNodeTests =
                  @ [
                      "let s = [\"name: db\"; \"up: false\"; \"ports: []\"] |> Yaml.parse |> from node Svc"
                      "if s.name <> \"db\" || s.up then fail (show s)"
-                     "let names = [YMap [(\"name\", YStr \"a\"); (\"port\", YInt 1)]; YMap [(\"name\", YStr \"b\"); (\"port\", YInt 2)]] |> Seq.map (from node Port) |> Seq.map (fun p -> p.name) |> Str.join \",\""
+                     "let names = [DMap [(\"name\", DStr \"a\"); (\"port\", DInt 1)]; DMap [(\"name\", DStr \"b\"); (\"port\", DInt 2)]] |> Seq.map (from node Port) |> Seq.map (fun p -> p.name) |> Str.join \",\""
                      "if names <> \"a,b\" then fail names"
                  ])
                 "parsed"
@@ -10355,12 +10355,12 @@ let fromNodeTests =
                 (types
                  @ [
                      expectErr
-                         "(YMap [(\"name\", YStr \"api\"); (\"up\", YBool true); (\"ports\", YSeq [YMap [(\"name\", YStr \"http\"); (\"port\", YStr \"eighty\")]])] |> from node Svc)"
-                         "\"from node: ports[0].port: a YStr is a string; this field expects int\""
+                         "(DMap [(\"name\", DStr \"api\"); (\"up\", DBool true); (\"ports\", DSeq [DMap [(\"name\", DStr \"http\"); (\"port\", DStr \"eighty\")]])] |> from node Svc)"
+                         "\"from node: ports[0].port: a DStr is a string; this field expects int\""
                      expectErr
-                         "(YMap [(\"name\", YStr \"http\")] |> from node Port)"
+                         "(DMap [(\"name\", DStr \"http\")] |> from node Port)"
                          "\"from node: missing field 'port' in 'Port' — if the field is sometimes absent, declare it Option<…>; a type drafted from a sample only sees what the sample had\""
-                     expectErr "(YSeq [] |> from node Port)" "\"from node: expected a mapping (Port), got a sequence\""
+                     expectErr "(DSeq [] |> from node Port)" "\"from node: expected a mapping (Port), got a sequence\""
                  ])
                 "errors"
         }
@@ -10368,13 +10368,13 @@ let fromNodeTests =
             runs
                 [
                     "type Ev = { id: Option<int>; data: string; live: bool }"
-                    "if show (Yaml.plain \"80\", Yaml.plain \"0.5\", Yaml.plain \"true\", Yaml.plain \"x y\", Yaml.plain \"\") <> \"(YInt 80, YFloat (0.5), YBool true, YStr \\\"x y\\\", YStr \\\"\\\")\" then fail \"plain\""
-                    "let node pairs = pairs |> Seq.map (fun (k, v) -> (k, Yaml.plain v)) |> YMap"
+                    "if show (Yaml.plain \"80\", Yaml.plain \"0.5\", Yaml.plain \"true\", Yaml.plain \"x y\", Yaml.plain \"\") <> \"(DInt 80, DFloat (0.5), DBool true, DStr \\\"x y\\\", DStr \\\"\\\")\" then fail \"plain\""
+                    "let node pairs = pairs |> Seq.map (fun (k, v) -> (k, Yaml.plain v)) |> DMap"
                     "let e = node [(\"id\", \"1\"); (\"data\", \"42\"); (\"live\", \"true\")] |> from node Ev"
                     "if e.id <> Some 1 || e.data <> \"42\" || not e.live then fail (show e)"
                     expectErr
                         "(node [(\"id\", \"x\"); (\"data\", \"d\"); (\"live\", \"true\")] |> from node Ev)"
-                        "\"from node: id: a YStr is a string; this field expects int\""
+                        "\"from node: id: a DStr is a string; this field expects int\""
                 ]
                 "plain"
         }
@@ -10391,18 +10391,18 @@ let fromNodeTests =
                     "type Vault = { pin: Pin; key: Secret }"
                     "type Box = { cred: Cred; n: int }"
                     expectErr
-                        "(YMap [(\"kind\", YStr \"S3CRET\"); (\"token\", YStr \"t\")] |> from node Cred)"
+                        "(DMap [(\"kind\", DStr \"S3CRET\"); (\"token\", DStr \"t\")] |> from node Cred)"
                         (withheldAt "the top level")
                     expectErr
-                        "(YMap [(\"n\", YInt 1); (\"cred\", YMap [(\"kind\", YStr \"S3CRET\")])] |> from node Box)"
+                        "(DMap [(\"n\", DInt 1); (\"cred\", DMap [(\"kind\", DStr \"S3CRET\")])] |> from node Box)"
                         (withheldAt "cred")
                     expectErr
-                        "(YMap [(\"pin\", YStr \"S3CRET\"); (\"key\", YStr \"k\")] |> from node Vault)"
+                        "(DMap [(\"pin\", DStr \"S3CRET\"); (\"key\", DStr \"k\")] |> from node Vault)"
                         (withheldAt "pin")
-                    expectErr "(YSeq [YStr \"S3CRET\"] |> from node Vault)" (withheldAt "the top level")
+                    expectErr "(DSeq [DStr \"S3CRET\"] |> from node Vault)" (withheldAt "the top level")
                     "type Keyed = { m: seq<string * Vault> }"
                     expectErr
-                        "(YMap [(\"m\", YMap [(\"S3CRET\", YMap [(\"pin\", YInt 1)])])] |> from node Keyed)"
+                        "(DMap [(\"m\", DMap [(\"S3CRET\", DMap [(\"pin\", DInt 1)])])] |> from node Keyed)"
                         (withheldAt "m[…].pin")
                     expectErr
                         "([\"{\\\"m\\\": {\\\"S3CRET\\\": {\\\"pin\\\": 1}}}\"] |> from json {| m: Map<string, Vault> |})"
@@ -10410,13 +10410,43 @@ let fromNodeTests =
                 ]
                 "withheld"
         }
+        test "the first names still read: Yaml is DNode, a Y case is its D case [D:dnode]" {
+            runs
+                [
+                    "type P = { name: string; port: int; extra: Yaml }"
+                    "let old = YMap [(\"name\", YStr \"http\"); (\"port\", YInt 80); (\"extra\", YSeq [YNull; YBool true; YFloat 1.5])]"
+                    "let p = old |> from node P"
+                    "if show p.extra <> \"DSeq ([DNull; DBool true; DFloat (1.5)])\" then fail (show p.extra)"
+                    "let word n ="
+                    "    match n with"
+                    "    | YStr s -> s"
+                    "    | DInt i -> show i"
+                    "    | YSeq [YNull; _; _] -> \"seq\""
+                    "    | YMap _ -> \"map\""
+                    "    | _ -> \"other\""
+                    "if Str.join \" \" [word (DStr \"a\"); word (YInt 2); word p.extra; word old] <> \"a 2 seq map\" then fail \"patterns\""
+                    // a script's own case of the name keeps shadowing
+                    "type Mine = YStr of int | Rest"
+                    "let m = YStr 3"
+                    "match m with"
+                    "| YStr k -> if k <> 3 then fail \"mine\""
+                    "| Rest -> fail \"rest\""
+                    "if show m <> \"YStr 3\" then fail (show m)"
+                ]
+                "first names"
+
+            Expect.isTrue
+                (errorMsgsIn "y.weir" [ "type Yaml = { a: int }" ]
+                 |> List.exists (fun m -> m.Contains "'Yaml' is a built-in type"))
+                "Yaml stays a built-in name"
+        }
         test "the input is a node, and one node is one value" {
             let lines = types @ [ "let s = [\"name: x\"] |> from node Port"; "print (show s)" ]
             let msgs = errorMsgsIn "n.weir" lines
-            Expect.isTrue (msgs |> List.exists (fun m -> m.Contains "expected Yaml, got seq<string>")) $"{msgs}"
+            Expect.isTrue (msgs |> List.exists (fun m -> m.Contains "expected DNode, got seq<string>")) $"{msgs}"
 
             let many =
-                errorMsgsIn "m.weir" (types @ [ "let s = YSeq [] |> from node seq<Port>"; "print (show s)" ])
+                errorMsgsIn "m.weir" (types @ [ "let s = DSeq [] |> from node seq<Port>"; "print (show s)" ])
 
             Expect.isTrue (many |> List.exists (fun m -> m.Contains "nodes |> Seq.map (from node Port)")) $"{many}"
         }
@@ -10837,7 +10867,7 @@ let hunt3r5SafetyTests =
 let hunt2CheckerTests =
     // the second hunt's checker/adapter backlog: `+` decided by a later
     // anchor [D:plus-defer], generic records at the wire
-    // [D:wire-generics], a `Yaml` field read by `from json`
+    // [D:wire-generics], a `DNode` field read by `from json`
     // [D:json-yaml-field]
     let text v =
         forceSeq v
@@ -10851,7 +10881,7 @@ let hunt2CheckerTests =
         |> declare "type GB<'a> = { v: 'a; [<Wire \"type\">] kind: string }"
         |> declare "type GW = { one: GB<int>; two: GB<string>; p: Option<GB<bool>> }"
         |> declare "type GL<'a> = { h: 'a; next: Option<GL<'a>> }"
-        |> declare "type YR = { name: string; extra: Yaml; more: Option<Yaml> }"
+        |> declare "type YR = { name: string; extra: DNode; more: Option<DNode> }"
 
     // a JSON document as the weir source of a one-element string list
     let doc (json: string) =
@@ -10954,13 +10984,13 @@ let hunt2CheckerTests =
                 "'to json' needs a concrete type, but this value is generic (GB<"
                 ""
         }
-        test "from json reads a Yaml field whole; to json writes it back [D:json-yaml-field]" {
+        test "from json reads a DNode field whole; to json writes it back [D:json-yaml-field]" {
             let src = doc """{"name":"a","extra":{"k":[1,2.5,"s",true,null,{}]}}"""
 
             Expect.equal
                 (runUnder genv $"{src} |> from json YR |> to json" |> text)
                 """{"name":"a","extra":{"k":[1,2.5,"s",true,null,{}]}}"""
-                "json -> Yaml -> json"
+                "json -> DNode -> json"
 
             Expect.equal
                 (runUnder genv $"{src} |> from json YR |> to yaml" |> text)
@@ -10968,17 +10998,17 @@ let hunt2CheckerTests =
                 "the same node renders as yaml"
 
             match runUnder genv (doc """{"name":"a","extra":null}""" + " |> from json YR") with
-            | VRecord("YR", [ _; "extra", VUnion("YNull", None); "more", VUnion("None", None) ]) -> ()
+            | VRecord("YR", [ _; "extra", VUnion("DNull", None); "more", VUnion("None", None) ]) -> ()
             | v ->
                 failtest
-                    $"null is a YNull node (as from yaml reads it), a missing Option<Yaml> is None: {formatValue v}"
+                    $"null is a DNull node (as from yaml reads it), a missing Option<DNode> is None: {formatValue v}"
         }
     ]
 
 let hunt3BehaviorTests =
     // the third hunt's formats / generators / checker items: JSON depth
     // [D:json-depth], TOML local date-times [D:toml-local-instant],
-    // duplicate JSON keys into Yaml [D:json-yaml-dupkeys], schema drafting
+    // duplicate JSON keys into DNode [D:json-yaml-dupkeys], schema drafting
     // [D:schema-int-or-string] [D:schema-int-enum]
     // [D:schema-validation-keys], the bare within's always in a body
     // [D:within-always], forced calls [D:reenum-forced-call], inline
@@ -10993,7 +11023,7 @@ let hunt3BehaviorTests =
 
     let henv =
         env
-        |> declare "type HN = { a: Yaml }"
+        |> declare "type HN = { a: DNode }"
         |> declare "type HT = { [<Iso8601>] start: Instant }"
         |> declare "type HS = { start: string }"
 
@@ -11110,7 +11140,7 @@ let hunt3BehaviorTests =
             Expect.throwsC (fun () -> runUnder henv (read "1979-05-27T07:32") |> ignore) (fun e ->
                 Expect.stringContains e.Message "a local date-time" "still offset-less")
         }
-        test "duplicate JSON keys into a Yaml field last-win at the first position [D:json-yaml-dupkeys]" {
+        test "duplicate JSON keys into a DNode field last-win at the first position [D:json-yaml-dupkeys]" {
             let src = doc """{"a": {"x": 1, "y": 2, "x": 3}}"""
             Expect.equal (runUnder henv $"{src} |> from json HN |> to json" |> text) """{"a":{"x":3,"y":2}}""" "json"
 
@@ -11133,7 +11163,7 @@ let hunt3BehaviorTests =
                 for v in
                     [
                         "{ labels = [(\"k\", \"1\"); (\"k\", \"2\")] }"
-                        "{ a = YMap [(\"k\", YInt 1); (\"j\", YInt 2); (\"k\", YInt 3)] }"
+                        "{ a = DMap [(\"k\", DInt 1); (\"j\", DInt 2); (\"k\", DInt 3)] }"
                     ] do
                     let msg =
                         (Expect.throwsC (fun () -> runUnder penv $"{v} |> {write}" |> text |> ignore) id).Message
@@ -11203,12 +11233,12 @@ let hunt3BehaviorTests =
             Expect.equal
                 (runUnder
                     yenv
-                    "[\"null\"] |> Yaml.parse |> to yaml |> Yaml.parse |> fun y -> match y with | YNull -> true | _ -> false")
+                    "[\"null\"] |> Yaml.parse |> to yaml |> Yaml.parse |> fun y -> match y with | DNull -> true | _ -> false")
                 (VBool true)
                 "it reads back"
 
             Expect.equal
-                (runUnder yenv "[YNull; YStr \"x\"] |> to yaml stream" |> text)
+                (runUnder yenv "[DNull; DStr \"x\"] |> to yaml stream" |> text)
                 "null\n---\nx"
                 "a stream document"
 
@@ -11226,7 +11256,7 @@ let hunt3BehaviorTests =
                 |> declare "type KM = { labels: Option<seq<string * string>>; annotations: seq<string * string> }"
                 |> declare
                     "type KD = { metadata: KM; containers: seq<KC>; grid: seq<seq<seq<int>>>; ms: seq<seq<string * int>> }"
-                |> declare "type KN = { n: Yaml }"
+                |> declare "type KN = { n: DNode }"
 
             let d =
                 "{ metadata = { labels = Some []; annotations = [] }; containers = [{ name = \"a\"; args = Some []; env = Some []; ports = [] }]; grid = [[[1]; []]; []]; ms = [[]; [(\"k\", 1)]] }"
@@ -11248,12 +11278,12 @@ let hunt3BehaviorTests =
                 "the stream form too"
 
             let n =
-                "{ n = YSeq [YSeq [YInt 1; YSeq [YStr \"x\"]]; YMap [(\"a\", YSeq [YInt 2])]; YSeq []] }"
+                "{ n = DSeq [DSeq [DInt 1; DSeq [DStr \"x\"]]; DMap [(\"a\", DSeq [DInt 2])]; DSeq []] }"
 
             Expect.equal
                 (runUnder kenv $"{n} |> to yaml" |> text)
                 "\"n\":\n  -\n    - 1\n    -\n      - x\n  - a:\n      - 2\n  - []"
-                "a nested YSeq"
+                "a nested DSeq"
 
             Expect.equal
                 (runUnder kenv $"{n} |> to yaml |> from yaml KN |> to json" |> text)
@@ -11299,7 +11329,7 @@ let hunt3BehaviorTests =
                     $"{written} reads as the empty mapping"
         }
         test
-            "schema drafting: int-or-string is Yaml, an integer enum is int [D:schema-int-or-string][D:schema-int-enum]" {
+            "schema drafting: int-or-string is DNode, an integer enum is int [D:schema-int-or-string][D:schema-int-enum]" {
             let g =
                 gen
                     """{ "type": "object", "required": ["level"],
@@ -11309,14 +11339,14 @@ let hunt3BehaviorTests =
                              "level": { "type": "integer", "enum": [1, 2, 3] },
                              "mixed": { "enum": [1, "two"] } } }"""
 
-            Expect.stringContains g "port: Option<Yaml>" "anyOf int/string → Yaml"
-            Expect.stringContains g "bare: Option<Yaml>" "the marker alone → Yaml"
-            Expect.stringContains g "YInt n, a string as YStr s" "the note names the cases"
+            Expect.stringContains g "port: Option<DNode>" "anyOf int/string → DNode"
+            Expect.stringContains g "bare: Option<DNode>" "the marker alone → DNode"
+            Expect.stringContains g "DInt n, a string as DStr s" "the note names the cases"
             Expect.stringContains g "\n    level: int\n" "an integer enum drafts int"
             Expect.stringContains g "an enum of 1, 2, 3 — drafted int" "its values in the note"
-            Expect.stringContains g "mixed: Option<Yaml>" "a mixed enum drafts Yaml [D:schema-enum-kind]"
+            Expect.stringContains g "mixed: Option<DNode>" "a mixed enum drafts DNode [D:schema-enum-kind]"
         }
-        test "schema drafting: number-or-string and format int-or-string are Yaml [D:schema-num-or-string]" {
+        test "schema drafting: number-or-string and format int-or-string are DNode [D:schema-num-or-string]" {
             let g =
                 gen
                     """{ "type": "object",
@@ -11327,27 +11357,27 @@ let hunt3BehaviorTests =
                              "maybe": { "type": ["string", "null"], "format": "int-or-string" },
                              "name": { "type": "string", "format": "hostname" } } }"""
 
-            Expect.stringContains g "cpu: Option<Yaml>" "number-or-string → Yaml"
-            Expect.stringContains g "target: Option<Yaml>" "number/integer/string → Yaml"
+            Expect.stringContains g "cpu: Option<DNode>" "number-or-string → DNode"
+            Expect.stringContains g "target: Option<DNode>" "number/integer/string → DNode"
 
             Expect.stringContains
                 g
-                "a number reads as YInt n or YFloat f, a string as YStr s"
+                "a number reads as DInt n or DFloat f, a string as DStr s"
                 "the note names the cases"
 
-            Expect.stringContains g "port: Option<Yaml>" "format int-or-string → Yaml"
-            Expect.stringContains g "maybe: Option<Yaml>" "a nullable one is Option<Yaml> once"
+            Expect.stringContains g "port: Option<DNode>" "format int-or-string → DNode"
+            Expect.stringContains g "maybe: Option<DNode>" "a nullable one is Option<DNode> once"
 
             Expect.stringContains
                 g
-                "// note: port: format int-or-string — drafted Yaml"
+                "// note: port: format int-or-string — drafted DNode"
                 "the format case has its own note"
 
             Expect.stringContains g "name: Option<string>" "another format drafts its type"
             Expect.stringContains g "// note: not enforced: format on name" "another format is noted, not enforced"
             Expect.isFalse (g.Contains "format on port") "int-or-string is not also 'not enforced'"
         }
-        test "schema drafting: boolean beside string or number is Yaml [D:schema-bool-or-string]" {
+        test "schema drafting: boolean beside string or number is DNode [D:schema-bool-or-string]" {
             let g =
                 gen
                     """{ "type": "object",
@@ -11359,27 +11389,27 @@ let hunt3BehaviorTests =
                              "nb": { "type": ["boolean", "string", "null"] } } }"""
 
             for f in [ "cancel"; "bn"; "bis"; "one"; "nb" ] do
-                Expect.stringContains g $"{f}: Option<Yaml>" $"{f} drafts Yaml"
+                Expect.stringContains g $"{f}: Option<DNode>" $"{f} drafts DNode"
 
             Expect.stringContains
                 g
-                "// note: cancel: the schema allows boolean/string — drafted Yaml; a bool reads as YBool b, a string as YStr s"
+                "// note: cancel: the schema allows boolean/string — drafted DNode; a bool reads as DBool b, a string as DStr s"
                 "the note names the cases"
 
             Expect.stringContains
                 g
-                "bn: the schema allows boolean/number — drafted Yaml; a bool reads as YBool b, a number as YInt n or YFloat f"
+                "bn: the schema allows boolean/number — drafted DNode; a bool reads as DBool b, a number as DInt n or DFloat f"
                 "bool|number"
 
             Expect.stringContains
                 g
-                "bis: the schema allows boolean/integer/string — drafted Yaml; a bool reads as YBool b, an int as YInt n, a string as YStr s"
+                "bis: the schema allows boolean/integer/string — drafted DNode; a bool reads as DBool b, an int as DInt n, a string as DStr s"
                 "bool|int|string"
 
             Expect.isFalse (g.Contains "drafted string") "never string"
         }
         test
-            "schema drafting: a type array mixing a scalar with a container is Yaml, never a silent pick [D:schema-mixed-kinds]" {
+            "schema drafting: a type array mixing a scalar with a container is DNode, never a silent pick [D:schema-mixed-kinds]" {
             let g =
                 gen
                     """{ "type": "object", "required": ["cmd"],
@@ -11390,24 +11420,24 @@ let hunt3BehaviorTests =
                              "both": { "type": ["object", "array"] },
                              "plain": { "type": ["array", "null"], "items": { "type": "string" } } } }"""
 
-            Expect.stringContains g "\n    cmd: Yaml\n" "[string, array] → Yaml"
-            Expect.stringContains g "runs: Option<Yaml>" "nullable once"
-            Expect.stringContains g "env: Option<Yaml>" "[object, string] → Yaml"
-            Expect.stringContains g "both: Option<Yaml>" "[object, array] → Yaml"
+            Expect.stringContains g "\n    cmd: DNode\n" "[string, array] → DNode"
+            Expect.stringContains g "runs: Option<DNode>" "nullable once"
+            Expect.stringContains g "env: Option<DNode>" "[object, string] → DNode"
+            Expect.stringContains g "both: Option<DNode>" "[object, array] → DNode"
             Expect.stringContains g "plain: Option<seq<string>>" "a nullable array stays an array"
 
             Expect.stringContains
                 g
-                "// note: cmd: the schema allows array/string — drafted Yaml; a string reads as YStr s, a sequence as YSeq items"
+                "// note: cmd: the schema allows array/string — drafted DNode; a string reads as DStr s, a sequence as DSeq items"
                 "the note names the cases"
 
             Expect.stringContains
                 g
-                "both: the schema allows array/object — drafted Yaml; a sequence reads as YSeq items, a mapping as YMap entries"
+                "both: the schema allows array/object — drafted DNode; a sequence reads as DSeq items, a mapping as DMap entries"
                 "both containers"
         }
         test
-            "schema drafting: an anyOf mixing a scalar with an array drafts Yaml (starship port) [D:schema-anyof-mixed]" {
+            "schema drafting: an anyOf mixing a scalar with an array drafts DNode (starship port) [D:schema-anyof-mixed]" {
             // trimmed from starship's config-schema.json: custom.shell is
             // string-or-array, python.python_binary nests it once more
             let g =
@@ -11423,17 +11453,17 @@ let hunt3BehaviorTests =
                              "python_binary": { "$ref": "#/$defs/VecOr_VecOr_string" },
                              "objs": { "anyOf": [{ "$ref": "#/$defs/Base" }, { "$ref": "#/$defs/Other" }] } } }"""
 
-            Expect.stringContains g "\n    shell: Option<Yaml>\n" "string-or-array drafts Yaml"
-            Expect.stringContains g "\n    python_binary: Option<Yaml>\n" "the nested anyOf through a $ref too"
+            Expect.stringContains g "\n    shell: Option<DNode>\n" "string-or-array drafts DNode"
+            Expect.stringContains g "\n    python_binary: Option<DNode>\n" "the nested anyOf through a $ref too"
 
             Expect.stringContains
                 g
-                "// note: VecOr_string: anyOf allows array/string — drafted Yaml; a string reads as YStr s, a sequence as YSeq items"
+                "// note: VecOr_string: anyOf allows array/string — drafted DNode; a string reads as DStr s, a sequence as DSeq items"
                 "the note names each kind's case"
 
             Expect.stringContains
                 g
-                "// note: VecOr_VecOr_string: anyOf allows array/string — drafted Yaml"
+                "// note: VecOr_VecOr_string: anyOf allows array/string — drafted DNode"
                 "the nested one"
 
             Expect.stringContains
@@ -11461,9 +11491,9 @@ let hunt3BehaviorTests =
                     $"{{ \"type\": \"object\", \"$defs\": {{ {defs} }}, \"properties\": {{ \"top\": {{ \"$ref\": \"#/$defs/D30\" }} }} }}"
 
             Expect.isLessThan sw.Elapsed.TotalSeconds 5.0 "bounded by the definition count"
-            Expect.stringContains g "\n    top: Option<Yaml>\n" "the mixed kinds still draft Yaml"
+            Expect.stringContains g "\n    top: Option<DNode>\n" "the mixed kinds still draft DNode"
         }
-        test "schema drafting: a typed enum drafts its type, a mixed enum Yaml [D:schema-enum-kind]" {
+        test "schema drafting: a typed enum drafts its type, a mixed enum DNode [D:schema-enum-kind]" {
             let g =
                 gen
                     """{ "type": "object", "required": ["on", "ratio", "n", "mixed", "untyped"],
@@ -11481,8 +11511,8 @@ let hunt3BehaviorTests =
             Expect.stringContains g "\n    n: float\n" "the declared number type wins over integer values"
             Expect.stringContains g "\n    untyped: float\n" "integers among numbers are numbers"
             Expect.stringContains g "flag: Option<bool>" "an untyped boolean enum drafts bool"
-            Expect.stringContains g "\n    mixed: Yaml\n" "a mixed enum drafts Yaml"
-            Expect.stringContains g "an enum mixing kinds (a, 1, true) — drafted Yaml" "its note"
+            Expect.stringContains g "\n    mixed: DNode\n" "a mixed enum drafts DNode"
+            Expect.stringContains g "an enum mixing kinds (a, 1, true) — drafted DNode" "its note"
             Expect.stringContains g "s: Option<string>" "a string enum stays string"
             Expect.stringContains g "an enum of 0.5, 1.5 — drafted float" "the values in the note"
         }
@@ -11534,7 +11564,7 @@ let hunt3BehaviorTests =
 
             Expect.stringContains g "copy: Option<Inner>" "a deep pointer drafts its target"
             Expect.stringContains g "inner: Option<Inner>" "one type for both routes"
-            Expect.stringContains g "self: Option<Yaml>" "# is the root: a cycle drafts the node"
+            Expect.stringContains g "self: Option<DNode>" "# is the root: a cycle drafts the node"
 
             match
                 Weir.Contracts.parseSchema "t" """{ "type": "object", "properties": { "x": { "$ref": "#/nope/a" } } }"""
@@ -11562,16 +11592,16 @@ let hunt3BehaviorTests =
                              "perm": { "oneOf": [{ "type": "string", "enum": ["read-all"] }, { "$ref": "#/definitions/level" }] },
                              "any": { "oneOf": [{ "type": "string" }, { "type": "number" }, { "type": "object" }, { "type": "array" }] } } }"""
 
-            Expect.stringContains g "cancel: Option<Yaml>" "bool | $ref string"
-            Expect.stringContains g "cancel: the schema allows boolean/string — drafted Yaml" "the inline note"
-            Expect.stringContains g "port: Option<Yaml>" "int | $ref string"
+            Expect.stringContains g "cancel: Option<DNode>" "bool | $ref string"
+            Expect.stringContains g "cancel: the schema allows boolean/string — drafted DNode" "the inline note"
+            Expect.stringContains g "port: Option<DNode>" "int | $ref string"
 
             Expect.stringContains
                 g
-                "perm: Option<Yaml>"
+                "perm: Option<DNode>"
                 "one alternative per kind is the mixed draft [D:schema-mixed-kinds]"
 
-            Expect.stringContains g "any: Option<Yaml>" "any JSON value"
+            Expect.stringContains g "any: Option<DNode>" "any JSON value"
         }
         test "schema drafting: an enum containing null drafts Option<T>; the note says null [D:schema-enum-null]" {
             let g =
@@ -11816,7 +11846,7 @@ let hunt3r5FormatTests =
 
             Expect.equal
                 (run ("show (" + lit [ "mode: 0644" ] + " |> Yaml.parse)"))
-                (VStr "YMap ([(\"mode\", YInt 644)])")
+                (VStr "DMap ([(\"mode\", DInt 644)])")
                 "the node is still YAML 1.2's decimal int"
 
             Expect.equal
@@ -11878,8 +11908,8 @@ let hunt3r5FormatTests =
 
             Expect.equal
                 (run ("show (" + lit [ "mask: 0x1F"; "num: 0o17"; "max: .inf" ] + " |> Yaml.parse)"))
-                (VStr "YMap ([(\"mask\", YInt 31); (\"num\", YInt 15); (\"max\", YStr \".inf\")])")
-                "ints are YInt; a non-finite float has no weir value, its text rides YStr"
+                (VStr "DMap ([(\"mask\", DInt 31); (\"num\", DInt 15); (\"max\", DStr \".inf\")])")
+                "ints are DInt; a non-finite float has no weir value, its text rides DStr"
 
             Expect.equal
                 (run (
@@ -11897,9 +11927,9 @@ let hunt3r5FormatTests =
                 "1.1-only forms are 1.2 strings, quoted for 1.1 readers"
 
             Expect.equal
-                (run "YMap [(\"s\", YStr \".inf\")] |> to yaml |> Str.join \"\"")
+                (run "DMap [(\"s\", DStr \".inf\")] |> to yaml |> Str.join \"\"")
                 (VStr "s: \".inf\"")
-                "a YStr built in weir stays a quoted string"
+                "a DStr built in weir stays a quoted string"
         }
         test "to yaml: an exponent float carries a dot and a signed exponent [D:yaml-interop]" {
             Expect.equal
@@ -11907,7 +11937,7 @@ let hunt3r5FormatTests =
                 "a: 1.0e-05\nb: 1.0e+21\nc: 1.5e+300\nd: 123.0"
                 "YAML 1.1 floats"
 
-            Expect.equal (run "{| v = YFloat 1e-7 |} |> to yaml |> Str.join \"\"") (VStr "v: 1.0e-07") "a Yaml node too"
+            Expect.equal (run "{| v = DFloat 1e-7 |} |> to yaml |> Str.join \"\"") (VStr "v: 1.0e-07") "a DNode too"
 
             Expect.equal
                 (run "show ({| a = 0.00001; b = 1e21 |} |> to yaml |> from yaml {| a: float; b: float |})")
@@ -12029,7 +12059,7 @@ let hunt3r5FormatTests =
 
             for v in [ "\"...\""; "\"... x\""; "\"\\u{FEFF}a\"" ] do
                 Expect.equal
-                    (run $"{v} |> to yaml |> Yaml.parse |> fun y -> match y with | YStr t -> t == {v} | _ -> false")
+                    (run $"{v} |> to yaml |> Yaml.parse |> fun y -> match y with | DStr t -> t == {v} | _ -> false")
                     (VBool true)
                     $"round-trips: {v}"
 
@@ -12167,8 +12197,8 @@ let hunt3r5FormatTests =
                     "encoding name"
                     $"a malformed label '{label}' refuses, never reads as UTF-8 [E13]"
         }
-        test "try and try result keep a Yaml node's bigint digits [D:yaml-node-bigint]" {
-            let src = "[\"{\\\"id\\\": 18446744073709551616}\"] |> from json {| id: Yaml |}"
+        test "try and try result keep a DNode's bigint digits [D:yaml-node-bigint]" {
+            let src = "[\"{\\\"id\\\": 18446744073709551616}\"] |> from json {| id: DNode |}"
 
             Expect.equal
                 (run
@@ -12181,29 +12211,29 @@ let hunt3r5FormatTests =
                 (VStr "{\"id\":18446744073709551616}")
                 "try"
         }
-        test "an int past int64 into an int field points at Yaml, never float [D:yaml-node-bigint]" {
+        test "an int past int64 into an int field points at DNode, never float [D:yaml-node-bigint]" {
             let m =
                 msgOf "([\"{\\\"id\\\": 18446744073709551615}\"] |> from json {| id: int |}).id"
 
-            Expect.stringContains m "declare it Yaml to keep its digits" "json"
+            Expect.stringContains m "declare it DNode to keep its digits" "json"
             Expect.isFalse (m.Contains "declare it float") "float would round it"
 
             Expect.stringContains
                 (msgOf (lit [ "id: 18446744073709551615" ] + " |> from yaml {| id: int |}"))
-                "declare the field Yaml to keep its digits"
+                "declare the field DNode to keep its digits"
                 "yaml"
         }
-        test "schema types: format uint64 drafts the digit-keeping Yaml node [D:schema-uint64]" {
+        test "schema types: format uint64 drafts the digit-keeping DNode [D:schema-uint64]" {
             let g =
                 gen
                     """{ "type": "object", "required": ["n", "k"],
                            "properties": { "n": { "type": "integer", "format": "uint64" }, "k": { "type": "integer" },
                                            "m": { "type": ["integer", "null"], "format": "uint64" } } }"""
 
-            Expect.stringContains g "\n    n: Yaml\n" "uint64"
+            Expect.stringContains g "\n    n: DNode\n" "uint64"
             Expect.stringContains g "\n    k: int\n" "a plain integer stays int"
-            Expect.stringContains g "\n    m: Option<Yaml>\n" "nullable uint64"
-            Expect.stringContains g "n: format uint64 — drafted Yaml" "the note"
+            Expect.stringContains g "\n    m: Option<DNode>\n" "nullable uint64"
+            Expect.stringContains g "n: format uint64 — drafted DNode" "the note"
         }
         test
             "schema types: a required + nullable field is noted — None writes the key omitted [D:schema-required-nullable]" {
@@ -12284,12 +12314,12 @@ let hunt3r6FormatTests =
                 "json writes the values"
 
             Expect.equal
-                (run "YMap [(\"f\", YFloat 1e5)] |> to yaml |> Str.join \"\"")
+                (run "DMap [(\"f\", DFloat 1e5)] |> to yaml |> Str.join \"\"")
                 (VStr "f: 100000.0")
-                "a YFloat built in weir writes its float"
+                "a DFloat built in weir writes its float"
 
             Expect.equal
-                (run "[\"{\\\"f\\\": 1e5}\"] |> from json {| f: Yaml |} |> to yaml |> Str.join \"\"")
+                (run "[\"{\\\"f\\\": 1e5}\"] |> from json {| f: DNode |} |> to yaml |> Str.join \"\"")
                 (VStr "f: 100000.0")
                 "a JSON number keeps no float text — 1e5 is a string to a 1.1 reader"
         }
@@ -12323,7 +12353,7 @@ let hunt3r6FormatTests =
 
             Expect.equal
                 (run ("show (" + lit [ "h: 0x8000000000000000" ] + " |> Yaml.parse)"))
-                (VStr "YMap ([(\"h\", YFloat (9.223372036854776e+18))])")
+                (VStr "DMap ([(\"h\", DFloat (9.223372036854776e+18))])")
                 "a radix int past int64 reads as the decimal does"
         }
         test "yaml: a value of only NBSP / U+3000 is that string, not null [D:yaml-ws]" {
@@ -12415,7 +12445,7 @@ let hunt3r6FormatTests =
             Expect.isLessThan sw.ElapsedMilliseconds 5000L "and stops early"
         }
         test
-            "inferShape drafts what the typed read takes back: 0644/.inf/radix past int64 Yaml, 0x1F/0o17 int, +.5 float [D:yaml-number-text]" {
+            "inferShape drafts what the typed read takes back: 0644/.inf/radix past int64 DNode, 0x1F/0o17 int, +.5 float [D:yaml-number-text]" {
             let d =
                 run
                     "Yaml.inferShape [\"mode: 0644\"; \"mask: 0x1F\"; \"num: 0o17\"; \"max: .inf\"; \"h: 0x8000000000000000\"; \"f: +.5\"; \"big: 1e400\"; \"name: web\"]"
@@ -12423,13 +12453,13 @@ let hunt3r6FormatTests =
 
             for f, ty in
                 [
-                    "mode", "Yaml"
+                    "mode", "DNode"
                     "mask", "int"
                     "num", "int"
-                    "max", "Yaml"
-                    "h", "Yaml"
+                    "max", "DNode"
+                    "h", "DNode"
                     "f", "float"
-                    "big", "Yaml"
+                    "big", "DNode"
                     "name", "string"
                 ] do
                 Expect.stringContains d $"\n    {f}: {ty}\n" f
@@ -12437,9 +12467,9 @@ let hunt3r6FormatTests =
             Expect.stringContains d "'mode': 0644 has a leading zero" "the note says why"
 
             Expect.equal
-                (run "[\"mode: 0644\"] |> from yaml {| mode: Yaml |} |> to yaml |> Str.join \"\"")
+                (run "[\"mode: 0644\"] |> from yaml {| mode: DNode |} |> to yaml |> Str.join \"\"")
                 (VStr "mode: 0644")
-                "the drafted Yaml field reads its sample and keeps the text"
+                "the drafted DNode field reads its sample and keeps the text"
         }
         test "schema types escapes wire keys, drops a key a literal cannot spell, quotes notes [D:infer-wire-sanitize]" {
             let g =
@@ -12490,7 +12520,7 @@ let hunt3r6FormatTests =
                 "untouched round trip"
 
             Expect.equal
-                (run "YMap [(\"200\", YStr \"a\"); (\"true\", YStr \"b\")] |> to yaml" |> text)
+                (run "DMap [(\"200\", DStr \"a\"); (\"true\", DStr \"b\")] |> to yaml" |> text)
                 "\"200\": a\n\"true\": b"
                 "keys built in weir are quoted"
 
@@ -12499,15 +12529,15 @@ let hunt3r6FormatTests =
                 "{\"200\":\"a\"}"
                 "the key is still the string 200"
         }
-        test "schema types: format uint64 under a nullable anyOf/oneOf drafts Option<Yaml> [D:schema-uint64]" {
+        test "schema types: format uint64 under a nullable anyOf/oneOf drafts Option<DNode> [D:schema-uint64]" {
             let g =
                 gen
                     """{ "type": "object",
                            "properties": { "a": { "anyOf": [{ "type": "integer", "format": "uint64" }, { "type": "null" }] },
                                            "o": { "oneOf": [{ "type": "null" }, { "type": "integer", "format": "uint64" }] } } }"""
 
-            Expect.stringContains g "\n    a: Option<Yaml>\n" "anyOf"
-            Expect.stringContains g "\n    o: Option<Yaml>\n" "oneOf"
+            Expect.stringContains g "\n    a: Option<DNode>\n" "anyOf"
+            Expect.stringContains g "\n    o: Option<DNode>\n" "oneOf"
         }
     ]
 

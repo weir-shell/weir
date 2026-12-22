@@ -371,7 +371,7 @@ let inferRules =
                     "T"
                     (Infer.IObj [ "m", Infer.IObj [ "", Infer.IInt; "", Infer.IStr ] ])
 
-            Expect.stringContains (String.concat "\n" decls) "m: Yaml" "nothing spellable remains — opaque Yaml"
+            Expect.stringContains (String.concat "\n" decls) "m: DNode" "nothing spellable remains — opaque DNode"
             Expect.isTrue (notes |> List.exists (fun n -> n.Contains "empty-string key")) "the drop note fires"
         }
 

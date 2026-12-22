@@ -528,7 +528,7 @@ values to go on, the value type defaults to string.
 ### Names
 
 A drafted type name never reuses a name already in the session,
-whether a builtin (`Secret`, `Yaml`, `Duration`, …) or a type you
+whether a builtin (`Secret`, `DNode`, `Duration`, …) or a type you
 declared. A Kubernetes volume's `secret:` object would otherwise draft
 `type Secret`, and every `secret: Secret` field would then mean the
 builtin `Secret` (which `from yaml` refuses to read). So `#infer`

@@ -1301,8 +1301,8 @@ let fRun d name src =
 let b1Values = [("k1", "y"); ("k2", "Y"); ("k3", "n"); ("k4", "N"); ("k5", "<<"); ("k6", "="); ("k7", "+.5"); ("k8", "+.5e3")]
 
 let yamlDoc pairs =
-    let items = pairs |> Seq.map (fun (k, v) -> $"(\"{k}\", YStr \"{v}\")") |> Str.join "; "
-    $"YMap [{items}]"
+    let items = pairs |> Seq.map (fun (k, v) -> $"(\"{k}\", DStr \"{v}\")") |> Str.join "; "
+    $"DMap [{items}]"
 
 let yamlScript pairs = [
     $"let doc = {yamlDoc pairs}"
@@ -1326,7 +1326,7 @@ let ctlYamlPlain d =
 
 let h3r4b1 d =
     let (r, ls) = fRun d "b1.weir" (yamlScript b1Values)
-    let (rk, lk) = fRun d "b1k.weir" ["YMap [(\"<<\", YStr \"a\")] |> to yaml |> Seq.iter print"]
+    let (rk, lk) = fRun d "b1k.weir" ["DMap [(\"<<\", DStr \"a\")] |> to yaml |> Seq.iter print"]
     let shown = joined ls
     let values =
         b1Values
@@ -1386,13 +1386,13 @@ let b3Schema = """{"$schema":"https://json-schema.org/draft/2020-12/schema","typ
 let ctlSchema = """{"type":"object","properties":{"intOrNull":{"anyOf":[{"type":"integer"},{"type":"null"}]},"name":{"type":"string"},"cancel":{"oneOf":[{"type":"boolean"},{"type":"string"}]},"lvl":{"type":"integer","enum":[1,2]}},"required":["intOrNull","name","lvl"]}"""
 
 // the neighbours: anyOf [integer, null] is Option<int>, a required string
-// plain, an inline boolean|string oneOf Yaml with a note, a typed enum its type
+// plain, an inline boolean|string oneOf DNode with a note, a typed enum its type
 let ctlGenNeighbours d =
     fGen d [("cs", ctlSchema)] (fun res ->
         let (add, gen) = res |> Seq.head |> snd
         let t = fText d "cs"
         let (_, rb) = fReadsBack d "cs" """{"intOrNull": null, "name": "n", "cancel": true, "lvl": 2}""" ["\"name\":\"n\""; "\"cancel\":true"; "\"lvl\":2"]
-        codeOf add == 0 && codeOf gen == 0 && fHasField t "intOrNull" "Option<int>" && fHasField t "name" "string" && fHasField t "cancel" "Option<Yaml>" && not (Seq.isEmpty (fNotes t "cancel")) && fHasField t "lvl" "int" && rb)
+        codeOf add == 0 && codeOf gen == 0 && fHasField t "intOrNull" "Option<int>" && fHasField t "name" "string" && fHasField t "cancel" "Option<DNode>" && not (Seq.isEmpty (fNotes t "cancel")) && fHasField t "lvl" "int" && rb)
 
 let h3r4b3 d =
     fGen d [("an", b3Schema)] (fun res ->
@@ -1440,12 +1440,12 @@ let b5Case d (n, (add, gen)) =
 
 let h3r4b5 d = fGen d [("dp", b5Deep); ("rr", b5Root)] (fun res -> res |> Seq.collect (b5Case d) |> failing)
 
-// ---- H3R4-B6: an integer beyond int64 in a Yaml node becomes a float -----------
+// ---- H3R4-B6: an integer beyond int64 in a DNode becomes a float -----------
 
 let h3r4b6 d =
     let src = [
         "let doc = [\"{\\\"id\\\": 18446744073709551615, \\\"n\\\": 12345678901234567890123}\"]"
-        "let v = doc |> from json {| id: Yaml; n: Yaml |}"
+        "let v = doc |> from json {| id: DNode; n: DNode |}"
         "v |> to json |> Seq.iter print"
         "v |> to yaml |> Seq.iter print"
     ]
@@ -1557,8 +1557,8 @@ let h3r4f3 d =
         let t = fText d "fr"
         let cases = [
             fAddGen (add, gen)
-            ("oneOf [boolean, $ref string] drafts Yaml with a note", fHasField t "cancel" "Option<Yaml>" && not (Seq.isEmpty (fNotes t "cancel")))
-            ("oneOf [integer, $ref string] drafts Yaml with a note", fHasField t "n" "Option<Yaml>" && not (Seq.isEmpty (fNotes t "n")))
+            ("oneOf [boolean, $ref string] drafts DNode with a note", fHasField t "cancel" "Option<DNode>" && not (Seq.isEmpty (fNotes t "cancel")))
+            ("oneOf [integer, $ref string] drafts DNode with a note", fHasField t "n" "Option<DNode>" && not (Seq.isEmpty (fNotes t "n")))
             fReadsBack d "fr" """{"cancel": true, "n": 8080}""" ["\"cancel\":true"; "\"n\":8080"]
             fReadsBack d "fr" """{"cancel": "xyz", "n": "x1"}""" ["\"cancel\":\"xyz\""; "\"n\":\"x1\""]
         ]

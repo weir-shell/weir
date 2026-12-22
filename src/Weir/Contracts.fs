@@ -1959,7 +1959,7 @@ type Schema =
     // integer/string; the generator notes the format [D:schema-num-or-string]
     | SIntOrStringFormat of Schema
     // `format: uint64` on an integer: values past int64 exist, so the
-    // generator drafts the digit-keeping Yaml node [D:schema-uint64]
+    // generator drafts the digit-keeping DNode [D:schema-uint64]
     | SUint64Format of Schema
     // a type array mixing a scalar with array/object (or array with
     // object): one alternative per kind — SScalar, SObject, SArray —
@@ -3981,7 +3981,7 @@ let private didYouMean (k: string) (props: (string * Schema) list) =
         | [] -> ""
 
 /// the scalar kind a weir type guarantees, or None when the type
-/// cannot speak (Yaml nodes, unresolved template parameters)
+/// cannot speak (DNodes, unresolved template parameters)
 let rec private tyKind (t: Ty) : string option =
     match t with
     | TStr -> Some "string"
@@ -4201,7 +4201,7 @@ and private spliceCheck
     (te: Check.TypedExpr)
     : (Span * string) list =
     // value validation where types permit: the splice's weir type is
-    // all the checker can see. Yaml-typed and unresolved splices skip;
+    // all the checker can see. DNode-typed and unresolved splices skip;
     // enum constraints on splices skip (stated).
     match schema with
     | SAny

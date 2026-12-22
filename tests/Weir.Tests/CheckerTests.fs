@@ -494,7 +494,7 @@ let typedArgvTests =
         test "an Option of an enum union is a flag; its cases ride the load [D:args-enum-flags]" {
             let e2 =
                 argvEnv
-                |> declare "type Format = Json | Yaml | Table"
+                |> declare "type Format = Json | DNode | Table"
                 |> declare "type Cli = { format: Option<Format>; level: Option<LogLevel>; name: string }"
                 |> declare "type Sub = { out: Option<Format> }"
                 |> declare "type Cmd = Show of Sub | Stop"
@@ -506,7 +506,7 @@ let typedArgvTests =
                 Expect.equal
                     (Map.toList enums)
                     [
-                        "Format", [ "Json"; "Yaml"; "Table" ]
+                        "Format", [ "Json"; "DNode"; "Table" ]
                         "LogLevel", [ "Trace"; "Debug"; "Info"; "Warn"; "Off" ]
                     ]
                     "each enum flag's union and its cases, the built-in LogLevel too"
@@ -517,7 +517,7 @@ let typedArgvTests =
             | Ok {
                      Kind = Weir.Check.TEArgsLoad(_, enums)
                  } ->
-                Expect.equal (Map.toList enums) [ "Format", [ "Json"; "Yaml"; "Table" ] ] "a subcommand's flags too"
+                Expect.equal (Map.toList enums) [ "Format", [ "Json"; "DNode"; "Table" ] ] "a subcommand's flags too"
             | Ok te -> failtestf "not an Args.load: %A" te.Kind
             | Error terr -> failtest (formatError terr)
 

@@ -452,13 +452,13 @@ let h3b7 d =
         let (add, gen) = res |> Seq.head |> snd
         failing [ ($"schema add over validation keywords (exit {codeOf add}, gen {codeOf gen})", codeOf add == 0 && codeOf gen == 0) ])
 
-// a 65-deep JSON document: read (a Yaml field takes any subtree), or a
+// a 65-deep JSON document: read (a DNode field takes any subtree), or a
 // message naming the depth — never "not valid JSON"
 let deepDoc n = Str.replicate n "{\"a\":" + "1" + Str.replicate n "}"
 
 let deepScript n =
     let esc = deepDoc n |> Str.replace "\"" "\\\""
-    [ "type N = { a: Yaml }"; $"let _r = [\"{esc}\"] |> from json N"; "print \"read\"" ]
+    [ "type N = { a: DNode }"; $"let _r = [\"{esc}\"] |> from json N"; "print \"read\"" ]
 
 let ctlJsonShallow d =
     let r = runIn d "30" [put d "c.weir" (deepScript 10)]
@@ -510,14 +510,14 @@ let h3f1 d =
         ($"an auth Bearer token (exit {codeOf rB})", codeOf rB == 1 && not (diagOf rB |> Str.contains "Ø"))
     ]
 
-// ---- H3-F2: a Yaml field from JSON keeps duplicate keys ------------------------
+// ---- H3-F2: a DNode field from JSON keeps duplicate keys ------------------------
 
 let ctlYamlFieldRoundTrip d =
-    let r = runIn d "30" [put d "c.weir" ["type R = { v: Yaml }"; "let r = [\"{\\\"v\\\": {\\\"a\\\": 1, \\\"b\\\": 2}}\"] |> from json R"; "let back = r |> to yaml |> from yaml R"; "print (show back.v)"]]
+    let r = runIn d "30" [put d "c.weir" ["type R = { v: DNode }"; "let r = [\"{\\\"v\\\": {\\\"a\\\": 1, \\\"b\\\": 2}}\"] |> from json R"; "let back = r |> to yaml |> from yaml R"; "print (show back.v)"]]
     codeOf r == 0
 
 let h3f2 d =
-    let r = runIn d "30" [put d "f2.weir" ["type R = { v: Yaml }"; "let r = [\"{\\\"v\\\": {\\\"a\\\": 1, \\\"a\\\": 2}}\"] |> from json R"; "let back = r |> to yaml |> from yaml R"; "print (show back.v)"]]
+    let r = runIn d "30" [put d "f2.weir" ["type R = { v: DNode }"; "let r = [\"{\\\"v\\\": {\\\"a\\\": 1, \\\"a\\\": 2}}\"] |> from json R"; "let back = r |> to yaml |> from yaml R"; "print (show back.v)"]]
     // fixed: either from json refuses the duplicate (line 2) or the round trip holds
     let refusedAtRead = codeOf r == 1 && (diagOf r |> Str.contains "f2.weir:2:")
     failing [ ($"to yaml wrote YAML weir refuses (exit {codeOf r})", codeOf r == 0 || refusedAtRead) ]
