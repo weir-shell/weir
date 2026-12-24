@@ -36,7 +36,8 @@ type Cli = {
     /// fail if fewer than this many cases teach a repair
     // py-def's `def f():` left the def teaching by ruling [D:def-shape];
     // pasted-indented-command teaches [D:continued-command]
-    [<Default 32>]
+    // the second batch: thirteen receipts, and the redirect and ignore cases
+    [<Default 47>]
     baseline: int
 }
 
@@ -69,6 +70,21 @@ let corpus =
       ("typo-member", [ @"print (show (Seq.lenght [1]))" ])
       ("comma-in-record", [ @"type R = { a: int, b: int }"; @"print (show 1)" ])
       ("precedence-pipe-eq", [ @"let b = [1] |> Seq.length == 1"; @"print (show b)" ])
+      // the DX report's receipts: each said the right thing about the
+      // wrong cause, or suggested a neighbour by spelling
+      ("type-bool", [ @"type R = { a: Bool }"; @"print (show 1)" ])
+      ("type-map", [ @"type R = { a: map<string, int> }"; @"print (show 1)" ])
+      ("map-get-order", [ @"let m = Map.ofPairs [(""a"", 1)]"; @"print (show (Map.get m ""a""))" ])
+      ("seq-equality", [ @"if [1; 2] == [1; 2] then print ""y"" else print ""n""" ])
+      ("print-seq", [ @"print [1; 2]" ])
+      ("print-size", [ @"print 10MiB" ])
+      ("int-parse", [ @"print (show (Int.parse ""42""))" ])
+      ("let-rec", [ @"let rec f x = x"; @"print (show (f 1))" ])
+      ("cons-expression", [ @"let xs = 1 :: [2]"; @"print (show xs)" ])
+      ("method-length", [ @"print (show (""abc"".Length))" ])
+      ("tuple-sort", [ @"print (show (Seq.sort [(2, ""b""); (1, ""a"")]))" ])
+      ("plus-undecided", [ @"let double x = x + x"; @"print $""{double 3}""" ])
+      ("printfn", [ @"printfn ""%d"" 1" ])
       // iter-print-ints removed (PLAN-dx-review D7): the fix made the
       // spelling valid — it is a right-first-try now, and correct code
       // has no bucket in a mistake census (the no-regression pin lives
@@ -130,6 +146,18 @@ let teachPhrases =
       "interpolate one word"
       "start the value with"
       "string functions are"
+      // the second batch's
+      "| into"
+      "comes first"
+      "Seq.equal"
+      "print (show"
+      "Seq.map show"
+      "functions are in"
+      "sort by one part"
+      "takes a sequence apart"
+      "make one operand"
+      "Tree.fold"
+      "bind what is not needed"
       "one sequence type is" ]
 
 let checkRun path =

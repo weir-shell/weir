@@ -6929,7 +6929,7 @@ echo "$errout" | grep -qF "'Ord' attaches to a record field or a union case, not
 echo "e2e ok: derived Ord — the key laws refuse: shared position, half-numbered union, declaration position"
 
 errout=$($BIN -e '[(1, 2)] |> Seq.sortBy (fun x -> x)' 2>&1 || true)
-echo "$errout" | grep -qF "tuples have no order; name the parts in a record and number them with [<Ord n>]" || fail "the tuple teaching: $errout"
+echo "$errout" | grep -qF "tuples have no order; sort by one part with" || fail "the tuple teaching: $errout"
 echo "e2e ok: derived Ord — the tuple refusal names the record spelling"
 
 printf 'type R = { [<Ord 1>] a: int }\nls |> Seq.sort |> Seq.length |> print\n' > "$oddir/code.weir"

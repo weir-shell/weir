@@ -92,6 +92,22 @@
   body could wait had been decided once, by the first function it saw.
   It is now decided by what the body is bound to each time (24
   threads).
+- **A batch of errors now name the fix instead of a neighbour.**
+  - An unknown type offers weir's own spellings and ignores case:
+    `Bool` suggests `bool`, not `Poll`, and `map` suggests `Map`.
+  - `Map.get m "a"`, with the arguments swapped, said a Map cannot be
+    compared with `==`; it now says the key comes first.
+  - `==` on two sequences names `Seq.equal`; `print` on a value it
+    cannot take names `show`; sorting tuples names `Seq.sortBy`.
+  - `Int.parse` names `Str.toInt`; `printfn`, `sprintf`, `string` and
+    `ignore` each say what weir has in their place; `"abc".Length`
+    points at `Str`.
+  - `let rec` and `let mutable` say what to write, with no "this does
+    not look like a weir script" line above and no "unbound variable
+    'f'. Did you mean 'Off'?" below. A one-letter name is no longer
+    offered a suggestion at all.
+  - `1 :: xs` as an expression names `Seq.append`; an undecided `+`
+    says it adds three types and how to settle which.
 - **`weir test --timeout` holds when a test leaves a process
   running.** A file that started a background process without
   redirecting its output (`sh -c "server &"`) kept the runner waiting

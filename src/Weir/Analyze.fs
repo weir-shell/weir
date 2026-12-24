@@ -262,6 +262,40 @@ let directiveMisuses (rawLines: string list) : (int * string) list =
 /// product is the partials [D:block-recovery]: statements that did NOT
 /// check, with their recovered trees — never among `stmts`, so every
 /// diagnostic consumer sees exactly the checked ones
+/// `let rec f …` and `let mutable x …` fail to parse, so `f` and `x` are
+/// never bound: every later "unbound variable" or "command not found"
+/// about them repeats the one mistake, and is dropped
+let private withoutLostBinders (path: string) (rawLines: string list) (diags: Diagnostic list) : Diagnostic list =
+    let lines = Array.ofList rawLines
+
+    let lost =
+        diags
+        |> List.choose (fun d ->
+            if d.File = path && d.Code = "parse" && d.Line >= 1 && d.Line <= lines.Length then
+                let m =
+                    Text.RegularExpressions.Regex.Match(
+                        lines[d.Line - 1],
+                        @"^\s*let\s+(?:rec|mutable)\s+([a-z_][A-Za-z0-9_']*)"
+                    )
+
+                if m.Success then Some m.Groups[1].Value else None
+            else
+                None)
+        |> Set.ofList
+
+    if lost.IsEmpty then
+        diags
+    else
+        diags
+        |> List.filter (fun d ->
+            not (
+                (d.Code = "unbound" || d.Code = "cmd-not-found")
+                && lost
+                   |> Set.exists (fun n ->
+                       d.Message.StartsWith $"unbound variable '{n}'"
+                       || d.Message.StartsWith $"command not found on PATH: {n} ")
+            ))
+
 /// where a diagnostic sorts in a file's report: by its own position, and
 /// one from an imported module by the import line that brought it in,
 /// ahead of the note on that line — an error is read before its "imported
@@ -576,7 +610,10 @@ let private analyzeLinesBare
                     | None when namesProgram ->
                         $"command not found on PATH: {prog} — '{prog}' is a binding here, and `^${prog}` runs the program it names"
                     | None ->
-                        $"command not found on PATH: {prog}{hint} — weir resolves commands at check time; the script runs once it is installed"
+                        match Types.foreignReflex prog with
+                        | Some said -> $"command not found on PATH: {prog} — {said}"
+                        | None ->
+                            $"command not found on PATH: {prog}{hint} — weir resolves commands at check time; the script runs once it is installed"
 
                 diags.Add {
                     File = path
@@ -1100,6 +1137,7 @@ let private analyzeLinesBare
      @ sigCmdDiagnostics path sigInfos (List.ofSeq stmts)
      @ continuedCommandDiagnostics path sigInfos (List.ofSeq stmts)
      |> withInitRules
+     |> withoutLostBinders path rawLines
      |> List.sortBy (anchorOf path)
      // one diagnostic per source position [D:diagnostic-once]: an
      // or-pattern's body is checked once per alternative [D:or-patterns]
@@ -1193,7 +1231,11 @@ let printDiags (json: bool) (parsedAny: bool) (diags: Diagnostic list) : unit =
                |> List.exists (fun d -> d.Line = 1 && d.Code = "parse" && d.Severity = "error")
             && not (
                 diags
-                |> List.exists (fun d -> d.Line = 1 && d.Message.Contains "is a bare module member")
+                |> List.exists (fun d ->
+                    d.Line = 1
+                    && (d.Message.Contains "is a bare module member"
+                        // `let rec` and `let mutable` are weir with a habit in it
+                        || d.Message.Contains "is a keyword"))
             )
 
         if notWeir then

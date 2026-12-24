@@ -31,7 +31,7 @@ let derivedOrdTests =
         "keys are int, float, string, bool, Duration, Size, Instant, Uuid, an Option of those, or a record or union numbered with [<Ord n>]"
 
     let tupleTail =
-        "tuples have no order; name the parts in a record and number them with [<Ord n>]"
+        "tuples have no order; sort by one part with `Seq.sortBy (fun (a, _) -> a)`, or name the parts in a record and number them with [<Ord n>]"
 
     testList "Derived Ord [D:derived-ord]" [ // ---- the declaration law ----
         test "[<Ord n>] members form the def's key by ascending n; declaration order means nothing" {

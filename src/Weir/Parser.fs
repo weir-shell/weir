@@ -670,9 +670,19 @@ let private onHeadIf (test: char -> bool) (miss: Parser<'b, unit>) (p: Parser<'a
 
 let private onHead (c: char) (miss: Parser<'b, unit>) (p: Parser<'a, unit>) : Parser<'a, unit> = onHeadIf ((=) c) miss p
 
+/// a keyword where a name was wanted; the two F# reserves for the error
+/// alone say what weir has in their place [D:fs-reflexes]
+let private keywordMsg (w: string) : string =
+    match w with
+    | "rec" ->
+        "'rec' is a keyword — weir has no `let rec`: repeat with `for` or a Seq function, and walk a tree or a graph with `Tree.fold`, `Tree.walk` or `Graph.reach`"
+    | "mutable" ->
+        "'mutable' is a keyword — weir has no mutable bindings: bind the new value with another `let`, or carry it through `Seq.fold` or a loop's `from`"
+    | _ -> $"'{w}' is a keyword"
+
 let private notKeyword (w: string) =
     if keywords.Contains w then
-        fail $"'{w}' is a keyword"
+        fail (keywordMsg w)
     else
         preturn w
 
@@ -1109,7 +1119,7 @@ let private wordAtom =
             match s with
             | "true" -> preturn { Kind = EBool true; Span = span }
             | "false" -> preturn { Kind = EBool false; Span = span }
-            | s when keywords.Contains s -> fail $"'{s}' is a keyword"
+            | s when keywords.Contains s -> fail (keywordMsg s)
             | s -> preturn { Kind = EVar s; Span = span }
     )
     // a `$` word glued onto a name (`f$HOME`) joins nothing [D:argv-splat]
@@ -1228,7 +1238,7 @@ let private keywordFieldGuard: Parser<ExprKind, unit> =
             else
                 ifail "real field"
     )
-    >>= fun (at, w) -> failFatallyAt at $"'{w}' is a keyword"
+    >>= fun (at, w) -> failFatallyAt at (keywordMsg w)
 
 // anonymous record literal [D:anon-literals]: `{| field = expr; … |}`,
 // F#'s spelling — the canonical synthetic-nominal name is minted at
@@ -2458,7 +2468,7 @@ let private patWord =
          if w = "true" || w = "false" then
              preturn (w, span)
          elif keywords.Contains w then
-             failFatallyAtCol span.Start.Col $"'{w}' is a keyword"
+             failFatallyAtCol span.Start.Col (keywordMsg w)
          else
              preturn (w, span))
     .>> ws
@@ -5857,7 +5867,7 @@ tySynRef.Value <-
                         | None -> preturn TInt)
                 | w when scalarTypes.ContainsKey w -> ws >>% scalarTypes[w]
                 | "seq" -> ws >>. between (str_ws "<") (str_ws ">") tySyn |>> TSeq
-                | w when keywords.Contains w -> fail $"'{w}' is a keyword"
+                | w when keywords.Contains w -> fail (keywordMsg w)
                 | w ->
                     // a qualified type name (`M.Spec`) names module M's
                     // type [D:qualified-type-names]; the checker resolves
@@ -6041,7 +6051,7 @@ let private caseDecl =
     .>>. (lookAhead rawWord
           >>= fun w ->
               if keywords.Contains w then
-                  failFatally $"'{w}' is a keyword"
+                  failFatally (keywordMsg w)
               elif not (Char.IsUpper w[0]) then
                   failFatally "constructor names must start with an uppercase letter"
               else
@@ -6264,7 +6274,7 @@ let private letKeywordGuard: Parser<Stmt, unit> =
             | Some hit -> preturn hit
             | None -> ifail "real binder(s)"
     )
-    >>= fun (at, w) -> failFatallyAt at $"'{w}' is a keyword"
+    >>= fun (at, w) -> failFatallyAt at (keywordMsg w)
 
 // `let name : <ty>` with no `=` [D:module-signatures] — a signature
 // declaration. The headless form was a parse error before, so committing
@@ -6635,6 +6645,11 @@ let private dumpTeach (r: Resolver) (input: string) (idx: int) (msg: string) : s
                 false)
     then
         Some "a for header ends with 'do' — `for x in xs do`, then the body indented below"
+    // `x :: xs` builds nothing: the same glyph takes a sequence apart in a
+    // pattern, which is where a reader meets it first
+    elif rest.StartsWith "::" then
+        Some
+            "'::' takes a sequence apart in a pattern (`| x :: rest ->`); to put an element in front of one, write `Seq.append [x] xs`"
     elif System.Text.RegularExpressions.Regex.IsMatch(rest, @"^-\s+-") then
         Some "a prefix '-' is glued to its operand (-x) — to negate a negative, parenthesize: -(-x)"
     elif rest.StartsWith "-" && beforeT.EndsWith "-" then

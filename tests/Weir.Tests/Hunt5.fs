@@ -265,6 +265,43 @@ let hunt5Tests =
                 "the forced head still reaches the program"
         }
 
+        test "an error names the fix: the second message batch [D:fs-reflexes]" {
+            let said (lines: string list) =
+                diagsIn "msg.weir" lines
+                |> List.map (fun d -> d.Message)
+                |> String.concat " // "
+
+            for lines, want in
+                [
+                    [ "type R = { a: Bool }"; "print (show 1)" ], "Did you mean 'bool'?"
+                    [ "type R = { a: map<string, int> }"; "print (show 1)" ], "Did you mean 'Map'?"
+                    [ "let m = Map.ofPairs [(\"a\", 1)]"; "print (show (Map.get m \"a\"))" ], "the key comes first"
+                    [ "if [1; 2] == [1; 2] then print \"y\" else print \"n\"" ], "`Seq.equal a b`"
+                    [ "print [1; 2]" ], "Seq.map show"
+                    [ "print 10MiB" ], "`print (show x)`"
+                    [ "print (show (Int.parse \"42\"))" ], "`Str.toInt`"
+                    [ "let xs = 1 :: [2]"; "print (show xs)" ], "`Seq.append [x] xs`"
+                    [ "print (show (\"abc\".Length))" ], "`Str.length s`"
+                    [ "print (show (Seq.sort [(2, \"b\"); (1, \"a\")]))" ], "`Seq.sortBy"
+                    [ "let double x = x + x"; "print $\"{double 3}\"" ], "it adds ints, floats and strings"
+                    [ "print (string 1)" ], "`show x`"
+                    [ "[1] |> Seq.length |> ignore" ], "weir has no ignore"
+                ] do
+                Expect.stringContains (said lines) want (String.concat " / " lines)
+
+            let recSaid = said [ "let rec f x = x"; "print (show (f 1))" ]
+            Expect.stringContains recSaid "`Tree.fold`" "rec names the walks"
+            Expect.isFalse (recSaid.Contains "unbound variable") "and the name it failed to bind is not reported again"
+
+            let mutSaid = said [ "let mutable x = 1"; "x <- 2" ]
+            Expect.stringContains mutSaid "weir has no mutable bindings" "mutable"
+            Expect.isFalse (mutSaid.Contains "command not found") "nor read as a command"
+
+            Expect.isFalse
+                ((said [ "let g = 1"; "print (show (f 1))" ]).Contains "Did you mean")
+                "a one-letter name is offered no neighbour"
+        }
+
         test "a diamond of imports is walked once a module, by a run and by --can" {
             withTempDir "weir-hunt5-diamond" (fun td ->
                 let write (name: string) (lines: string list) =

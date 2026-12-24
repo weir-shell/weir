@@ -1687,7 +1687,7 @@ let replEchoTests =
 
             Expect.equal
                 (checkErr "print None").Message
-                "print takes a string, int, float, bool, Uuid, or seq<string>; this is Option<'a>"
+                "print takes a string, int, float, bool, Uuid, or seq<string>; this is Option<'a> — `print (show x)` prints how it reads"
                 "print"
 
             Expect.equal (checkErr "show (fun x -> x)").Message "show cannot render functions; this is 'a -> 'a" "show"
