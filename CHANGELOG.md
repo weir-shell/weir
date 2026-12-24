@@ -92,6 +92,12 @@
   body could wait had been decided once, by the first function it saw.
   It is now decided by what the body is bound to each time (24
   threads).
+- **A private helper that only a test uses no longer fails
+  everything.** A `*.test.weir` file may use a module's unsigned
+  members, but a member only the test used was an `unused-binding`
+  error in the module, and the module then refused to load, so the
+  test's own check and run failed too. It is now a warning in the
+  module's check and nothing in the test's.
 - **A binding named like a builtin is not that builtin to `pure`,
   `readonly` and `validate`.** `let id s = sh -c $s | complete`
   followed by `pure (id "touch f")` passed the check and ran the

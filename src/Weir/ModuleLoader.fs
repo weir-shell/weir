@@ -1050,9 +1050,13 @@ let rec loadModuleCachedWith
                                                 $"'{name}' is signed, and its /// doc belongs on the signature — move it above 'let {name} : …' (one doc home)"
                                             )
                                         | None when not sigContract ->
-                                            // an unsigned member the module never reads is
-                                            // dead private code [D:unused-bindings]
+                                            // a binder a member's body never reads refuses the
+                                            // module [D:unused-bindings]; an unsigned member the
+                                            // module never reads does not — its test file may
+                                            // read it, and the module's own check says so
+                                            // [D:test-sees-private]
                                             moduleUnused.Flush sc.Signed true
+                                            |> List.filter (fun f -> not f.UPrivateMember)
                                             |> List.tryHead
                                             |> Option.map (fun f -> f.ULine, f.UCol, f.UMessage)
                                         | None -> None

@@ -1021,7 +1021,7 @@ let private analyzeLinesBare
              Col = f.UCol
              EndLine = Some f.ULine
              EndCol = Some f.UEndCol
-             Severity = "error"
+             Severity = (if f.UPrivateMember then "warning" else "error")
              Code = "unused-binding"
              Related = f.URelated |> List.map (fun (l, c, m) -> path, l, c, m)
              Fix = fixOf rawArr "unused-binding" f.UMessage f.ULine f.UCol (Some f.ULine) (Some f.UEndCol)
