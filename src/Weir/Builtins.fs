@@ -6922,11 +6922,23 @@ let private httpExpectImpl: Value =
         | v -> unreachable $"the checker rejects 'Http.expect' on {formatValue v}")
 
 // the streams `Http.stream` has opened and `Http.lines` has not yet
-// taken [D:http-stream], by the id the handle carries
+// taken [D:http-stream], by the id the handle carries. The id is the
+// whole claim on the stream, so it is drawn at random: a counter let any
+// code take another request's stream by counting [D:http-stream-handle]
 let private httpStreams =
     System.Collections.Concurrent.ConcurrentDictionary<int64, Http.LineStream>()
 
-let mutable private httpStreamIds = 0L
+let private newStreamId (s: Http.LineStream) : int64 =
+    let draw () =
+        System.BitConverter.ToInt64(System.Security.Cryptography.RandomNumberGenerator.GetBytes 8, 0)
+        &&& System.Int64.MaxValue
+
+    let mutable id = draw ()
+
+    while not (httpStreams.TryAdd(id, s)) do
+        id <- draw ()
+
+    id
 
 // an opened response as the handle a script holds [D:http-stream]: a
 // refusal raises here, in Http.expect's words, and the handle carries
@@ -6942,8 +6954,7 @@ let private streamHandle (f: (string * Value) list) (opened: Result<Http.Opened,
             Body = o.Refused
         }
     | Ok o ->
-        let id = System.Threading.Interlocked.Increment &httpStreamIds
-        httpStreams[id] <- o.Stream
+        let id = newStreamId o.Stream
 
         // one nobody takes is closed when the idle clock runs out
         // [D:http-stream-untaken]
@@ -7077,6 +7088,15 @@ type private HttpLinesSeq(s: Http.LineStream) =
 
         taken <- true
         new HttpLinesEnum(s)
+
+    // lines nobody ever read leave the stream open with no clock on it:
+    // closed when the sequence itself is let go [D:http-stream-untaken]
+    override _.Finalize() =
+        if not taken then
+            try
+                s.Close()
+            with _ ->
+                ()
 
     interface ISuspSeq
 
