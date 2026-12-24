@@ -207,6 +207,16 @@ It does not cover:
   is reported as an error, but the limit is the machine's. Stream large
   output instead of capturing it.
 
+### Data written for other programs
+
+- **`to csv` writes a cell as it is.** A cell is quoted so that it reads
+  back as the same text, nothing more. One that starts with `=`, `+`,
+  `-` or `@` is a formula to a spreadsheet, quoted or not, and weir does
+  not prefix it: `-5` would stop being a number and the file would no
+  longer read back. If untrusted text goes into a CSV someone will open
+  in Excel or LibreOffice, prefix those cells yourself (a leading `'`)
+  before `to csv`.
+
 ### HTTP client
 
 - **`Http.send` fetches any URL it is given,** including `localhost`,
