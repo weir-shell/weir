@@ -558,8 +558,6 @@ let private start (redirectOut: bool) (redirectErr: bool) (s: Spec) : Process * 
 // checked per fill, never per line
 let private readLine (r: System.IO.StreamReader) : string = r.ReadLine()
 
-let private readChars (r: System.IO.StreamReader) (buf: char[]) : int = r.Read(buf, 0, buf.Length)
-
 let private readBytes (s: System.IO.Stream) (buf: byte[]) (off: int) (len: int) : int = s.Read(buf, off, len)
 
 // tree-kill then reap — the lifecycle tail shared by the streaming
