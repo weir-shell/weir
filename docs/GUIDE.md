@@ -3084,6 +3084,11 @@ Where the guarantee stops:
   `pfirst` (and their `…With` forms) and `pfor` are check errors
   there, since their arms run on threads the plan can't record. Fan
   out outside the plan.
+- **`cd` isn't allowed in a plan**: it would move the working
+  directory for real, for the rest of the plan and after it. Use
+  `within cd` around the lines that need it. `print` still prints and
+  `exit` still exits: a plan records file and request changes, and
+  runs everything else.
 - **`apply` isn't allowed inside a plan**, since that change couldn't
   be recorded. Build the plan in the block and apply it outside.
   Nested `plan` blocks are fine; each returns its own plan.
@@ -3392,9 +3397,10 @@ and checked against the real F# compiler. In short, weir has:
   limit; `repeat` runs until the program is asked to stop and then
   finishes its iteration; a `for` over `Seq.initInfinite` also runs
   forever, but a signal cuts it mid-iteration; `Graph.reach` and
-  `Tree.walk` walk graphs and trees safely even with cycles; and
-  `Tree.fold` computes a value over a tree from the leaves up, which
-  is what a recursive function would do.
+  `Frontier.fold` walk a graph safely even with cycles, `Tree.walk`
+  walks a tree for its effects, and `Tree.fold` computes a value over
+  a tree from the leaves up, which is what a recursive function would
+  do ([reference](reference/loops.md#walking-trees-and-graphs)).
 - no exceptions and no try/with; `fail` raises, `|> try` and
   `| complete` turn a failure into a value, and `within … always`
   does cleanup

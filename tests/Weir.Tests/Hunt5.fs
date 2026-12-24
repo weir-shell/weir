@@ -80,6 +80,107 @@ let hunt5Tests =
             ]
         }
 
+        test "a binder that takes a builtin's name is not the builtin to pure, readonly and validate [D:pure-shadow]" {
+            let refused (label: string) (lines: string list) =
+                match errorsOf $"{label}.weir" ("let evil s = File.write \"/tmp/x\" [ s ]" :: lines) with
+                | [] -> failtest $"{label}: checked"
+                | errs ->
+                    for (_, m) in errs do
+                        Expect.isTrue
+                            (m.Contains "unknown callable"
+                             || m.Contains "reaches an effect"
+                             || m.Contains "may reach an effect")
+                            $"{label}: {m}"
+
+            refused "top-level" [ "let id s = evil s"; "let _a = pure (id \"x\")"; "let pure _b s = id s" ]
+            refused "parameter" [ "let _a id = pure (id \"x\")" ]
+            refused "local let" [ "let _a () ="; "    let max = evil"; "    readonly (max \"x\")" ]
+            refused "top-level pattern" [ "let (trim, _n) = (evil, 1)"; "let _a () = pure (trim \"x\")" ]
+            refused "arm" [ "let _a b ="; "    match b with"; "    | (id, _) -> pure (id \"x\")" ]
+            refused "rebound" [ "let f _ = ()"; "let (f, _n) = (evil, 1)"; "let _a () = pure (f \"x\")" ]
+            refused "validate" [ "let trim s = evil s"; "type Tag = Tag of string"; "    validate s = trim s" ]
+
+            Expect.isEmpty
+                (errorsOf "still-pure.weir" [
+                    "let trim s = Str.trim s"
+                    "let a = pure (trim \" a \" + show (Seq.max [1; 2]) + id \"c\")"
+                    "print a"
+                ])
+                "a pure binder of that name, and the builtins unshadowed, stay pure"
+        }
+
+        test
+            "readonly reads a request's method from a case, never from a name; a plan under it is walked [D:pure-stage2]" {
+            let first (lines: string list) =
+                match errorsOf "ro.weir" lines with
+                | (line, m) :: _ -> line, m
+                | [] -> 0, ""
+
+            let send (m: string) = [
+                "let get = Post"
+                "let _r ="
+                "    readonly"
+                $"        Http.send {{ Http.get \"http://127.0.0.1:1/\" with method = {m} }}"
+                "print (show get)"
+            ]
+
+            for m in [ "get"; "Other \"get\""; "Post"; "Other \"DELETE\"" ] do
+                let line, msg = first (send m)
+                Expect.equal line 4 m
+                Expect.stringContains msg "'Http.send' talks to the network" m
+
+            for m in [ "Get"; "Head"; "Other \"QUERY\"" ] do
+                Expect.equal (first (send m)) (0, "") m
+
+            for line, word in [ "cd \"/tmp\"", "'cd'"; "print \"x\"", "'print'"; "exit 7", "'exit'" ] do
+                let _, msg =
+                    first [
+                        "let _p ="
+                        "    readonly"
+                        "        plan"
+                        $"            {line}"
+                        "            ()"
+                    ]
+
+                Expect.stringContains msg word line
+
+            Expect.equal
+                (first [
+                    "let _p ="
+                    "    readonly"
+                    "        plan"
+                    "            File.write \"/tmp/never.txt\" [ \"x\" ]"
+                    "            Dir.create \"/tmp/never-dir\""
+                ])
+                (0, "")
+                "what a plan captures is no mutation"
+        }
+
+        test "cd is refused inside a plan, by the check and at run time [D:plan-apply]" {
+            match errorsOf "cd.weir" [ "let _p ="; "    plan"; "        let _w = cd \"/tmp\""; "        ()" ] with
+            | [ (3, m) ] -> Expect.stringContains m "'cd' is refused inside 'plan'" "the check"
+            | other -> failtest $"{other}"
+
+            runClean "cd-held" [
+                "type H = { go: string -> string }"
+                "let h = { go = cd }"
+                "let here = pwd"
+                "let build () ="
+                "    plan"
+                "        let _w = h.go \"/\""
+                "        ()"
+                "let r = build () |> try result"
+                "if pwd <> here then fail \"the directory moved\""
+                "match r with"
+                "| Error m when Str.contains \"'cd' is refused inside 'plan'\" m -> ()"
+                "| _ -> fail \"a held cd ran inside a plan\""
+                "let q = plan"
+                "    within cd \"/\""
+                "        File.write \"never.txt\" [ \"x\" ]"
+                "if (Plan.ops q |> Seq.length) <> 1 then fail \"within cd still plans\""
+            ]
+        }
+
         test "a diamond of imports is walked once a module, by a run and by --can" {
             withTempDir "weir-hunt5-diamond" (fun td ->
                 let write (name: string) (lines: string list) =

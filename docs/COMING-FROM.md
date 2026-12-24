@@ -219,7 +219,7 @@ widening.
 | `printfn "%d files" n` | `print $"{n} files"`; there's no printf family, so use interpolation |
 | `try … with` | `e \|> try` (an `Option`) or `e \|> try result` (a `Result<'T, string>`); for a command, `cmd \| complete` |
 | `try … finally` | a bare `within` + `always` block |
-| `while` / `let rec` | neither exists; `let rec` is a parse error (`'rec' is a keyword`) |
+| `while` / `let rec` | neither exists; `let rec` is a parse error (`'rec' is a keyword`). A recursive function over a tree is [`Tree.fold`](reference/loops.md#walking-trees-and-graphs) |
 | `open Seq` | no `open`; names are always qualified. Share code with `import "./lib/x.weir" as X` |
 | `.fsi` / `.mli` signature files | write the signature inline, `let f : int -> int` (no `=`), above the definition |
 | `\| MyMod.Case v ->` qualified cases in patterns | the same (`\| X.Case v ->`, where `X` is the import's name), or bare: `\| Case v ->` |

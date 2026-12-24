@@ -82,7 +82,9 @@ a `plan` block runs its reads and captures its file and HTTP changes as a
 <!-- keywords:end -->
 
 `rec` and `mutable` have no meaning. They're reserved so F# habit gets
-an error instead of quietly binding a name:
+an error instead of quietly binding a name. What a recursive function
+over a tree or a graph would do is a builtin:
+[walking trees and graphs](loops.md#walking-trees-and-graphs).
 
 ```weir-error
 let rec f x = x // 'rec' is reserved; weir has no let rec

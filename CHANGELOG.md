@@ -45,6 +45,15 @@
   spelling. The `Yaml` module (`Yaml.parse`, `Yaml.plain`, `Yaml.merge`)
   and `YamlPatch` are unchanged.
 
+- **The reference has a page section on walking trees and graphs.**
+  `Tree.fold`, `Tree.walk`, `Graph.reach` and `Frontier.fold` were
+  findable only through `#help` and three lines at the end of the
+  guide. [Loops](docs/reference/loops.md#walking-trees-and-graphs)
+  now has one worked example for each, the FAQ answers "how do I walk
+  a recursive tree", and the places that say there is no `let rec`
+  link there. The walks' 100000-node error now says the limit counts
+  nodes visited, not depth.
+
 ### Fixed
 
 - **A mistake in a command's argument is reported as itself inside a
@@ -83,6 +92,25 @@
   body could wait had been decided once, by the first function it saw.
   It is now decided by what the body is bound to each time (24
   threads).
+- **A binding named like a builtin is not that builtin to `pure`,
+  `readonly` and `validate`.** `let id s = sh -c $s | complete`
+  followed by `pure (id "touch f")` passed the check and ran the
+  command; so did a parameter named `id`, a local `let max` and a
+  `trim` called from a `validate` body, which runs wherever a value is
+  read. The check now asks what a name is bound to before asking
+  whether a builtin has that name.
+- **`readonly` reads a request's method from the case, not a
+  variable's name.** `Http.send { Http.get url with method = get }`
+  with `get` bound to `Post` was read as a GET and sent a POST. Only
+  `Get`, `Head`, `Options`, `Query` and an `Other` verb written in
+  capitals count as reads; anything else is refused as unknown.
+- **`readonly` sees inside a `plan`, and `cd` is refused in one.** A
+  plan under `readonly` was taken to change nothing, so `exit`, `cd`
+  and `print` inside it ran. A plan records file and request changes
+  only; everything else in it is now held to `readonly`'s rule. `cd`
+  inside any plan moved the working directory for real while the plan
+  reported itself empty; it is now an error, and `within cd` is the
+  form to use.
 - **A `match` arm's binder is not the outer name to `pure` and
   `readonly`.** With a pure `f` in scope, `match b with | { cb = f } ->
   f ()` inside either block called the record's function while the

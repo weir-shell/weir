@@ -81,7 +81,7 @@ let rows: ModuleRow list = [
         "Term"
         "the terminal: width (columns; 80 when there is no terminal), title (set the window title)"
         (Reads "reads the terminal")
-    row "Tree" "parent-first effect walks over discovered children" (NoEffect)
+    row "Tree" "walks over a tree: effects parent-first (walk), a value from the leaves up (fold)" (NoEffect)
     row "Uuid" "128-bit identifiers: v4, v5, time-ordered v7, parse, inspect" (NoEffect)
     row "Yaml" "YAML nodes: parse, merge (strategic patch), inferShape" (NoEffect)
 ]

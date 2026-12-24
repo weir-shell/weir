@@ -695,6 +695,12 @@ let private cdImpl: Value =
             // command line, and bare `cd` passes the home path itself
             let resolved = Session.resolve path
 
+            // reached through a value the check could not name
+            // [D:plan-proc-runtime-guard]
+            if PlanMode.active () then
+                failwith
+                    "'cd' is refused inside 'plan' — it changes the working directory for real, and the plan cannot record that; use 'within cd' for the lines that need it, or change directory outside the plan"
+
             if not (Directory.Exists resolved) then
                 failwith $"cd: no such directory: {quoteData resolved}"
 
@@ -7961,7 +7967,7 @@ let private frontierWalk
         if fresh then
             if steps + queue.Count >= frontierBudget then
                 failwith
-                    $"{who}: exceeded {frontierBudget} steps — is the graph finite, or is the key too coarse to dedup?"
+                    $"{who}: exceeded {frontierBudget} steps — the limit counts every node taken, not depth; is the graph finite, or is the key too coarse to dedup?"
 
             queue.Enqueue node
 
@@ -8055,7 +8061,7 @@ let private treeFoldImpl: Value =
                 let enter (n: Value) =
                     if steps >= frontierBudget then
                         failwith
-                            $"Tree.fold: exceeded {frontierBudget} nodes — does every branch end in a node with no children?"
+                            $"Tree.fold: exceeded {frontierBudget} nodes — the limit counts every node visited, not depth, and a subtree two parents share is visited for each; is the tree this large, or does a branch never end?"
 
                     steps <- steps + 1
 
