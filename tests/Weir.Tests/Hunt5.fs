@@ -181,6 +181,59 @@ let hunt5Tests =
             ]
         }
 
+        test "a comprehension's element and a template for's body know their binders [D:interior-arming]" {
+            let first (lines: string list) =
+                match errorsOf "binder.weir" lines with
+                | (line, m) :: _ -> line, m
+                | [] -> 0, ""
+
+            for elem in [ "$(git --version)"; "$(git --version | line)" ] do
+                for binder in [ "git"; "(git, _)" ] do
+                    let line, m =
+                        first [ $"let a = [for {binder} in [] -> {elem}]"; "print (show (Seq.length a))" ]
+
+                    Expect.equal line 1 $"{binder} {elem}"
+                    Expect.stringContains m "'git' is a weir name, not a program" $"{binder} {elem}"
+
+            let _, cond =
+                first [
+                    "let a = [for git in [\"x\"] -> if git --version | succeeds then 1 else 2]"
+                    "print (show a)"
+                ]
+
+            Expect.stringContains cond "'--' is not an operator" "a command condition under the binder is an expression"
+
+            let _, plain = first [ "let a = [for x in [1] -> x + ]"; "print (show a)" ]
+            Expect.isFalse (plain.Contains "a for header ends with 'do'") "an element's error is its own"
+
+            let tpl (header: string) (slot: string) = [
+                "let items = []"
+                "let y = yaml"
+                "    labels:"
+                $"        {header}"
+                $"            {slot}"
+                "y |> to yaml |> Seq.iter print"
+            ]
+
+            for header, slot in
+                [
+                    "for git in items", "ran: $($(git --version | line))"
+                    "for (git, _n) in items", "ran: $($(git --version | line))"
+                    "for git in items", "ran: $(if git --version | succeeds then 1 else 2)"
+                ] do
+                let line, m = first (tpl header slot)
+                Expect.equal line 5 $"{header} / {slot}"
+
+                Expect.isTrue
+                    (m.Contains "'git' is a weir name, not a program"
+                     || m.Contains "'--' is not an operator")
+                    $"{header} / {slot}: {m}"
+
+            Expect.isEmpty
+                (errorsOf "forced.weir" (tpl "for git in [\"x\"]" "ran: $($(^true | text))" |> List.tail))
+                "the forced head still reaches the program"
+        }
+
         test "a diamond of imports is walked once a module, by a run and by --can" {
             withTempDir "weir-hunt5-diamond" (fun td ->
                 let write (name: string) (lines: string list) =

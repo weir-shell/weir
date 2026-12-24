@@ -92,6 +92,16 @@
   body could wait had been decided once, by the first function it saw.
   It is now decided by what the body is bound to each time (24
   threads).
+- **A comprehension's binder and a template `for`'s binder shadow a
+  program of the same name.** `[for git in xs -> $(git --version)]`
+  and a `yaml` block's `for git in items` with `$($(git --version))`
+  in its body passed the check and ran the program on `PATH`, while
+  `$git` in the same body read the binding. Every other binder already
+  refused this; both now say `'git' is a weir name, not a program` and
+  point at `^git`.
+- **An error inside a comprehension's element is reported as
+  itself.** Any mistake after the `->` came out as "a for header ends
+  with 'do'".
 - **The `>` warning names `| into`.** A command line with `>` or
   `>>` was told to pipe into `File.write` or `File.append`, which
   write lines and add a newline; `cmd | into "out.txt"` and

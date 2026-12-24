@@ -1891,7 +1891,7 @@ let private atomChoice =
         parens
         anonRecordLit
         recordLit
-        attempt comprehensionLit
+        comprehensionLit
         listLit
         tryAtomTeaching
         orFailAtomTeaching
@@ -3728,10 +3728,15 @@ let private pforExpr = deepenAfter [ "pfor" ] (loopExprBody "pfor" "|seqPiter") 
 
 comprehensionLitRef.Value <-
     spanned (
-        attempt (pchar '[' >>. ws >>. keyword "for") >>. binderPat .>> keyword "in"
-        .>>. expr
-        .>> str_ws "->"
-        .>>. expr
+        // committed at the arrow: what follows is the element, and an
+        // error in it is its own, not a list literal's
+        attempt (
+            pchar '[' >>. ws >>. keyword "for" >>. binderPat .>> keyword "in" .>>. expr
+            .>> str_ws "->"
+        )
+        // the element knows its binder [D:interior-arming], as a `for`
+        // body does: a binder named like a program is the binder there
+        >>= (fun (binder, source) -> withPatNames binder expr |>> fun elem -> (binder, source), elem)
         .>> (pchar ']' <?> "']' to close the comprehension")
     )
     |>> (fun (((binder, source), elem), span) ->
@@ -3810,6 +3815,15 @@ let private isIdentWord (w: string) =
 
 // a template value slot: a whole-slot splice ($name / $(expr)), or a
 // subset scalar. Mid-text `$` is literal (compute with $(...) instead).
+// the binders of the template `for`s around a fragment
+// [D:interior-arming]: a block's lines are parsed one fragment at a
+// time, outside any parser that could carry the names, so they ride here
+let private tplLoopNames =
+    new System.Threading.ThreadLocal<string list>(fun () -> [])
+
+let private withTplNames (p: Parser<'a, unit>) : Parser<'a, unit> =
+    withNames (fun () -> tplLoopNames.Value) p
+
 let private tplValueSlot (col: int) (text: string) : Result<YamlTpl, string * int> =
     let lead = text.Length - text.TrimStart().Length
     let t = text.Trim()
@@ -3828,7 +3842,7 @@ let private tplValueSlot (col: int) (text: string) : Result<YamlTpl, string * in
         let inner = t.Substring 1
 
         if inner.StartsWith "(" then
-            match runFragment (tCol + 1) inner expr with
+            match runFragment (tCol + 1) inner (withTplNames expr) with
             | Result.Ok e -> Result.Ok(YtSplice e)
             | Result.Error m -> Result.Error($"in this splice: {m}", tCol)
         elif isIdentWord inner then
@@ -3849,7 +3863,7 @@ let private tplValueSlot (col: int) (text: string) : Result<YamlTpl, string * in
         | Result.Ok(Some(txt, q)) -> Result.Ok(YtScalar(txt, q, mkSpan t.Length))
 
 let private tplForHeader (col: int) (text: string) : Result<Pattern * Expr, string * int> =
-    match runFragment col text (keyword "for" >>. binderPat .>> keyword "in" .>>. expr) with
+    match runFragment col text (keyword "for" >>. binderPat .>> keyword "in" .>>. withTplNames expr) with
     | Result.Ok(b, src) -> Result.Ok(b, src)
     | Result.Error m ->
         // the effect-loop reflex: `do` is a reserved word, never an expr
@@ -4044,17 +4058,24 @@ and private parseTplBlockBody
                         match tplForHeader col text with
                         | Result.Error e -> Result.Error e
                         | Result.Ok(binder, src) ->
-                            match
-                                parseTplBlock
-                                    lines
-                                    (i + 1)
-                                    j
-                                    (indent
-                                     + (if hasNested then
-                                            (firstContentRel (i + 1) j (indent + 4)) - indent
-                                        else
-                                            4))
-                            with
+                            let outer = tplLoopNames.Value
+                            tplLoopNames.Value <- patLeafNames binder @ outer
+
+                            let body =
+                                try
+                                    parseTplBlock
+                                        lines
+                                        (i + 1)
+                                        j
+                                        (indent
+                                         + (if hasNested then
+                                                (firstContentRel (i + 1) j (indent + 4)) - indent
+                                            else
+                                                4))
+                                finally
+                                    tplLoopNames.Value <- outer
+
+                            match body with
                             | Result.Error e -> Result.Error e
                             | Result.Ok body -> units j (UFor(binder, src, body) :: acc)
                     elif text.StartsWith "- " || text.TrimEnd() = "-" then
