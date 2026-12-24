@@ -767,6 +767,29 @@ let private resolve (ctx: Ctx) (ty: Ty) : Ty =
 
 let private same (a: obj) (b: obj) = obj.ReferenceEquals(a, b)
 
+// a statement's type nests no deeper than a written one can
+// [D:type-depth]: every walk of a bound type is then bounded, so a file
+// of bindings each a level deeper than the last cannot cost its square
+exception private TypeTooDeep of Span
+
+let private typeDepthLimit = 500
+
+let private refuseDeepType (ctx: Ctx) (te: TypedExpr) : TypedExpr =
+    let rec deeper (left: int) (ty: Ty) : bool =
+        left = 0
+        || match resolve ctx ty with
+           | TSeq t -> deeper (left - 1) t
+           | TFun(a, b) -> deeper (left - 1) a || deeper (left - 1) b
+           | TTuple ts
+           | TNamed(_, ts) -> ts |> List.exists (deeper (left - 1))
+           | TRowVar(_, fields) -> fields |> List.exists (snd >> deeper (left - 1))
+           | _ -> false
+
+    if deeper (typeDepthLimit + 1) te.Ty then
+        raise (TypeTooDeep te.Span)
+
+    te
+
 let mapShared (f: 'a -> 'a) (xs: 'a list) : 'a list =
     let mutable out: 'a[] = null
     let mutable i = 0
@@ -9270,10 +9293,13 @@ let budgetMsgSized =
 let budgetMsgUnsized =
     "type inference ran out of budget on this expression — split it into smaller bindings"
 
+let typeDepthMsg =
+    "this expression's type nests more than 500 levels deep — a value this nested needs a named type at some level"
+
 /// is this the message of a budget-exhaustion diagnostic? The predicate
 /// lives beside the two strings it matches, so it cannot drift from them.
 let isBudgetMessage (msg: string) : bool =
-    msg = budgetMsgSized || msg = budgetMsgUnsized
+    msg = budgetMsgSized || msg = budgetMsgUnsized || msg = typeDepthMsg
 
 let private budgetError (span: Span) (sized: bool) : TypeError = {
     Span = span
@@ -9284,8 +9310,14 @@ let private budgetError (span: Span) (sized: bool) : TypeError = {
 let private catchBudget (f: unit -> Result<'a, TypeError>) : Result<'a, TypeError> =
     try
         f ()
-    with BudgetExceeded(span, sized) ->
-        Error(budgetError span sized)
+    with
+    | BudgetExceeded(span, sized) -> Error(budgetError span sized)
+    | TypeTooDeep span ->
+        Error {
+            Span = span
+            Message = typeDepthMsg
+            Origin = None
+        }
 
 let typecheckBinderCore
     (env: TypeEnv)
@@ -9316,6 +9348,7 @@ let typecheckBinderCore
             | Some te -> Ok te
             | None -> infer ctx env expr
 
+        let te = refuseDeepType ctx te
         do! bind ctx env pat.PSpan shape te.Ty
 
         let generic =
@@ -9366,6 +9399,7 @@ let typecheckWithCore
 
     result {
         let! te = infer ctx env expr
+        let te = refuseDeepType ctx te
         // the result's free vars generalize (the SLet scheme takes the
         // residue below) — a hole on one stays generic [D:hole-generic]
         let generic = tyVars (finalTy ctx te.Ty) - envFreeVars ctx env
@@ -10132,6 +10166,7 @@ let typecheckRecovering (env: TypeEnv) (expr: Expr) : RecoveryResult =
         match infer ctx env expr with
         | Error _ -> NoRecovery
         | Ok te ->
+            let te = refuseDeepType ctx te
             let generic = tyVars (finalTy ctx te.Ty) - envFreeVars ctx env
             resolvePendingSplices ctx env generic |> ignore
             let te = finalizeExpr ctx te
@@ -10139,8 +10174,9 @@ let typecheckRecovering (env: TypeEnv) (expr: Expr) : RecoveryResult =
             MonitorDefs.note env
 #endif
             RecoveredExpr(te, ctx.Recovered |> Option.defaultValue [] |> List.rev)
-    with BudgetExceeded _ ->
-        RecoveryBudgetExhausted
+    with
+    | BudgetExceeded _
+    | TypeTooDeep _ -> RecoveryBudgetExhausted
 
 // what a binder pattern is, in words — the shape a payload failed to fit
 let private binderWord (p: Pattern) : string =

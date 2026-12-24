@@ -75,6 +75,13 @@
   type.** `from json` and `jsonl` printed the tag's value (`tag 'kind'
   is 'hunter2', which matches no case…`); the message now names the
   tag field and the cases only.
+- **A file of ever-deeper types no longer stalls `weir check`.**
+  `let a1 = [a0]`, `let a2 = [a1]` and so on is valid, and each line
+  stayed inside the inference budget while the file cost its square:
+  10,000 lines took seven seconds and 30,000 hung `check`, `fmt` and
+  the language server. A statement whose type nests more than 500
+  levels is now an error that says so, and the 30,000-line file is
+  refused in about 0.1 s.
 - **A value cannot talk its way past `Secret` withholding.** A read
   error under a `Secret`-holding type was left whole when its text
   contained weir's own "withheld" wording, so a document value holding

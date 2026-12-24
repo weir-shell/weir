@@ -65,6 +65,9 @@ crash and does not hang:
 - Type inference has a work budget. Exhausting it is a diagnostic ("this
   expression's type grew too large"). The budget is a cost ceiling far
   above real programs, not a proven bound.
+- A statement's type nests at most 500 levels, the limit a written type
+  has, so a file of bindings each one level deeper than the last is a
+  diagnostic and not a slow check.
 
 A fuzzer and pinned unit tests exercise these on every nesting
 construct.

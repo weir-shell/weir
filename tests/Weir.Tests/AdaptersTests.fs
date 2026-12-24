@@ -1597,6 +1597,31 @@ let boundaryTests =
                 "no plain type error is a budget diagnostic"
         }
 
+        test "a type nested past 500 levels is one diagnostic, and the file stops there [D:type-depth]" {
+            let chain n =
+                "let a0 = 1" :: [ for i in 1..n -> $"let a{i} = [a{i - 1}]" ]
+
+            Expect.isEmpty
+                (diagsIn "deep-ok.weir" (chain 500 @ [ "print (show a500)" ])
+                 |> List.filter (fun d -> d.Severity = "error"))
+                "500 levels check"
+
+            let errors =
+                diagsIn "deep.weir" (chain 3000) |> List.filter (fun d -> d.Severity = "error")
+
+            Expect.equal
+                (errors |> List.map (fun d -> d.Line, d.Message))
+                [ 502, Weir.Check.typeDepthMsg ]
+                "one error, at the 501st level"
+
+            let pat =
+                diagsIn "deep-pat.weir" (chain 500 @ [ "let (x, y) = ([a500], 1)" ])
+                |> List.filter (fun d -> d.Severity = "error")
+                |> List.map (fun d -> d.Message)
+
+            Expect.equal pat [ Weir.Check.typeDepthMsg ] "a destructuring let is held to it too"
+        }
+
         test "isBudgetMessage recognizes exactly the two budget strings [D:budget-stop-first]" {
             Expect.isTrue (Weir.Check.isBudgetMessage Weir.Check.budgetMsgSized) "sized message matches"
             Expect.isTrue (Weir.Check.isBudgetMessage Weir.Check.budgetMsgUnsized) "unsized message matches"
