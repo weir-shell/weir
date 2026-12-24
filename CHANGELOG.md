@@ -83,7 +83,6 @@
   body could wait had been decided once, by the first function it saw.
   It is now decided by what the body is bound to each time (24
   threads).
-||||||| parent of 0a07a139 (fix: a match arm's binder under pure and readonly; a stream is read through its own handle; unread lines close; a diamond of imports is walked once)
 - **A `match` arm's binder is not the outer name to `pure` and
   `readonly`.** With a pure `f` in scope, `match b with | { cb = f } ->
   f ()` inside either block called the record's function while the
