@@ -207,6 +207,16 @@ It does not cover:
   is reported as an error, but the limit is the machine's. Stream large
   output instead of capturing it.
 
+### Data written for other programs
+
+- **`to csv` writes a cell as it is.** A cell is quoted so that it reads
+  back as the same text, nothing more. One that starts with `=`, `+`,
+  `-` or `@` is a formula to a spreadsheet, quoted or not, and weir does
+  not prefix it: `-5` would stop being a number and the file would no
+  longer read back. If untrusted text goes into a CSV someone will open
+  in Excel or LibreOffice, prefix those cells yourself (a leading `'`)
+  before `to csv`.
+
 ### HTTP client
 
 - **`Http.send` fetches any URL it is given,** including `localhost`,
@@ -258,6 +268,13 @@ It does not cover:
   literal is saved as typed. The file is created `0600`; on Windows it
   inherits the profile's ACLs. An administrator can read it either way.
   Scripts never write to it.
+- **Tab in the REPL can run the tool being completed.** For a command
+  whose signature names a completion mechanism, Tab asks the tool
+  itself for argument values (`git`, or a cobra tool's `__complete`):
+  a fixed argument list, no shell, 300 ms, output capped. The tool is
+  found as a run would find it, so a hostile one earlier on `PATH`
+  runs on Tab as it would on Enter. Check and the language server
+  start no process.
 
 ## Provenance
 
