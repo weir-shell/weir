@@ -92,6 +92,18 @@
   body could wait had been decided once, by the first function it saw.
   It is now decided by what the body is bound to each time (24
   threads).
+- **The `>` warning names `| into`.** A command line with `>` or
+  `>>` was told to pipe into `File.write` or `File.append`, which
+  write lines and add a newline; `cmd | into "out.txt"` and
+  `cmd | into append "out.txt"` write the bytes as they are, which is
+  what the shell form does.
+- **`weir test --only` says when it filtered nothing.** The text is
+  handed to each file for a test library to apply. With no file
+  reporting cases, every file ran whole and nothing said so; a line
+  on stderr now does.
+- **A rename that cannot follow a row-typed access no longer says
+  "annotate the call"**, which no syntax allowed. It says to rename
+  by hand.
 - **An imported module's error is printed before the note on its
   import line.** `weir check` sorted by line number alone, so
   `note: imported here` (line 1 of the script) came before the error

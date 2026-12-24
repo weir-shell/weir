@@ -121,7 +121,7 @@ when:
 - a new type name isn't uppercase, or is a visible type or module
 - the field is accessed through a row-typed function (`let label r =
   r.id`). The access could serve any record with that field, so
-  annotate the call or rename by hand; the refusal names the site.
+  rename by hand; the refusal names the site.
 - the new name has a non-ASCII digit
 - the result wouldn't check. The error is named; most often it's a
   length change breaking a column-aligned layout, since rename doesn't

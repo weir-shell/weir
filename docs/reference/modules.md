@@ -17,6 +17,12 @@ A plain command value is fine (`let log = git log -n 10`, or a
 pipeline of commands). It's lazy: importing runs nothing, and each use
 runs it again.
 
+The rule is about commands. A top-level `let` whose value calls a
+builtin is evaluated when the module is imported, whether or not
+anything reads it: `let cfg = File.read "app.conf"` reads the file at
+import, and a `File.write` there writes. Put work in a function, so it
+runs when it is called.
+
 Top-level `let` values are evaluated when the importing program runs.
 `weir check` never evaluates anything.
 

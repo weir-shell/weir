@@ -2539,7 +2539,7 @@ let private renameTarget
                     match rowSite with
                     | Some(f, l, _, display) ->
                         Error
-                            $"`{display}` at line {l} is row-typed — it could serve `{key}` or any record with a field `{f}`; this rename cannot tell which, so it renames nothing. Annotate the call or rename by hand."
+                            $"`{display}` at line {l} is row-typed — it could serve `{key}` or any record with a field `{f}`; this rename cannot tell which, so it renames nothing. Rename the field by hand, here and where the record is declared."
                     | None -> Ok(table, o, (first, arr.Length - 1))
             | None ->
                 let plain = plainName key

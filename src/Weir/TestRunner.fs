@@ -557,6 +557,15 @@ let run (args: string list) : int =
 
                 workers |> List.iter (fun t -> t.Join())
 
+                // --only is a test library's to honour: where no file
+                // reported a case, nothing read it, and saying nothing would
+                // let a run of everything pass for a run of one
+                match o.Only with
+                | Some only when results |> Array.forall (fun r -> r.Cases.IsEmpty) ->
+                    Console.Error.WriteLine
+                        $"weir test: --only {only} filtered nothing — it reaches a file as WEIR_TEST_ONLY for a test library to apply, and no file here reported cases, so every file ran whole"
+                | _ -> ()
+
                 let files' =
                     if files.Length = 1 then
                         "1 file"
