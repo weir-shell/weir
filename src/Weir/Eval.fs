@@ -7437,53 +7437,101 @@ let private asyncOf (f: Value -> Value) : AsyncEntry =
 
 // what can suspend [D:async-flows]: a command, a reifier, a builtin with a
 // suspending form, or a closure whose body reaches one. Pure code is never
-// async — a subtree that cannot suspend runs on `eval`, at its speed. The
-// scan sees through bindings but not through a function passed as a
-// parameter: a miss there blocks, which is what `eval` does
-let private suspendScans =
-    System.Runtime.CompilerServices.ConditionalWeakTable<TypedExpr, obj>()
+// async — a subtree that cannot suspend runs on `eval`, at its speed.
+//
+// A node's answer has two parts. What its text alone decides — a command,
+// a reifier — is kept per node. What depends on the values its names are
+// bound to is asked of the environment each time: the same `g x` is pure
+// under one `g` and waits under another, so only the names are kept. A
+// closure is a value, body and bindings both, and keeps its own answer.
+[<AllowNullLiteral>]
+type private SuspendFacts(always: bool, names: string[]) =
+    member _.Always = always
+    member _.Names = names
+
+let private suspendFacts =
+    System.Runtime.CompilerServices.ConditionalWeakTable<TypedExpr, SuspendFacts>()
+
+let private closureScans =
+    System.Runtime.CompilerServices.ConditionalWeakTable<Value, obj>()
+
+let private factsOf (te: TypedExpr) : SuspendFacts =
+    match suspendFacts.TryGetValue te with
+    | true, f -> f
+    | _ ->
+        let names = System.Collections.Generic.HashSet<string>()
+        let always = ref false
+
+        let rec walk (te: TypedExpr) =
+            if not always.Value then
+                match te.Kind with
+                | TECmd _ -> always.Value <- true
+                | TEVar v when (Ast.reifierOfVar v).IsSome -> always.Value <- true
+                | TEVar v ->
+                    match te.Ty with
+                    | TInt
+                    | TFloat
+                    | TStr
+                    | TBool
+                    | TUnit
+                    | TDur
+                    | TInstant
+                    | TUuid
+                    | TSize
+                    | TBytes
+                    | TSecret -> ()
+                    | _ -> names.Add v |> ignore
+                | _ -> Check.iterChildren walk te
+
+        walk te
+        let f = SuspendFacts(always.Value, Seq.toArray names)
+        suspendFacts.AddOrUpdate(te, f)
+        f
 
 let rec private bodyMaySuspend
     (seen: System.Collections.Generic.HashSet<TypedExpr>)
     (env: Scope)
     (te: TypedExpr)
     : bool =
-    match te.Kind with
-    | TECmd _ -> true
-    | TEVar v ->
-        (Ast.reifierOfVar v).IsSome
-        || (let fv = lookupOrNull v env
-            not (obj.ReferenceEquals(fv, null)) && valueMaySuspend seen fv)
-    | _ -> Check.existsChild (bodyMaySuspend seen env) te
+    let facts = factsOf te
+
+    facts.Always
+    || (let names = facts.Names
+        let mutable hit = false
+        let mutable i = 0
+
+        while not hit && i < names.Length do
+            let fv = lookupOrNull names[i] env
+            hit <- not (obj.ReferenceEquals(fv, null)) && valueMaySuspend seen fv
+            i <- i + 1
+
+        hit)
 
 and private valueMaySuspend (seen: System.Collections.Generic.HashSet<TypedExpr>) (v: Value) : bool =
     match v with
     | VBuiltin f -> not (isNull (asyncOf f))
     | VClosure(_, body, env)
     | VClosurePat(_, body, env) ->
-        match suspendScans.TryGetValue body with
+        match closureScans.TryGetValue v with
         | true, r -> unbox<bool> r
         | _ ->
+            let seen =
+                if isNull seen then
+                    System.Collections.Generic.HashSet<TypedExpr>(HashIdentity.Reference)
+                else
+                    seen
+
             if seen.Add body then
                 let r = bodyMaySuspend seen env body
-                suspendScans.AddOrUpdate(body, box r)
+                closureScans.AddOrUpdate(v, box r)
                 r
             else
                 false
     | _ -> false
 
 /// whether evaluating `te` under `env` can reach a wait a flow suspends
-/// on [D:async-flows] — decided once per node, by the bindings its
-/// first evaluation sees; a miss only blocks, as the sync evaluator does
-let nodeMaySuspend (env: Scope) (te: TypedExpr) : bool =
-    match suspendScans.TryGetValue te with
-    | true, r -> unbox<bool> r
-    | _ ->
-        let r =
-            bodyMaySuspend (System.Collections.Generic.HashSet<TypedExpr>(HashIdentity.Reference)) env te
-
-        suspendScans.AddOrUpdate(te, box r)
-        r
+/// on [D:async-flows], by the values its names hold now
+let nodeMaySuspend (env: Scope) (te: TypedExpr) : bool = bodyMaySuspend null env te
 
 /// a suspendable seq drained by a flow, or null when the seq never
 /// suspends [D:async-seq] — Builtins owns the driver and sets this
@@ -7518,11 +7566,8 @@ let drainsWhole (b: Value) : Value =
 let maySuspend (f: Value) : bool =
     match f with
     | VBuiltin g -> not (isNull (asyncOf g))
-    | VClosure(_, body, _)
-    | VClosurePat(_, body, _) ->
-        match suspendScans.TryGetValue body with
-        | true, r -> unbox<bool> r
-        | _ -> valueMaySuspend (System.Collections.Generic.HashSet<TypedExpr>(HashIdentity.Reference)) f
+    | VClosure _
+    | VClosurePat _ -> valueMaySuspend null f
     | _ -> false
 
 // the run position is thread-static [D:runtime-position], and a flow

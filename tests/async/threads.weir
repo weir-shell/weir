@@ -37,8 +37,20 @@ let arm i =
         | None -> "ok"
     | _ -> fail $"unknown mode {mode}"
 
+// a function handed in, pure the first time and waiting the second: the
+// same arm body suspends by what it is bound to now
+let slowOk _i =
+    Duration.sleep 1s
+    "ok"
+
+let over g = [1..300] |> Seq.pmapWith 300 (fun i -> g i) |> Seq.freeze
+
 let run () =
     match mode with
+    | "handed" ->
+        let warm = over (fun _i -> "ok")
+        if (warm |> Seq.length) <> 300 then fail "warm"
+        over slowOk
     | "serve" ->
         within serve srv maxConcurrent=400 maxQueued=1000 handler=handler
             let url = $"http://127.0.0.1:{Server.port srv}/"
