@@ -6414,6 +6414,37 @@ let private nodeTooDeep (root: DeepNode) : Span option =
     stack.Clear()
     hit
 
+// a block's statements are width to the nesting limit [D:block-width],
+// but the checker's walks go one statement inside the next: a run of
+// them along one path is bounded too, well inside the stack the front
+// end is given [D:block-run]
+let maxBlockRun = 20000
+
+let private blockTooLong (root: Expr) : Span option =
+    let stack = System.Collections.Generic.Stack<struct (Expr * int)>()
+    stack.Push(struct (root, 1))
+    let mutable hit = None
+
+    while hit.IsNone && stack.Count > 0 do
+        let struct (e, run) = stack.Pop()
+
+        if run > maxBlockRun then
+            hit <- Some e.Span
+        else
+            match e.Kind with
+            | ELet(_, _, v, body)
+            | ELetPat(_, v, body) ->
+                stack.Push(struct (v, run))
+                stack.Push(struct (body, run + 1))
+            | ESeq(a, rest) ->
+                stack.Push(struct (a, run))
+                stack.Push(struct (rest, run + 1))
+            | _ ->
+                for c in exprChildren e do
+                    stack.Push(struct (c, run))
+
+    hit
+
 let private stmtNodes (s: Stmt) : DeepNode list =
     match s with
     | SLet(_, v)
@@ -6814,6 +6845,29 @@ let parseLineFull (r: Resolver) (input: string) : Result<Stmt, ParseFailure> =
                     Result.Error {
                         Message =
                             $"expression nested too deeply (limit {maxDepth}) — a long chain (a + b + …, x |> f |> …) nests one level per operator; bind intermediates with let, or fold a list (Seq.sum, Seq.fold)"
+                        Col = colOf span.Start
+                    }
+                // only a statement long enough to hold such a run is walked
+                | None when
+                    input.Length > maxBlockRun
+                    && (s
+                        |> stmtNodes
+                        |> List.exists (fun n ->
+                            match n with
+                            | NExpr e -> (blockTooLong e).IsSome
+                            | NPat _ -> false))
+                    ->
+                    let span =
+                        s
+                        |> stmtNodes
+                        |> List.pick (fun n ->
+                            match n with
+                            | NExpr e -> blockTooLong e
+                            | NPat _ -> None)
+
+                    Result.Error {
+                        Message =
+                            $"a block runs more than {maxBlockRun} statements one after another — split it into functions"
                         Col = colOf span.Start
                     }
                 | None ->

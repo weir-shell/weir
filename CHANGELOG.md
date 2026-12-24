@@ -103,6 +103,18 @@
   22 levels of two modules each took 0.5 s to start and 2.8 s to
   report, doubling with each level, while plain `weir check` took
   25 ms. Both now visit a module once.
+||||||| parent of 142e090a (fix: a run of statements along one path of blocks is at most 20000, not a stack overflow; fmt renders a block spine into one buffer)
+- **A very long block is refused, not a crash.** A function body of
+  95,000 statements passed the parser and overflowed the checker's
+  stack: `weir check`, a run and the language server died with a
+  segmentation fault and printed nothing, including every other error
+  in the file. More than 20000 statements one after another along one
+  path of blocks is now a parse error at the statement past the limit.
+- **`weir fmt` no longer slows with the square of a block's length.**
+  `fmt --check` on a 20,000-line function body took 9 s on a file
+  `weir check` passes in 0.2 s, and the language server's formatting
+  request blocked everything behind it for as long. 19,000 lines now
+  take under a second.
 - **`Plan.apply` is refused inside `pure` and `readonly`.** It was
   classed as effect-free, so a helper that applied a plan passed as a
   parameter wrote and deleted files inside either block. `weir check
