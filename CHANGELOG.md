@@ -103,7 +103,6 @@
   22 levels of two modules each took 0.5 s to start and 2.8 s to
   report, doubling with each level, while plain `weir check` took
   25 ms. Both now visit a module once.
-||||||| parent of 142e090a (fix: a run of statements along one path of blocks is at most 20000, not a stack overflow; fmt renders a block spine into one buffer)
 - **A very long block is refused, not a crash.** A function body of
   95,000 statements passed the parser and overflowed the checker's
   stack: `weir check`, a run and the language server died with a
