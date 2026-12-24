@@ -6420,6 +6420,7 @@ let private stmtNodes (s: Stmt) : DeepNode list =
     | SExpr v
     | SCmd v -> [ NExpr v ]
     | SLetPat(p, v) -> [ NPat p; NExpr v ]
+    | SType { Validate = Some v } -> [ NPat v.Binder; NExpr v.Body ]
     | SType _
     | SSig _
     | SModule _

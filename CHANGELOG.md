@@ -75,6 +75,49 @@
   type.** `from json` and `jsonl` printed the tag's value (`tag 'kind'
   is 'hunter2', which matches no case…`); the message now names the
   tag field and the cases only.
+- **`Plan.apply` is refused inside `pure` and `readonly`.** It was
+  classed as effect-free, so a helper that applied a plan passed as a
+  parameter wrote and deleted files inside either block. `weir check
+  --can` also reported such a helper as touching nothing; it now lists
+  `Plan.apply` under mutations and counts it as an opaque site, so
+  `--strict` fails on it.
+- **A server cannot be opened inside a `plan` by any route.** The
+  check refused `within serve` written directly in a plan, but not
+  under a `readonly` wrapped around the plan, through a function held
+  in a record, or through an imported helper. The handlers then ran on
+  the server's threads, where nothing is captured: files were written
+  and commands ran while the plan came back empty. The `readonly` case
+  is now a check error, and opening a server while a plan is being
+  built is refused at run time whatever the route.
+- **A long chain in a `validate` body is refused, not a crash.** The
+  500-level nesting limit was not applied inside `validate`, so
+  `validate s = s.a.a.a…` 100,000 long killed `weir check`, a run and
+  the language server with a segmentation fault and no message. It is
+  now the same "nested too deeply" error as anywhere else.
+- **`cd $@xs` is an error with a position.** It was an internal error
+  (exit 2), and in an editor it cleared every other diagnostic in the
+  file. The checker now says `$@` spreads into a command's words and
+  `cd` takes one value. Separately, a file the language server fails
+  to analyze now shows that as an error instead of looking clean.
+- **A group numbered by hand is refused like a named one.**
+  `(?<2>\d+)(\d+)` passed the check and bound its groups out of
+  reading order: `(x, y)` on `"1234"` gave `4` and `123`, and
+  `(?<5>\d+)` bound an empty string. `Regex`, `Str.rmatch` and
+  `Str.rmatchAll` now refuse `(?<N>…)` and `(?'N'…)` at check time.
+- **A file of ever-deeper types no longer stalls `weir check`.**
+  `let a1 = [a0]`, `let a2 = [a1]` and so on is valid, and each line
+  stayed inside the inference budget while the file cost its square:
+  10,000 lines took seven seconds and 30,000 hung `check`, `fmt` and
+  the language server. A statement whose type nests more than 500
+  levels is now an error that says so, and the 30,000-line file is
+  refused in about 0.1 s.
+- **A value cannot talk its way past `Secret` withholding.** A read
+  error under a `Secret`-holding type was left whole when its text
+  contained weir's own "withheld" wording, so a document value holding
+  that phrase was printed by `from json`, `yaml`, `toml` and `csv`
+  (`expected int, got '… detail withheld'`, or a validator's message).
+  The reader now marks its own refusals and every other error has its
+  detail replaced, whatever it says.
 - **The REPL's history file is created `0600`.** It was created with
   the default mode and narrowed right after, so on first use another
   local user could open it in between and keep reading what was typed

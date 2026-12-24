@@ -88,6 +88,9 @@ let effectfulQualified =
         // Self.prompt is a static builtin under the Self name [D:prompt]:
         // reads stdin, writes stderr — ambient input like Self.stdin
         "Self.prompt"
+        // the one member of Plan that acts [D:plan-apply]: it runs the
+        // plan's writes, deletes and requests
+        "Plan.apply"
     ]
 
 // `cd` writes the process's directory, `pwd` reads it [D:purity-ambient]

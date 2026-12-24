@@ -2906,7 +2906,7 @@ run. It lists them, with the location of each one:
 
 ```text
 deploy.weir can (capability, not behaviour — an untaken branch still counts):
-  ⚠ this report is incomplete: 1 opaque site(s) — an interpreter's argument or a dynamic head cannot be analyzed statically
+  ⚠ this report is incomplete: 1 opaque site(s) — an interpreter's argument, a dynamic head or an applied plan cannot be analyzed statically
   ambient reads (inform, change nothing):
     environment:
       reads token (Env.load Cfg)  deploy.weir:2:11

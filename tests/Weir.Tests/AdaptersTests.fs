@@ -1597,6 +1597,104 @@ let boundaryTests =
                 "no plain type error is a budget diagnostic"
         }
 
+        test "a type nested past 500 levels is one diagnostic, and the file stops there [D:type-depth]" {
+            let chain n =
+                "let a0 = 1" :: [ for i in 1..n -> $"let a{i} = [a{i - 1}]" ]
+
+            Expect.isEmpty
+                (diagsIn "deep-ok.weir" (chain 500 @ [ "print (show a500)" ])
+                 |> List.filter (fun d -> d.Severity = "error"))
+                "500 levels check"
+
+            let errors =
+                diagsIn "deep.weir" (chain 3000) |> List.filter (fun d -> d.Severity = "error")
+
+            Expect.equal
+                (errors |> List.map (fun d -> d.Line, d.Message))
+                [ 502, Weir.Check.typeDepthMsg ]
+                "one error, at the 501st level"
+
+            let pat =
+                diagsIn "deep-pat.weir" (chain 500 @ [ "let (x, y) = ([a500], 1)" ])
+                |> List.filter (fun d -> d.Severity = "error")
+                |> List.map (fun d -> d.Message)
+
+            Expect.equal pat [ Weir.Check.typeDepthMsg ] "a destructuring let is held to it too"
+        }
+
+        test
+            "a validate body is held to the nesting limit, a splat into cd and a hand-numbered group are located errors" {
+            let errs name lines =
+                diagsIn name lines
+                |> List.filter (fun d -> d.Severity = "error")
+                |> List.map (fun d -> d.Line, d.Message)
+
+            let chain = String.replicate 5000 ".a"
+
+            match errs "deep-validate.weir" [ "type V = V of int"; $"    validate s = s{chain}" ] with
+            | [ (2, m) ] -> Expect.stringContains m "nested too deeply (limit 500)" "the validate body"
+            | other -> failtest $"{other}"
+
+            match errs "cd-splat.weir" [ "let xs = [\"/tmp\"]"; "cd $@xs" ] with
+            | [ (2, m) ] -> Expect.stringContains m "'$@' spreads a list into a command's words" "the splat"
+            | other -> failtest $"{other}"
+
+            for opener in [ "(?<2>"; "(?'2'" ] do
+                match
+                    errs "numbered.weir" [
+                        "match \"1234\" with"
+                        $"| Regex @\"{opener}\\d+)(\\d+)\" (x, y) -> print $\"{{x}}{{y}}\""
+                        "| _ -> ()"
+                    ]
+                with
+                | [ (2, m) ] -> Expect.stringContains m "named group '(?<2>'" opener
+                | other -> failtest $"{opener}: {other}"
+
+            Expect.isEmpty
+                (errs "lookbehind.weir" [
+                    "match \"ab-12\" with"
+                    "| Regex @\"(?<=a)(b)-(?:1)(\\d)(?!x)\" (x, y) -> print $\"{x}{y}\""
+                    "| _ -> ()"
+                ])
+                "lookarounds and plain groups still read"
+        }
+
+        test "Plan.apply is a mutation to pure and readonly; a plan under readonly keeps its refusals [D:plan-apply]" {
+            let errs name lines =
+                diagsIn name lines
+                |> List.filter (fun d -> d.Severity = "error")
+                |> List.map (fun d -> d.Line, d.Message)
+
+            match
+                errs "apply-pure.weir" [
+                    "let _a p ="
+                    "    pure"
+                    "        Plan.apply p"
+                    "let _b p ="
+                    "    readonly"
+                    "        Plan.apply p"
+                    "let _c p = readonly (Plan.ops p |> Seq.length)"
+                ]
+            with
+            | [ (3, a); (6, b) ] ->
+                Expect.stringContains a "'Plan.apply' runs a plan's writes" "pure"
+                Expect.stringContains b "forbids external mutation, but 'Plan.apply'" "readonly"
+            | other -> failtest $"{other}"
+
+            match
+                errs "serve-in-plan.weir" [
+                    "let route req = HttpServerResponse { status = 200; headers = []; body = Text \"x\" }"
+                    "let _p ="
+                    "    readonly"
+                    "        plan"
+                    "            within serve srv handler=route"
+                    "                print (show (Server.port srv))"
+                ]
+            with
+            | [ (5, m) ] -> Expect.stringContains m "'within serve' is refused inside 'plan'" "under readonly"
+            | other -> failtest $"{other}"
+        }
+
         test "isBudgetMessage recognizes exactly the two budget strings [D:budget-stop-first]" {
             Expect.isTrue (Weir.Check.isBudgetMessage Weir.Check.budgetMsgSized) "sized message matches"
             Expect.isTrue (Weir.Check.isBudgetMessage Weir.Check.budgetMsgUnsized) "unsized message matches"
