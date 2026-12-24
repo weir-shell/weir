@@ -10936,15 +10936,6 @@ let private commandStatementSpec (top: Env) (te: Check.TypedExpr) : Proc.Spec =
         }
     | _ -> unreachable "a command-statement helper takes the bare-command statement only"
 
-/// the REPL's streaming statement echo [D:stream-echo] — spawns the
-/// bare command via the chunk relay instead of eval'ing to a VSeq (a
-/// seq<string> cannot carry a partial line). The caller owns rendering;
-/// this owns the spawn (argv, overlay, nonzero raise). The relay's
-/// remaining statement customer is the redirected-|print form; the
-/// bare statement at a tty inherits instead [D:colour-inherit].
-let streamCommandStatement (env: Env) (te: Check.TypedExpr) (onText: string -> unit) (onBreak: unit -> unit) : unit =
-    Proc.streamSegmentsOf (commandStatementSpec env te) onText onBreak
-
 /// colour from the child [D:colour-inherit]: the bare statement at a
 /// tty spawns with stdout inherited, so isatty is true for the child
 /// the inherit gate [D:colour-inherit] — one predicate, so the runner

@@ -1041,11 +1041,6 @@ let absentBody (at: Pos) : Expr = {
     Span = { Start = at; End = at }
 }
 
-let isAbsentBody (e: Expr) : bool =
-    match e.Kind with
-    | EUnit -> e.Span.Start = e.Span.End
-    | _ -> false
-
 let rec sexprPat (p: Pattern) : string =
     match p.PKind with
     | PWildcard -> "_"

@@ -245,8 +245,6 @@ let private range (l1: int) (c1: int) (l2: int) (c2: int) : Node =
 // statics cannot make). Token types: 0 = weirCommandHead, 1 = weirArgv,
 // 2 = weirSplice.
 
-let tokenLegend = [| "weirCommandHead"; "weirArgv"; "weirSplice" |]
-
 // the analysis cache [D:lsp-analysis-cache]: hover, completion,
 // definition and tokens re-asked for the same text re-analyzed it per
 // request (a 20k-line file, seconds each). Keyed by file and init mode,
@@ -5025,6 +5023,10 @@ let run (debug: bool) : int =
     // with 1, as the LSP lifecycle prescribes
     let mutable shutDown = false
 
+    // a message without params reads as an empty object: one document
+    // for the session, not one a message
+    let noParams = JsonDocument.Parse("{}").RootElement
+
     while running do
         match readMessage () with
         | Choice3Of3() -> running <- false // EOF or malformed transport — stop
@@ -5059,8 +5061,7 @@ let run (debug: bool) : int =
                 if debug then
                     Console.Error.WriteLine $"weir lsp: <- {method}"
 
-                let ps =
-                    jObj "params" msg |> Option.defaultValue (JsonDocument.Parse("{}").RootElement)
+                let ps = jObj "params" msg |> Option.defaultValue noParams
 
                 let docOf () =
                     jObj "textDocument" ps

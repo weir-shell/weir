@@ -4465,9 +4465,3 @@ let private parse (r: Resolver) (input: string) : Stmt * St =
 let tryStmt (r: Resolver) (input: string) : Stmt option =
     let s, st = parse r input
     if st.Ok then Some s else None
-
-/// the fast parser's verdict with the refusal position — the coverage
-/// work's instrument, never the pipeline's
-let tryStmtDebug (r: Resolver) (input: string) : Result<Stmt, int> =
-    let s, st = parse r input
-    if st.Ok then Result.Ok s else Result.Error st.RefusedAt

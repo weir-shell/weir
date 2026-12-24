@@ -6,9 +6,8 @@
 // to zero, and a zero baseline is what makes an audit assertable.
 //
 // Scope, stated because the zero is narrower than it reads: `let private`
-// only. A dead public binding is invisible here (Proc.complete is one —
-// zero callers anywhere), so green means "no dead private bindings", not
-// "no dead code".
+// only. A dead public binding is invisible here, so green means "no dead
+// private bindings", not "no dead code".
 //
 // Instrument note, stated because the first attempt at this got it wrong:
 // tokens are counted without stripping comments or strings, so a name
