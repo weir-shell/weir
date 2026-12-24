@@ -2031,6 +2031,17 @@ let checkStatement
                                             Set.remove name st.Env.ExecHelpers
                             }
                     }
+                // a pattern's binders take their names from whatever held
+                // them: an earlier pure verdict does not carry over
+                // [D:pure-shadow]
+                | KLetPat(pat, _, _) ->
+                    Ok {
+                        st with
+                            Env = {
+                                st.Env with
+                                    PureBindings = Purity.dropPat pat st.Env.PureBindings
+                            }
+                    }
                 | _ -> Ok st)
 
 // ---- unused bindings [D:unused-bindings]: whole-file threading ------------

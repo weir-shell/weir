@@ -61,8 +61,19 @@ let rec private patBound (p: Pattern) : string list =
     | PVar n -> [ n ]
     | _ -> patChildren p |> List.collect patBound
 
-let private dropPat (p: Pattern) (env: Map<string, bool>) =
-    patBound p |> List.fold (fun e n -> mapDrop n e) env
+// a name a binder took is the binder's from there on, whatever builtin
+// shares its spelling: the mark outlives the removal, so `id` bound by a
+// parameter is not read as the builtin `id` [D:pure-shadow]
+let private shadowKey (n: string) = "\000" + n
+
+let shadow (n: string) (env: Map<string, bool>) : Map<string, bool> =
+    env |> mapDrop n |> Map.add (shadowKey n) true
+
+let private userBound (n: string) (env: Map<string, bool>) : bool =
+    env.ContainsKey n || env.ContainsKey(shadowKey n)
+
+let dropPat (p: Pattern) (env: Map<string, bool>) =
+    patBound p |> List.fold (fun e n -> shadow n e) env
 
 let rec private headOf (e: TypedExpr) : TypedExpr =
     match e.Kind with
@@ -102,8 +113,7 @@ let rec isPureExpr (env: Map<string, bool>) (te: TypedExpr) : bool =
     | TEHold _ -> false
     | TEVar n ->
         not (effectfulName n)
-        && (builtinNames.Force().Contains n
-            || isCtorName n
+        && ((not (userBound n env) && (builtinNames.Force().Contains n || isCtorName n))
             || (Map.tryFind n env
                 |> Option.defaultWith (fun () ->
                     // a data-typed unknown is inert; an unknown callable
@@ -113,7 +123,7 @@ let rec isPureExpr (env: Map<string, bool>) (te: TypedExpr) : bool =
         let pv = isPureExpr env v
         pv && isPureExpr (Map.add n pv env) b
     | TELetPat(p, v, b) -> isPureExpr env v && isPureExpr (dropPat p env) b
-    | TELambda(p, _, b) -> isPureExpr (mapDrop p env) b
+    | TELambda(p, _, b) -> isPureExpr (shadow p env) b
     | TELambdaPat(p, b) -> isPureExpr (dropPat p env) b
     // an arm's binders shadow as a let pattern's do
     | TEMatch(s, arms) ->
@@ -220,7 +230,7 @@ let rec firstEffect (env: Map<string, bool>) (te: TypedExpr) : (Span * string) o
     | TEVar n ->
         if effectfulName n then
             Some(te.Span, effectPhrase n)
-        elif builtinNames.Force().Contains n || isCtorName n then
+        elif not (userBound n env) && (builtinNames.Force().Contains n || isCtorName n) then
             None
         else
             match Map.tryFind n env with
@@ -235,7 +245,7 @@ let rec firstEffect (env: Map<string, bool>) (te: TypedExpr) : (Span * string) o
         firstEffect env v
         |> Option.orElseWith (fun () -> firstEffect (Map.add n true env) b)
     | TELetPat(p, v, b) -> firstEffect env v |> Option.orElseWith (fun () -> firstEffect (dropPat p env) b)
-    | TELambda(p, _, b) -> firstEffect (mapDrop p env) b
+    | TELambda(p, _, b) -> firstEffect (shadow p env) b
     | TELambdaPat(p, b) -> firstEffect (dropPat p env) b
     | TEMatch(s, arms) ->
         firstEffect env s
@@ -284,8 +294,13 @@ let rec private httpSendMethod (arg: TypedExpr) : string option =
     // [D:http-safe-verbs]; a computed verb stays unknown
     let methodOf (v: TypedExpr) =
         match v.Kind with
-        | TEVar case -> Some(case.ToUpperInvariant())
-        | TEApp({ Kind = TEVar "Other" }, { Kind = TEStr verb }) -> Some(verb.ToUpperInvariant())
+        // a case of HttpMethod by its own spelling: a lowercase name is a
+        // binding, whose value this cannot see
+        | TEVar("Get" | "Post" | "Put" | "Delete" | "Patch" | "Head" | "Options" | "Query" as case) ->
+            Some(case.ToUpperInvariant())
+        // the verb goes to the wire as written, so only its exact
+        // spelling is classed
+        | TEApp({ Kind = TEVar "Other" }, { Kind = TEStr verb }) when verb = verb.ToUpperInvariant() -> Some verb
         | _ -> None
 
     match arg.Kind with
@@ -342,6 +357,22 @@ let private httpSendIsKnownMutation (arg: TypedExpr) : bool =
     | Some m -> Weir.Effects.httpMethodClass m = Weir.Effects.Mutation
     | None -> false
 
+// what a plan records in place of doing [D:plan-apply]: under a plan
+// these are the Plan's data, never an effect of the block
+let private planCaptures (n: string) : bool =
+    match n with
+    | "File.write"
+    | "File.writeAtomic"
+    | "File.delete"
+    | "File.copy"
+    | "File.move"
+    | "Dir.create"
+    | "Dir.delete"
+    | "Dir.deleteAll"
+    | "Dir.copy"
+    | "Dir.move" -> true
+    | _ -> false
+
 /// the first external-mutation node under a `readonly` region, with
 /// its span [D:pure-stage2] — the ambient/mutation partition's ceiling
 /// walk. Ambient effects (fs.read, env, clock, query-net, Self.stdin)
@@ -349,7 +380,7 @@ let private httpSendIsKnownMutation (arg: TypedExpr) : bool =
 /// mutating-net, console, an unknown callable) is reported. Same env
 /// discipline and conservatism as firstEffect; reuses
 /// Effects.effectClass as the line.
-let rec firstMutation (env: Map<string, bool>) (te: TypedExpr) : (Span * string) option =
+let rec private firstMutationWith (captured: bool) (env: Map<string, bool>) (te: TypedExpr) : (Span * string) option =
     // the reusable teaching: "'File.write' writes the filesystem"
     let mut (span: Span) (n: string) = Some(span, mutationPhrase n)
 
@@ -364,14 +395,13 @@ let rec firstMutation (env: Map<string, bool>) (te: TypedExpr) : (Span * string)
          | WithinReadonly ->
              [ arg; opts ]
              |> List.choose id
-             |> List.tryPick (firstMutation env)
-             |> Option.orElseWith (fun () -> firstMutation env body)
-         // a plan region [D:plan-apply] performs no external
-         // mutation: its captured builtins do not run (they append
-         // Ops), only its ambient reads execute — so a `plan` block
-         // is read-only. The captured mutations are the Plan's data,
-         // not effects here; they would run at a later Plan.apply.
-         | WithinPlan -> None
+             |> List.tryPick (firstMutationWith captured env)
+             |> Option.orElseWith (fun () -> firstMutationWith captured env body)
+         // a plan region [D:plan-apply] records what it captures — a
+         // File or Dir write, a mutating Http.send — as the Plan's
+         // data, and that is no mutation here. Whatever it does not
+         // capture still happens: the body is walked for it
+         | WithinPlan -> firstMutationWith true env body
          // tmp/cd/env/proc/lock all scope a resource: tmp/proc mutate,
          // cd/env/lock change the process/child world — every within
          // resource is external mutation for the read-only ceiling
@@ -384,17 +414,20 @@ let rec firstMutation (env: Map<string, bool>) (te: TypedExpr) : (Span * string)
     // Env.load/Args.load read the environment/arguments — ambient
     // input, allowed; keep walking children (an argument could mutate)
     | TEEnvLoad _
-    | TEArgsLoad _ -> Check.tryPickChild (firstMutation env) te
+    | TEArgsLoad _ -> Check.tryPickChild (firstMutationWith captured env) te
     // retry/poll waits on the clock — ambient; walk the body for
     // mutation, the until arm under its own binder
     | TERetry(_, o, w, b, u) ->
         [ Some o; w; Some b ]
         |> List.choose id
-        |> List.tryPick (firstMutation env)
-        |> Option.orElseWith (fun () -> u |> Option.bind (fun ((n, _), body) -> firstMutation (mapDrop n env) body))
+        |> List.tryPick (firstMutationWith captured env)
+        |> Option.orElseWith (fun () ->
+            u
+            |> Option.bind (fun ((n, _), body) -> firstMutationWith captured (shadow n env) body))
     | TEVar n ->
         if effectfulName n then
             match Weir.Effects.effectClass n with
+            | Some Weir.Effects.Mutation when captured && planCaptures n -> None
             | Some Weir.Effects.Mutation -> mut te.Span n
             | Some Weir.Effects.Ambient -> None // ambient read — allowed
             | None ->
@@ -402,7 +435,7 @@ let rec firstMutation (env: Map<string, bool>) (te: TypedExpr) : (Span * string)
                 // application (handled in the TEApp arm); a bare send
                 // reference cannot be placed — refuse conservatively
                 Some(te.Span, $"'{n}' talks to the network (external mutation unless a query method)")
-        elif builtinNames.Force().Contains n || isCtorName n then
+        elif not (userBound n env) && (builtinNames.Force().Contains n || isCtorName n) then
             None
         else if
             // a user binding: reading data is never a mutation — even
@@ -425,33 +458,33 @@ let rec firstMutation (env: Map<string, bool>) (te: TypedExpr) : (Span * string)
             | Some false -> Some(te.Span, $"'{n}' may reach an effect — a function not proven pure forfeits read-only")
             | None -> Some(te.Span, $"'{n}' is an unknown callable, and an unknown callable forfeits read-only")
     | TELet(n, _, v, b) ->
-        firstMutation env v
-        |> Option.orElseWith (fun () -> firstMutation (Map.add n true env) b)
+        firstMutationWith captured env v
+        |> Option.orElseWith (fun () -> firstMutationWith captured (Map.add n true env) b)
     | TELetPat(p, v, b) ->
-        firstMutation env v
-        |> Option.orElseWith (fun () -> firstMutation (dropPat p env) b)
-    | TELambda(p, _, b) -> firstMutation (mapDrop p env) b
-    | TELambdaPat(p, b) -> firstMutation (dropPat p env) b
+        firstMutationWith captured env v
+        |> Option.orElseWith (fun () -> firstMutationWith captured (dropPat p env) b)
+    | TELambda(p, _, b) -> firstMutationWith captured (shadow p env) b
+    | TELambdaPat(p, b) -> firstMutationWith captured (dropPat p env) b
     | TEMatch(s, arms) ->
-        firstMutation env s
+        firstMutationWith captured env s
         |> Option.orElseWith (fun () ->
             arms
             |> List.tryPick (fun (p, g, b) ->
                 let inArm = dropPat p env
 
                 g
-                |> Option.bind (firstMutation inArm)
-                |> Option.orElseWith (fun () -> firstMutation inArm b)))
+                |> Option.bind (firstMutationWith captured inArm)
+                |> Option.orElseWith (fun () -> firstMutationWith captured inArm b)))
     // `req |> Http.send` — the piped send (and Http.expect, the same
     // per-method request record): the request is the pipe's argument
     | TEPipe(reqArg,
              {
                  Kind = TEVar(("Http.send" | "Http.expect" | "Http.stream") as sendName)
              }) ->
-        if httpSendIsMutation (Some reqArg) then
+        if not (captured && sendName = "Http.send") && httpSendIsMutation (Some reqArg) then
             Some(te.Span, httpSendPhrase sendName (Some reqArg))
         else
-            firstMutation env reqArg
+            firstMutationWith captured env reqArg
     | TEApp(_, a) ->
         // the per-method net split's check-time site: an Http.send (or
         // Http.expect) application resolves its method from the request
@@ -460,23 +493,25 @@ let rec firstMutation (env: Map<string, bool>) (te: TypedExpr) : (Span * string)
          | TEVar(("Http.send" | "Http.expect" | "Http.stream") as sendName) ->
              let reqArg = Some a
 
-             if httpSendIsMutation reqArg then
+             if not (captured && sendName = "Http.send") && httpSendIsMutation reqArg then
                  Some((headOf te).Span, httpSendPhrase sendName reqArg)
              else
                  // ambient (query method): walk only the argument for
                  // a nested mutation — not the `Http.send` head var,
                  // whose TEVar arm would re-report the network as
                  // mutation
-                 reqArg |> Option.bind (firstMutation env)
+                 reqArg |> Option.bind (firstMutationWith captured env)
          | TEVar _
          | TELambda _
-         | TELambdaPat _ -> Check.tryPickChild (firstMutation env) te
+         | TELambdaPat _ -> Check.tryPickChild (firstMutationWith captured env) te
          | _ ->
              Some(
                  (headOf te).Span,
                  "a computed function is an unknown callable, and an unknown callable forfeits read-only"
              ))
-    | _ -> Check.tryPickChild (firstMutation env) te
+    | _ -> Check.tryPickChild (firstMutationWith captured env) te
+
+let firstMutation (env: Map<string, bool>) (te: TypedExpr) : (Span * string) option = firstMutationWith false env te
 
 /// the first plan-scope refusal under a `plan` region [D:plan-apply]:
 /// unlike readonly, fs/http mutations are fine (they are captured as
@@ -566,6 +601,13 @@ let rec private planRefusalRoot (refused: Map<string, string>) (te: TypedExpr) :
             found
                 te.Span
                 "'Plan.apply' is refused inside 'plan' — a mutation cannot be coherently captured; build the plan here, apply it OUTSIDE the block"
+        // the working directory is the process's, and a plan has no Op
+        // for it: a `cd` here would move every later relative path, in
+        // the plan and after it
+        | [| "cd" |] ->
+            found
+                te.Span
+                "'cd' is refused inside 'plan' — it changes the working directory for real, and the plan cannot record that; use 'within cd' for the lines that need it, or change directory outside the plan"
         // a command reifier targets a spawn (proc) — refused; a
         // library desugar (|seqIter/…) targets a plain member and is
         // captured like any weir-native op, never refused
@@ -750,7 +792,7 @@ let rec pureViolation (refused: Map<string, string>) (env: Map<string, bool>) (t
         match pureViolation refused env v with
         | Some _ as r -> r
         | None -> pureViolation refused (dropPat p env) b
-    | TELambda(p, _, b) -> pureViolation refused (mapDrop p env) b
+    | TELambda(p, _, b) -> pureViolation refused (shadow p env) b
     | TELambdaPat(p, b) -> pureViolation refused (dropPat p env) b
     | TEMatch(s, arms) ->
         pureViolation refused env s
@@ -768,5 +810,5 @@ let rec pureViolation (refused: Map<string, string>) (env: Map<string, bool>) (t
         |> List.tryPick (pureViolation refused env)
         |> Option.orElseWith (fun () ->
             u
-            |> Option.bind (fun ((n, _), body) -> pureViolation refused (mapDrop n env) body))
+            |> Option.bind (fun ((n, _), body) -> pureViolation refused (shadow n env) body))
     | _ -> Check.tryPickChild (pureViolation refused env) te

@@ -695,6 +695,12 @@ let private cdImpl: Value =
             // command line, and bare `cd` passes the home path itself
             let resolved = Session.resolve path
 
+            // reached through a value the check could not name
+            // [D:plan-proc-runtime-guard]
+            if PlanMode.active () then
+                failwith
+                    "'cd' is refused inside 'plan' — it changes the working directory for real, and the plan cannot record that; use 'within cd' for the lines that need it, or change directory outside the plan"
+
             if not (Directory.Exists resolved) then
                 failwith $"cd: no such directory: {quoteData resolved}"
 

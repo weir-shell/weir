@@ -1691,7 +1691,7 @@ let boundaryTests =
                     "                print (show (Server.port srv))"
                 ]
             with
-            | [ (5, m) ] -> Expect.stringContains m "'within serve' is refused inside 'plan'" "under readonly"
+            | [ (5, m) ] -> Expect.stringContains m "'within serve' scopes a resource" "under readonly"
             | other -> failtest $"{other}"
         }
 
