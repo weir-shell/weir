@@ -90,12 +90,11 @@
   check looked at the outer one, so a command or a `File.write` ran
   inside `pure`. The arm's `f` is now an unknown callable, as a `let`
   pattern's already was; an `until` binder is treated the same way.
-- **A stream is read only through the handle `Http.stream` returned.**
-  `HttpStream` is a record with a counter for an id, so a record built
-  with that id, a `{ h with … }` copy or one decoded by `from json
-  HttpStream` could take another request's stream and leave its owner
-  with "no longer open". `Http.lines` now refuses anything but the
-  handle itself.
+- **A stream's id can no longer be guessed.** `HttpStream` is a
+  record and its id was a counter, so a record built with `id = 1`, or
+  one decoded by `from json HttpStream`, could take another request's
+  stream and leave its owner with "no longer open". The id is now
+  drawn at random.
 - **Lines taken and never read no longer hold their connection.**
   `Http.lines h` whose result was never enumerated kept the socket
   open with no timeout left to close it; it is closed when the unread

@@ -6922,13 +6922,23 @@ let private httpExpectImpl: Value =
         | v -> unreachable $"the checker rejects 'Http.expect' on {formatValue v}")
 
 // the streams `Http.stream` has opened and `Http.lines` has not yet
-// taken [D:http-stream], by the id the handle carries — each beside the
-// handle it was returned in, since the id alone is a number anyone can
-// write [D:http-stream-handle]
+// taken [D:http-stream], by the id the handle carries. The id is the
+// whole claim on the stream, so it is drawn at random: a counter let any
+// code take another request's stream by counting [D:http-stream-handle]
 let private httpStreams =
-    System.Collections.Concurrent.ConcurrentDictionary<int64, Value * Http.LineStream>()
+    System.Collections.Concurrent.ConcurrentDictionary<int64, Http.LineStream>()
 
-let mutable private httpStreamIds = 0L
+let private newStreamId (s: Http.LineStream) : int64 =
+    let draw () =
+        System.BitConverter.ToInt64(System.Security.Cryptography.RandomNumberGenerator.GetBytes 8, 0)
+        &&& System.Int64.MaxValue
+
+    let mutable id = draw ()
+
+    while not (httpStreams.TryAdd(id, s)) do
+        id <- draw ()
+
+    id
 
 // an opened response as the handle a script holds [D:http-stream]: a
 // refusal raises here, in Http.expect's words, and the handle carries
@@ -6944,19 +6954,7 @@ let private streamHandle (f: (string * Value) list) (opened: Result<Http.Opened,
             Body = o.Refused
         }
     | Ok o ->
-        let id = System.Threading.Interlocked.Increment &httpStreamIds
-
-        let handle =
-            VRecord(
-                "HttpStream",
-                [
-                    "status", VInt(int64 o.Status)
-                    "headers", VSeq(o.Headers |> List.map (fun (k, hv) -> VTuple [ VStr k; VStr hv ]))
-                    "id", VInt id
-                ]
-            )
-
-        httpStreams[id] <- (handle, o.Stream)
+        let id = newStreamId o.Stream
 
         // one nobody takes is closed when the idle clock runs out
         // [D:http-stream-untaken]
@@ -6964,11 +6962,18 @@ let private streamHandle (f: (string * Value) list) (opened: Result<Http.Opened,
             .Delay(System.TimeSpan.FromMilliseconds(float o.Stream.IdleMs))
             .ContinueWith(fun (_: System.Threading.Tasks.Task) ->
                 match httpStreams.TryRemove id with
-                | true, (_, s) -> s.Close()
+                | true, s -> s.Close()
                 | false, _ -> ())
         |> ignore
 
-        handle
+        VRecord(
+            "HttpStream",
+            [
+                "status", VInt(int64 o.Status)
+                "headers", VSeq(o.Headers |> List.map (fun (k, hv) -> VTuple [ VStr k; VStr hv ]))
+                "id", VInt id
+            ]
+        )
 
 let private planRefusesStream (reqV: Value) : unit =
     if PlanMode.active () && httpRequestClass reqV = Weir.Effects.Mutation then
@@ -7110,21 +7115,11 @@ let private httpLinesImpl: Value =
                 | VInt n -> n
                 | v -> unreachable $"an HttpStream id of {formatValue v}"
 
-            let gone () =
+            match httpStreams.TryRemove id with
+            | false, _ ->
                 failwith
                     "Http.lines: this stream is no longer open — its lines were already taken, or it waited untaken past the request's timeout; open another with Http.stream"
-
-            match httpStreams.TryGetValue id with
-            | false, _ -> gone ()
-            // a record built or copied to carry the id is not the handle
-            // [D:http-stream-handle]
-            | true, (handle, _) when not (obj.ReferenceEquals(handle, sv)) ->
-                failwith
-                    "Http.lines: this is not a handle Http.stream returned — a stream is read through the handle itself, not a copy of it or a record built with its id"
-            | true, _ ->
-                match httpStreams.TryRemove id with
-                | true, (_, s) -> VSeq(HttpLinesSeq s)
-                | false, _ -> gone ()
+            | true, s -> VSeq(HttpLinesSeq s)
         | v -> unreachable $"the checker rejects 'Http.lines' on {formatValue v}")
 
 // the query-string builder [D:http-s2] — named withQuery so it does not

@@ -57,29 +57,26 @@ let hunt5Tests =
             | other -> failtest $"{other}"
         }
 
-        test "a stream is read through the handle Http.stream returned, not a record with its id [D:http-stream-handle]" {
+        test "a stream's id is drawn, not counted: a guessed one takes nothing [D:http-stream-handle]" {
             runClean "handles" [
-                "type Held = { h: HttpStream; tag: string }"
                 "let app = fun _rq -> [ \"A\"; \"B\" ] |> Reply.lines 200"
                 "let read h = h |> Http.lines |> Str.join \",\""
-                "let refused r ="
-                "    match r with"
-                "    | Error m -> Str.contains \"not a handle Http.stream returned\" m"
-                "    | Ok _ -> false"
+                "let taken id ="
+                "    match { status = 0; headers = []; id = id } |> Http.lines |> Seq.freeze |> try result with"
+                "    | Ok _ -> true"
+                "    | Error _ -> false"
                 "within serve srv handler=app"
                 "    let url = $\"http://127.0.0.1:{Server.port srv}/\""
-                "    let held = { h = Http.get url |> Http.stream; tag = \"t\" }"
-                "    let (a, _) = (held.h, 1)"
-                "    if read a <> \"A,B\" then fail \"a handle passed about reads\""
-                "    let hs = [1..5] |> Seq.map (fun _ -> Http.get url |> Http.stream) |> Seq.freeze"
-                "    if (hs |> Seq.pmapWith 5 read |> Str.join \"|\") <> \"A,B|A,B|A,B|A,B|A,B\" then fail \"arms\""
+                "    let first = Http.get url |> Http.stream"
                 "    let victim = Http.get url |> Http.stream"
-                "    let forged = { status = 0; headers = []; id = victim.id }"
-                "    if not (refused (forged |> Http.lines |> Seq.freeze |> try result)) then fail \"a built record\""
-                "    if not (refused ({ victim with status = 1 } |> Http.lines |> Seq.freeze |> try result)) then fail \"a copy\""
-                "    let decoded = [ $\"{{\\\"status\\\":200,\\\"headers\\\":[],\\\"id\\\":{victim.id}}}\" ] |> from json HttpStream"
-                "    if not (refused (decoded |> Http.lines |> Seq.freeze |> try result)) then fail \"a decoded record\""
-                "    if read victim <> \"A,B\" then fail \"the owner still reads\""
+                "    if victim.id - first.id == 1 || victim.id < 1000000 then fail \"ids count\""
+                "    if [1..200] |> Seq.exists taken then fail \"a counted id took a stream\""
+                "    let decoded = [ \"{\\\"status\\\":200,\\\"headers\\\":[],\\\"id\\\":2}\" ] |> from json HttpStream"
+                "    if decoded |> Http.lines |> Seq.freeze |> try result |> Result.isOk then fail \"a decoded id\""
+                "    match victim |> try result with"
+                "    | Ok h -> if read h <> \"A,B\" then fail \"the owner reads, through try too\""
+                "    | Error m -> fail m"
+                "    if read first <> \"A,B\" then fail \"and the other\""
             ]
         }
 
