@@ -83,6 +83,28 @@
   body could wait had been decided once, by the first function it saw.
   It is now decided by what the body is bound to each time (24
   threads).
+||||||| parent of 0a07a139 (fix: a match arm's binder under pure and readonly; a stream is read through its own handle; unread lines close; a diamond of imports is walked once)
+- **A `match` arm's binder is not the outer name to `pure` and
+  `readonly`.** With a pure `f` in scope, `match b with | { cb = f } ->
+  f ()` inside either block called the record's function while the
+  check looked at the outer one, so a command or a `File.write` ran
+  inside `pure`. The arm's `f` is now an unknown callable, as a `let`
+  pattern's already was; an `until` binder is treated the same way.
+- **A stream is read only through the handle `Http.stream` returned.**
+  `HttpStream` is a record with a counter for an id, so a record built
+  with that id, a `{ h with … }` copy or one decoded by `from json
+  HttpStream` could take another request's stream and leave its owner
+  with "no longer open". `Http.lines` now refuses anything but the
+  handle itself.
+- **Lines taken and never read no longer hold their connection.**
+  `Http.lines h` whose result was never enumerated kept the socket
+  open with no timeout left to close it; it is closed when the unread
+  sequence is let go.
+- **A diamond of imports costs its files, not its paths.** A run and
+  `weir check --can` re-walked a shared module once per import path:
+  22 levels of two modules each took 0.5 s to start and 2.8 s to
+  report, doubling with each level, while plain `weir check` took
+  25 ms. Both now visit a module once.
 - **`Plan.apply` is refused inside `pure` and `readonly`.** It was
   classed as effect-free, so a helper that applied a plan passed as a
   parameter wrote and deleted files inside either block. `weir check

@@ -115,6 +115,13 @@ let rec isPureExpr (env: Map<string, bool>) (te: TypedExpr) : bool =
     | TELetPat(p, v, b) -> isPureExpr env v && isPureExpr (dropPat p env) b
     | TELambda(p, _, b) -> isPureExpr (mapDrop p env) b
     | TELambdaPat(p, b) -> isPureExpr (dropPat p env) b
+    // an arm's binders shadow as a let pattern's do
+    | TEMatch(s, arms) ->
+        isPureExpr env s
+        && arms
+           |> List.forall (fun (p, g, b) ->
+               let inArm = dropPat p env
+               Option.forall (isPureExpr inArm) g && isPureExpr inArm b)
     | TEApp(_, _) ->
         // applying a computed function (a field's value, a match
         // result) is an unknown call; var heads resolve through the
@@ -230,6 +237,16 @@ let rec firstEffect (env: Map<string, bool>) (te: TypedExpr) : (Span * string) o
     | TELetPat(p, v, b) -> firstEffect env v |> Option.orElseWith (fun () -> firstEffect (dropPat p env) b)
     | TELambda(p, _, b) -> firstEffect (mapDrop p env) b
     | TELambdaPat(p, b) -> firstEffect (dropPat p env) b
+    | TEMatch(s, arms) ->
+        firstEffect env s
+        |> Option.orElseWith (fun () ->
+            arms
+            |> List.tryPick (fun (p, g, b) ->
+                let inArm = dropPat p env
+
+                g
+                |> Option.bind (firstEffect inArm)
+                |> Option.orElseWith (fun () -> firstEffect inArm b)))
     | TEApp(_, _) ->
         (match (headOf te).Kind with
          | TEVar _
@@ -368,8 +385,13 @@ let rec firstMutation (env: Map<string, bool>) (te: TypedExpr) : (Span * string)
     // input, allowed; keep walking children (an argument could mutate)
     | TEEnvLoad _
     | TEArgsLoad _ -> Check.tryPickChild (firstMutation env) te
-    // retry/poll waits on the clock — ambient; walk the body for mutation
-    | TERetry _ -> Check.tryPickChild (firstMutation env) te
+    // retry/poll waits on the clock — ambient; walk the body for
+    // mutation, the until arm under its own binder
+    | TERetry(_, o, w, b, u) ->
+        [ Some o; w; Some b ]
+        |> List.choose id
+        |> List.tryPick (firstMutation env)
+        |> Option.orElseWith (fun () -> u |> Option.bind (fun ((n, _), body) -> firstMutation (mapDrop n env) body))
     | TEVar n ->
         if effectfulName n then
             match Weir.Effects.effectClass n with
@@ -410,6 +432,16 @@ let rec firstMutation (env: Map<string, bool>) (te: TypedExpr) : (Span * string)
         |> Option.orElseWith (fun () -> firstMutation (dropPat p env) b)
     | TELambda(p, _, b) -> firstMutation (mapDrop p env) b
     | TELambdaPat(p, b) -> firstMutation (dropPat p env) b
+    | TEMatch(s, arms) ->
+        firstMutation env s
+        |> Option.orElseWith (fun () ->
+            arms
+            |> List.tryPick (fun (p, g, b) ->
+                let inArm = dropPat p env
+
+                g
+                |> Option.bind (firstMutation inArm)
+                |> Option.orElseWith (fun () -> firstMutation inArm b)))
     // `req |> Http.send` — the piped send (and Http.expect, the same
     // per-method request record): the request is the pipe's argument
     | TEPipe(reqArg,
@@ -720,4 +752,21 @@ let rec pureViolation (refused: Map<string, string>) (env: Map<string, bool>) (t
         | None -> pureViolation refused (dropPat p env) b
     | TELambda(p, _, b) -> pureViolation refused (mapDrop p env) b
     | TELambdaPat(p, b) -> pureViolation refused (dropPat p env) b
+    | TEMatch(s, arms) ->
+        pureViolation refused env s
+        |> Option.orElseWith (fun () ->
+            arms
+            |> List.tryPick (fun (p, g, b) ->
+                let inArm = dropPat p env
+
+                g
+                |> Option.bind (pureViolation refused inArm)
+                |> Option.orElseWith (fun () -> pureViolation refused inArm b)))
+    | TERetry(_, o, w, b, u) ->
+        [ Some o; w; Some b ]
+        |> List.choose id
+        |> List.tryPick (pureViolation refused env)
+        |> Option.orElseWith (fun () ->
+            u
+            |> Option.bind (fun ((n, _), body) -> pureViolation refused (mapDrop n env) body))
     | _ -> Check.tryPickChild (pureViolation refused env) te

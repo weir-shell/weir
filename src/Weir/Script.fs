@@ -306,15 +306,20 @@ let run (path: string) (scriptArgs: string list) : int =
 
                 // a module's statements, with ITS file, so a function defined
                 // there reports its own lines [D:runtime-position]
+                // once a module, however many imports reach it: a diamond
+                // walked per path costs its paths, not its files
+                let recorded = System.Collections.Generic.HashSet<string>()
+
                 let rec recordModule (lm: LoadedModule) =
-                    for ll, stmt in lm.Body do
-                        match stmt with
-                        | CLet(_, te)
-                        | CLetPat(_, te)
-                        | CExpr te
-                        | CCmd te -> recordPositions lm.AbsPath ll.Head ll te runPositions
-                        | CImport nested -> recordModule nested
-                        | _ -> ()
+                    if recorded.Add lm.AbsPath then
+                        for ll, stmt in lm.Body do
+                            match stmt with
+                            | CLet(_, te)
+                            | CLetPat(_, te)
+                            | CExpr te
+                            | CCmd te -> recordPositions lm.AbsPath ll.Head ll te runPositions
+                            | CImport nested -> recordModule nested
+                            | _ -> ()
 
                 // the checked kinds, for the whole-file effect-before-args
                 // warning [D:effect-before-args]

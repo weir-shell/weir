@@ -504,8 +504,14 @@ let rec private walkExpr
         childExprs te |> List.iter (walkExpr binds site acc)
 
 /// walk a checked file: the script's (line, statement) pairs plus
-/// every imported module's, recursing through the import graph
-let rec private walkStmts (file: string) (acc: ResizeArray<Cap>) (pairs: (LogicalLine * CheckedStmt) list) : unit =
+/// every imported module's, recursing through the import graph — each
+/// module once, however many imports reach it
+let rec private walkStmts
+    (seen: System.Collections.Generic.HashSet<string>)
+    (file: string)
+    (acc: ResizeArray<Cap>)
+    (pairs: (LogicalLine * CheckedStmt) list)
+    : unit =
     let binds = System.Collections.Generic.Dictionary<string, string list>()
 
     for ll, stmt in pairs do
@@ -522,13 +528,15 @@ let rec private walkStmts (file: string) (acc: ResizeArray<Cap>) (pairs: (Logica
         | CCmd te -> walkExpr binds site acc te
         | CType _
         | CNoop -> ()
-        | CImport lm -> walkStmts lm.AbsPath acc lm.Body
+        | CImport lm ->
+            if seen.Add lm.AbsPath then
+                walkStmts seen lm.AbsPath acc lm.Body
 
 let private dedupe (caps: Cap list) : Cap list = caps |> List.distinct
 
 let collect (file: string) (pairs: (LogicalLine * CheckedStmt) list) : Cap list =
     let acc = ResizeArray()
-    walkStmts file acc pairs
+    walkStmts (System.Collections.Generic.HashSet<string>()) file acc pairs
     dedupe (List.ofSeq acc)
 
 // ---- rendering -------------------------------------------------------------

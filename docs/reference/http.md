@@ -94,7 +94,9 @@ within serve srv handler=app
 - **`Http.lines`** gives the text one line per element as each
   arrives, lazily. It ends when the server closes the connection. A
   stream is read once: a second `Http.lines` on the same handle
-  raises.
+  raises. The handle is the value `Http.stream` returned: a copy
+  (`{ h with … }`) or a record built or decoded with its fields is
+  refused.
 - **`timeout` bounds each wait**, not the whole exchange: the
   connection, the headers, then the silence before each line. A
   stream silent for longer raises at the reader.
