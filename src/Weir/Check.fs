@@ -3104,6 +3104,17 @@ let compileRegex (pat: string) : Result<System.Text.RegularExpressions.Regex, st
             let named =
                 rx.GetGroupNames()
                 |> Array.tryFind (fun n -> not (n |> Seq.forall System.Char.IsDigit))
+                // a group numbered by hand, `(?<2>…)`, is out of reading
+                // order the same way; with plain groups switched off, the
+                // engine's table holds only those
+                |> Option.orElseWith (fun () ->
+                    try
+                        System.Text.RegularExpressions
+                            .Regex(pat, System.Text.RegularExpressions.RegexOptions.ExplicitCapture, regexTimeout)
+                            .GetGroupNames()
+                        |> Array.tryFind (fun n -> n <> "0")
+                    with _ ->
+                        None)
 
             match named with
             | Some n -> Error(namedGroupMsg $"(?<{n}>")
@@ -7987,12 +7998,13 @@ let rec private infer (ctx: Ctx) (env: TypeEnv) (expr: Expr) : Result<TypedExpr,
                             $"an if without an else is unit-valued; this then-branch is {formatTy ty} — add an else"
         }
 
-    // $@ [D:argv-splat] is confined by the grammar to command-argument
-    // position, where the ECmd arm's checkArg handles it; it never
-    // reaches general inference. This arm closes the match totally so
-    // an invariant break surfaces as a clear internal error, not a raw
-    // MatchFailureException.
-    | ESplat _ -> failwith "unreachable: $@ splat outside command arguments (parser confines it to argv)"
+    // $@ [D:argv-splat] spreads into a command's words, where the ECmd
+    // arm's checkArg handles it. A builtin called in command position
+    // (`cd $@xs`) is a function call, which has no words to spread into
+    | ESplat _ ->
+        err
+            expr.Span
+            "'$@' spreads a list into a command's words; this is a function's argument, which takes one value — pass the value itself"
 
 // a plan body's value is discarded (the block yields the Plan
 // [D:plan-apply]), so its tail obeys the sequenced-unit rule; a command

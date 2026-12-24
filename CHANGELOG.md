@@ -75,6 +75,21 @@
   type.** `from json` and `jsonl` printed the tag's value (`tag 'kind'
   is 'hunter2', which matches no case…`); the message now names the
   tag field and the cases only.
+- **A long chain in a `validate` body is refused, not a crash.** The
+  500-level nesting limit was not applied inside `validate`, so
+  `validate s = s.a.a.a…` 100,000 long killed `weir check`, a run and
+  the language server with a segmentation fault and no message. It is
+  now the same "nested too deeply" error as anywhere else.
+- **`cd $@xs` is an error with a position.** It was an internal error
+  (exit 2), and in an editor it cleared every other diagnostic in the
+  file. The checker now says `$@` spreads into a command's words and
+  `cd` takes one value. Separately, a file the language server fails
+  to analyze now shows that as an error instead of looking clean.
+- **A group numbered by hand is refused like a named one.**
+  `(?<2>\d+)(\d+)` passed the check and bound its groups out of
+  reading order: `(x, y)` on `"1234"` gave `4` and `123`, and
+  `(?<5>\d+)` bound an empty string. `Regex`, `Str.rmatch` and
+  `Str.rmatchAll` now refuse `(?<N>…)` and `(?'N'…)` at check time.
 - **A file of ever-deeper types no longer stalls `weir check`.**
   `let a1 = [a0]`, `let a2 = [a1]` and so on is valid, and each line
   stayed inside the inference budget while the file cost its square:

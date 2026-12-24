@@ -1622,6 +1622,43 @@ let boundaryTests =
             Expect.equal pat [ Weir.Check.typeDepthMsg ] "a destructuring let is held to it too"
         }
 
+        test
+            "a validate body is held to the nesting limit, a splat into cd and a hand-numbered group are located errors" {
+            let errs name lines =
+                diagsIn name lines
+                |> List.filter (fun d -> d.Severity = "error")
+                |> List.map (fun d -> d.Line, d.Message)
+
+            let chain = String.replicate 5000 ".a"
+
+            match errs "deep-validate.weir" [ "type V = V of int"; $"    validate s = s{chain}" ] with
+            | [ (2, m) ] -> Expect.stringContains m "nested too deeply (limit 500)" "the validate body"
+            | other -> failtest $"{other}"
+
+            match errs "cd-splat.weir" [ "let xs = [\"/tmp\"]"; "cd $@xs" ] with
+            | [ (2, m) ] -> Expect.stringContains m "'$@' spreads a list into a command's words" "the splat"
+            | other -> failtest $"{other}"
+
+            for opener in [ "(?<2>"; "(?'2'" ] do
+                match
+                    errs "numbered.weir" [
+                        "match \"1234\" with"
+                        $"| Regex @\"{opener}\\d+)(\\d+)\" (x, y) -> print $\"{{x}}{{y}}\""
+                        "| _ -> ()"
+                    ]
+                with
+                | [ (2, m) ] -> Expect.stringContains m "named group '(?<2>'" opener
+                | other -> failtest $"{opener}: {other}"
+
+            Expect.isEmpty
+                (errs "lookbehind.weir" [
+                    "match \"ab-12\" with"
+                    "| Regex @\"(?<=a)(b)-(?:1)(\\d)(?!x)\" (x, y) -> print $\"{x}{y}\""
+                    "| _ -> ()"
+                ])
+                "lookarounds and plain groups still read"
+        }
+
         test "isBudgetMessage recognizes exactly the two budget strings [D:budget-stop-first]" {
             Expect.isTrue (Weir.Check.isBudgetMessage Weir.Check.budgetMsgSized) "sized message matches"
             Expect.isTrue (Weir.Check.isBudgetMessage Weir.Check.budgetMsgUnsized) "unsized message matches"

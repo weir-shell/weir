@@ -4960,6 +4960,24 @@ let run (debug: bool) : int =
             with ex ->
                 Console.Error.WriteLine $"weir lsp: skipping '{kv.Key}': {ex.Message}"
 
+                // a document whose analysis failed is not a clean one:
+                // an empty publish would clear its real errors
+                let failed: Weir.Diagnostics.Diagnostic = {
+                    File = kv.Key
+                    Line = 1
+                    Col = 1
+                    EndLine = None
+                    EndCol = None
+                    Severity = "error"
+                    Code = "internal"
+                    Message =
+                        $"weir could not analyze this file — a weir bug, please report it with the file: {ex.Message}"
+                    Related = []
+                    Fix = None
+                }
+
+                byUri[kv.Key] <- ResizeArray [ failed ]
+
         // one publish per relevant URI: a file with diagnostics, every open
         // doc (empty if clean), and any previously-diagnosed file now clean
         let toPublish =
