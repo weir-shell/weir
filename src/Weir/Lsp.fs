@@ -1623,7 +1623,6 @@ let definitionTarget
                     | Check.TEFromYaml(tyName, _, _)
                     | Check.TEFromToml(tyName, _) -> onTypeWord tyName (fun () -> tyName)
                     | Check.TEFromNode(tyName, _) -> onTypeWord tyName (fun () -> tyName)
-                    | Check.TEFromRegex(tyName, _, _) -> onTypeWord tyName (fun () -> tyName)
                     // `Env.load T` / `Args.load T`: the target type name jumps to
                     // its declaration — the bespoke arm absorbs the argument, so
                     // it is no TEVar; resolve it off the load node's own def
@@ -2216,7 +2215,6 @@ let private memberOccurrences
             | TEFromYaml(tyName, _, _)
             | TEFromToml(tyName, _) -> typeUse tyName te.Span
             | TEFromNode(tyName, _) -> typeUse tyName te.Span
-            | TEFromRegex(tyName, _, _) -> typeUse tyName te.Span
             | TEEnvLoad(def, _) -> typeUse def.Name te.Span
             | TEArgsLoad(target, _) -> typeUse (argsTargetName target) te.Span
             | TEYaml(tpl, _, _) -> walkTpl tpl
@@ -2923,7 +2921,7 @@ let private adapterFormHover (text: string) (jcol: int) : string option =
     match wordAt text jcol with
     | Some "from" ->
         Some(
-            "from <adapter> [T] — parse a text line stream into typed values. Adapters: "
+            "from <adapter> [T] — parse a text line stream (or, for node, a Yaml node) into typed values. Adapters: "
             + (Builtins.adapterNames "from" |> String.concat ", ")
         )
     | Some "to" ->
@@ -3491,7 +3489,6 @@ let hoverAt (path: string) (lines: string list) (line: int) (col: int) : string 
                     | Check.TEFromYaml(tyName, _, _)
                     | Check.TEFromToml(tyName, _) -> named tyName
                     | Check.TEFromNode(tyName, _) -> named tyName
-                    | Check.TEFromRegex(tyName, _, _) -> named tyName
                     | Check.TEEnvLoad(def, _) -> named def.Name
                     | Check.TEArgsLoad(target, _) -> named (argsTargetName target)
                     | _ -> None))
@@ -3532,7 +3529,6 @@ let hoverAt (path: string) (lines: string list) (line: int) (col: int) : string 
                 | Check.TEFromYaml _ when word = Some "from" || word = Some "yaml" -> Some "from yaml"
                 | Check.TEFromToml _ when word = Some "from" || word = Some "toml" -> Some "from toml"
                 | Check.TEFromNode _ when word = Some "from" || word = Some "node" -> Some "from node"
-                | Check.TEFromRegex _ when word = Some "from" || word = Some "regex" -> Some "from regex"
                 | Check.TETry _ when word = Some "try" || word = Some "result" || word = Some "located" -> Some "try"
                 | Check.TEOrFail _ when word = Some "orFail" -> Some "orFail"
                 | Check.TETo(fmt, _, _, _, _, _) when word = Some "to" || word = Some fmt -> Some $"to {fmt}"

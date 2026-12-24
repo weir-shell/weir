@@ -725,7 +725,7 @@ let typeNameOffers (env: TypeEnv) (word: string) : string list =
 // an adapter's type slot: `from <fmt> [stream] [seq<|Map<string, ]`
 let private adapterSlot =
     System.Text.RegularExpressions.Regex(
-        @"\bfrom\s+(json|jsonl|yaml|toml|xml|table|node|regex)(\s+stream)?(\s+(seq\s*<|Map\s*<\s*string\s*,))?\s*$",
+        @"\bfrom\s+(json|jsonl|yaml|toml|xml|table|node)(\s+stream)?(\s+(seq\s*<|Map\s*<\s*string\s*,))?\s*$",
         System.Text.RegularExpressions.RegexOptions.None,
         System.TimeSpan.FromMilliseconds 100.0
     )
