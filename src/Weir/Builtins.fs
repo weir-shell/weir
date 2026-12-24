@@ -6841,6 +6841,17 @@ let private runRequestAsync (reqV: Value) : Task<Value> =
         responseValue resp
     )
 
+// a captured request is read whole while the plan is still capturing
+// [D:plan-apply], as a write's content is: a lazy body left in the Op
+// would run when the plan is shown or applied, outside the capture
+let rec private planSnapshot (v: Value) : Value =
+    match v with
+    | VSeq items -> VSeq(items |> Seq.map planSnapshot |> Seq.toArray :> seq<Value>)
+    | VRecord(n, fields) -> VRecord(n, fields |> List.map (fun (k, x) -> k, planSnapshot x))
+    | VUnion(c, Some p) -> VUnion(c, Some(planSnapshot p))
+    | VTuple xs -> VTuple(xs |> List.map planSnapshot)
+    | v -> v
+
 let private httpSendImpl: Value =
     let sync =
         VBuiltin(fun reqV ->
@@ -6849,14 +6860,14 @@ let private httpSendImpl: Value =
             // [D:plan-apply] (the per-method class resolves from the
             // request value)
             if PlanMode.active () && httpRequestClass reqV = Weir.Effects.Mutation then
-                PlanMode.capture (VUnion("HttpSend", Some reqV)) []
+                PlanMode.capture (VUnion("HttpSend", Some(planSnapshot reqV))) []
                 plannedResponse
             else
                 responseValue (runRequest reqV))
 
     registerAsync sync (fun reqV ->
         if PlanMode.active () && httpRequestClass reqV = Weir.Effects.Mutation then
-            PlanMode.capture (VUnion("HttpSend", Some reqV)) []
+            PlanMode.capture (VUnion("HttpSend", Some(planSnapshot reqV))) []
             Task.FromResult plannedResponse
         else
             runRequestAsync reqV)

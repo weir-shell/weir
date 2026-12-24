@@ -156,6 +156,37 @@ let hunt5Tests =
                 "what a plan captures is no mutation"
         }
 
+        test
+            "a request's lazy body is read while the plan captures, and a lambda under a plan is not excused [D:plan-apply]" {
+            match
+                errorsOf "lazy-body.weir" [
+                    "let _p ="
+                    "    readonly"
+                    "        plan"
+                    "            let body = [1] |> Seq.map (fun _ -> (File.write \"/tmp/never.txt\" [\"x\"]; \"line\"))"
+                    "            let _r = Http.send { Http.post \"http://127.0.0.1:1/\" with body = Lines body }"
+                    "            ()"
+                ]
+            with
+            | (4, m) :: _ -> Expect.stringContains m "'File.write' writes the filesystem" "the lambda's write"
+            | other -> failtest $"{other}"
+
+            withTempDir "weir-hunt5-lazy" (fun td ->
+                let mark = Path.Combine(td, "lazy.txt").Replace("\\", "/")
+
+                runClean "lazy-plan" [
+                    "let p ="
+                    "    plan"
+                    $"        let body = [1] |> Seq.map (fun _ -> (File.write \"{mark}\" [\"x\"]; \"line\"))"
+                    "        let _r = Http.send { Http.post \"http://127.0.0.1:1/\" with body = Lines body }"
+                    "        ()"
+                    "if (Plan.ops p |> Seq.length) <> 2 then fail \"the body's write is an Op of the plan\""
+                    "let shown = Plan.preview p |> Str.join \"|\""
+                    "if not (Str.contains \"Lines\" shown) then fail shown"
+                    $"if File.exists \"{mark}\" then fail \"showing the plan wrote the file\""
+                ])
+        }
+
         test "cd is refused inside a plan, by the check and at run time [D:plan-apply]" {
             match errorsOf "cd.weir" [ "let _p ="; "    plan"; "        let _w = cd \"/tmp\""; "        ()" ] with
             | [ (3, m) ] -> Expect.stringContains m "'cd' is refused inside 'plan'" "the check"

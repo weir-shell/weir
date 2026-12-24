@@ -463,8 +463,10 @@ let rec private firstMutationWith (captured: bool) (env: Map<string, bool>) (te:
     | TELetPat(p, v, b) ->
         firstMutationWith captured env v
         |> Option.orElseWith (fun () -> firstMutationWith captured (dropPat p env) b)
-    | TELambda(p, _, b) -> firstMutationWith captured (shadow p env) b
-    | TELambdaPat(p, b) -> firstMutationWith captured (dropPat p env) b
+    // a function may run after the plan's block has ended, where nothing
+    // is captured: its body is held to the rule outside a plan
+    | TELambda(p, _, b) -> firstMutationWith false (shadow p env) b
+    | TELambdaPat(p, b) -> firstMutationWith false (dropPat p env) b
     | TEMatch(s, arms) ->
         firstMutationWith captured env s
         |> Option.orElseWith (fun () ->

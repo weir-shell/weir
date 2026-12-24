@@ -92,6 +92,13 @@
   body could wait had been decided once, by the first function it saw.
   It is now decided by what the body is bound to each time (24
   threads).
+- **A planned request's body is read when it is captured.** A lazy
+  `body` on a mutating `Http.send` inside a `plan` was kept unread in
+  the plan, so `Plan.preview` or `show` ran it later, outside the
+  plan: a `File.write` in it wrote for real, also under `readonly`.
+  The body is now read while the plan is capturing, so such a write
+  is recorded as its own step, and `readonly` no longer excuses a
+  function's body for being written inside a plan.
 - **A comprehension's binder and a template `for`'s binder shadow a
   program of the same name.** `[for git in xs -> $(git --version)]`
   and a `yaml` block's `for git in items` with `$($(git --version))`
