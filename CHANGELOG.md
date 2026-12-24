@@ -45,6 +45,15 @@
   spelling. The `Yaml` module (`Yaml.parse`, `Yaml.plain`, `Yaml.merge`)
   and `YamlPatch` are unchanged.
 
+- **The reference has a page section on walking trees and graphs.**
+  `Tree.fold`, `Tree.walk`, `Graph.reach` and `Frontier.fold` were
+  findable only through `#help` and three lines at the end of the
+  guide. [Loops](docs/reference/loops.md#walking-trees-and-graphs)
+  now has one worked example for each, the FAQ answers "how do I walk
+  a recursive tree", and the places that say there is no `let rec`
+  link there. The walks' 100000-node error now says the limit counts
+  nodes visited, not depth.
+
 ### Fixed
 
 - **A mistake in a command's argument is reported as itself inside a

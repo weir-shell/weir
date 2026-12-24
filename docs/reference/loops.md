@@ -1,6 +1,7 @@
 # Loops and parallelism
 
-There is no `while`. The loops:
+There is no `while` and no `let rec`. A walk over a tree or a graph
+has its own builtins, [below](#walking-trees-and-graphs). The loops:
 
 | loop | runs | ends |
 |---|---|---|
@@ -255,6 +256,98 @@ pfor x in [1; 2] -> x * 2 // collects nothing: use Seq.pmap
 There is no async/await, and there won't be: concurrency comes from
 processes and pipelines. A task that really needs async belongs in
 full F#.
+
+## Walking trees and graphs
+
+There is no `let rec`. A walk over a tree or a graph is a builtin
+that takes the function a recursive one would have been:
+
+| builtin | gives | order | a node met twice |
+|---|---|---|---|
+| `Tree.fold children combine root` | one value for the root | leaves up | folded each time |
+| `Tree.walk step root` | nothing; `step` acts | parents first | walked each time |
+| `Graph.reach keyOf neighbors start` | every node reached, once | breadth-first | counted once, by key |
+| `Frontier.fold keyOf seed step frontier` | an accumulator | breadth-first | skipped, by key |
+
+**A value over a tree** is `Tree.fold`. `children` says what is under
+a node; `combine` gets the node and its children's results, in order,
+and returns the node's own. A leaf gets `[]`.
+
+```weir
+type Expr =
+    | Num of int
+    | Add of Expr * Expr
+    | Mul of Expr * Expr
+
+let children e =
+    match e with
+    | Num _ -> []
+    | Add (a, b) -> [a; b]
+    | Mul (a, b) -> [a; b]
+
+let eval e results =
+    match e with
+    | Num n -> n
+    | Add _ -> Seq.sum results
+    | Mul _ -> results |> Seq.fold (fun acc r -> acc * r) 1
+
+print (show (Tree.fold children eval (Add (Num 2, Mul (Num 3, Num 4))))) // 14
+```
+
+**Effects down a tree** are `Tree.walk`. The step does the node's work
+and returns its children, so what exists below can depend on what the
+parent just did (make the directory, then the files in it).
+
+```weir
+type Item =
+    | Folder of string * seq<Item>
+    | Leaf of string
+
+let visit item =
+    match item with
+    | Folder (name, items) ->
+        print $"dir  {name}"
+        items
+    | Leaf name ->
+        print $"file {name}"
+        []
+
+Folder ("site", [Leaf "index.html"; Folder ("css", [Leaf "main.css"])]) |> Tree.walk visit
+```
+
+**What a graph reaches** is `Graph.reach`. The neighbor function is
+the graph; `keyOf` names a node, and two nodes with one key are one
+node, so a cycle ends.
+
+```weir
+let deps = Map.ofPairs [("app", ["util"]); ("util", ["core"]); ("core", ["log"; "app"])]
+let neighbors p = Map.tryGet p deps |> Option.defaultValue []
+Graph.reach (fun p -> p) neighbors "app" |> Seq.iter print
+```
+
+**A fold that discovers as it goes** is `Frontier.fold`, which the
+other two graph walks are built on. A node can carry context: here
+each one carries its distance from the start. A key of `""` opts a
+node out of the once-only rule.
+
+```weir
+let deps = Map.ofPairs [("app", ["util"]); ("util", ["core"]); ("core", ["log"; "app"])]
+
+let step farthest (name, hops) =
+    let next = Map.tryGet name deps |> Option.defaultValue [] |> Seq.map (fun d -> (d, hops + 1))
+    let far = if hops > farthest then hops else farthest
+    (far, next)
+
+let hops = [("app", 0)] |> Frontier.fold (fun (name, _) -> name) 0 step
+print $"the farthest module is {hops} imports away" // 3
+```
+
+Each walk stops with an error after 100000 nodes, so a graph that
+never ends is a message and not a hang. The limit counts every node
+visited, not how deep the walk is. `Tree.fold` and `Tree.walk` do not
+recognise a node they have seen, so a subtree two parents share is
+visited for each of them: for a structure with sharing or cycles use
+`Graph.reach` or `Frontier.fold`.
 
 ## Background processes
 

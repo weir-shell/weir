@@ -7967,7 +7967,7 @@ let private frontierWalk
         if fresh then
             if steps + queue.Count >= frontierBudget then
                 failwith
-                    $"{who}: exceeded {frontierBudget} steps — is the graph finite, or is the key too coarse to dedup?"
+                    $"{who}: exceeded {frontierBudget} steps — the limit counts every node taken, not depth; is the graph finite, or is the key too coarse to dedup?"
 
             queue.Enqueue node
 
@@ -8061,7 +8061,7 @@ let private treeFoldImpl: Value =
                 let enter (n: Value) =
                     if steps >= frontierBudget then
                         failwith
-                            $"Tree.fold: exceeded {frontierBudget} nodes — does every branch end in a node with no children?"
+                            $"Tree.fold: exceeded {frontierBudget} nodes — the limit counts every node visited, not depth, and a subtree two parents share is visited for each; is the tree this large, or does a branch never end?"
 
                     steps <- steps + 1
 

@@ -124,6 +124,34 @@ without splitting a character; a name that is already valid comes back
 unchanged. To join a name you did not choose onto a directory, use
 `Path.under`. See `#help Path.toName` at the prompt.
 
+### How do I walk or evaluate a recursive tree?
+
+With `Tree.fold`, since there is no `let rec`. Give it the function
+that lists a node's children and the one that turns a node and its
+children's results into the node's result:
+
+```weir
+type Expr =
+    | Num of int
+    | Add of Expr * Expr
+
+let children e =
+    match e with
+    | Num _ -> []
+    | Add (a, b) -> [a; b]
+
+let eval e results =
+    match e with
+    | Num n -> n
+    | Add _ -> Seq.sum results
+
+print (show (Tree.fold children eval (Add (Num 1, Add (Num 2, Num 3))))) // 6
+```
+
+For effects in tree order, a graph with cycles, or a walk that
+carries context, see
+[walking trees and graphs](reference/loops.md#walking-trees-and-graphs).
+
 ## Functions
 
 ### My function ends with a command; why does it return `seq<string>`?
