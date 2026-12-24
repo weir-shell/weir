@@ -275,7 +275,11 @@ number of processors, at most 8) and are reported in a fixed order. A
 file that runs longer than `--timeout <duration>` (default `60s`) is
 killed with its children and reported as timed out. Its stdin is
 closed, and its commands write to a pipe, not the terminal, so a tool
-that colours its output only at a terminal won't.
+that colours its output only at a terminal won't. A process the file
+detached (`sh -c "server &"`) is not one of its children any more: it
+is not killed, and `weir test` does not wait for it, though a file
+that itself waits on such a process's output runs into the timeout.
+Start a helper with `within proc`, which ends it with the block.
 
 **Output.** What a file prints is shown only when it fails;
 `--show-output` shows it always. The report is coloured at a terminal;

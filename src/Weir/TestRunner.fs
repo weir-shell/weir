@@ -236,8 +236,13 @@ let readCases (lines: string seq) : Case list * int =
 
     List.ofSeq cases, unread
 
-/// run one file under this same binary: its output captured whole, its
-/// stdin closed, killed with its children past the timeout
+// how long a finished file's pipes are read on: enough for what it
+// printed last, never for a process it left running [D:weir-test]
+let private drainGraceMs = 1000
+
+/// run one file under this same binary: its output captured, its stdin
+/// closed, killed with its children past the timeout. The timeout is on
+/// the file's own process; a process it detached is not waited for
 let runFile (weir: string) (o: Options) (file: string) : FileRun =
     let report =
         IO.Path.Combine(IO.Path.GetTempPath(), $"weir-test-{Guid.NewGuid():N}.jsonl")
@@ -265,12 +270,25 @@ let runFile (weir: string) (o: Options) (file: string) : FileRun =
     try
         try
             use p = new Diagnostics.Process(StartInfo = psi)
-            p.OutputDataReceived.Add(fun e -> keep e.Data)
-            p.ErrorDataReceived.Add(fun e -> keep e.Data)
             p.Start() |> ignore
             p.StandardInput.Close()
-            p.BeginOutputReadLine()
-            p.BeginErrorReadLine()
+
+            // the pipes are read on the runner's own tasks, so waiting for
+            // the process is waiting for the process: a helper the file
+            // left running holds the pipes open as long as it lives, and
+            // the event pumps would have waited that out
+            let pump (r: IO.StreamReader) =
+                Threading.Tasks.Task.Run(fun () ->
+                    try
+                        let mutable line = r.ReadLine()
+
+                        while not (isNull line) do
+                            keep line
+                            line <- r.ReadLine()
+                    with _ ->
+                        ())
+
+            let pumps = [| pump p.StandardOutput; pump p.StandardError |]
 
             let timedOut = not (p.WaitForExit(int (min o.TimeoutMs (int64 Int32.MaxValue))))
 
@@ -280,8 +298,13 @@ let runFile (weir: string) (o: Options) (file: string) : FileRun =
                 with _ ->
                     ()
 
-            // the pumps finish with the pipes
-            p.WaitForExit()
+                p.WaitForExit drainGraceMs |> ignore
+
+            let ms = clock.ElapsedMilliseconds
+
+            // what the pipes still hold is read for a moment, not for as
+            // long as something keeps them open
+            Threading.Tasks.Task.WaitAll(pumps, drainGraceMs) |> ignore
 
             let cases, unread =
                 if IO.File.Exists report then
@@ -296,7 +319,7 @@ let runFile (weir: string) (o: Options) (file: string) : FileRun =
                 Output = lock output (fun () -> output.ToString())
                 Cases = cases
                 Unread = unread
-                Ms = clock.ElapsedMilliseconds
+                Ms = ms
             }
         with ex -> {
             File = file

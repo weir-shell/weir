@@ -92,6 +92,13 @@
   body could wait had been decided once, by the first function it saw.
   It is now decided by what the body is bound to each time (24
   threads).
+- **`weir test --timeout` holds when a test leaves a process
+  running.** A file that started a background process without
+  redirecting its output (`sh -c "server &"`) kept the runner waiting
+  for as long as that process lived: the timeout did not apply, nothing
+  was printed, and the files after it were never reported. The runner
+  now waits for the file's own process, reads what its pipes still
+  hold for one more second, and moves on.
 - **A planned request's body is read when it is captured.** A lazy
   `body` on a mutating `Http.send` inside a `plan` was kept unread in
   the plan, so `Plan.preview` or `show` ran it later, outside the

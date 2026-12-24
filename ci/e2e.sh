@@ -15202,6 +15202,21 @@ if [ "$IS_WINDOWS" = "0" ]; then
     echo "$wtloop" | grep -qF "0 failed, 1 passed in 1 file" || fail "a file behind a link loop runs once: $wtloop"
 fi
 echo "e2e ok: weir test finds the test files, runs each as its own process, cuts a hang, reports cases, output on failure, colour on request [D:weir-test]"
+# a helper a file leaves running holds its pipes: the timeout is still the
+# timeout, and the file beside it is still reported [D:weir-test]
+wtheld=$(mkweirtmp)
+printf '%s\n' '^sh -c "sleep 47 &"' > "$wtheld/a.test.weir"
+printf '%s\n' 'print "second file ran"' > "$wtheld/b.test.weir"
+wtstart=$(date +%s)
+wtout=$(cd "$wtheld" && timeout 30 "$BIN" test --jobs 2 --timeout 1s --no-color 2>&1) && fail "a file that outlives its timeout fails the run: $wtout" || wtcode=$?
+wttook=$(( $(date +%s) - wtstart ))
+for wtpid in $(ps -eo pid=,args= | awk '$2 == "sleep" && $3 == "47" { print $1 }'); do kill "$wtpid" 2>/dev/null || true; done
+[ "$wtcode" = "1" ] || fail "weir test with a held pipe exits 1, not $wtcode (124 is the outer timeout): $wtout"
+[ "$wttook" -lt 12 ] || fail "weir test waited ${wttook}s on a pipe a detached process held: $wtout"
+echo "$wtout" | grep -qF "a.test.weir  (timed out after 1.00s)" || fail "the held file is timed out: $wtout"
+echo "$wtout" | grep -qE "^ok +b.test.weir" || fail "the file beside it is reported: $wtout"
+echo "$wtout" | grep -qF "1 failed, 1 passed in 2 files" || fail "and the summary is printed: $wtout"
+echo "e2e ok: weir test's timeout holds when a detached process keeps the pipes, and the other files are reported [D:weir-test]"
 
 # ---- the lexical keyword table renders the gated manifest -----------------
 # docs/reference/lexical.md's keyword region is generated from
