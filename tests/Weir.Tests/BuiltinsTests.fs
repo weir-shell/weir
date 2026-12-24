@@ -448,16 +448,25 @@ let scriptTests =
     ]
 
 let recordKeysTests =
-    // builtin record keys derive from the declaration [D:record-keys]:
-    // a mismatch is impossible to write and an arity slip is loud at
-    // the construction site
+    // builtin record fields are named against the declaration
+    // [D:record-keys]: a missing, misnamed or transposed field is loud
+    // at the construction site
     testList "builtin record keys [D:record-keys]" [
-        test "the deliberate wrong-arity attempt fails loud, naming the record" {
+        test "a missing field and two fields swapped fail loud, naming the record" {
             let ex =
-                Expect.throwsC (fun () -> Weir.Builtins.recordOf Weir.Builtins.fileRow [ VInt 1L ] |> ignore) id
+                Expect.throwsC (fun () -> Weir.Builtins.recordOf Weir.Builtins.fileRow [ "name", VInt 1L ] |> ignore) id
 
             Expect.stringContains ex.Message "FileRow" "names the record"
-            Expect.stringContains ex.Message "1 values for 7 declared fields" "names the slip"
+            Expect.stringContains ex.Message "fields name for the declared name, kind" "names the slip"
+
+            let swapped =
+                Expect.throwsC
+                    (fun () ->
+                        Weir.Builtins.recordOf Weir.Builtins.envVarDef [ "value", VStr "v"; "name", VStr "n" ]
+                        |> ignore)
+                    id
+
+            Expect.stringContains swapped.Message "fields value, name for the declared name, value" "the swap"
         }
         test "prelude-declared records: the hand-built defaults agree with the parsed defs" {
             // HttpRequest/Retry/Poll declare in Prelude.fs as weir
