@@ -4888,7 +4888,12 @@ let run (debug: bool) : int =
 
                                 "code", d.Code
                                 "source", "weir"
-                                "message", d.Message
+                                // a note on an import line says what it marks:
+                                // alone, "imported here" is a problem with no text
+                                "message",
+                                (match d.Code, d.Related with
+                                 | "imported-here", (_, _, _, m) :: _ -> $"{d.Message}: {m}"
+                                 | _ -> d.Message)
 
                                 let tags = diagnosticTags d |> List.filter (fun t -> Set.contains t clientTags)
 

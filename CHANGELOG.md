@@ -92,6 +92,14 @@
   body could wait had been decided once, by the first function it saw.
   It is now decided by what the body is bound to each time (24
   threads).
+- **An imported module's error is printed before the note on its
+  import line.** `weir check` sorted by line number alone, so
+  `note: imported here` (line 1 of the script) came before the error
+  it referred to (line 5 of the module), and a tool reading the first
+  diagnostic of `--json` got the note. A module's diagnostics now sit
+  at their import line, error first. In `--json`, a `related` site's
+  file is the same absolute path as a diagnostic's own, and in an
+  editor the note on the import line carries the error's text.
 - **A private helper that only a test uses no longer fails
   everything.** A `*.test.weir` file may use a module's unsigned
   members, but a member only the test used was an `unused-binding`

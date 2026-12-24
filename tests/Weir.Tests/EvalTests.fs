@@ -8814,12 +8814,12 @@ let parallelImportTests =
                         "print (show (F.worse 1))"
                     ]
 
-                // diagnostics publish sorted by file, so the fast module's
-                // line leads; the slow one's is there, at its own site
+                // a module's diagnostics sit where its import line is, so
+                // the slow module's leads however late it arrives
                 let first = errorsOf entry
-                let (f1, _, _, _), (f2, l2, _, _) = first[0], first[1]
-                Expect.equal f1 fast "the fast module's error"
-                Expect.equal (f2, l2) (slow, List.length slowLines) "the slow module's error, at its site"
+                let (f1, l1, _, _), (f2, _, _, _) = first[0], first[1]
+                Expect.equal (f1, l1) (slow, List.length slowLines) "the slow module's error, at its site"
+                Expect.equal f2 fast "the fast module's error"
 
                 for i in 2..20 do
                     Expect.equal (errorsOf entry) first $"run {i} reports the same diagnostics in the same order")
