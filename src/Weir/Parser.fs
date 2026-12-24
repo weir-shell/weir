@@ -3844,7 +3844,7 @@ let private tplValueSlot (col: int) (text: string) : Result<YamlTpl, string * in
         match Yaml.scalarCore t with
         | Result.Error m -> Result.Error(m, tCol)
         // the empty slot is null — carried as an empty plain scalar,
-        // constructed as YNull at eval
+        // constructed as DNull at eval
         | Result.Ok None -> Result.Ok(YtScalar("", false, mkSpan 0))
         | Result.Ok(Some(txt, q)) -> Result.Ok(YtScalar(txt, q, mkSpan t.Length))
 

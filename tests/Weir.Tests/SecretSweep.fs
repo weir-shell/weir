@@ -204,15 +204,15 @@ let private toml (t: J) : string list option =
 
 let rec private node (t: J) : string =
     match t with
-    | JS s -> "YStr " + quoted s
-    | JRaw r when r.Contains "." -> "YFloat " + r
-    | JRaw r when r.Length > 18 -> "YStr " + quoted r
-    | JRaw r -> "YInt " + r
-    | JB b -> if b then "YBool true" else "YBool false"
-    | JN -> "YNull"
-    | JA items -> "YSeq [" + (items |> List.map node |> String.concat "; ") + "]"
+    | JS s -> "DStr " + quoted s
+    | JRaw r when r.Contains "." -> "DFloat " + r
+    | JRaw r when r.Length > 18 -> "DStr " + quoted r
+    | JRaw r -> "DInt " + r
+    | JB b -> if b then "DBool true" else "DBool false"
+    | JN -> "DNull"
+    | JA items -> "DSeq [" + (items |> List.map node |> String.concat "; ") + "]"
     | JO fields ->
-        "YMap ["
+        "DMap ["
         + (fields
            |> List.map (fun (k, v) -> $"({quoted k}, {node v})")
            |> String.concat "; ")

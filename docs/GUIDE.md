@@ -2120,7 +2120,7 @@ fields you didn't declare. That's right for reading, but it would
 lose data if you wrote the result back. Instead, work with the
 document without a type:
 
-- `Yaml.parse` reads one document into `Yaml` nodes, keeping
+- `Yaml.parse` reads one document into `DNode`, keeping
   everything.
 - `Yaml.merge` applies a `yaml patch` block. The patch's *structure*
   says where each change goes: nest keys to reach the place you want.

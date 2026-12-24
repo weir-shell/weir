@@ -199,7 +199,7 @@ and TypedKind =
     | TEFromYaml of tyName: string * shape: Yaml.Shape * stream: bool
     // from toml T [D:from-toml]: the yaml shape, read through the toml parser
     | TEFromToml of tyName: string * shape: Yaml.Shape
-    // from node T [D:from-node]: the same shape, read from a Yaml node
+    // from node T [D:from-node]: the same shape, read from a DNode
     | TEFromNode of tyName: string * shape: Yaml.Shape
     // `e |> try [result]` [D:try-form]: e evaluated inside a capture
     | TETry of body: TypedExpr * mode: TryMode
@@ -377,7 +377,23 @@ let private typeSpellings (env: TypeEnv) (name: string) : (string * string) list
     |> Map.toList
     |> List.choose (fun (alias, owned) -> Map.tryFind name owned |> Option.map (fun key -> alias + "." + name, key))
 
+// the node union under its first names [D:dnode]: `Yaml` reads as
+// `DNode` and each `Y` case as its `D` case, so a script written
+// before the rename checks and runs unchanged
+let nodeTypeAlias = "Yaml"
+
+let nodeCaseAliases = [
+    "YStr", "DStr"
+    "YInt", "DInt"
+    "YFloat", "DFloat"
+    "YBool", "DBool"
+    "YNull", "DNull"
+    "YSeq", "DSeq"
+    "YMap", "DMap"
+]
+
 let resolveTypeName (env: TypeEnv) (written: string) : TypeNameRes =
+    let written = if written = nodeTypeAlias then "DNode" else written
     let dot = written.IndexOf '.'
 
     if dot > 0 then
@@ -1333,7 +1349,7 @@ let yamlSpliceableWith (res: Ty -> Ty) (ty: Ty) : bool =
         | TFloat
         | TStr
         | TBool
-        | TNamed("Yaml", []) -> true
+        | TNamed("DNode", []) -> true
         // an unresolved var (a template parameter) defers to the value-driven
         // lift at eval — the sortBy posture: no type-class constraint exists,
         // so concrete violations check-error and polymorphic ones become a
@@ -2354,7 +2370,7 @@ let private mapKeyEq (env: TypeEnv) (span: Span) (k: Ty) : Result<unit, TypeErro
         k
 
 let private jsonAdmittedSet =
-    "json fields are int, float, string, bool, Uuid, Option of an admitted type, a record of admitted fields, seq of an admitted type, a seq<string * T> mapping, Map<string, T> of one, or an opaque Yaml node"
+    "json fields are int, float, string, bool, Uuid, Option of an admitted type, a record of admitted fields, seq of an admitted type, a seq<string * T> mapping, Map<string, T> of one, or an opaque DNode"
 
 let rec private jsonAdmitted
     (reading: bool)
@@ -2394,9 +2410,9 @@ let rec private jsonAdmitted
     // teaching, through declared fields and anonymous shapes alike
     | TNamed("Map", [ k; _ ]) -> err span (at + mapKeyTeach k)
     | TNamed("Map", args) -> err span $"{at}Map takes two type arguments (Map<K, V>); got {args.Length}"
-    // an opaque `Yaml` node holds any JSON subtree whole — JSON is a
+    // an opaque `DNode` holds any JSON subtree whole — JSON is a
     // YAML subset [D:json-yaml-field]
-    | TNamed("Yaml", []) -> Ok()
+    | TNamed("DNode", []) -> Ok()
     | TNamed(n, []) when seen |> List.contains n ->
         let cycle =
             ((seen |> List.rev |> List.skipWhile ((<>) n)) @ [ n ]) |> String.concat " → "
@@ -2817,9 +2833,9 @@ let rec private yamlShape
     // direction [D:secret-read]
     | TSecret -> Ok Yaml.SSecret
     | WireRefused teach -> err span (at + teach "yaml")
-    // the opaque `Yaml` node reads structure whole [D:yaml-empty-flow] —
-    // the read sibling of yamlableOut's `Yaml`-renders-directly case
-    | TNamed("Yaml", []) -> Ok Yaml.SNode
+    // the opaque `DNode` reads structure whole [D:yaml-empty-flow] —
+    // the read sibling of yamlableOut's `DNode`-renders-directly case
+    | TNamed("DNode", []) -> Ok Yaml.SNode
     | TNamed("Option", [ TNamed("Option", _) ]) ->
         err span $"{at}Option<Option<…>> has no yaml reading; flatten the type"
     | TNamed("Option", [ inner ]) -> yamlShape span env seen path inner |> Result.map Yaml.SOpt
@@ -2896,7 +2912,7 @@ let rec private yamlShape
             span
             $"{at}type {formatTy ty} cannot cross the yaml boundary (scalars, records, seqs, seq<string * _>, Option)"
 
-// the to-side: the same law, plus `Yaml` nodes render directly
+// the to-side: the same law, plus `DNode` render directly
 let rec private yamlableOut
     (span: Span)
     (env: TypeEnv)
@@ -2913,7 +2929,7 @@ let rec private yamlableOut
     match ty with
     | WireCanonical _ -> Ok()
     | WireRefused teach -> err span (at + teach "yaml")
-    | TNamed("Yaml", []) -> Ok()
+    | TNamed("DNode", []) -> Ok()
     | TNamed("Option", [ TNamed("Option", _) ]) ->
         err span $"{at}Option<Option<…>> has no yaml rendering; flatten the type"
     | TNamed("Option", [ inner ]) -> yamlableOut span env seen path inner
@@ -2958,7 +2974,7 @@ let rec private yamlableOut
     | ty ->
         err
             span
-            $"{at}type {formatTy ty} cannot cross the yaml boundary (scalars, records, seqs, seq<string * _>, Option, Yaml)"
+            $"{at}type {formatTy ty} cannot cross the yaml boundary (scalars, records, seqs, seq<string * _>, Option, DNode)"
 
 /// an `exit` argument's literal value: `n`, or `-n` (prefix minus
 /// desugars to `0 - n`)
@@ -3512,6 +3528,29 @@ let rec private resolveRegexGroups (env: TypeEnv) (p: Pattern) : Pattern =
         | PSeqList ps -> PSeqList(List.map go ps)
         | PRecord fs -> PRecord(fs |> List.map (fun (f, sub) -> f, go sub))
         | PCase(c, Some arg, q) -> PCase(c, Some(go arg), q)
+        | PCons(h, t) -> PCons(go h, go t)
+        | k -> k
+
+    { p with PKind = kind }
+
+// a `Y` case in a pattern is its `D` case [D:dnode], unless a union in
+// scope declares a case of that name
+let rec private nodeCasePattern (env: TypeEnv) (p: Pattern) : Pattern =
+    let go = nodeCasePattern env
+
+    let kind =
+        match p.PKind with
+        | PCase(c, arg, None) ->
+            let c =
+                match nodeCaseAliases |> List.tryFind (fun (alias, _) -> alias = c) with
+                | Some(_, case) when (ctorOwnersAll env c).IsEmpty -> case
+                | _ -> c
+
+            PCase(c, Option.map go arg, None)
+        | PCase(c, arg, q) -> PCase(c, Option.map go arg, q)
+        | PTuple ps -> PTuple(List.map go ps)
+        | PSeqList ps -> PSeqList(List.map go ps)
+        | PRecord fs -> PRecord(fs |> List.map (fun (f, sub) -> f, go sub))
         | PCons(h, t) -> PCons(go h, go t)
         | k -> k
 
@@ -7108,7 +7147,7 @@ let rec private infer (ctx: Ctx) (env: TypeEnv) (expr: Expr) : Result<TypedExpr,
                     // [D:map-values]
                     match sh with
                     | FromTy(TNamed(n, args)) when
-                        not (List.contains n ("Option" :: "Map" :: "Yaml" :: deflessBuiltinNominals))
+                        not (List.contains n ("Option" :: "Map" :: "DNode" :: deflessBuiltinNominals))
                         ->
                         Ok(Some(if args.IsEmpty then FromName n else FromApp(n, args)), true)
                     | sh -> Ok(Some sh, true)
@@ -7434,7 +7473,7 @@ let rec private infer (ctx: Ctx) (env: TypeEnv) (expr: Expr) : Result<TypedExpr,
                             expr.Span
                             $"'{name}' is an untagged union — a union crosses the wire with [<Tag \"field\">] on its declaration"
                 | None -> return! err expr.Span (unknownTypeMsg env name)
-            // from node T reads a Yaml node -> T [D:from-node]: the yaml
+            // from node T reads a DNode -> T [D:from-node]: the yaml
             // shape and binder, over a node a script built or parsed
             | "node", Some name ->
                 let nodeShape ty =
@@ -7454,7 +7493,7 @@ let rec private infer (ctx: Ctx) (env: TypeEnv) (expr: Expr) : Result<TypedExpr,
 
                     return {
                         Kind = TEFromNode(name, shape)
-                        Ty = TFun(TNamed("Yaml", []), TNamed(name, []))
+                        Ty = TFun(TNamed("DNode", []), TNamed(name, []))
                         Span = expr.Span
                     }
                 | Some(Record _) -> return! err expr.Span $"'from node' needs a monomorphic record; '{name}' is generic"
@@ -7587,7 +7626,7 @@ let rec private infer (ctx: Ctx) (env: TypeEnv) (expr: Expr) : Result<TypedExpr,
 
             return {
                 Kind = TEYaml(ttpl, schema, patchBy)
-                Ty = TNamed((if patchBy.IsSome then "YamlPatch" else "Yaml"), [])
+                Ty = TNamed((if patchBy.IsSome then "YamlPatch" else "DNode"), [])
                 Span = expr.Span
             }
         }
@@ -7755,6 +7794,8 @@ let rec private infer (ctx: Ctx) (env: TypeEnv) (expr: Expr) : Result<TypedExpr,
                 }
         }
     | EMatch(scrutinee, arms) ->
+        let arms = arms |> List.map (fun (p, g, b) -> nodeCasePattern env p, g, b)
+
         result {
             let! tscrutinee = infer ctx env scrutinee
 
@@ -8751,7 +8792,7 @@ and private checkScalarSplice (ctx: Ctx) (env: TypeEnv) (site: SpliceSite) (arg:
     }
 
 // the yaml district's template typing [D:yaml-district]: splices carry
-// the liftable law (string/int/float/bool, Yaml, Option of one, seq of
+// the liftable law (string/int/float/bool, DNode, Option of one, seq of
 // those), key splices are strings, `for` binders bind like lambda
 // params over the source's element type, literal duplicate keys are
 // check errors.
@@ -8779,7 +8820,7 @@ and private checkYamlTpl (ctx: Ctx) (env: TypeEnv) (tpl: YamlTpl) : Result<Typed
                 return!
                     err
                         e.Span
-                        $"a yaml splice takes string/int/float/bool, a Yaml node, Option of one, or a seq of those; got {formatTy rty}{hint}"
+                        $"a yaml splice takes string/int/float/bool, a DNode, Option of one, or a seq of those; got {formatTy rty}{hint}"
         }
     | YtSeq(items, sp) -> mapOk (checkYamlItem ctx env) items |> Result.map (fun ts -> TYtSeq(ts, sp))
     | YtMap(entries, sp) ->
@@ -11033,7 +11074,7 @@ let checkDecl (env: TypeEnv) (decl: Decl) : Result<TypeEnv, TypeError> =
                                                     $"a tagged union is monomorphic — '{decl.Name}' is generic, and the wire boundary needs concrete cases"
 
                                         // the writers key VUnion values by case name
-                                        // [D:wire-unions] — Option's and Yaml's own
+                                        // [D:wire-unions] — Option's and DNode's own
                                         // encodings must stay unmistakable
                                         do!
                                             match
@@ -11042,20 +11083,20 @@ let checkDecl (env: TypeEnv) (decl: Decl) : Result<TypeEnv, TypeError> =
                                                     [
                                                         "Some"
                                                         "None"
-                                                        "YStr"
-                                                        "YInt"
-                                                        "YFloat"
-                                                        "YBool"
-                                                        "YNull"
-                                                        "YSeq"
-                                                        "YMap"
+                                                        "DStr"
+                                                        "DInt"
+                                                        "DFloat"
+                                                        "DBool"
+                                                        "DNull"
+                                                        "DSeq"
+                                                        "DMap"
                                                     ]
                                                     |> List.contains c)
                                             with
                                             | Some(c, _, _) ->
                                                 err
                                                     decl.Span
-                                                    $"'{c}' is the wire spelling of a builtin (Option / Yaml nodes) — a tagged union's case needs another name"
+                                                    $"'{c}' is the wire spelling of a builtin (Option / DNodes) — a tagged union's case needs another name"
                                             | None -> Ok()
                                         // every case: a record payload (or nullary);
                                         // the [<Other>] case: string or nullary

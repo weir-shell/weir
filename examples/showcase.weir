@@ -439,10 +439,10 @@ words |> Seq.take 1 |> Seq.iter (fun w ->
 
 // ---- YAML: nodes, adapters, and the checked template district ---------
 
-// YMap/YStr (with YInt, YSeq, …) are YAML node values built directly —
-// a YMap keeps your insertion order, where a record renders in declared
+// DMap/DStr (with DInt, DSeq, …) are YAML node values built directly —
+// a DMap keeps your insertion order, where a record renders in declared
 // field order; both are one `to yaml` away from text
-let ordered = YMap ["zulu", YStr "keeps"; "alpha", YStr "your order"]
+let ordered = DMap ["zulu", DStr "keeps"; "alpha", DStr "your order"]
 ordered |> to yaml |> print
 
 type PeerDoc = { host: string; port: int }

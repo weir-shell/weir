@@ -14,10 +14,10 @@ let source = [
     // (as Option is), so constructors, Show, and the class laws
     // all fall out of existing machinery. Value-domain behavior:
     // Show renders the recursion; Eq rejects it by the existing no-seq
-    // rule with its own teaching text (no new rule). YMap preserves key
+    // rule with its own teaching text (no new rule). DMap preserves key
     // order (the user-controlled escape from record-field alphabetical
     // rendering).
-    "type Yaml = YStr of string | YInt of int | YFloat of float | YBool of bool | YNull | YSeq of seq<Yaml> | YMap of seq<string * Yaml>"
+    "type DNode = DStr of string | DInt of int | DFloat of float | DBool of bool | DNull | DSeq of seq<DNode> | DMap of seq<string * DNode>"
     // the bounded-loop option records [D:retry-poll] — the types are
     // the reference: keys, shapes, and (via Retry.defaults /
     // Poll.defaults) the resting values
@@ -165,7 +165,17 @@ let private extendTypesClean (typeEnv: TypeEnv) : TypeEnv =
     for name in "Map" :: Check.deflessBuiltinNominals do
         Check.builtinTypeNames.TryAdd(name, 0uy) |> ignore
 
-    te
+    // the node union's first names still read [D:dnode]: `Yaml` stays a
+    // built-in type name, and each `Y` case constructs its `D` case
+    Check.builtinTypeNames.TryAdd(Check.nodeTypeAlias, 0uy) |> ignore
+
+    Check.nodeCaseAliases
+    |> List.fold
+        (fun (te: TypeEnv) (alias, case) ->
+            match Map.tryFind case te.Values with
+            | Some scheme -> Types.bindValue alias scheme te
+            | None -> te)
+        te
 
 let private extendValuesClean (valueEnv: Eval.Env) : Eval.Env =
     decls.Value
@@ -175,6 +185,14 @@ let private extendValuesClean (valueEnv: Eval.Env) : Eval.Env =
             | DUnion cases -> Eval.constructorValues cases |> List.fold (fun m (n, v) -> Map.add n v m) ve
             | DRecord _ -> ve)
         valueEnv
+    |> fun ve ->
+        Check.nodeCaseAliases
+        |> List.fold
+            (fun ve (alias, case) ->
+                match Map.tryFind case ve with
+                | Some v -> Map.add alias v ve
+                | None -> ve)
+            ve
 
 let private extendedTypes =
     System.Runtime.CompilerServices.ConditionalWeakTable<TypeEnv, TypeEnv>()

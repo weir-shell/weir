@@ -30,7 +30,7 @@ type INode =
     | IMap of INode
     // a number no int/float field reads back as written (a leading
     // zero, a radix int past int64, .inf/.nan, 1e400): drafts the
-    // opaque `Yaml` node, which keeps the text [D:yaml-float-text];
+    // opaque `DNode`, which keeps the text [D:yaml-float-text];
     // `why` rides the note
     | IYaml of why: string
 
@@ -238,7 +238,7 @@ let singularize (s: string) : string =
 // resolves [D:repl-infer]: `type Secret = { … }` injects, but a
 // `secret: Secret` annotation still resolves to the primitive (the
 // parser eats Secret/Duration/Instant/Size/Bytes before any declared
-// type), and a registered builtin name (Yaml, Option, Retry, …)
+// type), and a registered builtin name (DNode, Option, Retry, …)
 // refuses at checkDecl — either way the draft is shadowed or dead.
 // Callers thread the live name set (env Types keys,
 // Check.builtinTypeNames — both compile after this file, as
@@ -556,8 +556,8 @@ let rec private shapeOf (reg: Registry) (desired: string) (srcKey: string) (pare
     | IFloat -> "float"
     | IBool -> "bool"
     | IYaml why ->
-        reg.AddNote $"'{srcKey}': {why}; drafted Yaml, which keeps the number's text"
-        "Yaml"
+        reg.AddNote $"'{srcKey}': {why}; drafted DNode, which keeps the number's text"
+        "DNode"
     | INull ->
         // a null field cannot be inferred — Option<string> + a note
         reg.AddNote $"a null value under '{srcKey}' — inferred Option<string> (edit if the real type is known)"
@@ -575,7 +575,7 @@ let rec private shapeOf (reg: Registry) (desired: string) (srcKey: string) (pare
         // resources/securityContext/…): an open map with zero entries.
         // No evidence for V, so string, with a note (as for empty
         // arrays); the mapping shape reads on both wire boundaries,
-        // which an opaque Yaml field does not
+        // which an opaque DNode field does not
         reg.AddNote
             $"an empty mapping under '{srcKey}' — no entries to infer, drafted as seq<string * string> (edit if the real shape is known)"
 
@@ -602,8 +602,8 @@ let rec private shapeOf (reg: Registry) (desired: string) (srcKey: string) (pare
             match spellable with
             | [] ->
                 // nothing spellable remains — fall back to opaque
-                // Yaml; the drop note already fired
-                "Yaml"
+                // DNode; the drop note already fired
+                "DNode"
             | spellable ->
                 // the collision prefix is the enclosing record's stem
                 // (a `spec` under `pod` disambiguates to `PodSpec`),

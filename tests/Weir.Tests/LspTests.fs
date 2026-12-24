@@ -1362,7 +1362,7 @@ let schemaHoverTests =
                 // keeps the district's own hover — zero movement
                 Expect.equal (Weir.Lsp.hoverAt entry lines 1 22) (Some expected) "on the name"
                 Expect.equal (Weir.Lsp.hoverAt entry lines 1 15) (Some expected) "on the schema= piece"
-                Expect.equal (Weir.Lsp.hoverAt entry lines 1 10) (Some "Yaml") "the marker word is untouched")
+                Expect.equal (Weir.Lsp.hoverAt entry lines 1 10) (Some "DNode") "the marker word is untouched")
         }
         test "a permissive schema says unknown-field checking will NOT fire — the other way of the pair" {
             withSchemas (fun entry lines td ->
@@ -1422,7 +1422,7 @@ let schemaHoverTests =
                 match Weir.Lsp.hoverAt entry lb 1 22 with
                 | Some hv ->
                     Expect.stringContains hv "not valid JSON" "says why"
-                    Expect.isFalse (hv = "Yaml") "the leak stays retired"
+                    Expect.isFalse (hv = "DNode") "the leak stays retired"
                 | None -> failtest "an unreadable schema says why, or nothing — it answered nothing")
         }
         test "definition on the name opens the vendored file; not-vendored stays quiet" {
@@ -3505,6 +3505,8 @@ let semanticTokenTests =
                     match d with
                     | Weir.Types.Union u -> u.Cases |> List.map fst
                     | _ -> [])
+                // a `Y` spelling of a node case is that case [D:dnode]
+                |> List.append (Weir.Check.nodeCaseAliases |> List.map fst)
                 |> Set.ofList
 
             let bare =
@@ -4185,10 +4187,10 @@ let blockRecoveryTests =
 
             Expect.equal
                 (errorMsgsIn "hole.weir" [
-                    "let b = [\"{}\"] |> from json Nope"
+                    "let b = [\"{}\"] |> from json Zilch"
                     "print (b |> to json |> Str.join \"\")"
                 ])
-                [ "unknown type 'Nope'" ]
+                [ "unknown type 'Zilch'" ]
                 "a value read as an unknown type"
         }
         test "a failed type declaration reports once; its later uses do not cascade" {
@@ -4214,11 +4216,11 @@ let blockRecoveryTests =
 
             Expect.equal
                 (only [
-                    "type R = { a: Nope }"
+                    "type R = { a: Zilch }"
                     "let r = { a = 1 }"
                     "r |> to json |> Seq.iter print"
                 ])
-                [ 1, "unknown type 'Nope'" ]
+                [ 1, "unknown type 'Zilch'" ]
                 "a failed record's literal"
 
             Expect.equal

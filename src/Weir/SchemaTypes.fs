@@ -61,22 +61,22 @@ let private opt (t: string) : string =
 
 let private kindsText (kinds: Set<string>) = String.Join("/", Set.toList kinds)
 
-// how each JSON kind reads into the `Yaml` node, for the drafted-Yaml
+// how each JSON kind reads into the `DNode`, for the drafted-DNode
 // notes [D:schema-bool-or-string] [D:schema-mixed-kinds]
 let private yamlCasesText (kinds: Set<string>) =
     [
         if kinds.Contains "boolean" then
-            "a bool", "YBool b"
+            "a bool", "DBool b"
         if kinds.Contains "number" then
-            "a number", "YInt n or YFloat f"
+            "a number", "DInt n or DFloat f"
         elif kinds.Contains "integer" then
-            "an int", "YInt n"
+            "an int", "DInt n"
         if kinds.Contains "string" then
-            "a string", "YStr s"
+            "a string", "DStr s"
         if kinds.Contains "array" then
-            "a sequence", "YSeq items"
+            "a sequence", "DSeq items"
         if kinds.Contains "object" then
-            "a mapping", "YMap entries"
+            "a mapping", "DMap entries"
     ]
     |> List.mapi (fun i (what, case) ->
         if i = 0 then
@@ -107,9 +107,9 @@ let generate
     let memo = Collections.Generic.Dictionary<string, string option>()
 
     // a cyclic reference renders as this marker; the record walk drafts
-    // a field whose type carries it as the opaque `Yaml` node — weir
+    // a field whose type carries it as the opaque `DNode` — weir
     // records are finite trees, and both boundaries read a subtree whole
-    // into `Yaml` [D:json-yaml-field]
+    // into `DNode` [D:json-yaml-field]
     let cyc = "\u0000cycle"
 
     // defName -> its JSON kinds, computed once: a diamond of $refs costs
@@ -233,8 +233,8 @@ let generate
             let kinds =
                 alts |> List.map (jsonKinds Set.empty) |> Set.unionMany |> Set.remove "null"
 
-            reg.AddNote $"{where}: anyOf allows {kindsText kinds} — drafted Yaml; {yamlCasesText kinds}"
-            "Yaml"
+            reg.AddNote $"{where}: anyOf allows {kindsText kinds} — drafted DNode; {yamlCasesText kinds}"
+            "DNode"
         | SChoice(first :: _) ->
             // the #infer heterogeneous-array posture: first variant +
             // a verify note, never a silent guess (tagged unions are
@@ -245,16 +245,16 @@ let generate
         | SIntOrStringFormat inner ->
             // [D:schema-num-or-string]: the int-or-string fix's
             // class, spelled as a string format
-            reg.AddNote $"{where}: format int-or-string — drafted Yaml; an int reads as YInt n, a string as YStr s"
+            reg.AddNote $"{where}: format int-or-string — drafted DNode; an int reads as DInt n, a string as DStr s"
 
-            if nullScalar inner then opt "Yaml" else "Yaml"
+            if nullScalar inner then opt "DNode" else "DNode"
         | SUint64Format inner ->
             // [D:schema-uint64]: int would refuse a value past int64 and
             // float would round it; the node keeps its digits both ways
             reg.AddNote
-                $"{where}: format uint64 — drafted Yaml; a value reads as YInt n, one past int64 as YFloat f that writes back its digits"
+                $"{where}: format uint64 — drafted DNode; a value reads as DInt n, one past int64 as DFloat f that writes back its digits"
 
-            if nullScalar inner then opt "Yaml" else "Yaml"
+            if nullScalar inner then opt "DNode" else "DNode"
         | SAny ->
             reg.AddNote $"{where}: unconstrained in the schema — drafted string (edit if the real shape is known)"
             "string"
@@ -277,9 +277,9 @@ let generate
                     // and "25%" a string — string would refuse 8080 on read
                     // and quote it on write
                     reg.AddNote
-                        $"{where}: the schema allows integer/string — drafted Yaml; an int reads as YInt n, a string as YStr s"
+                        $"{where}: the schema allows integer/string — drafted DNode; an int reads as DInt n, a string as DStr s"
 
-                    "Yaml"
+                    "DNode"
                 elif
                     core.Contains "string"
                     && core.Contains "number"
@@ -288,9 +288,9 @@ let generate
                     // number-or-string (a k8s quantity, an HPA target)
                     // is the same class [D:schema-num-or-string]
                     reg.AddNote
-                        $"{where}: the schema allows {kindsText core} — drafted Yaml; a number reads as YInt n or YFloat f, a string as YStr s"
+                        $"{where}: the schema allows {kindsText core} — drafted DNode; a number reads as DInt n or DFloat f, a string as DStr s"
 
-                    "Yaml"
+                    "DNode"
                 elif core.IsEmpty then
                     // type: ["null"] — nothing but absence to draft
                     reg.AddNote $"{where}: the schema allows only null — drafted Option<string>"
@@ -300,16 +300,16 @@ let generate
                     // cancel-in-progress) is the same class
                     // [D:schema-bool-or-string]: string would refuse
                     // every bool on read
-                    reg.AddNote $"{where}: the schema allows {kindsText core} — drafted Yaml; {yamlCasesText core}"
-                    "Yaml"
+                    reg.AddNote $"{where}: the schema allows {kindsText core} — drafted DNode; {yamlCasesText core}"
+                    "DNode"
 
             if kinds.Contains "null" then opt text else text
         | SMixed(kinds, _) ->
             // a scalar beside a container drafts the node whole
             // [D:schema-mixed-kinds] — never a silent pick of one side
             let core = Set.remove "null" kinds
-            reg.AddNote $"{where}: the schema allows {kindsText core} — drafted Yaml; {yamlCasesText core}"
-            if kinds.Contains "null" then opt "Yaml" else "Yaml"
+            reg.AddNote $"{where}: the schema allows {kindsText core} — drafted DNode; {yamlCasesText core}"
+            if kinds.Contains "null" then opt "DNode" else "DNode"
         | SArray items ->
             let elemDesired = Infer.capitalize (Infer.singularize (Infer.identStem desired))
             let itemPath = path + "[]"
@@ -353,9 +353,9 @@ let generate
                     let core =
                         if core.Contains cyc then
                             reg.AddNote
-                                $"{childPath}: refers back to its own definition — drafted Yaml (a weir record is a finite tree; the node holds the subtree whole)"
+                                $"{childPath}: refers back to its own definition — drafted DNode (a weir record is a finite tree; the node holds the subtree whole)"
 
-                            core.Replace(cyc, "Yaml")
+                            core.Replace(cyc, "DNode")
                         else
                             core
 
@@ -368,7 +368,7 @@ let generate
                     // document held does not write back
                     if isRequired && core.StartsWith "Option<" then
                         reg.AddNote
-                            $"{childPath}: required and nullable — drafted {core}; None writes the key omitted, not null (a PATCH reads that as unchanged); declare it Yaml to keep a null (YNull writes null)"
+                            $"{childPath}: required and nullable — drafted {core}; None writes the key omitted, not null (a PATCH reads that as unchanged); declare it DNode to keep a null (DNull writes null)"
 
                     let ty = if isRequired then core else opt core
                     k, ty)
@@ -381,7 +381,7 @@ let generate
 
         let drafted (ty: string) = if nullable then opt ty else ty
         let asString = drafted "string"
-        let asYaml = drafted "Yaml"
+        let asYaml = drafted "DNode"
 
         match kind with
         | "string" ->
@@ -399,7 +399,7 @@ let generate
             reg.AddNote
                 $"{where}: an enum mixing kinds ({withNull listed}) — drafted {asYaml}; match the node's case and value yourself"
 
-            "Yaml"
+            "DNode"
         | _ ->
             // a non-string enum drafts its type [D:schema-int-enum]
             // [D:schema-enum-kind] — string would refuse the document's
@@ -420,7 +420,7 @@ let generate
         | true, None ->
             // a cycle (JSONSchemaProps and friends): no finite weir
             // record spells a self-referential type — the marker makes
-            // the referring field an opaque Yaml node with a note, never
+            // the referring field an opaque DNode with a note, never
             // a hang and never a silent guess
             cyc
         | _ ->

@@ -2467,22 +2467,22 @@
         },
         {
           "name": "merge",
-          "signature": "Yaml.merge (patch: YamlPatch) (doc: Yaml) : Yaml",
+          "signature": "Yaml.merge (patch: YamlPatch) (doc: DNode) : DNode",
           "summary": "Apply a \u0060yaml patch\u0060 block to a document. The patch\u0027s structure says where each change goes: mappings are merged recursively; sequence items are appended if missing, or updated/removed by the key given with \u0060by=\u003Ckey\u003E\u0060; scalars are replaced; \u0060$-\u0060 removes a key or a matching item. The order of entries does not matter and applying a patch twice changes nothing more. Write the result with \u0060to yaml\u0060.",
           "example": null,
           "pointer": "Define the patch with \u0060let p = yaml patch by=name\u0060 and indented patch lines, then run \u0060File.read f |\u003E Yaml.parse |\u003E Yaml.merge p |\u003E to yaml |\u003E File.write f\u0060."
         },
         {
           "name": "parse",
-          "signature": "Yaml.parse (lines: seq\u003Cstring\u003E) : Yaml",
-          "summary": "Parse one YAML document (the same strict subset) into Yaml nodes without a declared type. Every key is kept, including ones \u0060from yaml T\u0060 would drop. Scalar types follow the same rules as in a \u0060yaml\u0060 block: unquoted true/3/1.5 become YBool/YInt/YFloat, quoted or block scalars become YStr, and empty values become YNull.",
+          "signature": "Yaml.parse (lines: seq\u003Cstring\u003E) : DNode",
+          "summary": "Parse one YAML document (the same strict subset) into DNodes without a declared type. Every key is kept, including ones \u0060from yaml T\u0060 would drop. Scalar types follow the same rules as in a \u0060yaml\u0060 block: unquoted true/3/1.5 become DBool/DInt/DFloat, quoted or block scalars become DStr, and empty values become DNull.",
           "example": "[\u0022replicas: 3\u0022] |\u003E Yaml.parse",
           "pointer": null
         },
         {
           "name": "plain",
-          "signature": "Yaml.plain (text: string) : Yaml",
-          "summary": "The node a piece of text is when nothing says its type, read as an unquoted YAML scalar is: \u002280\u0022 is a YInt, \u00220.5\u0022 a YFloat, \u0022true\u0022 a YBool and anything else a YStr. For a function that splits text into keys and values and leaves the typing to \u0060from node T\u0060: a field declared \u0060int\u0060 takes \u002280\u0022, a field declared \u0060string\u0060 takes it too, as its text. Empty text is an empty string.",
+          "signature": "Yaml.plain (text: string) : DNode",
+          "summary": "The node a piece of text is when nothing says its type, read as an unquoted YAML scalar is: \u002280\u0022 is a DInt, \u00220.5\u0022 a DFloat, \u0022true\u0022 a DBool and anything else a DStr. For a function that splits text into keys and values and leaves the typing to \u0060from node T\u0060: a field declared \u0060int\u0060 takes \u002280\u0022, a field declared \u0060string\u0060 takes it too, as its text. Empty text is an empty string.",
           "example": "Yaml.plain \u002280\u0022",
           "pointer": null
         }
@@ -2570,9 +2570,9 @@
     {
       "name": "from node",
       "signature": null,
-      "summary": "Read a \u0060Yaml\u0060 node into a declared record, the same way \u0060from yaml\u0060 does: nested records for maps, seqs for sequences, Option for a key that may be missing, [\u003CWire \u0022key\u0022\u003E] for a key that differs from its field, a tagged union by its tag. The node can come from \u0060Yaml.parse\u0060 or be built in a script, so a function that turns any text into nodes gets typed reading for free. An error names the field path. One node gives one value; map it over many.",
+      "summary": "Read a \u0060DNode\u0060 into a declared record, the same way \u0060from yaml\u0060 does: nested records for maps, seqs for sequences, Option for a key that may be missing, [\u003CWire \u0022key\u0022\u003E] for a key that differs from its field, a tagged union by its tag. The node can come from \u0060Yaml.parse\u0060 or be built in a script, so a function that turns any text into nodes gets typed reading for free. An error names the field path. One node gives one value; map it over many.",
       "example": null,
-      "pointer": "Use it as a pipe stage: \u0060YMap [(\u0022n\u0022, YInt 1)] |\u003E from node Tick\u0060."
+      "pointer": "Use it as a pipe stage: \u0060DMap [(\u0022n\u0022, DInt 1)] |\u003E from node Tick\u0060."
     },
     {
       "name": "from table",
@@ -2852,6 +2852,43 @@
         {
           "name": "elapsed",
           "type": "Duration"
+        }
+      ]
+    },
+    {
+      "name": "DNode",
+      "summary": "A data node of any shape: DStr, DInt, DFloat, DBool, DNull, DSeq or DMap (keys in document order). \u0060Yaml.parse\u0060 reads one, a \u0060DNode\u0060 field holds a subtree whole, and \u0060to yaml\u0060 writes it back.",
+      "example": null,
+      "pointer": null,
+      "kind": "union",
+      "cases": [
+        {
+          "name": "DStr",
+          "payload": "string"
+        },
+        {
+          "name": "DInt",
+          "payload": "int"
+        },
+        {
+          "name": "DFloat",
+          "payload": "float"
+        },
+        {
+          "name": "DBool",
+          "payload": "bool"
+        },
+        {
+          "name": "DNull",
+          "payload": null
+        },
+        {
+          "name": "DSeq",
+          "payload": "seq\u003CDNode\u003E"
+        },
+        {
+          "name": "DMap",
+          "payload": "seq\u003Cstring * DNode\u003E"
         }
       ]
     },
@@ -3498,43 +3535,6 @@
         {
           "name": "x500",
           "type": "Uuid"
-        }
-      ]
-    },
-    {
-      "name": "Yaml",
-      "summary": "A YAML node of any shape: YStr, YInt, YFloat, YBool, YNull, YSeq or YMap (keys in document order). \u0060Yaml.parse\u0060 reads one, a \u0060Yaml\u0060 field holds a subtree whole, and \u0060to yaml\u0060 writes it back.",
-      "example": null,
-      "pointer": null,
-      "kind": "union",
-      "cases": [
-        {
-          "name": "YStr",
-          "payload": "string"
-        },
-        {
-          "name": "YInt",
-          "payload": "int"
-        },
-        {
-          "name": "YFloat",
-          "payload": "float"
-        },
-        {
-          "name": "YBool",
-          "payload": "bool"
-        },
-        {
-          "name": "YNull",
-          "payload": null
-        },
-        {
-          "name": "YSeq",
-          "payload": "seq\u003CYaml\u003E"
-        },
-        {
-          "name": "YMap",
-          "payload": "seq\u003Cstring * Yaml\u003E"
         }
       ]
     }

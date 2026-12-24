@@ -461,21 +461,21 @@ let h3r2b5 d =
 // ---- H3R2-B6: duplicate mapping keys (R6) ------------------------------------
 
 let ctlYmapDistinct d =
-    let r = runIn d "30" [put d "c.weir" ["type W = { v: Yaml }"; "{ v = YMap [(\"a\", YInt 1); (\"b\", YInt 2)] } |> to json |> Seq.iter print"]]
+    let r = runIn d "30" [put d "c.weir" ["type W = { v: DNode }"; "{ v = DMap [(\"a\", DInt 1); (\"b\", DInt 2)] } |> to json |> Seq.iter print"]]
     codeOf r == 0 && outOf r == "{\"v\":{\"a\":1,\"b\":2}}"
 
 let h3r2b6 d =
     let rRead = runIn d "30" [put d "r.weir" ["type P = { labels: seq<string * string> }"; """let p = ["{\"labels\": {\"dupkey\": \"1\", \"dupkey\": \"2\"}}"] |> from json P"""; "let vals = p.labels |> Seq.map snd |> Str.join \",\""; "print $\"{p.labels |> Seq.length} {vals}\""]]
-    let ymap = "{ v = YMap [(\"dupkey\", YInt 1); (\"dupkey\", YInt 2)] }"
-    let rJ = runIn d "30" [put d "j.weir" ["type W = { v: Yaml }"; $"{ymap} |> to json |> Seq.iter print"]]
-    let rY = runIn d "30" [put d "y.weir" ["type W = { v: Yaml }"; $"{ymap} |> to yaml |> Seq.iter print"]]
+    let ymap = "{ v = DMap [(\"dupkey\", DInt 1); (\"dupkey\", DInt 2)] }"
+    let rJ = runIn d "30" [put d "j.weir" ["type W = { v: DNode }"; $"{ymap} |> to json |> Seq.iter print"]]
+    let rY = runIn d "30" [put d "y.weir" ["type W = { v: DNode }"; $"{ymap} |> to yaml |> Seq.iter print"]]
     let rP = runIn d "30" [put d "p.weir" ["type P = { labels: seq<string * string> }"; "{ labels = [(\"dupkey\", \"1\"); (\"dupkey\", \"2\")] } |> to json |> Seq.iter print"]]
     // refused, naming the key; whatever streamed before the refusal never holds the key twice
     let refused r = codeOf r == 1 && (errOf r |> Str.contains "dupkey") && (Str.rmatchAll @"(dupkey)" (outOf r) |> Seq.length) < 2
     failing [
         ($"a seq<string * T> mapping from JSON reads last-wins (got '{outOf rRead}', exit {codeOf rRead})", codeOf rRead == 0 && outOf rRead == "1 2")
-        ($"to json refuses a YMap with a duplicate key, naming it (exit {codeOf rJ}, '{outOf rJ}')", refused rJ)
-        ($"to yaml refuses a YMap with a duplicate key, naming it (exit {codeOf rY}, '{outOf rY |> Str.replace "\n" " "}')", refused rY)
+        ($"to json refuses a DMap with a duplicate key, naming it (exit {codeOf rJ}, '{outOf rJ}')", refused rJ)
+        ($"to yaml refuses a DMap with a duplicate key, naming it (exit {codeOf rY}, '{outOf rY |> Str.replace "\n" " "}')", refused rY)
         ($"to json refuses a pairs mapping with a duplicate key, naming it (exit {codeOf rP}, '{outOf rP}')", refused rP)
     ]
 

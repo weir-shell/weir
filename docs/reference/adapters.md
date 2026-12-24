@@ -133,18 +133,18 @@ fields, which yaml refuses both ways. Use a seq of pairs,
 ### YAML numbers
 
 Numbers follow YAML 1.2's core schema, which differs from the YAML 1.1
-readers many tools still use (PyYAML, kubectl's go-yaml v2). A `Yaml`
+readers many tools still use (PyYAML, kubectl's go-yaml v2). A `DNode`
 node (`Yaml.parse`, `yaml patch`) keeps a number's original text where
 the two disagree, so `to yaml` writes it back unchanged.
 
-| input | weir reads | in a `Yaml` node |
+| input | weir reads | in a `DNode` |
 |---|---|---|
 | `0x1F`, `0o17` | int | text kept |
-| `.inf`, `.nan` | number | a `YStr` that writes plain (no finite value) |
+| `.inf`, `.nan` | number | a `DStr` that writes plain (no finite value) |
 | `0644` | decimal 644 (1.1 reads octal 420); into an `int` or `float` field it's an error | text kept, so a Pod's `defaultMode: 0644` survives |
 | `1e5`, `+.5`, `3.10` | float | text kept (1.1 reads `1e5`, `+.5` as strings; a short git SHA can be `1e5`) |
-| `1e400` | too large for a float | a `YStr` that writes plain |
-| `0x`/`0o`/decimal integer beyond int64 | — | a `YFloat` |
+| `1e400` | too large for a float | a `DStr` that writes plain |
+| `0x`/`0o`/decimal integer beyond int64 | — | a `DFloat` |
 | `1_000`, `0b101`, `1:20` | string (1.1-only forms) | a string; `to yaml` quotes it so 1.1 readers agree |
 
 For a leading zero in an `int` field, write `0o644` (octal), `644`
@@ -186,20 +186,20 @@ shape.
   empty.
 - A `None` record field is left out; a `None` value in a seq of pairs
   is written as `null`, so the key reads back.
-- A seq of pairs or `YMap` holding a key twice is refused by `to yaml`
+- A seq of pairs or `DMap` holding a key twice is refused by `to yaml`
   and `to json`, naming the key. Reading JSON into a seq of pairs keeps
   the last value of a repeated key, at the first key's position.
 - A multiline string is written as a block scalar.
 - A seq inside a seq nests block-wise under a bare `-`. Empty
   collections are written as `[]` and `{}` at any depth, so `Some []`
   reads back as `Some []`.
-- Record fields are written in declaration order; a `YMap` keeps the
+- Record fields are written in declaration order; a `DMap` keeps the
   order you gave it.
 - A float in exponent form gets a dot and a signed exponent
   (`1.0e-05`), which 1.1 readers need to see a number.
-- An integer beyond int64, held as a `YFloat`, writes back its
+- An integer beyond int64, held as a `DFloat`, writes back its
   original digits (through `try` too). Read into an `int` field it's an
-  error suggesting `Yaml`, since a `float` would round it.
+  error suggesting `DNode`, since a `float` would round it.
 
 Strings that any YAML 1.1 or 1.2 reader would type differently are
 quoted, keys included:
@@ -230,14 +230,14 @@ vendoring schemas is on the [tooling page](../tooling.md#yaml-schemas).
 
 ## Nodes: `from node T`
 
-`from node T` reads one `Yaml` node into a declared record or tagged
+`from node T` reads one `DNode` into a declared record or tagged
 union. The node can come from `Yaml.parse` or be built in a script, so
 a function that turns some other text format into nodes gets the typed
 reading without writing it:
 
 ```weir
 type Port = { name: string; port: int }
-let node = YMap [("name", YStr "http"); ("port", YInt 80)]
+let node = DMap [("name", DStr "http"); ("port", DInt 80)]
 let p = node |> from node Port
 print $"{p.name} {p.port}"
 ```
@@ -245,17 +245,21 @@ print $"{p.name} {p.port}"
 - The fields are read as `from yaml` reads them: nested records for
   maps, seqs for sequences, `Option` for a key that may be missing,
   `[<Wire "key">]`, codecs, tagged unions and validated types.
-- A `YStr` is a string: it is refused for an `int`, `float` or `bool`
-  field, as a quoted YAML scalar is. A `YInt` or `YFloat` reads into a
+- A `DStr` is a string: it is refused for an `int`, `float` or `bool`
+  field, as a quoted YAML scalar is. A `DInt` or `DFloat` reads into a
   `string` field as its text.
 - `Yaml.plain text` makes the node for text nothing has typed yet,
   read as an unquoted YAML scalar is: `Yaml.plain "80"` fits an `int`
   field and a `string` field alike. Use it when splitting text into
   keys and values; empty text is an empty string.
 - An error names the field path, since a node has no line:
-  `from node: ports[0].port: a YStr is a string; this field expects int`.
+  `from node: ports[0].port: a DStr is a string; this field expects int`.
 - One node gives one value. For many, map it:
   `nodes |> Seq.map (from node Port)`.
+- `DNode` was named `Yaml` before v0.0.115, with cases `YStr`, `YInt`,
+  `YFloat`, `YBool`, `YNull`, `YSeq` and `YMap`. Those names still
+  check and run, in types, constructors and patterns; `show` and error
+  messages use the `D` names.
 
 ## TOML
 
@@ -518,7 +522,7 @@ a column has empty ones.
 tool for read-modify-write. Use the untyped pair, which keeps the whole
 document:
 
-- `Yaml.parse` reads one document into `Yaml` nodes. Scalars get their
+- `Yaml.parse` reads one document into `DNode`. Scalars get their
   type from their text, as in a `yaml` block.
 - `Yaml.merge` applies a `yaml patch` block.
 
@@ -553,7 +557,7 @@ let p = yaml patch by=name
 doc |> Yaml.merge p |> to yaml |> Seq.iter print
 ```
 
-A patch has type `YamlPatch`, not `Yaml`, and the type enforces the
+A patch has type `YamlPatch`, not `DNode`, and the type enforces the
 rules:
 
 - `to yaml` on a patch is a check error: a patch is instructions, not a

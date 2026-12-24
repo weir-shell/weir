@@ -4968,7 +4968,7 @@ let private envVarsFor (snap: (string * string) list list option) : Value =
             // hashtable order is noise [D:ls-sort]: sorted by name,
             // the same code-point rule. (fromFile/ofPairs stay in given
             // order — there the order is the author's information,
-            // the YMap argument.)
+            // the DMap argument.)
             Session.envVarsIn (snap |> Option.defaultWith Session.envOverlay)
             |> Seq.sortWith (fun (a, _) (b, _) -> CodePoints.compare a b)
             |> Seq.map (fun (k, v) -> recordOf envVarDef [ VStr k; VStr v ]))
@@ -8081,7 +8081,7 @@ let private treeMembers: (string * Ty * Value) list = [
 ]
 
 // ---- the typeless yaml boundary [D:yaml-nodes] ----------------------------
-// Yaml.parse reads one document into the public Yaml union (structure
+// Yaml.parse reads one document into the public DNode union (structure
 // held whole, undeclared keys included — what typed RMW cannot do);
 // Yaml.merge applies a `yaml patch` district. Pure value ops — the file
 // round-trip is composition (File.read |> Yaml.parse |> Yaml.merge p
@@ -8092,19 +8092,19 @@ let private ymapPairs (xs: Value seq) : (string * Value) list =
     |> Seq.map (fun p ->
         match p with
         | VTuple [ VStr k; v ] -> k, v
-        | v -> unreachable $"a YMap pair is (string, Yaml): {formatValue v}")
+        | v -> unreachable $"a DMap pair is (string, DNode): {formatValue v}")
     |> List.ofSeq
 
-// structural node equality: YMap order-insensitive (a reordered mapping
-// is the same document), YSeq order-sensitive; seqs forced
+// structural node equality: DMap order-insensitive (a reordered mapping
+// is the same document), DSeq order-sensitive; seqs forced
 let rec private yamlEq (a: Value) (b: Value) : bool =
     match a, b with
-    | VUnion("YMap", Some(VSeq ap)), VUnion("YMap", Some(VSeq bp)) ->
+    | VUnion("DMap", Some(VSeq ap)), VUnion("DMap", Some(VSeq bp)) ->
         let al, bl = ymapPairs ap |> List.sortBy fst, ymapPairs bp |> List.sortBy fst
 
         al.Length = bl.Length
         && List.forall2 (fun (ka, va) (kb, vb) -> ka = kb && yamlEq va vb) al bl
-    | VUnion("YSeq", Some(VSeq ai)), VUnion("YSeq", Some(VSeq bi)) ->
+    | VUnion("DSeq", Some(VSeq ai)), VUnion("DSeq", Some(VSeq bi)) ->
         let al, bl = List.ofSeq ai, List.ofSeq bi
         al.Length = bl.Length && List.forall2 yamlEq al bl
     | VUnion(na, pa), VUnion(nb, pb) -> na = nb && pa = pb
@@ -8115,28 +8115,28 @@ let rec private yamlEq (a: Value) (b: Value) : bool =
 let rec private stripDrops (v: Value) : Value option =
     match v with
     | VUnion("|ydrop", _) -> None
-    | VUnion("YMap", Some(VSeq pairs)) ->
+    | VUnion("DMap", Some(VSeq pairs)) ->
         pairs
         |> Seq.choose (fun p ->
             match p with
             | VTuple [ VStr k; pv ] -> stripDrops pv |> Option.map (fun sv -> VTuple [ VStr k; sv ])
-            | v -> unreachable $"a YMap pair is (string, Yaml): {formatValue v}")
+            | v -> unreachable $"a DMap pair is (string, DNode): {formatValue v}")
         |> List.ofSeq
-        |> fun ps -> Some(VUnion("YMap", Some(VSeq(List.toSeq ps))))
-    | VUnion("YSeq", Some(VSeq items)) ->
+        |> fun ps -> Some(VUnion("DMap", Some(VSeq(List.toSeq ps))))
+    | VUnion("DSeq", Some(VSeq items)) ->
         items
         |> Seq.choose (fun i ->
             match i with
             | VUnion("|ydropitem", _) -> None
             | i -> stripDrops i)
         |> List.ofSeq
-        |> fun xs -> Some(VUnion("YSeq", Some(VSeq(List.toSeq xs))))
+        |> fun xs -> Some(VUnion("DSeq", Some(VSeq(List.toSeq xs))))
     | v -> Some v
 
 /// the merge key's value under a mapping item, when present
 let private keyValOf (by: string) (v: Value) : Value option =
     match v with
-    | VUnion("YMap", Some(VSeq pairs)) ->
+    | VUnion("DMap", Some(VSeq pairs)) ->
         pairs
         |> Seq.tryPick (fun p ->
             match p with
@@ -8154,12 +8154,12 @@ let rec private yamlMerge (by: string) (patch: Value) (target: Value) : Value =
     // would fold them)
     let fresh (p: Value) : Value option =
         match p with
-        | VUnion("YMap", Some _) -> Some(yamlMerge by p (VUnion("YMap", Some(VSeq Seq.empty))))
-        | VUnion("YSeq", Some _) -> Some(yamlMerge by p (VUnion("YSeq", Some(VSeq Seq.empty))))
+        | VUnion("DMap", Some _) -> Some(yamlMerge by p (VUnion("DMap", Some(VSeq Seq.empty))))
+        | VUnion("DSeq", Some _) -> Some(yamlMerge by p (VUnion("DSeq", Some(VSeq Seq.empty))))
         | p -> stripDrops p
 
     match patch, target with
-    | VUnion("YMap", Some(VSeq ppairs)), VUnion("YMap", Some(VSeq tpairs)) ->
+    | VUnion("DMap", Some(VSeq ppairs)), VUnion("DMap", Some(VSeq tpairs)) ->
         let merged =
             ymapPairs ppairs
             |> List.fold
@@ -8176,8 +8176,8 @@ let rec private yamlMerge (by: string) (patch: Value) (target: Value) : Value =
                             | None -> acc)
                 (ymapPairs tpairs)
 
-        VUnion("YMap", Some(VSeq(merged |> List.map (fun (k, v) -> VTuple [ VStr k; v ]) |> List.toSeq)))
-    | VUnion("YSeq", Some(VSeq pitems)), VUnion("YSeq", Some(VSeq titems)) ->
+        VUnion("DMap", Some(VSeq(merged |> List.map (fun (k, v) -> VTuple [ VStr k; v ]) |> List.toSeq)))
+    | VUnion("DSeq", Some(VSeq pitems)), VUnion("DSeq", Some(VSeq titems)) ->
         let merged =
             pitems
             |> Seq.fold
@@ -8217,10 +8217,10 @@ let rec private yamlMerge (by: string) (patch: Value) (target: Value) : Value =
                             | None -> acc)
                 (List.ofSeq titems)
 
-        VUnion("YSeq", Some(VSeq(List.toSeq merged)))
+        VUnion("DSeq", Some(VSeq(List.toSeq merged)))
     // a structured patch over a different target shape replaces it
     // fresh (the source-shape-wins law); scalars replace outright
-    | p, _ -> fresh p |> Option.defaultValue (VUnion("YNull", None))
+    | p, _ -> fresh p |> Option.defaultValue (VUnion("DNull", None))
 
 let private yamlParseImpl: Value =
     VBuiltin(fun v ->
@@ -8274,14 +8274,14 @@ let private inferShapeImpl (fmt: Infer.Format) : Value =
 let private yamlPlainImpl: Value =
     VBuiltin(fun v ->
         match v with
-        | VStr "" -> VUnion("YStr", Some(VStr ""))
+        | VStr "" -> VUnion("DStr", Some(VStr ""))
         | VStr s -> yamlScalarValue s false
         | v -> unreachable $"the checker rejects 'Yaml.plain' on {formatValue v}")
 
 let private yamlModuleMembers: (string * Ty * Value) list = [
-    "parse", TFun(TSeq TStr, TNamed("Yaml", [])), yamlParseImpl
-    "plain", TFun(TStr, TNamed("Yaml", [])), yamlPlainImpl
-    "merge", TFun(TNamed("YamlPatch", []), TFun(TNamed("Yaml", []), TNamed("Yaml", []))), yamlMergeImpl
+    "parse", TFun(TSeq TStr, TNamed("DNode", [])), yamlParseImpl
+    "plain", TFun(TStr, TNamed("DNode", [])), yamlPlainImpl
+    "merge", TFun(TNamed("YamlPatch", []), TFun(TNamed("DNode", []), TNamed("DNode", []))), yamlMergeImpl
     "inferShape", TFun(TSeq TStr, TStr), inferShapeImpl Infer.Yaml
 ]
 
@@ -10303,9 +10303,9 @@ let builtinDocs: Lazy<Map<string, BuiltinDoc>> =
                 (Some "Use it as a pipe stage: `File.read \"Cargo.toml\" |> from toml Cargo`.")
             "from node",
             bd
-                "Read a `Yaml` node into a declared record, the same way `from yaml` does: nested records for maps, seqs for sequences, Option for a key that may be missing, [<Wire \"key\">] for a key that differs from its field, a tagged union by its tag. The node can come from `Yaml.parse` or be built in a script, so a function that turns any text into nodes gets typed reading for free. An error names the field path. One node gives one value; map it over many."
+                "Read a `DNode` into a declared record, the same way `from yaml` does: nested records for maps, seqs for sequences, Option for a key that may be missing, [<Wire \"key\">] for a key that differs from its field, a tagged union by its tag. The node can come from `Yaml.parse` or be built in a script, so a function that turns any text into nodes gets typed reading for free. An error names the field path. One node gives one value; map it over many."
                 None
-                (Some "Use it as a pipe stage: `YMap [(\"n\", YInt 1)] |> from node Tick`.")
+                (Some "Use it as a pipe stage: `DMap [(\"n\", DInt 1)] |> from node Tick`.")
             "from xml",
             bd
                 "Parse one XML document (a .csproj, .slnx or any XML) into a declared record. The root element is the record, and each field matches a child element by local name (a default xmlns is ignored). Use [<Attr>] to read an attribute, [<Elem \"X\">] for a repeated child, and a nested record for a child element. All values are text: fields are string, Option<string>, a record, or a seq of these, so declare a number as string and convert it with Str.toInt. Reading only; there is no `to xml`."
@@ -10329,13 +10329,13 @@ let builtinDocs: Lazy<Map<string, BuiltinDoc>> =
                 (Some "Use it as a pipe stage: `orders |> to csv |> File.write \"orders.csv\"`.")
             "Yaml.parse",
             (bd
-                "Parse one YAML document (the same strict subset) into Yaml nodes without a declared type. Every key is kept, including ones `from yaml T` would drop. Scalar types follow the same rules as in a `yaml` block: unquoted true/3/1.5 become YBool/YInt/YFloat, quoted or block scalars become YStr, and empty values become YNull."
+                "Parse one YAML document (the same strict subset) into DNodes without a declared type. Every key is kept, including ones `from yaml T` would drop. Scalar types follow the same rules as in a `yaml` block: unquoted true/3/1.5 become DBool/DInt/DFloat, quoted or block scalars become DStr, and empty values become DNull."
                 (Some "[\"replicas: 3\"] |> Yaml.parse")
                 None
              |> named [ "lines" ])
             "Yaml.plain",
             (bd
-                "The node a piece of text is when nothing says its type, read as an unquoted YAML scalar is: \"80\" is a YInt, \"0.5\" a YFloat, \"true\" a YBool and anything else a YStr. For a function that splits text into keys and values and leaves the typing to `from node T`: a field declared `int` takes \"80\", a field declared `string` takes it too, as its text. Empty text is an empty string."
+                "The node a piece of text is when nothing says its type, read as an unquoted YAML scalar is: \"80\" is a DInt, \"0.5\" a DFloat, \"true\" a DBool and anything else a DStr. For a function that splits text into keys and values and leaves the typing to `from node T`: a field declared `int` takes \"80\", a field declared `string` takes it too, as its text. Empty text is an empty string."
                 (Some "Yaml.plain \"80\"")
                 None
              |> named [ "text" ])
@@ -10498,9 +10498,9 @@ let builtinDocs: Lazy<Map<string, BuiltinDoc>> =
                 "repeat's options: interval between runs (required) and timeout, an optional ceiling (default None). `repeat interval=1s` sets them."
                 None
                 None
-            "Yaml",
+            "DNode",
             bd
-                "A YAML node of any shape: YStr, YInt, YFloat, YBool, YNull, YSeq or YMap (keys in document order). `Yaml.parse` reads one, a `Yaml` field holds a subtree whole, and `to yaml` writes it back."
+                "A data node of any shape: DStr, DInt, DFloat, DBool, DNull, DSeq or DMap (keys in document order). `Yaml.parse` reads one, a `DNode` field holds a subtree whole, and `to yaml` writes it back."
                 None
                 None
             "UuidNamespaces",

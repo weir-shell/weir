@@ -122,7 +122,7 @@ let events lines =
         let fields = block |> Seq.choose (function | Regex @"^([^:]+): ?(.*)$" (k, v) -> Some (k, v) | _ -> None) |> Seq.freeze
         let data = fields |> Seq.where (fun (k, _) -> k == "data") |> Seq.map (fun (_, v) -> v) |> Str.join "\n"
         let rest = fields |> Seq.where (fun (k, _) -> k <> "data") |> Seq.map (fun (k, v) -> (k, Yaml.plain v))
-        YMap (Seq.append [("data", YStr data)] rest |> Seq.freeze) |> from node Event)
+        DMap (Seq.append [("data", DStr data)] rest |> Seq.freeze) |> from node Event)
 
 let feed = Seq.initInfinite (fun i -> [": keep-alive"; "event: tick"; $"id: {i}"; $"data: {{\"n\": {i}}}"; ""]) |> Seq.collect id
 let app = fun rq -> feed |> Reply.lines 200

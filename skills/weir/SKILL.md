@@ -2016,7 +2016,7 @@ type Bad = C of int
   `seq<string * T>` mapping (an object whose keys are DATA — k8s
   `data`/`labels`: reads as pairs in document order, writes back as
   ONE object, an empty one `{}`), a
-  `Map<string, T>` of one, or an opaque `Yaml` node —
+  `Map<string, T>` of one, or an opaque `DNode` —
   any subtree read whole and written back as the JSON it denotes.
   AT THE WIRE a `Map`'s keys are strings ONLY (a
   `Map<int, …>` field, slot or `to json` teaches the conversion). The
@@ -2072,14 +2072,14 @@ m |> to json |> Seq.iter print // JSON object keys are strings — show the key 
   side pairs the same way: `value |> to yaml` writes
   ONE document (a record is a mapping, a seq a SEQUENCE document, a
   pair-seq ONE mapping); `xs |> to yaml stream` writes one document
-  per element. `None` fields omit. `Yaml` nodes
-  (`YStr`/`YInt`/`YFloat`/`YBool`/`YNull`/`YSeq`/`YMap`; `YMap [("k",
-  YStr "v")]`) render directly; record fields render in DECLARATION
+  per element. `None` fields omit. `DNode`
+  (`DStr`/`DInt`/`DFloat`/`DBool`/`DNull`/`DSeq`/`DMap`; `DMap [("k",
+  DStr "v")]`) render directly; record fields render in DECLARATION
   order. THE SUBSET: bool is EXACTLY true/false;
   `null`/`~`/an empty value is `None`, quoted `"null"` a string;
   numbers are YAML 1.2 core (a LEADING ZERO,
   `0644`, refuses into an `int` field — write `0o644`, `644`, or quote
-  it; a `Yaml` node keeps such a number's text); indentation is SPACES
+  it; a `DNode` keeps such a number's text); indentation is SPACES
   only; literal block scalars `|`/`|-` and multi-line quoted scalars
   read; anchors, POPULATED flow collections (`{a: 1}`, `[1, 2]` —
   only the empty `{}`/`[]` read) and folded `>`/`|+` scalars reject.
@@ -2100,7 +2100,7 @@ m |> to json |> Seq.iter print // JSON object keys are strings — show the key 
   it are bytes; templated content interpolates upstream and splices
   as a whole value. Paste a manifest, replace values with `$`.
 - `yaml patch` — edit YAML you did not fully declare:
-  `Yaml.parse` reads ONE document into `Yaml` nodes (typeless —
+  `Yaml.parse` reads ONE document into `DNode` (typeless —
   undeclared keys included, where `from yaml T` would drop them on a
   rewrite), and `Yaml.merge` applies a `yaml patch` block: the patch's
   STRUCTURE is the address (no path language). Maps upsert
@@ -2119,7 +2119,7 @@ m |> to json |> Seq.iter print // JSON object keys are strings — show the key 
   user-owned decl-only module at `.weir/types/<name>.weir`; import it
   with `import "weir:<name>" as X` (the slot takes `X.Name`, or the
   bare name while no other import declares it). Where the schema
-  cannot decide (a mixed-kind field drafts `Yaml`; validation keywords
+  cannot decide (a mixed-kind field drafts `DNode`; validation keywords
   are accepted but NOT enforced) the file carries a `// note:` line,
   never a silent guess — the mapping is in docs/tooling.md, "Types
   from a schema". `from table` stays the tier for tools with no schema
@@ -2159,10 +2159,11 @@ let p = yaml patch
         tier: $-
 doc |> Yaml.merge p |> to yaml |> Seq.iter print
 ```
-- `node |> from node T` reads ONE `Yaml` node (built, or from
+- `node |> from node T` reads ONE `DNode` (built, or from
   `Yaml.parse`) into a record or tagged union by the YAML field law;
   errors name the field path. Many: `nodes |> Seq.map (from node T)`.
-  A `YStr` never fits `int`/`bool`; `Yaml.plain "80"` is untyped text.
+  A `DStr` never fits `int`/`bool`; `Yaml.plain "80"` is untyped text.
+  The older names still read: type `Yaml`, cases `YStr` … `YMap`.
 - TOML is a READ-ONLY typed boundary: `from toml T` reads
   ONE document (TOML 1.1, so 1.0 too) into a record or tagged union —
   the YAML field law (records, seqs, `Option`, `[<Wire "key">]`,
@@ -2303,7 +2304,7 @@ print $"{pods |> Seq.head |> _.node}"
   the repair): start with the block and pipe it on its closing line,
   `|> File.write p` — a `|>` on the line that closes the block (at or
   left of the marker) composes with the whole block. The `yaml` block
-  behaves the same (its value is a `Yaml` node).
+  behaves the same (its value is a `DNode`).
 
 ```weir
 ["a"; "b"] |> Seq.iter print
@@ -3169,4 +3170,4 @@ the checker's own environment — same contract as above:
 - type `ServerEvent`: { `id` `data` }
 - type `ServerConfig`: { `bind` `port` `maxConcurrent` `maxQueued` `bodyTimeout` `maxBody` `handler` }
 - type `UuidNamespaces`: { `dns` `url` `oid` `x500` }
-- type `Yaml`: `YStr` `YInt` `YFloat` `YBool` `YNull` `YSeq` `YMap`
+- type `DNode`: `DStr` `DInt` `DFloat` `DBool` `DNull` `DSeq` `DMap`

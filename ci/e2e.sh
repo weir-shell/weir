@@ -684,7 +684,7 @@ echo "e2e ok: a value before | and is refused at check and at run alike"
 printf 'let y =  yaml\n    a: 1\nprint (show y)\n' > "$vcdir/ym.weir"
 $BIN check "$vcdir/ym.weir" >/dev/null 2>&1 || fail "check: '=  yaml' arms the district"
 out=$($BIN "$vcdir/ym.weir" 2>&1) || fail "run: '=  yaml' arms the district: $out"
-expect "a doubled blank before yaml still arms the district" 'YInt 1' "$out"
+expect "a doubled blank before yaml still arms the district" 'DInt 1' "$out"
 # a command line's quoted word after ':' is argv, never a type tick [D:tyvar-tick-line]
 printf "echo key: 'it // works'\n" > "$vcdir/tk.weir"
 $BIN check "$vcdir/tk.weir" >/dev/null 2>&1 || fail "check: a quoted argv word after ':' parses"
@@ -7625,28 +7625,28 @@ echo "e2e ok: from toml — Cargo/pyproject on disk, Wire, Iso8601, located dupl
 rm -rf "$tdir"
 
 # [D:json-depth] [D:json-yaml-dupkeys]: a valid document past 64 levels
-# reads; past 100 it names the depth; a repeated key into a Yaml node
+# reads; past 100 it names the depth; a repeated key into a DNode
 # last-wins, so to yaml writes YAML weir reads back
 jdir=$(mkweirtmp)
 python3 -I - "$jdir" <<'PYEOF'
 import sys
 d = lambda n: '{\\"a\\":' * n + '1' + '}' * n
 for n in (65, 101):
-    open(sys.argv[1] + '/d%d.weir' % n, 'w').write('type N = { a: Yaml }\nlet _r = ["' + d(n) + '"] |> from json N\nprint "read"\n')
+    open(sys.argv[1] + '/d%d.weir' % n, 'w').write('type N = { a: DNode }\nlet _r = ["' + d(n) + '"] |> from json N\nprint "read"\n')
 PYEOF
 out=$($BIN "$jdir/d65.weir" 2>&1) || fail "a 65-deep JSON document must read: $out"
 [ "$out" = "read" ] || fail "the 65-deep read: $out"
 out=$($BIN "$jdir/d101.weir" 2>&1) && fail "a 101-deep document must refuse" || true
 echo "$out" | grep -qF "valid JSON, but it nests deeper than 100 levels" || fail "the depth is named: $out"
 cat > "$jdir/dup.weir" <<'WEOF'
-type R = { v: Yaml }
+type R = { v: DNode }
 let r = ["{\"v\": {\"a\": 1, \"b\": 2, \"a\": 3}}"] |> from json R
 r |> to yaml |> from yaml R |> to json |> Seq.iter print
 WEOF
-out=$($BIN "$jdir/dup.weir" 2>&1) || fail "a repeated key into Yaml must round-trip: $out"
+out=$($BIN "$jdir/dup.weir" 2>&1) || fail "a repeated key into DNode must round-trip: $out"
 [ "$out" = '{"v":{"a":3,"b":2}}' ] || fail "last value, first position: $out"
 rm -rf "$jdir"
-echo "e2e ok: from json — 65-deep reads, 101-deep names the depth, a repeated key into Yaml last-wins"
+echo "e2e ok: from json — 65-deep reads, 101-deep names the depth, a repeated key into DNode last-wins"
 
 # [D:yaml-empty-doc] [D:mapping-dupkeys]: an all-None record writes {},
 # an empty top-level seq [], and the stream keeps every document; a
@@ -7819,12 +7819,12 @@ tinf=$(printf '%s\n%s\n%s\n%s\n%s\n' \
   'let tsample = ["NAME    STATUS    RESTARTS"; "web-1   Running   0"; "db-0    Pending   3"]' \
   '#infer tsample |> from table as Pod' \
   'tsample |> from table Pod |> Seq.where (fun p -> p.restarts > 0) |> Seq.map (fun p -> p.name) |> Seq.length |> show' \
-  '#infer tsample |> from table as Yaml' \
+  '#infer tsample |> from table as DNode' \
   '#quit' | $BIN)
 echo "$tinf" | grep -qF "defined: Pod (1 type)" || fail "#infer it |> from table did not define the row type: $tinf"
 echo "$tinf" | grep -qF "read the value as 'seq<Pod>'" || fail "#infer it |> from table lost the seq note: $tinf"
 echo "$tinf" | grep -qF '"1" : string' || fail "the injected type must read typed rows: $tinf"
-echo "$tinf" | grep -qF "'Yaml' is a built-in type" || fail "the as-name guard must refuse a builtin landing: $tinf"
+echo "$tinf" | grep -qF "'DNode' is a built-in type" || fail "the as-name guard must refuse a builtin landing: $tinf"
 echo "e2e ok: #infer it |> from table — drafts, injects, reads in one session; the as-name guard holds"
 
 # --- the CSV boundary [D:csv-adapter]: a file read into typed rows —
@@ -8077,7 +8077,7 @@ mdir=$(mkweirtmp)
 cat > "$mdir/pmod.weir" <<'WEOF'
 module Pmod
 
-let addRes : string -> Yaml -> Yaml
+let addRes : string -> DNode -> DNode
 
 let addRes resPath doc =
     let p = yaml patch
@@ -11420,11 +11420,11 @@ type Meta = { name: string; namespace: string; labels: seq<string * string>; own
 type Env = { name: string; value: string }
 type Port = { containerPort: int; protocol: string }
 type Mount = { name: string; mountPath: string }
-type Container = { name: string; image: string; args: seq<string>; env: seq<Env>; ports: seq<Port>; resources: Yaml; volumeMounts: seq<Mount>; securityContext: Yaml }
+type Container = { name: string; image: string; args: seq<string>; env: seq<Env>; ports: seq<Port>; resources: DNode; volumeMounts: seq<Mount>; securityContext: DNode }
 type Tol = { key: string; operator: string; effect: string; tolerationSeconds: int }
-type Volume = { name: string; emptyDir: Yaml }
+type Volume = { name: string; emptyDir: DNode }
 type Cond = { [<Wire "type">] kind: string; status: string; message: string }
-type CStat = { name: string; ready: bool; restartCount: int; lastState: Yaml }
+type CStat = { name: string; ready: bool; restartCount: int; lastState: DNode }
 type Spec = { containers: seq<Container>; tolerations: seq<Tol>; volumes: seq<Volume> }
 type Status = { phase: string; conditions: seq<Cond>; containerStatuses: seq<CStat>; message: string; reason: string }
 type Item = { apiVersion: string; kind: string; metadata: Meta; spec: Spec; status: Status }
@@ -11445,7 +11445,7 @@ out=$(cd "$ydir" && $BIN infer.weir)
 expect "a real kubectl List (zero-indent block seqs, nested) reads on the AOT binary" "items: 1 kind: List" "$out"
 expect "nested zero-indent seqs inside a seq item's map read (containers/args/ports)" "container: nginx args: 2 port: 80" "$out"
 expect "a same-indent ownerReferences seq under metadata reads" "owner: ReplicaSet" "$out"
-expect "an empty flow {} reads into a Yaml field as YMap []" "resources: YMap ([])" "$out"
+expect "an empty flow {} reads into a DNode field as DMap []" "resources: DMap ([])" "$out"
 # [D:quoted-fold] the kubectl message forms: single-line quoted with
 # colons inside, and the multi-line quoted continuation (single and
 # double quoted) — the fold is one space per break
@@ -11454,7 +11454,7 @@ expect "a multi-line DOUBLE-quoted message folds to one line" "sched: 0/3 nodes 
 expect "a multi-line single-quoted eviction message folds to one line" "evict: The node was low on resource: ephemeral-storage. Threshold quantity: 25462616238, available: 24515828Ki. Container was using 54204Ki, request is 0. " "$out"
 
 # the real file infers clean end-to-end: zero-indent seqs + empty flow
-# together, empty {} → opaque Yaml with a note (never a silent shape)
+# together, empty {} → opaque DNode with a note (never a silent shape)
 cat > "$ydir/inferdecl.weir" <<'WEOF'
 let text = File.read "kubectl-list.yaml" |> Seq.freeze
 print (Yaml.inferShape text)
@@ -11506,25 +11506,25 @@ out=$(cd "$ydir" && $BIN roundtrip.weir 2>&1)
 expect "the inferred open-mapping draft CHECKS and READS real label data as pairs" "web linux nginx yes" "$out"
 
 # empty flow forms, both positions: {} → empty mapping, [] → empty seq
-printf 'type R = { m: Yaml; s: seq<string> }\nlet r = ["m: {}"; "s: []"] |> from yaml R\nprint $"{show r.m} {show (Seq.length r.s)}"\n' > "$ydir/ef.weir"
+printf 'type R = { m: DNode; s: seq<string> }\nlet r = ["m: {}"; "s: []"] |> from yaml R\nprint $"{show r.m} {show (Seq.length r.s)}"\n' > "$ydir/ef.weir"
 out=$($BIN "$ydir/ef.weir")
-expect "empty flow as map values: {} → YMap [], [] → empty seq" "YMap ([]) 0" "$out"
+expect "empty flow as map values: {} → DMap [], [] → empty seq" "DMap ([]) 0" "$out"
 printf 'let d = ["- {}"; "- []"] |> Yaml.parse\nprint (show d)\n' > "$ydir/efseq.weir"
 out=$($BIN "$ydir/efseq.weir")
-expect "empty flow as sequence items parses ({} → YMap [], [] → YSeq [])" "YSeq ([YMap ([]); YSeq ([])])" "$out"
+expect "empty flow as sequence items parses ({} → DMap [], [] → DSeq [])" "DSeq ([DMap ([]); DSeq ([])])" "$out"
 
-# empty flow roundtrips: {} renders back as {}, reads back as YMap []
-printf 'type R = { m: Yaml }\nlet r = ["m: {}"] |> from yaml R\nlet back = r |> to yaml\nback |> Seq.iter print\nlet r2 = back |> from yaml R\nprint (show r2.m)\n' > "$ydir/efrt.weir"
+# empty flow roundtrips: {} renders back as {}, reads back as DMap []
+printf 'type R = { m: DNode }\nlet r = ["m: {}"] |> from yaml R\nlet back = r |> to yaml\nback |> Seq.iter print\nlet r2 = back |> from yaml R\nprint (show r2.m)\n' > "$ydir/efrt.weir"
 out=$($BIN "$ydir/efrt.weir")
-expect "an empty {} round-trips: renders {} and reads back YMap []" 'm: {}
-YMap ([])' "$out"
+expect "an empty {} round-trips: renders {} and reads back DMap []" 'm: {}
+DMap ([])' "$out"
 
 # populated flow stays rejected — the ambiguity that justifies block-only
 # fires at one-or-more elements; only the empty forms are the exception
-printf 'type R = { m: Yaml }\nlet r = ["m: {a: 1}"] |> from yaml R\nprint (show r.m)\n' > "$ydir/pop.weir"
+printf 'type R = { m: DNode }\nlet r = ["m: {a: 1}"] |> from yaml R\nprint (show r.m)\n' > "$ydir/pop.weir"
 out=$($BIN "$ydir/pop.weir" 2>&1 || true)
 expect "populated flow {a: 1} still rejects with the subset teaching" "flow style is outside the yaml subset" "$out"
-printf 'type R = { s: Yaml }\nlet r = ["s: [1, 2]"] |> from yaml R\nprint (show r.s)\n' > "$ydir/pop2.weir"
+printf 'type R = { s: DNode }\nlet r = ["s: [1, 2]"] |> from yaml R\nprint (show r.s)\n' > "$ydir/pop2.weir"
 out=$($BIN "$ydir/pop2.weir" 2>&1 || true)
 expect "populated flow [1, 2] still rejects with the subset teaching" "flow style is outside the yaml subset" "$out"
 
@@ -11687,7 +11687,7 @@ hbdir=$(mkweirtmp)
 $BIN check "$hbdir/hostile.weir" || fail "hostile-byte fixture must check clean"
 
 cat > "$hbdir/expected.txt" <<'HEOF'
-YMap ([("data", YMap ([("hostile.txt", YStr "#!/bin/sh\n# comment-shaped\n// weir comment as data\n/// weir doc as data\n\n\necho\tmid-line tab content\n---\ntrailing spaces   \n$name and $(1 + 2)\nfor x in xs\n    more indented\n{ [ unbalanced ( brackets\nback to base\n")]))])
+DMap ([("data", DMap ([("hostile.txt", DStr "#!/bin/sh\n# comment-shaped\n// weir comment as data\n/// weir doc as data\n\n\necho\tmid-line tab content\n---\ntrailing spaces   \n$name and $(1 + 2)\nfor x in xs\n    more indented\n{ [ unbalanced ( brackets\nback to base\n")]))])
 HEOF
 $BIN "$hbdir/hostile.weir" > "$hbdir/got.txt"
 cmp -s "$hbdir/expected.txt" "$hbdir/got.txt" || {
@@ -12610,8 +12610,8 @@ cat > "$gtdir/serve/svc.json" <<'JEOF'
 JEOF
 ( cd "$gtdir/proj" && $BIN schema add http://127.0.0.1:$gtport/svc.json --as svc ) >/dev/null || fail "schema add over validation keywords"
 # [D:schema-num-or-string] [D:schema-enum-kind] [D:schema-const-format]:
-# number-or-string and format int-or-string draft Yaml, a typed enum its
-# type, a mixed enum Yaml; a root $id, const and contentEncoding vendor
+# number-or-string and format int-or-string draft DNode, a typed enum its
+# type, a mixed enum DNode; a root $id, const and contentEncoding vendor
 cat > "$gtdir/serve/r2.json" <<'JEOF'
 {"$id":"https://example.com/r2.json","type":"object","required":["on","ratio"],"properties":{"cpu":{"oneOf":[{"type":["string","null"]},{"type":["number","null"]}]},"port":{"type":"string","format":"int-or-string"},"on":{"type":"boolean","enum":[true]},"ratio":{"type":"number","enum":[0.5,1.5]},"mode":{"enum":["a",1]},"kind":{"type":"string","const":"Deployment"},"blob":{"type":"string","contentEncoding":"base64","format":"byte"}}}
 JEOF
@@ -12702,7 +12702,7 @@ echo "e2e ok: schema types refusals — scalar top, unlocked name, lowercase --a
 
 ( cd "$gtdir/proj" && $BIN schema types svc ) >/dev/null || fail "schema types svc"
 svcmod="$gtdir/proj/.weir/types/svc.weir"
-grep -qF "port: Option<Yaml>" "$svcmod" || fail "int-or-string drafts Yaml: $(cat "$svcmod")"
+grep -qF "port: Option<DNode>" "$svcmod" || fail "int-or-string drafts DNode: $(cat "$svcmod")"
 grep -qF "level: int" "$svcmod" || fail "an integer enum drafts int: $(cat "$svcmod")"
 grep -qF "// note: not enforced: minLength on name" "$svcmod" || fail "the minLength note: $(cat "$svcmod")"
 grep -qF "// note: not enforced: uniqueItems on tags" "$svcmod" || fail "the uniqueItems note: $(cat "$svcmod")"
@@ -12716,11 +12716,11 @@ WEOF
 out=$( cd "$gtdir/proj" && $BIN svc.weir 2>&1 ) || fail "the svc types read json and yaml: $out"
 echo "$out" | grep -qF '"port":8080' || fail "json keeps 8080 an int: $out"
 echo "$out" | grep -qxF "port: 8080" || fail "yaml writes 8080 unquoted: $out"
-echo "e2e ok: schema types — validation keywords noted, int-or-string as Yaml, an integer enum as int"
+echo "e2e ok: schema types — validation keywords noted, int-or-string as DNode, an integer enum as int"
 ( cd "$gtdir/proj" && $BIN schema types r2 ) >/dev/null || fail "schema types r2"
 r2mod="$gtdir/proj/.weir/types/r2.weir"
-for want in "cpu: Option<Yaml>" "port: Option<Yaml>" "on: bool" "ratio: float" "mode: Option<Yaml>" "kind: Option<string>" \
-    "// note: port: format int-or-string — drafted Yaml" "// note: not enforced: const on kind" \
+for want in "cpu: Option<DNode>" "port: Option<DNode>" "on: bool" "ratio: float" "mode: Option<DNode>" "kind: Option<string>" \
+    "// note: port: format int-or-string — drafted DNode" "// note: not enforced: const on kind" \
     "// note: not enforced: contentEncoding on blob" "// note: not enforced: format on blob"; do
     grep -qF "$want" "$r2mod" || fail "r2 drafts '$want': $(cat "$r2mod")"
 done
@@ -12731,7 +12731,7 @@ j |> to json |> Seq.iter print
 WEOF
 out=$( cd "$gtdir/proj" && $BIN r2.weir 2>&1 ) || fail "the r2 types read the document's own values: $out"
 [ "$out" = '{"cpu":1.5,"mode":1,"on":true,"port":8080,"ratio":0.5}' ] || fail "the r2 round trip: $out"
-echo "e2e ok: schema types — number-or-string and format int-or-string as Yaml, typed and mixed enums, \$id/const/content keywords noted"
+echo "e2e ok: schema types — number-or-string and format int-or-string as DNode, typed and mixed enums, \$id/const/content keywords noted"
 ( cd "$gtdir/proj" && $BIN schema types starship ) >/dev/null || fail "schema types starship"
 # TMPDIR is the POSIX spelling; Windows reads TMP
 if [ "$IS_WINDOWS" != 1 ]; then
@@ -12741,8 +12741,8 @@ if [ "$IS_WINDOWS" != 1 ]; then
     expect "the repair is named" "point TMPDIR at a writable directory" "$out"
 fi
 ssmod="$gtdir/proj/.weir/types/starship.weir"
-for want in "shell: Option<Yaml>" "python_binary: Option<Yaml>" "command: Option<string>" \
-    "// note: VecOr_string: anyOf allows array/string — drafted Yaml; a string reads as YStr s, a sequence as YSeq items"; do
+for want in "shell: Option<DNode>" "python_binary: Option<DNode>" "command: Option<string>" \
+    "// note: VecOr_string: anyOf allows array/string — drafted DNode; a string reads as DStr s, a sequence as DSeq items"; do
     grep -qF "$want" "$ssmod" || fail "starship drafts '$want': $(cat "$ssmod")"
 done
 grep -qF "FIRST variant" "$ssmod" && fail "a string-or-array anyOf must not draft its first variant: $(cat "$ssmod")"
@@ -12755,10 +12755,10 @@ print $"{many.custom}"
 many |> to json |> Seq.iter print
 WEOF
 out=$( cd "$gtdir/proj" && $BIN ss.weir 2>&1 ) || fail "the starship types read a string and an array shell: $out"
-echo "$out" | grep -qF 'YStr "bash"' || fail "a string shell reads as YStr: $out"
-echo "$out" | grep -qF 'YSeq' || fail "an array shell reads as YSeq: $out"
+echo "$out" | grep -qF 'DStr "bash"' || fail "a string shell reads as DStr: $out"
+echo "$out" | grep -qF 'DSeq' || fail "an array shell reads as DSeq: $out"
 echo "$out" | grep -qF '"python_binary":["python3",["py","-3"]]' || fail "python_binary round-trips: $out"
-echo "e2e ok: schema types — a string-or-array anyOf drafts Yaml with a note, and reads both kinds (starship) [D:schema-anyof-mixed]"
+echo "e2e ok: schema types — a string-or-array anyOf drafts DNode with a note, and reads both kinds (starship) [D:schema-anyof-mixed]"
 
 # --out -: stdout, nothing written; --as renames the top type
 ( cd "$gtdir/proj" && $BIN schema types pod --as Manifest --out - ) | grep -qF "type Manifest = {" || fail "--as + --out - streams the renamed module"
@@ -15109,15 +15109,15 @@ echo "e2e ok: Seq.splitWhen — blocks between marker lines, marker dropped, emp
 # ---- from node T: the typed reading over a node [D:from-node] --------------
 fn=$($BIN -e 'type Port = { name: string; port: int }
 type Svc = { name: string; ports: seq<Port>; note: Option<string> }
-let node = YMap [("name", YStr "api"); ("ports", YSeq [YMap [("name", YStr "http"); ("port", YInt 80)]])]
+let node = DMap [("name", DStr "api"); ("ports", DSeq [DMap [("name", DStr "http"); ("port", DInt 80)]])]
 let s = node |> from node Svc
 let parsed = ["name: db"; "port: 5432"] |> Yaml.parse |> from node Port
 print $"{s.name} {s.ports |> Seq.map (fun p -> p.port) |> Seq.sum} {show s.note} {parsed.port}"' 2>&1) || fail "from node must read a node into a record: $fn"
 [ "$fn" = "api 80 None 5432" ] || fail "from node drifted: $fn"
 fn=$($BIN -e 'type Port = { name: string; port: int }
 type Svc = { name: string; ports: seq<Port> }
-print (show (YMap [("name", YStr "api"); ("ports", YSeq [YMap [("name", YStr "http"); ("port", YStr "eighty")]])] |> from node Svc))' 2>&1) && fail "a YStr in an int field must be refused: $fn"
-echo "$fn" | grep -qF 'from node: ports[0].port: a YStr is a string; this field expects int' || fail "from node must name the field path: $fn"
+print (show (DMap [("name", DStr "api"); ("ports", DSeq [DMap [("name", DStr "http"); ("port", DStr "eighty")]])] |> from node Svc))' 2>&1) && fail "a DStr in an int field must be refused: $fn"
+echo "$fn" | grep -qF 'from node: ports[0].port: a DStr is a string; this field expects int' || fail "from node must name the field path: $fn"
 echo "e2e ok: from node — a built or parsed node reads as the declared record; a failure names the field path"
 
 # ---- Str.fields: the piped-column idiom on the shipped binary [D:str-fields]
@@ -18644,10 +18644,10 @@ WEOF
 out=$($BIN "$s6dir/parse.weir" 2>&1) && fail "a 5000-deep ladder must be refused, not parsed: $out" || true
 echo "$out" | grep -qF "yaml nesting is too deep (limit 500)" || fail "parser depth cap message: $out"
 echo "e2e ok: STRIX-6 — a 5000-deep yaml ladder hits the parser cap (no hang)"
-# a Seq.fold-nested YSeq ~100k deep is the StackOverflow (exit 134) shape;
+# a Seq.fold-nested DSeq ~100k deep is the StackOverflow (exit 134) shape;
 # the emitter caps at 1000 and fails clean (exit 1).
 cat >"$s6dir/emit.weir" <<WEOF
-let deep = [1..100000] |> Seq.fold (fun acc _ -> YSeq [acc]) (YInt 1)
+let deep = [1..100000] |> Seq.fold (fun acc _ -> DSeq [acc]) (DInt 1)
 deep |> to yaml |> Seq.length |> print
 WEOF
 out=$($BIN "$s6dir/emit.weir" 2>&1) && fail "a 100k-deep value must be refused, not emitted: $out" || true
