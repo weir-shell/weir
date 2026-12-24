@@ -205,7 +205,7 @@ and TypedKind =
     | TETry of body: TypedExpr * mode: TryMode
     // `e |> orFail [msg]` [D:orfail-form]: `site` is a unit node at the
     // form, so a raise there has a mapped position
-    | TEOrFail of body: TypedExpr * message: TypedExpr option * site: TypedExpr
+    | TEOrFail of body: TypedExpr * message: TypedExpr option * site: Span
     | TETo of
         format: string *
         renames: Map<string, Map<string, string>> *
@@ -4847,14 +4847,8 @@ let rec private infer (ctx: Ctx) (env: TypeEnv) (expr: Expr) : Result<TypedExpr,
                         $"{shapes}, and the type of its left side is not known yet — use it where the value's type is fixed (a call's result, a matched value)"
                 | t -> err site $"{shapes}; this is {formatTy (finalTy ctx t)}"
 
-            let tsite = {
-                Kind = TEUnit
-                Ty = TUnit
-                Span = site
-            }
-
             return {
-                Kind = TEOrFail(tb, tm, tsite)
+                Kind = TEOrFail(tb, tm, site)
                 Ty = ty
                 Span = expr.Span
             }
@@ -9152,12 +9146,11 @@ let rec private finalizeExpr (ctx: Ctx) (te: TypedExpr) : TypedExpr =
         | TEOrFail(b, m, site) ->
             let b' = fin b
             let m' = shareOpt fin m
-            let site' = fin site
 
-            if same b' b && same m' m && same site' site then
+            if same b' b && same m' m then
                 k0
             else
-                TEOrFail(b', m', site')
+                TEOrFail(b', m', site)
         | TEEnvLoad _
         | TEArgsLoad _ -> k0
         | leaf -> leaf
@@ -9492,7 +9485,7 @@ let childExprs (te: TypedExpr) : TypedExpr list =
     | TEFromNode _
     | TETo _ -> []
     | TETry(b, _) -> [ b ]
-    | TEOrFail(b, m, site) -> b :: (Option.toList m @ [ site ])
+    | TEOrFail(b, m, _) -> b :: Option.toList m
     | TELet(_, _, v, b) -> [ v; b ]
     | TELetPat(_, v, b) -> [ v; b ]
     | TELambda(_, _, b) -> [ b ]
@@ -9601,13 +9594,10 @@ let tryPickChild (f: TypedExpr -> 'a option) (te: TypedExpr) : 'a option =
     | TEFloat _
     | TESize _ -> None
     | TETry(b, _) -> f b
-    | TEOrFail(b, m, site) ->
+    | TEOrFail(b, m, _) ->
         match f b with
         | Some _ as r -> r
-        | None ->
-            match ofOpt m with
-            | Some _ as r -> r
-            | None -> f site
+        | None -> ofOpt m
     | TELet(_, _, v, b) -> two v b
     | TELetPat(_, v, b) -> two v b
     | TELambda(_, _, b) -> f b
@@ -9746,10 +9736,9 @@ let iterChildren (f: TypedExpr -> unit) (te: TypedExpr) : unit =
     | TEFloat _
     | TESize _ -> ()
     | TETry(b, _) -> f b
-    | TEOrFail(b, m, site) ->
+    | TEOrFail(b, m, _) ->
         f b
         ofOpt m
-        f site
     | TELet(_, _, v, b) ->
         f v
         f b

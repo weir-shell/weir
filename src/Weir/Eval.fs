@@ -9194,7 +9194,7 @@ and private forceValue (v: Value) : Value =
     | VMap m -> VMap(Map.map (fun _ x -> forceValue x) m)
     | v -> v
 
-and private orFailValue (env: Scope) (msg: TypedExpr option) (site: TypedExpr) (v: Value) : Value =
+and private orFailValue (env: Scope) (msg: TypedExpr option) (site: Ast.Span) (v: Value) : Value =
     let label =
         msg
         |> Option.map (fun m ->
@@ -9203,7 +9203,13 @@ and private orFailValue (env: Scope) (msg: TypedExpr option) (site: TypedExpr) (
             | other -> unreachable $"the checker types orFail's message as a string, got {formatValue other}")
 
     let raiseAtSite (text: string) : Value =
-        RunPos.Current <- box site
+        RunPos.Current <-
+            box {
+                Kind = TEUnit
+                Ty = TUnit
+                Span = site
+            }
+
         RunPos.Exact <- true
         failwith text
 
