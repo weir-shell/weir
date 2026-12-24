@@ -1091,8 +1091,38 @@ let rec sexpr (e: Expr) : string =
     | EBool b -> if b then "true" else "false"
     | EVar x -> x
     | EUnit -> "()"
-    | ELet(n, _, v, b) -> $"(let {n} {sexpr v} {sexpr b})"
-    | ELetPat(p, v, b) -> $"(letpat {sexprPat p} {sexpr v} {sexpr b})"
+    // a block's statements nest one in the next: rendered along the
+    // spine into one buffer, since a string built per level copies every
+    // level below it
+    | ELet _
+    | ELetPat _
+    | ESeq _ ->
+        let sb = System.Text.StringBuilder()
+        let mutable cur = e
+        let mutable closes = 0
+        let mutable go = true
+
+        while go do
+            match cur.Kind with
+            | ELet(n, _, v, b) ->
+                sb.Append("(let ").Append(n).Append(' ').Append(sexpr v).Append(' ') |> ignore
+                closes <- closes + 1
+                cur <- b
+            | ELetPat(p, v, b) ->
+                sb.Append("(letpat ").Append(sexprPat p).Append(' ').Append(sexpr v).Append(' ')
+                |> ignore
+
+                closes <- closes + 1
+                cur <- b
+            | ESeq(a, b) ->
+                sb.Append("(seq ").Append(sexpr a).Append(' ') |> ignore
+                closes <- closes + 1
+                cur <- b
+            | _ ->
+                sb.Append(sexpr cur) |> ignore
+                go <- false
+
+        sb.Append(')', closes).ToString()
     | ELambda(p, _, b) -> $"(fun {p} {sexpr b})"
     | ELambdaPat(p, b) -> $"(funpat {sexprPat p} {sexpr b})"
     | EWithin(WithinPure, _, _, _, b) ->
@@ -1153,7 +1183,6 @@ let rec sexpr (e: Expr) : string =
         $"(match {sexpr scrut} {armsStr})"
     | EIf(c, t, None) -> $"(if {sexpr c} {sexpr t})"
     | EIf(c, t, Some e) -> $"(if {sexpr c} {sexpr t} {sexpr e})"
-    | ESeq(a, b) -> $"(seq {sexpr a} {sexpr b})"
     | ETry(b, m) -> "(" + tryWords m + " " + sexpr b + ")"
     | ETryForm m -> "(" + tryWords m + ")"
     | EOrFail(b, None, _) -> $"(orFail {sexpr b})"

@@ -1695,6 +1695,35 @@ let boundaryTests =
             | other -> failtest $"{other}"
         }
 
+        test "a block's run of statements is bounded, and its shape renders along the spine [D:block-run]" {
+            let body n =
+                "let big x =" :: [ for _ in 1..n -> "    ()" ]
+                @ [ "    x"; "print (show (big 0))" ]
+
+            let errs name lines =
+                diagsIn name lines
+                |> List.filter (fun d -> d.Severity = "error")
+                |> List.map (fun d -> d.Line, d.Message)
+
+            Expect.isEmpty (errs "run-ok.weir" (body 300)) "a long block checks"
+
+            match errs "run-long.weir" (body 21000) with
+            | (line, m) :: _ ->
+                Expect.equal line 20002 "at the statement past the limit"
+                Expect.stringContains m "a block runs more than 20000 statements" "in its own words"
+            | [] -> failtest "a 21000-statement block checked"
+
+            let shape (src: string) =
+                match Weir.Parser.parseLine realResolver src with
+                | Ok s -> Weir.Ast.sexprStmt s
+                | Error e -> failtest e
+
+            Expect.equal
+                (shape "let f x = (let a = 1 in (print \"p\"; let (b, c) = (a, x) in b + c))")
+                "(slet f (fun x (let a 1 (seq (print \"p\") (letpat (b, c) (tuple a, x) (+ b c))))))"
+                "let, sequence and pattern let, one inside the next"
+        }
+
         test "isBudgetMessage recognizes exactly the two budget strings [D:budget-stop-first]" {
             Expect.isTrue (Weir.Check.isBudgetMessage Weir.Check.budgetMsgSized) "sized message matches"
             Expect.isTrue (Weir.Check.isBudgetMessage Weir.Check.budgetMsgUnsized) "unsized message matches"

@@ -61,7 +61,8 @@ crash and does not hang:
   each recursive parser path goes through the limit, so a new one cannot
   ship unguarded.
 - Inputs that parse shallow but build deep trees (operator, cons and
-  field chains) are bounded after parsing.
+  field chains) are bounded after parsing. So is a run of statements:
+  at most 20000 follow one another along one path of blocks.
 - Type inference has a work budget. Exhausting it is a diagnostic ("this
   expression's type grew too large"). The budget is a cost ceiling far
   above real programs, not a proven bound.
