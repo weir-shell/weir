@@ -1143,7 +1143,10 @@ let private ensureHistoryFile (historyFile: string) =
         Directory.CreateDirectory dir |> ignore
 
     if not (File.Exists historyFile) then
-        (File.Create historyFile).Dispose()
+        try
+            Session.createPrivateFile historyFile
+        with :? IOException when File.Exists historyFile ->
+            ()
 
     // 0600 on POSIX. On Windows there is no chmod: the file inherits
     // %LOCALAPPDATA%'s ACLs, which already deny other non-admin users —

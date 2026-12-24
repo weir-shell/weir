@@ -75,6 +75,10 @@
   type.** `from json` and `jsonl` printed the tag's value (`tag 'kind'
   is 'hunter2', which matches no case…`); the message now names the
   tag field and the cases only.
+- **The REPL's history file is created `0600`.** It was created with
+  the default mode and narrowed right after, so on first use another
+  local user could open it in between and keep reading what was typed
+  later.
 
 ## v0.0.114
 
