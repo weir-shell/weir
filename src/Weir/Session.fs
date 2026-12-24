@@ -1266,9 +1266,6 @@ let private tokenOf (n: Node) (hard: bool) : System.Threading.CancellationToken 
 
             n.Cts.Token)
 
-/// `n`'s token (a join waiting for its arms to stop)
-let nodeToken (n: Node) : System.Threading.CancellationToken = tokenOf n false
-
 // the main thread unwinding a teardown: its waits run as written
 // [D:signal-main-unwind] — the cleanups it runs are not cut short by the
 // request they serve

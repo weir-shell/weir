@@ -2321,11 +2321,3 @@ let fieldsOfTy (env: TypeEnv) (ty: Ty) : string list option =
 
         Some(known @ compatible |> List.distinct)
     | _ -> recordFields env ty |> Option.map (List.map fst)
-
-let fieldsAtRepaired
-    (parse: string -> Result<Weir.Ast.Stmt, string>)
-    (env: TypeEnv)
-    (repaired: string)
-    (head: string)
-    : string list option =
-    tyAtRepaired parse env false repaired head |> Option.bind (fieldsOfTy env)

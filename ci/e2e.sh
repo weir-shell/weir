@@ -5130,7 +5130,7 @@ $(diff <(echo "$got") "$exp" | head -20)"
     echo "e2e ok: $asyncn async-flow fixtures observe what the blocking evaluator did"
 fi
 if [ "$(uname -s)" = Linux ]; then
-    for mode in sleep complete lazy chain fed retry serve stream race; do
+    for mode in sleep complete lazy chain fed retry serve stream race handed; do
         "$BIN" "$(dirname "$0")/../tests/async/threads.weir" "$mode" > "$r6dir/th.out" 2>&1 &
         thpid=$!
         thpeak=0

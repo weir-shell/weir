@@ -75,6 +75,14 @@
   type.** `from json` and `jsonl` printed the tag's value (`tag 'kind'
   is 'hunter2', which matches no case…`); the message now names the
   tag field and the cases only.
+- **A function handed to a parallel helper waits without holding a
+  thread, whatever was handed in before.** `let over g = xs |>
+  Seq.pmapWith 300 (fun i -> g i)` called first with a pure function
+  and then with one that sleeps or runs a command held one thread an
+  arm on the second call (312 threads for 300 arms): whether the arm's
+  body could wait had been decided once, by the first function it saw.
+  It is now decided by what the body is bound to each time (24
+  threads).
 - **`Plan.apply` is refused inside `pure` and `readonly`.** It was
   classed as effect-free, so a helper that applied a plan passed as a
   parameter wrote and deleted files inside either block. `weir check

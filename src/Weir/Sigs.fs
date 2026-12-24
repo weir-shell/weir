@@ -2086,9 +2086,6 @@ let sigArgvCompleteWith
                     dynamicAnswer h userDir si tool (argText + word) word |> Option.orElse static'
                 | _ -> static'
 
-let sigArgvComplete aliases env text wordStart =
-    sigArgvCompleteWith None (SigLookup.userDir ()) aliases env text wordStart
-
 /// the REPL's Tab over its entry [D:entry-complete]: `entry` is the
 /// entry up to the cursor (dedented, its last line cut there), `text`
 /// the cursor's own line up to the cursor and `wordStart` within it,

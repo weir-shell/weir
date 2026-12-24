@@ -123,13 +123,16 @@ let private extendTypesClean (typeEnv: TypeEnv) : TypeEnv =
     Check.preludeLoading.Value <- true
 
     let te =
-        decls.Value
-        |> List.fold
-            (fun te decl ->
-                match Check.checkDecl te decl with
-                | Result.Ok te' -> te'
-                | Result.Error terr -> failwith $"prelude: {Check.formatError terr}")
-            typeEnv
+        try
+            decls.Value
+            |> List.fold
+                (fun te decl ->
+                    match Check.checkDecl te decl with
+                    | Result.Ok te' -> te'
+                    | Result.Error terr -> failwith $"prelude: {Check.formatError terr}")
+                typeEnv
+        finally
+            Check.preludeLoading.Value <- false
 
     // the one built-in validated type [D:serve-bind-type]: no `validate`
     // block to check — the runtime's create is native
@@ -151,8 +154,6 @@ let private extendTypesClean (typeEnv: TypeEnv) : TypeEnv =
     // register every type name present at prelude-close as built-in
     // [D:desugar-capture]: a later user declaration of one is a
     // located error, not a silent retype of the builtins behind it
-    Check.preludeLoading.Value <- false
-
     for name in te.Types |> Map.keys do
         Check.builtinTypeNames.TryAdd(name, 0uy) |> ignore
 

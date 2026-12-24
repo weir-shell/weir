@@ -7500,7 +7500,7 @@ let serveTests =
                 "a bare LF in the value is caught"
 
             Expect.equal
-                (Weir.Http.headerInjection ("X-Evil", "a b"))
+                (Weir.Http.headerInjection ("X-Evil", "a\u0000b"))
                 (Some("NUL", "value"))
                 "a NUL in the value is caught"
 

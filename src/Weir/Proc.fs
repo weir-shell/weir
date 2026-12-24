@@ -31,16 +31,6 @@ let private ambientOf (ambient: (string * string) list option) : (string * strin
 let spawnPairs (ambient: (string * string) list option) (env: (string * string) list) =
     List.append (ambientOf ambient) env
 
-/// the live-session ambient — the default for every eager spawn
-let liveAmbient () = {
-    Prog = ""
-    Args = []
-    Env = []
-    Input = None
-    Cwd = None
-    Ambient = None
-}
-
 // a Secret spliced into argv reaches the child in the clear, but every
 // message weir renders from an argv shows it as *** [D:secret-argv-mask]:
 // the splice registers the word's text; the renderer masks any word equal
@@ -568,8 +558,6 @@ let private start (redirectOut: bool) (redirectErr: bool) (s: Spec) : Process * 
 // checked per fill, never per line
 let private readLine (r: System.IO.StreamReader) : string = r.ReadLine()
 
-let private readChars (r: System.IO.StreamReader) (buf: char[]) : int = r.Read(buf, 0, buf.Length)
-
 let private readBytes (s: System.IO.Stream) (buf: byte[]) (off: int) (len: int) : int = s.Read(buf, off, len)
 
 // tree-kill then reap — the lifecycle tail shared by the streaming
@@ -695,57 +683,6 @@ let linesOf (s: Spec) : seq<string> = linesOfWith false s
 /// a statement command's lines (`cmd` armed as `cmd |print`): its output
 /// is relayed, never a value [D:cleanup-group-signal]
 let statementLinesOf (s: Spec) : seq<string> = linesOfWith true s
-
-// the chunk-level relay [D:stream-echo]: onText receives content the
-// moment it arrives — partials included, so an interactive prompt shows
-// before its newline — and onBreak marks each terminator (\n, \r,
-// \r\n: exactly ReadLine's split, so the segment stream is linesOf's
-// lines with immediacy). Raises nonzero like every forced spawn.
-let streamSegmentsOf (s: Spec) (onText: string -> unit) (onBreak: unit -> unit) : unit =
-    let p, producerFault = start true false s
-    use _ = p
-
-    try
-        let out = Session.cutReader p p.StandardOutput
-        let buf = Array.zeroCreate<char> 4096
-        let seg = System.Text.StringBuilder()
-
-        let flushSeg () =
-            if seg.Length > 0 then
-                onText (seg.ToString())
-                seg.Clear() |> ignore
-
-        let mutable pendingCR = false
-        let mutable n = readChars out buf
-
-        while n > 0 do
-            for i in 0 .. n - 1 do
-                let c = buf[i]
-
-                if c = '\r' then
-                    flushSeg ()
-                    onBreak ()
-                    pendingCR <- true
-                elif c = '\n' then
-                    if pendingCR then
-                        pendingCR <- false
-                    else
-                        flushSeg ()
-                        onBreak ()
-                else
-                    pendingCR <- false
-                    seg.Append c |> ignore
-
-            flushSeg ()
-            n <- readChars out buf
-
-        p.WaitForExit()
-        producerFault ()
-
-        if p.ExitCode <> 0 then
-            raiseNonzero true p s p.ExitCode
-    finally
-        reap p
 
 // colour from the child [D:colour-inherit]: a bare statement command
 // at a tty spawns with stdout inherited — the child sees the terminal

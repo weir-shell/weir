@@ -3956,28 +3956,13 @@ let verify (weirDir: string) (probePaths: bool) : Result<string list * VerifyFin
 // relax the unknown/required checks for the map they touch — dynamic
 // keys may supply what the checker cannot see. All stated in docs.
 
-let private levenshtein (a: string) (b: string) =
-    let d = Array2D.create (a.Length + 1) (b.Length + 1) 0
-
-    for i in 0 .. a.Length do
-        d[i, 0] <- i
-
-    for j in 0 .. b.Length do
-        d[0, j] <- j
-
-    for i in 1 .. a.Length do
-        for j in 1 .. b.Length do
-            let cost = if a[i - 1] = b[j - 1] then 0 else 1
-            d[i, j] <- min (min (d[i - 1, j] + 1) (d[i, j - 1] + 1)) (d[i - 1, j - 1] + cost)
-
-    d[a.Length, b.Length]
-
 let private didYouMean (k: string) (props: (string * Schema) list) =
     props
-    |> List.map fst
-    |> List.filter (fun p -> k.Length > 3 && levenshtein k p <= 2)
+    |> List.map (fun (p, _) -> p, editDistance k p)
+    |> List.filter (fun (_, d) -> k.Length > 3 && d <= 2)
+    |> List.sortBy snd
     |> function
-        | best :: _ -> $" — did you mean '{quoteData best}'?"
+        | (best, _) :: _ -> $" — did you mean '{quoteData best}'?"
         | [] -> ""
 
 /// the scalar kind a weir type guarantees, or None when the type

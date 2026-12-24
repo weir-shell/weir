@@ -69,15 +69,15 @@ let logLevelDef: UnionDef = {
 
 let seqFileRow = TSeq(TNamed(fileRow.Name, []))
 
-/// values in declaration order; the keys come from the def, so a key
-/// mismatch cannot be written and an arity slip throws here at the
-/// construction site [D:record-keys]
-let recordOf (def: RecordDef) (values: Value list) : Value =
-    if List.length values <> List.length def.Fields then
-        unreachable
-            $"builtin record {def.Name}: {List.length values} values for {List.length def.Fields} declared fields"
+/// fields by name, in declaration order: a missing, extra, misnamed or
+/// transposed field throws here at the construction site [D:record-keys]
+let recordOf (def: RecordDef) (fields: (string * Value) list) : Value =
+    if List.map fst fields <> List.map fst def.Fields then
+        let given = fields |> List.map fst |> String.concat ", "
+        let declared = def.Fields |> List.map fst |> String.concat ", "
+        unreachable $"builtin record {def.Name}: fields {given} for the declared {declared}"
 
-    VRecord(def.Name, List.map2 (fun (name, _) v -> name, v) def.Fields values)
+    VRecord(def.Name, fields)
 
 let file (name: string) (bytes: int64) (hidden: bool) : Value =
     // the fixture-friendly constructor: test rows are plain files at
@@ -85,13 +85,13 @@ let file (name: string) (bytes: int64) (hidden: bool) : Value =
     // (readOnly retired with the row's reshape [D:filerow]; hidden is
     // the fixture's filterable bool now)
     recordOf fileRow [
-        VStr name
-        VUnion("Regular", None)
-        VUnion("None", None)
-        VSize bytes
-        VInstant 0L
-        VBool hidden
-        VStr name
+        "name", VStr name
+        "kind", VUnion("Regular", None)
+        "target", VUnion("None", None)
+        "bytes", VSize bytes
+        "modified", VInstant 0L
+        "hidden", VBool hidden
+        "path", VStr name
     ]
 
 let private lsRow (info: FileSystemInfo) : Value =
@@ -118,15 +118,17 @@ let private lsRow (info: FileSystemInfo) : Value =
         else "Regular"
 
     recordOf fileRow [
-        VStr info.Name
-        VUnion(kind, None)
+        "name", VStr info.Name
+        "kind", VUnion(kind, None)
+        "target",
         (match info.LinkTarget with
          | null -> VUnion("None", None)
          | t -> VUnion("Some", Some(VStr t)))
-        VSize bytes
+        "bytes", VSize bytes
+        "modified",
         VInstant(System.DateTimeOffset(info.LastWriteTimeUtc, System.TimeSpan.Zero).ToUnixTimeMilliseconds())
-        VBool hidden
-        VStr info.FullName
+        "hidden", VBool hidden
+        "path", VStr info.FullName
     ]
 
 let private lsEnumerate (cwd: string) : seq<Value> =
@@ -811,11 +813,11 @@ let private elapsedSince (started: int64) : Value =
 
 let completedOf (started: int64) (code: int) (stdout: seq<string>) (stderr: seq<string>) : Value =
     recordOf completedDef [
-        VBool(code = 0)
-        VInt(int64 code)
-        VSeq(stdout |> Seq.map VStr)
-        VSeq(stderr |> Seq.map VStr)
-        elapsedSince started
+        "ok", VBool(code = 0)
+        "exitCode", VInt(int64 code)
+        "stdout", VSeq(stdout |> Seq.map VStr)
+        "stderr", VSeq(stderr |> Seq.map VStr)
+        "elapsed", elapsedSince started
     ]
 
 // completedWith is the shared body; completed is the empty overlay and
@@ -4925,7 +4927,7 @@ let private envFromFileImpl: Value =
                 lines
                 |> List.indexed
                 |> List.choose (fun (i, raw) -> parseDotenvLine path (i + 1) raw)
-                |> List.map (fun (k, value) -> recordOf envVarDef [ VStr k; VStr value ])
+                |> List.map (fun (k, value) -> recordOf envVarDef [ "name", VStr k; "value", VStr value ])
             )
         | v -> unreachable $"the checker rejects 'Env.fromFile' on {formatValue v}")
 
@@ -4938,7 +4940,7 @@ let private envPairImpl: Value =
             // the `NAME=$s` desugar admits a Secret [D:secret]
             | VStr n, (VStr v | VSecret v) ->
                 Proc.envKeyRefusal "Env.pair" n
-                recordOf envVarDef [ VStr n; VStr v ]
+                recordOf envVarDef [ "name", VStr n; "value", VStr v ]
             | _ -> unreachable "the checker rejects 'Env.pair' on these arguments"))
 
 let private envOfPairsImpl: Value =
@@ -4953,7 +4955,7 @@ let private envOfPairsImpl: Value =
                     match p with
                     | VTuple [ VStr n; VStr v ] ->
                         Proc.envKeyRefusal "Env.ofPairs" n
-                        recordOf envVarDef [ VStr n; VStr v ]
+                        recordOf envVarDef [ "name", VStr n; "value", VStr v ]
                     | v -> unreachable $"the checker rejects 'Env.ofPairs' elements: {formatValue v}")
                 |> List.ofSeq
             )
@@ -4971,7 +4973,7 @@ let private envVarsFor (snap: (string * string) list list option) : Value =
             // the DMap argument.)
             Session.envVarsIn (snap |> Option.defaultWith Session.envOverlay)
             |> Seq.sortWith (fun (a, _) (b, _) -> CodePoints.compare a b)
-            |> Seq.map (fun (k, v) -> recordOf envVarDef [ VStr k; VStr v ]))
+            |> Seq.map (fun (k, v) -> recordOf envVarDef [ "name", VStr k; "value", VStr v ]))
     )
 
 let private envVarsImpl: Value = envVarsFor None

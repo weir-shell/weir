@@ -5,10 +5,9 @@
 // state at 3-of-697; deleting them [D:drop-command-impls] took the baseline
 // to zero, and a zero baseline is what makes an audit assertable.
 //
-// Scope, stated because the zero is narrower than it reads: `let private`
-// only. A dead public binding is invisible here (Proc.complete is one —
-// zero callers anywhere), so green means "no dead private bindings", not
-// "no dead code".
+// Scope, stated because the zero is narrower than it reads: top-level
+// `let` bindings, private and public, counted by name. Green means no
+// binding is named only at its own definition, not "no dead code".
 //
 // Instrument note, stated because the first attempt at this got it wrong:
 // tokens are counted without stripping comments or strings, so a name
@@ -55,3 +54,44 @@ if (dead |> Seq.length) > 0 then
         $"{dead |> Seq.length} unreferenced private binding(s) — delete them, or if one is kept by a ruling, cite the ruling and say so here"
 
 print "ok: no unreferenced private bindings"
+
+// public bindings, by the same count over the sources and the tests that
+// call into them: one that appears nowhere but its own definition is dead.
+// A name shared by two modules hides both, so this under-reports too.
+let testLines =
+    Path.glob "tests/*/*.fs"
+    |> Seq.collect (fun f -> File.read f)
+    |> Seq.freeze
+
+let testCounts =
+    testLines
+    |> Seq.collect (fun l -> Str.rmatchAll @"([A-Za-z_][A-Za-z0-9_']*)" l |> Seq.map Seq.head)
+    |> Seq.countBy (fun t -> t)
+    |> Map.ofPairs
+
+let uses n =
+    (counts |> Map.tryGet n |> Option.defaultValue 0) + (testCounts |> Map.tryGet n |> Option.defaultValue 0)
+
+// the process entry point is called by the runtime
+let entryPoints = [ "main" ]
+
+let publicDefs =
+    lines
+    |> Seq.choose (function
+        | (f, line, Regex @"^let (?:rec |inline )?([a-z_][A-Za-z0-9_']*)" n) -> Some(f, line, n)
+        | _ -> None)
+    |> Seq.where (fun (_, _, n) -> n <> "private" && not (Seq.contains n entryPoints))
+    |> Seq.freeze
+
+let deadPublic = publicDefs |> Seq.where (fun (_, _, n) -> uses n <= 1) |> Seq.freeze
+
+print $"public bindings: {publicDefs |> Seq.length}   unreferenced: {deadPublic |> Seq.length}"
+
+if (deadPublic |> Seq.length) > 0 then
+    for (f, line, n) in deadPublic do
+        Ci.errorAt { file = f; line = line; col = 1 } $"unreferenced public: {n}"
+
+    fail
+        $"{deadPublic |> Seq.length} unreferenced public binding(s) — delete them, or if one is kept by a ruling, cite the ruling and say so here"
+
+print "ok: no unreferenced public bindings"
