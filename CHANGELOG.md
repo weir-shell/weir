@@ -75,6 +75,13 @@
   type.** `from json` and `jsonl` printed the tag's value (`tag 'kind'
   is 'hunter2', which matches no case…`); the message now names the
   tag field and the cases only.
+- **A value cannot talk its way past `Secret` withholding.** A read
+  error under a `Secret`-holding type was left whole when its text
+  contained weir's own "withheld" wording, so a document value holding
+  that phrase was printed by `from json`, `yaml`, `toml` and `csv`
+  (`expected int, got '… detail withheld'`, or a validator's message).
+  The reader now marks its own refusals and every other error has its
+  detail replaced, whatever it says.
 - **The REPL's history file is created `0600`.** It was created with
   the default mode and narrowed right after, so on first use another
   local user could open it in between and keep reading what was typed

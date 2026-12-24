@@ -3714,6 +3714,14 @@ let private validationFailed (who: string) (path: string) (msg: string) : 'a =
     else
         failwith $"{who}: {path}: {msg}"
 
+// a refusal that quotes nothing the document chose: the guard on a
+// Secret-holding read keeps it whole, and rewrites every other
+// [D:from-secret-excerpt]
+let private refuse (msg: string) : 'a =
+    let e = Failure msg
+    e.Data["weir.refusal"] <- true
+    raise e
+
 /// one object document/element -> one row of `def`. `who` names the
 /// adapter in every message ("from json" / "from jsonl") and `shown`
 /// is the input to cite — the line for jsonl, a snippet for a joined
@@ -3742,8 +3750,8 @@ let private jsonDocRead
         match parseJsonBounded text with
         | Ok d -> d
         // never System.Text.Json's words [D:json-boundary]
-        | Error(Some why) -> failwith $"{who}: valid JSON, but {why}: {shown}"
-        | Error None -> failwith $"{who}: not valid JSON: {shown}"
+        | Error(Some why) -> refuse $"{who}: valid JSON, but {why}: {shown}"
+        | Error None -> refuse $"{who}: not valid JSON: {shown}"
 
     let root = doc.RootElement
 
@@ -3789,7 +3797,7 @@ let private jsonDocRead
             | Error e -> failwith $"{who}: field '{name}': {e}"
         | TBool, System.Text.Json.JsonValueKind.True -> VBool true
         | TBool, System.Text.Json.JsonValueKind.False -> VBool false
-        | ty, kind -> failwith $"{who}: field '{name}' expected {formatTy ty}, got {jsonGotWord kind} in: {shown}"
+        | ty, kind -> refuse $"{who}: field '{name}' expected {formatTy ty}, got {jsonGotWord kind} in: {shown}"
 
     // the recursive reader [D:recursive-fields]: nested objects
     // convert through `defs` (the check-time closure — eval has no
@@ -3814,7 +3822,7 @@ let private jsonDocRead
             then
                 VSeq Seq.empty
             elif prop.ValueKind <> System.Text.Json.JsonValueKind.Object then
-                failwith
+                refuse
                     $"{who}: field '{name}' expected an object ({formatTy ty}), got {jsonKindName prop.ValueKind} in: {shown}"
             else
                 // forced before the document disposes; a repeated key
@@ -3825,7 +3833,7 @@ let private jsonDocRead
                 |> VSeq
         | TSeq elem ->
             if prop.ValueKind <> System.Text.Json.JsonValueKind.Array then
-                failwith
+                refuse
                     $"{who}: field '{name}' expected an array ({formatTy ty}), got {jsonKindName prop.ValueKind} in: {shown}"
 
             // forced before the document disposes; paths index from zero
@@ -3841,7 +3849,7 @@ let private jsonDocRead
             // (System.Text.Json's own lookup, the stated boundary
             // rule)
             if prop.ValueKind <> System.Text.Json.JsonValueKind.Object then
-                failwith
+                refuse
                     $"{who}: field '{name}' expected an object ({formatTy ty}), got {jsonKindName prop.ValueKind} in: {shown}"
 
             prop.EnumerateObject()
@@ -3850,8 +3858,7 @@ let private jsonDocRead
         | TNamed("DNode", []) -> jsonYamlNode $"{who}: field '{name}'" prop
         | TNamed(n, []) when defs.ContainsKey n ->
             if prop.ValueKind <> System.Text.Json.JsonValueKind.Object then
-                failwith
-                    $"{who}: field '{name}' expected an object ({n}), got {jsonKindName prop.ValueKind} in: {shown}"
+                refuse $"{who}: field '{name}' expected an object ({n}), got {jsonKindName prop.ValueKind} in: {shown}"
 
             objRow $"{name}." defs[n] prop
         // a validated type reads its payload, then runs `create`
@@ -3865,8 +3872,7 @@ let private jsonDocRead
             | _ -> unreachable "checkDecl admits validate on one case with a payload"
         | TNamed(n, []) when udefs.ContainsKey n ->
             if prop.ValueKind <> System.Text.Json.JsonValueKind.Object then
-                failwith
-                    $"{who}: field '{name}' expected an object ({n}), got {jsonKindName prop.ValueKind} in: {shown}"
+                refuse $"{who}: field '{name}' expected an object ({n}), got {jsonKindName prop.ValueKind} in: {shown}"
 
             readUnion $"{name}." udefs[n] prop
         | scalarTy -> readScalar name scalarTy prop
@@ -3882,9 +3888,9 @@ let private jsonDocRead
         let mutable prop = Unchecked.defaultof<System.Text.Json.JsonElement>
 
         if not (root.TryGetProperty(tagField, &prop)) then
-            failwith $"{who}: missing tag field '{prefix}{tagField}' ({udef.Name}) in: {shown}"
+            refuse $"{who}: missing tag field '{prefix}{tagField}' ({udef.Name}) in: {shown}"
         elif prop.ValueKind <> System.Text.Json.JsonValueKind.String then
-            failwith
+            refuse
                 $"{who}: tag field '{prefix}{tagField}' ({udef.Name}) expected a string, got {jsonKindName prop.ValueKind} in: {shown}"
         else
             let tagValue = prop.GetString()
@@ -3914,7 +3920,7 @@ let private jsonDocRead
                         else
                             $" is '{quoteData tagValue}', which"
 
-                    failwith
+                    refuse
                         $"{who}: tag '{prefix}{tagField}'{is} matches no case of {udef.Name} (cases: {cases}) in: {shown}"
 
     // one object element -> one row (the param shadows the document
@@ -3973,13 +3979,13 @@ let private jsonDocRead
                     // the error suggests the Option repair (as
                     // from-table does): a type drafted from a sample
                     // only sees what the sample had [D:schema-types]
-                    failwith
+                    refuse
                         $"{who}: missing field '{shownName}'{wireNote} in: {shown} — if the field is sometimes absent, declare it Option<{formatTy ty}>; a type drafted from a sample only sees what the sample had"
                 // a null is a `DNode` like any other, as `from yaml`
                 // reads it [D:json-yaml-field]
                 | TNamed("DNode", []) when isNull -> VUnion("DNull", None)
                 | _ when isNull ->
-                    failwith
+                    refuse
                         $"{who}: field '{shownName}' is null; declare it Option<{formatTy ty}> to allow it, in: {shown}"
                 | _ -> readV ty prop
 
@@ -4032,7 +4038,7 @@ let private jsonDocRead
             |> List.toSeq
             |> VSeq
         | true, k ->
-            failwith
+            refuse
                 $"{who}: the top level is a JSON {jsonKindName k}, but the declared type is seq<{topName}>, in: {shown}"
         | false, _ -> readTopEl "" root
     | TopValue ty when wantMap ->
@@ -4044,7 +4050,7 @@ let private jsonDocRead
             |> Seq.fold (fun m p -> Map.add (VStr p.Name) (readValue (keyed p.Name) ty p.Value) m) Map.empty
             |> VMap
         | k ->
-            failwith
+            refuse
                 $"{who}: the top level is a JSON {jsonKindName k}, but the declared type is Map<string, {topName}>, in: {shown}"
     | _ ->
 
@@ -4060,17 +4066,17 @@ let private jsonDocRead
                         if p.Value.ValueKind <> System.Text.Json.JsonValueKind.Object then
                             let key = if holdsSecret then "a key" else $"key \"{p.Name}\""
 
-                            failwith
+                            refuse
                                 $"{who}: {key} expected an object ({topName}), got {jsonKindName p.Value.ValueKind} in: {shown}"
 
                         Map.add (VStr p.Name) (readTopEl $"{keyed p.Name}." p.Value) m)
                     Map.empty
                 |> VMap
             | System.Text.Json.JsonValueKind.Array ->
-                failwith
+                refuse
                     $"{who}: the top level is a JSON array, but the declared type is Map<string, {topName}> — declare seq<{topName}> to read an array, in: {shown}"
             | k ->
-                failwith
+                refuse
                     $"{who}: the top level is a JSON {jsonKindName k}, but the declared type is Map<string, {topName}>, in: {shown}"
         else
 
@@ -4080,7 +4086,7 @@ let private jsonDocRead
                 root.EnumerateArray()
                 |> Seq.mapi (fun i el ->
                     if el.ValueKind <> System.Text.Json.JsonValueKind.Object then
-                        failwith
+                        refuse
                             $"{who}: array element [{i}] is a JSON {jsonKindName el.ValueKind}, not an object, in: {shown}"
                     else
                         readTopEl $"[{i}]." el)
@@ -4089,15 +4095,15 @@ let private jsonDocRead
                 |> List.toSeq
                 |> VSeq
             | true, System.Text.Json.JsonValueKind.Object ->
-                failwith
+                refuse
                     $"{who}: expected an array (the declared type is seq<{topName}>); got an object — write from json {topName}, in: {shown}"
             | true, k ->
-                failwith
+                refuse
                     $"{who}: the top level is a JSON {jsonKindName k}, but the declared type is seq<{topName}>, in: {shown}"
             | false, System.Text.Json.JsonValueKind.Array when who = "from json" ->
                 // the suggested seq<T> spelling exists, so the message can
                 // point at it
-                failwith
+                refuse
                     $"{who}: the top level is a JSON array, not an object — declare seq<{topName}> to read it, in: {shown}"
             | false, k ->
                 let contract =
@@ -4106,7 +4112,7 @@ let private jsonDocRead
                     else
                         "from jsonl T reads one object per element"
 
-                failwith $"{who}: the top level is a JSON {jsonKindName k}, not an object — {contract}, in: {shown}"
+                refuse $"{who}: the top level is a JSON {jsonKindName k}, not an object — {contract}, in: {shown}"
 
 // a string's decode is the one InvalidOperationException a parsed
 // document can still raise: an escape naming a lone surrogate
@@ -4116,7 +4122,7 @@ let private jsonDoc who wantSeq wantMap top defs udefs holdsSecret (shown: strin
     try
         jsonDocRead who wantSeq wantMap top defs udefs holdsSecret shown text
     with :? System.InvalidOperationException ->
-        failwith
+        refuse
             $"{who}: a string escape is a lone surrogate (\\uD800-\\uDFFF without its pair), which is not text, in: {shown}"
 
 // a document snippet for error messages: whole if short, truncated if
@@ -4749,7 +4755,7 @@ let private csvRows
                     | Ok v -> v
                     // a validator's message may quote the cell
                     // [D:from-secret-excerpt]
-                    | Error _ when holdsSecret -> failwith $"{at}: the cell is refused by its type, {secretExcerpt}"
+                    | Error _ when holdsSecret -> refuse $"{at}: the cell is refused by its type, {secretExcerpt}"
                     | Error msg -> failwith $"{at}: {msg}"
                 | _, _, Some c ->
                     let num =
@@ -4763,7 +4769,7 @@ let private csvRows
                         try
                             decodeCoded at c (Some s) num
                         with Failure _ ->
-                            failwith $"{at}: [<{codecName c}>] does not read this cell, {secretExcerpt}"
+                            refuse $"{at}: [<{codecName c}>] does not read this cell, {secretExcerpt}"
                     else
                         decodeCoded at c (Some s) num
                 | _, TStr, _ -> VStr s
@@ -4772,20 +4778,20 @@ let private csvRows
                 | _, TInt, _ ->
                     match System.Int64.TryParse s with
                     | true, n -> VInt n
-                    | _ -> failwith $"{at}: expected int, got {cite s}"
+                    | _ -> refuse $"{at}: expected int, got {cite s}"
                 | _, TFloat, _ ->
                     match parseFloat s with
                     | Ok f -> VFloat f
-                    | Error _ -> failwith $"{at}: expected float, got {cite s}"
+                    | Error _ -> refuse $"{at}: expected float, got {cite s}"
                 | _, TBool, _ ->
                     match s with
                     | "true" -> VBool true
                     | "false" -> VBool false
-                    | _ -> failwith $"{at}: expected bool (exactly true/false), got {cite s}"
+                    | _ -> refuse $"{at}: expected bool (exactly true/false), got {cite s}"
                 | _, TUuid, _ ->
                     match parseUuid s with
                     | Ok g -> VUuid g
-                    | Error _ when holdsSecret -> failwith $"{at}: expected uuid, got {cite s}"
+                    | Error _ when holdsSecret -> refuse $"{at}: expected uuid, got {cite s}"
                     | Error e -> failwith $"{at}: {e}"
                 | _, t, _ -> unreachable $"the checker restricts CSV cells to scalars: {formatTy t}"
 
@@ -4881,21 +4887,21 @@ let private lineText (who: string) (l: Value) : string =
 // a read error under a Secret-holding type [D:from-secret-excerpt]: what
 // follows the adapter and the place it names may quote the document — a
 // codec's `got '…'`, a validator's own message — so it is withheld,
-// unless the message already says so
+// unless it was raised as a refusal weir worded itself
 let private withholdDetail (msg: string) : string =
-    if msg.Contains secretExcerpt || msg.Contains "detail withheld" then
-        msg
-    else
-        match msg.Split(": ", 3) with
-        | [| who; place; _ |] -> $"{who}: {place}: the value does not read as its declared type, {secretExcerpt}"
-        | _ -> msg
+    let said = $"the value does not read as its declared type, {secretExcerpt}"
+
+    match msg.Split(": ", 3) with
+    | [| who; place; _ |] -> $"{who}: {place}: {said}"
+    | [| who; _ |] -> $"{who}: {said}"
+    | _ -> said
 
 // the same for every element of a read that yields lazily
 let private withholding (v: Value) : Value =
     let guard (f: unit -> 'a) : 'a =
         try
             f ()
-        with Failure msg ->
+        with Failure msg as e when not (e.Data.Contains "weir.refusal") ->
             failwith (withholdDetail msg)
 
     match v with
@@ -4954,7 +4960,7 @@ and private fromAdapterRaw
                 let text = lines |> Seq.map (lineText "from") |> String.concat "\n"
 
                 if text.Trim() = "" then
-                    failwith "from json: empty input — expected one JSON document"
+                    refuse "from json: empty input — expected one JSON document"
 
                 jsonDoc "from json" seqOf mapOf top defs udefs holdsSecret (cite (jsonSnippet text)) text
             | v -> unreachable $"the checker rejects 'from' on {formatValue v}")
@@ -5399,7 +5405,7 @@ and private yamlFromRaw (shape: Yaml.Shape) (stream: bool) : Value =
                     |> List.map (fun d -> yamlLocated "from yaml" (fun () -> yamlConvert shape d))
                     |> List.toSeq
                 )
-            | Ok [] -> failwith "from yaml: empty input — expected one document"
+            | Ok [] -> refuse "from yaml: empty input — expected one document"
             | Ok [ doc ] ->
                 // one document; the declared shape names the top level
                 // [D:yaml-seq] — each mismatch message points at the
@@ -5506,8 +5512,7 @@ and private tomlFromRaw (shape: Yaml.Shape) : Value =
             match Toml.parseDocAt text with
             // a parse detail quotes the document [D:from-secret-excerpt]
             | Error(line, _) when shapeHoldsSecret shape ->
-                failwith
-                    $"from toml: line {line}: not a valid TOML document (detail withheld: the type holds a Secret)"
+                refuse $"from toml: line {line}: not a valid TOML document (detail withheld: the type holds a Secret)"
             | Error(line, msg) -> failwith $"from toml: line {line}: {msg}"
             | Ok doc ->
                 try

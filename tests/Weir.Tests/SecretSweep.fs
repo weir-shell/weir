@@ -9,7 +9,8 @@ open System.IO
 open Expecto
 open TestPrelude
 
-let private marker = "ZQX"
+let private marker =
+    "ZQX detail withheld <excerpt withheld: the type holds a Secret>"
 
 type private J =
     | JS of string
