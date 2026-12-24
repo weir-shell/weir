@@ -1659,6 +1659,42 @@ let boundaryTests =
                 "lookarounds and plain groups still read"
         }
 
+        test "Plan.apply is a mutation to pure and readonly; a plan under readonly keeps its refusals [D:plan-apply]" {
+            let errs name lines =
+                diagsIn name lines
+                |> List.filter (fun d -> d.Severity = "error")
+                |> List.map (fun d -> d.Line, d.Message)
+
+            match
+                errs "apply-pure.weir" [
+                    "let _a p ="
+                    "    pure"
+                    "        Plan.apply p"
+                    "let _b p ="
+                    "    readonly"
+                    "        Plan.apply p"
+                    "let _c p = readonly (Plan.ops p |> Seq.length)"
+                ]
+            with
+            | [ (3, a); (6, b) ] ->
+                Expect.stringContains a "'Plan.apply' runs a plan's writes" "pure"
+                Expect.stringContains b "forbids external mutation, but 'Plan.apply'" "readonly"
+            | other -> failtest $"{other}"
+
+            match
+                errs "serve-in-plan.weir" [
+                    "let route req = HttpServerResponse { status = 200; headers = []; body = Text \"x\" }"
+                    "let _p ="
+                    "    readonly"
+                    "        plan"
+                    "            within serve srv handler=route"
+                    "                print (show (Server.port srv))"
+                ]
+            with
+            | [ (5, m) ] -> Expect.stringContains m "'within serve' is refused inside 'plan'" "under readonly"
+            | other -> failtest $"{other}"
+        }
+
         test "isBudgetMessage recognizes exactly the two budget strings [D:budget-stop-first]" {
             Expect.isTrue (Weir.Check.isBudgetMessage Weir.Check.budgetMsgSized) "sized message matches"
             Expect.isTrue (Weir.Check.isBudgetMessage Weir.Check.budgetMsgUnsized) "unsized message matches"

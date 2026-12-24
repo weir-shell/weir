@@ -75,6 +75,20 @@
   type.** `from json` and `jsonl` printed the tag's value (`tag 'kind'
   is 'hunter2', which matches no case…`); the message now names the
   tag field and the cases only.
+- **`Plan.apply` is refused inside `pure` and `readonly`.** It was
+  classed as effect-free, so a helper that applied a plan passed as a
+  parameter wrote and deleted files inside either block. `weir check
+  --can` also reported such a helper as touching nothing; it now lists
+  `Plan.apply` under mutations and counts it as an opaque site, so
+  `--strict` fails on it.
+- **A server cannot be opened inside a `plan` by any route.** The
+  check refused `within serve` written directly in a plan, but not
+  under a `readonly` wrapped around the plan, through a function held
+  in a record, or through an imported helper. The handlers then ran on
+  the server's threads, where nothing is captured: files were written
+  and commands ran while the plan came back empty. The `readonly` case
+  is now a check error, and opening a server while a plan is being
+  built is refused at run time whatever the route.
 - **A long chain in a `validate` body is refused, not a crash.** The
   500-level nesting limit was not applied inside `validate`, so
   `validate s = s.a.a.a…` 100,000 long killed `weir check`, a run and

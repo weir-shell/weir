@@ -52,6 +52,9 @@ type Fact =
     // from Network's client sends
     | ServeScope of port: int option
     | ProcCtl of member_: string
+    // a plan's operations are data from anywhere [D:plan-apply]: the
+    // report cannot list what applying one writes, so it is an opaque site
+    | PlanApply
     | Terminates of via: string
 
 type Cap = { Fact: Fact; Site: Site }
@@ -266,6 +269,8 @@ let rec private walkExpr
                 add (Network(qual, pathArg |> Option.bind requestUrlLit)) span
             elif procMembers.Contains qual then
                 add (ProcCtl qual) span
+            elif qual = "Plan.apply" then
+                add PlanApply span
             elif envOneVar.Contains qual then
                 add (EnvRead $"a named variable ({qual})") span
             elif qual = "Env.vars" then
@@ -365,6 +370,8 @@ let rec private walkExpr
              add (Network(qual, None)) te.Span
          elif procMembers.Contains qual then
              add (ProcCtl qual) te.Span
+         elif qual = "Plan.apply" then
+             add PlanApply te.Span
          elif envOneVar.Contains qual then
              add (EnvRead $"a named variable ({qual})") te.Span
          elif qual = "Env.vars" then
@@ -552,6 +559,8 @@ let private factLine (c: Cap) : string * string =
     | ServeScope(Some p) -> "network", $"an HTTP listener on port {p} (within serve)"
     | ServeScope None -> "network", "an HTTP listener (within serve)"
     | ProcCtl m -> "processes", m
+    | PlanApply ->
+        "writes", "Plan.apply runs a plan's writes, deletes and requests (which ones is not statically known)"
     | Terminates via -> "terminates", via
 
 let private sectionOrder = [
@@ -598,6 +607,7 @@ let private factClass (f: Fact) : Weir.Effects.EffectClass =
     | ProcScope
     | ServeScope _
     | ProcCtl _
+    | PlanApply
     | Terminates _ -> Weir.Effects.Mutation
 
 let opaqueCount (caps: Cap list) : int =
@@ -606,7 +616,8 @@ let opaqueCount (caps: Cap list) : int =
         match c.Fact with
         | OpaqueArg _
         // a dynamic head is an unresolved external — counted for --strict
-        | RunsDyn _ -> 1
+        | RunsDyn _
+        | PlanApply -> 1
         | _ -> 0)
 
 let renderHuman (script: string) (caps: Cap list) : string =
@@ -619,7 +630,7 @@ let renderHuman (script: string) (caps: Cap list) : string =
 
     if opaque > 0 then
         sb.AppendLine
-            $"  ⚠ this report is incomplete: {opaque} opaque site(s) — an interpreter's argument or a dynamic head cannot be analyzed statically"
+            $"  ⚠ this report is incomplete: {opaque} opaque site(s) — an interpreter's argument, a dynamic head or an applied plan cannot be analyzed statically"
         |> ignore
 
     // opacity marks its runs line inline (the header carries the
@@ -756,6 +767,7 @@ let renderJson (script: string) (caps: Cap list) : string =
                         | ServeScope(Some p) -> "serve-scope", $"within serve (port {p})"
                         | ServeScope None -> "serve-scope", "within serve"
                         | ProcCtl m -> "proc-ctl", m
+                        | PlanApply -> "plan-apply", "Plan.apply"
                         | Terminates v -> "terminates", v
 
                     "kind", kind

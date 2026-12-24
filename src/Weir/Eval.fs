@@ -9690,6 +9690,13 @@ and private serveScope
     let argOf = withinArg targ
     let binderOf = withinBinder binder
 
+    // a server reached through a value the check could not name — a
+    // record's function, an imported helper [D:plan-proc-runtime-guard]:
+    // its handlers run on the server's threads, outside the capture
+    if Session.planGuardActive () then
+        failwith
+            "'within serve' is refused inside 'plan' — its handlers run on the server's own threads, where the plan cannot capture what they change; open the server outside the plan"
+
     // the scoped listener [D:http-serve]: open the socket,
     // serve on a pool of handler threads (the maxConcurrent
     // ceiling, as pmapWith bounds it), bind the handle, run

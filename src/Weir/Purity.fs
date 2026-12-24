@@ -170,6 +170,7 @@ let rec private effectPhrase (n: string) : string =
         | "Self.stdin" -> "'Self.stdin' reads the process's input stream"
         | "Self.prompt" -> "'Self.prompt' reads a line from stdin and writes to stderr"
         | "Term.title" -> "'Term.title' writes to the terminal"
+        | "Plan.apply" -> "'Plan.apply' runs a plan's writes, deletes and requests"
         | _ ->
             match n.Split '.' with
             | [| ("File" | "Dir"); m |] when fsWriteMembers.Contains m -> $"'{n}' writes the filesystem"
@@ -690,6 +691,9 @@ let rec pureViolation (refused: Map<string, string>) (env: Map<string, bool>) (t
              (firstMutation env body
               |> Option.map (fun (span, phrase) ->
                   span, $"this 'readonly' block forbids external mutation, but {phrase} — reads are allowed"))
+             // a plan nested in it reads as no mutation, and keeps its
+             // own refusals
+             |> Option.orElseWith (fun () -> pureViolation refused env body)
          // the plan scope [D:plan-apply]: fs/http mutations are
          // captured (fine), proc and nested apply refuse — then keep
          // walking the body for nested pure/readonly/plan regions
