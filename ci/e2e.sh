@@ -232,13 +232,13 @@ print "unreached"
 WEOF
 out=$($BIN "$pwdir/x.weir" 2>&1) && fail "nonzero exit must raise" || true
 echo "$out" | grep -qF "command failed with exit code 3" || fail "the exit-raise names code+command: $out"
-# the '>' redirect warning names the File.write spelling
+# the '>' redirect warning names the into spelling
 cat > "$pwdir/r.weir" <<'WEOF'
 echo hi > out.txt
 WEOF
 out=$($BIN check "$pwdir/r.weir" 2>&1) || fail "a literal > is a warning, not an error: $out"
 echo "$out" | grep -qF "'>' does not redirect in weir" || fail "redirect warning: $out"
-echo "$out" | grep -qF 'File.write' || fail "redirect warning names the spelling: $out"
+echo "$out" | grep -qF '| into "out.txt"' || fail "redirect warning names the spelling: $out"
 # permission denied is weir-shaped (the read-guard's residual wrapper)
 printf 'locked\n' > "$pwdir/locked.txt" && chmod 000 "$pwdir/locked.txt"
 mkdir -p "$pwdir/lockdir" && chmod 000 "$pwdir/lockdir"
