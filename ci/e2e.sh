@@ -10814,7 +10814,7 @@ if [ "$IS_WINDOWS" != "1" ]; then
     # (e) REPL-only: a script using an alias errors unknown-command (no leak)
     printf 'k get po\n' > "$acfg/uses-alias.weir"
     out=$(PATH="$astub:$PATH" XDG_CONFIG_HOME="$acfg" $BIN "$acfg/uses-alias.weir" 2>&1 || true)
-    echo "$out" | grep -qF "unbound variable 'k'" || fail "a script must not see aliases (no leak): $out"
+    echo "$out" | grep -qF "unknown command 'k'" || fail "a script must not see aliases (no leak): $out"
 
     # (f) a malformed #alias is a loud init error (all-or-nothing)
     printf '#init\n#alias = kubectl\n' > "$acfg/weir/init.weir"
