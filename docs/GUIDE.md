@@ -2453,6 +2453,10 @@ How fields become flags:
 - A `bool` field is a flag that's either present or not.
 - `string` and `int` fields are required; wrap them in `Option` to
   make them optional.
+- A flag's value is the next argument (`--port 8080`) or attached
+  with `=` (`--port=8080`). A `bool` flag takes `=true` or `=false`.
+- Short `bool` flags can be bundled: `-vq` is `-v -q`. The last letter
+  of a bundle may be a flag that takes a value: `-vp 8080`.
 
 `--help` prints the usage: each flag, its type, whether it's
 optional, its short form, and the first line of its `///` doc. It

@@ -35,8 +35,18 @@ print $"{cli.clean} {cli.port}"
 ```
 
 `[<Short "c">]` sets a short flag (`"h"` is reserved for `--help`),
-and `[<NoShort>]` removes one. These problems are all reported
-together:
+and `[<NoShort>]` removes one.
+
+A flag's value is the next argument or is attached with `=`:
+`--port 8080` and `--port=8080` are the same, and everything after the
+first `=` is the value. A `bool` flag takes `=true` or `=false` and
+nothing else. Short `bool` flags bundle, `-vq` for `-v -q`, and the
+last letter may be a flag that takes the next argument as its value
+(`-vp 8080`). A short flag's value is not attached: `-p8080` and
+`-p=8080` are refused. The argument after a value flag is always its
+value, so `--msg --port=1` gives `msg` the text `--port=1`.
+
+These problems are all reported together:
 
 - unknown flags (with a did-you-mean)
 - unexpected arguments

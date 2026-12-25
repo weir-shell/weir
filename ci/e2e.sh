@@ -8822,28 +8822,27 @@ want=$(printf '%s\n' \
     "run 'sh.weir push --help' for usage")
 [ "$got" = "$want" ] || fail "shared-twin fill order oracle: $got"
 echo "e2e ok: shared twin: token-order scan crosses tiers; fills shared-then-payload (exact)"
-# `--name=value` teaches the separate-argument spelling, both twins; a
-# presence flag says it takes no value
+# `--name=value` is the flag and its value, both twins; a presence flag
+# takes true or false; a bundle is its letters [D:args-attached]
 cat > "$odir/eq.weir" <<'WEOF'
-type Cli = { verbose: bool; target: string }
+type Cli = { verbose: bool; quiet: bool; target: string; port: Option<int> }
 let cli = Args.load Cli
-print cli.target
+print $"{cli.target} {cli.verbose} {cli.quiet} {cli.port |> Option.defaultValue 0}"
 WEOF
-got=$($BIN "$odir/eq.weir" --target=prod --verbose=yes 2>&1 || true)
+expect "--name=value (record)" "prod true false 0" "$($BIN "$odir/eq.weir" --target=prod --verbose=true --quiet=false)"
+expect "a value with = in it" "a=b false false 0" "$($BIN "$odir/eq.weir" --target=a=b)"
+expect "a bundle, the last letter taking the value" "x true true 8" "$($BIN "$odir/eq.weir" -t x -vqp 8)"
+expect "a flag's value is never read as a flag" "--port=8 false false 0" "$($BIN "$odir/eq.weir" --target --port=8)"
+got=$($BIN "$odir/eq.weir" --target=prod --verbose=yes -vz -pv 8 2>&1 || true)
 want=$(printf '%s\n' \
-    "eq.weir: unknown flag '--target=prod' — a flag's value is the next argument: write '--target prod'" \
     "eq.weir: unknown flag '--verbose=yes' — '--verbose' is a presence flag and takes no value" \
-    "eq.weir: missing required flag '--target'" \
-    "  -t, --target <string>       required" \
+    "eq.weir: unknown flag '-vz' — no flag is '-z'" \
+    "eq.weir: unknown flag '-pv' — '-p' (--port) takes a value, so it goes last" \
+    "eq.weir: unexpected argument after '-p…'" \
     "run 'eq.weir --help' for usage")
-[ "$got" = "$want" ] || fail "--name=value teaching (record): $got"
-got=$($BIN "$odir/sh.weir" --level 1 push --remote=o --depth 2 2>&1 || true)
-want=$(printf '%s\n' \
-    "sh.weir: unknown flag '--remote=o' — a flag's value is the next argument: write '--remote o'" \
-    "sh.weir: missing required flag '--remote'" \
-    "  -r, --remote <string>       required" \
-    "run 'sh.weir push --help' for usage")
-[ "$got" = "$want" ] || fail "--name=value teaching (shared twin): $got"
+[ "$got" = "$want" ] || fail "the attached spellings that do not hold: $got"
+expect "--name=value (shared twin)" "ok" "$($BIN "$odir/sh.weir" --level=1 push --remote=o --depth 2)"
+expect "a bundle after the command" "ok" "$($BIN "$odir/sh.weir" -l 1 push -r o -d 2)"
 # a Secret field's value is never echoed, nor an unknown flag's
 # [D:args-secret-echo]
 cat > "$odir/sec.weir" <<'WEOF'
@@ -8853,13 +8852,10 @@ print (show cli)
 WEOF
 got=$($BIN "$odir/sec.weir" --token=e2e-hunter2 --tokn=e2e-hunter3 --port 1 2>&1 || true)
 want=$(printf '%s\n' \
-    "sec.weir: unknown flag '--token=***' — a flag's value is the next argument: write '--token <value>'" \
     "sec.weir: unknown flag '--tokn=…'. Did you mean '--token'?" \
-    "sec.weir: missing required flag '--token'" \
-    "  -t, --token <secret>        required" \
     "run 'sec.weir --help' for usage")
 [ "$got" = "$want" ] || fail "--secret=value must not echo the value: $got"
-echo "e2e ok: --name=value teaches '--name value'; a presence flag takes no value; a Secret's or unknown flag's value is never echoed"
+echo "e2e ok: --name=value and a short bundle are read as their flags; a presence flag takes true or false; a Secret's or unknown flag's value is never echoed"
 # the value after an unknown flag (a misspelled Secret) is reported but
 # never echoed [D:args-unknown-flag-no-echo]
 got=$($BIN "$odir/sec.weir" --tokn e2e-hunter4 --port 1 -x e2e-hunter5 2>&1) && rc=0 || rc=$?

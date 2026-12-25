@@ -2710,8 +2710,8 @@ print $"{fixed} {Path.isName fixed}"
   Field names derive kebab flags (`dryRun` →
   `--dry-run`) and unambiguous first-letter shorts (contested letters
   derive for nobody, nor does a leading `_`; `[<Short "C">]`
-  overrides — one letter or digit — `[<NoShort>]`
-  suppresses, `-h` is help). `[<Default v>]` moves the resting point:
+  overrides, `[<NoShort>]` suppresses, `-h` is help;
+  `--x=v` and bundles (`-vq`) work). `[<Default v>]` moves the resting point:
   the field stays non-Option, an absent flag fills the literal, help
   shows it; `[<Default true>]` on bool mints the `--no-x` twin.
   COMPUTED defaults keep Option + code — literals only in the
