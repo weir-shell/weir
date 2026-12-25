@@ -2263,6 +2263,26 @@ let private memberOccurrences
                         if not (dotted || isFieldWord text jc t.Length || isCaseWord text jc) then
                             add t (MemberKey(t, None)) false (Some jc)
 
+        // a pin's type [D:type-pins] leaves no typed node: the statement is
+        // read again for where its pins stand, and each is a type's text
+        let pinRefs () =
+            if text.Contains ':' && declared.Count > 0 then
+                match Parser.parseLine (Statements.assumeResolver chk.Env) text with
+                | Ok stmt ->
+                    let rec pins (e: Ast.Expr) =
+                        (match e.Kind with
+                         | Ast.EPin(_, _, at, _) -> typeRefs (at.Start.Col - 1) (at.End.Col - 1) []
+                         | _ -> ())
+
+                        Ast.exprChildren e |> List.iter pins
+
+                    match stmt with
+                    | Ast.SLet(_, e)
+                    | Ast.SLetPat(_, e)
+                    | Ast.SExpr e -> pins e
+                    | _ -> ()
+                | Error _ -> ()
+
         match chk.Kind with
         | Statements.KType(d, validator) ->
             let mask = stringMask text
@@ -2319,7 +2339,10 @@ let private memberOccurrences
         | Statements.KLetPat(pat, _, te) ->
             walkPat (Some te.Ty) pat
             walk te
-        | _ -> teOf chk |> Option.iter walk
+            pinRefs ()
+        | _ ->
+            teOf chk |> Option.iter walk
+            pinRefs ()
 
     List.ofSeq found, List.ofSeq rows
 
@@ -2812,6 +2835,424 @@ let renameFor
             Error
                 $"renaming '{oldName}' to '{newName}' would break the column alignment at line {d.Line} — a rename does not re-align other lines; pick a name of the same length, or rename by hand and re-align"
         | Some d -> Error $"renaming '{oldName}' to '{newName}' would leave an error at line {d.Line}: {d.Message}")
+
+// ---- across files [D:lsp-workspace] --------------------------------
+// A module's names are used in the files that import it, always behind
+// the import's alias. The single-file tables stay the source: the
+// module's own occurrences are occurrencesFor's, and an importer's are
+// its table's entries for `Alias.name` (a value, a case) or for the key
+// `Alias.Type` (a type, a field, a case in a pattern). Nothing is kept
+// between requests: the workspace's files are listed and read on each
+// one, open buffers over disk, so the answer is never stale.
+
+let private workspaceRoots: string list ref = ref []
+
+/// the folders the editor opened, from initialize
+let setWorkspaceRoots (roots: string list) : unit =
+    workspaceRoots.Value <- roots |> List.map IO.Path.GetFullPath |> List.distinct
+
+let private samePath (a: string) (b: string) =
+    String.Equals(IO.Path.GetFullPath a, IO.Path.GetFullPath b, StringComparison.Ordinal)
+
+// vendored code is locked by hash [D:contracts-spine]: under `.weir/`
+let private isVendored (path: string) : bool =
+    (IO.Path.GetFullPath path).Split([| '/'; '\\' |]) |> Array.contains ".weir"
+
+// every *.weir under the roots; dot-directories are skipped (`.weir/`,
+// `.git/`), and a tree past the bound is cut, never walked to exhaustion
+// With no folder opened, the asking file's own directory is the workspace
+let private workspaceFiles (near: string) : string list =
+    let found = ResizeArray<string>()
+    let seen = Collections.Generic.HashSet<string>()
+
+    let rec walk (dir: string) (depth: int) =
+        if depth < 32 && found.Count < 5000 && seen.Add dir then
+            try
+                for f in IO.Directory.EnumerateFiles(dir, "*.weir") do
+                    found.Add f
+
+                for d in IO.Directory.EnumerateDirectories dir do
+                    if not ((IO.Path.GetFileName d).StartsWith ".") then
+                        walk d (depth + 1)
+            with _ ->
+                ()
+
+    let roots =
+        match workspaceRoots.Value with
+        | [] when near <> "" -> [
+            match IO.Path.GetDirectoryName(IO.Path.GetFullPath near) with
+            | null -> ()
+            | d -> d
+          ]
+        | roots -> roots
+
+    for r in roots do
+        walk r 0
+
+    List.ofSeq found |> List.sort
+
+type private Importer = {
+    IPath: string
+    ILines: string list
+    IAlias: string
+    // the module's types this file can name bare
+    ITypes: string list
+    IStmts: (Assemble.LogicalLine * Statements.CheckedStatement) list
+    ITable: FileOcc list
+    // the first error in the file, if any: its occurrences cannot be trusted
+    IError: (int * string) option
+}
+
+/// the workspace files that import the module at `modulePath`
+let private importersOf (modulePath: string) : Importer list =
+    workspaceFiles modulePath
+    |> List.filter (fun f -> not (samePath f modulePath))
+    |> List.choose (fun f ->
+        match Sigs.targetSourceLines f with
+        | Some lines when lines |> List.exists (fun l -> l.Contains "import") ->
+            let diags, stmts0, _, _, partials = analyzeCached f lines
+            let stmts = withPartials stmts0 partials
+
+            stmts
+            |> List.tryPick (fun (_, c) ->
+                match c.Kind with
+                | Statements.KImport lm when samePath lm.AbsPath modulePath -> Some(lm.Alias, lm.TypeNames)
+                | _ -> None)
+            |> Option.map (fun (alias, types) -> {
+                IPath = f
+                ILines = lines
+                IAlias = alias
+                ITypes = types
+                IStmts = stmts
+                ITable = fileOccurrences stmts
+                IError =
+                    diags
+                    |> List.tryFind (fun d -> d.Severity = "error" && samePath d.File f)
+                    |> Option.map (fun d -> d.Line, d.Message)
+            })
+        | _ -> None)
+
+// a module's name as an importer spells it: the value or case `name`,
+// or the member `(type, member)`
+type private ModuleSymbol =
+    | ModValue of string
+    | ModMember of string * string option
+
+/// an importer's occurrences of the symbol: (line, col, len) of the
+/// name's own characters, past the alias
+let private importerSites (imp: Importer) (sym: ModuleSymbol) : (int * int * int) list =
+    let plain, hit =
+        match sym with
+        | ModValue n ->
+            n,
+            (fun (o: FileOcc) ->
+                match o.Key with
+                | TopKey(qn, -1) -> qn = $"{imp.IAlias}.{n}"
+                | _ -> false)
+        | ModMember(ty, m) ->
+            (m |> Option.defaultValue (plainName ty)),
+            (fun (o: FileOcc) ->
+                match o.Key with
+                // an imported type's key is its bare name where no other
+                // import declares one, else the qualified one
+                | MemberKey(k, m') -> m' = m && (k = $"{imp.IAlias}.{ty}" || (k = ty && List.contains ty imp.ITypes))
+                // a case built or matched by its qualified name is a value
+                | TopKey(qn, -1) -> m.IsSome && qn = $"{imp.IAlias}.{m.Value}"
+                | _ -> false)
+
+    let listed =
+        imp.ITable
+        |> List.filter hit
+        |> List.choose (fun o ->
+            if o.OName = plain then
+                Some(o.OLine, o.OCol, plain.Length)
+            elif o.OName.EndsWith("." + plain) then
+                Some(o.OLine, o.OCol + o.OName.Length - plain.Length, plain.Length)
+            else
+                None)
+
+    // a type is named behind the alias wherever a type is written — a
+    // declaration's field, a signature, a pin: every `Alias.Type` in the
+    // file's code that is not the value of that name (a case spelled
+    // like its type)
+    let typed =
+        match sym with
+        | ModMember(ty, None) ->
+            let values =
+                imp.ITable
+                |> List.filter (fun o -> o.OName = $"{imp.IAlias}.{ty}")
+                |> List.map (fun o -> o.OLine, o.OCol + imp.IAlias.Length + 1)
+                |> Set.ofList
+
+            imp.IStmts
+            |> List.collect (fun (ll, _) ->
+                let mask = stringMask ll.Text
+                let behind = imp.IAlias + "."
+
+                wordFinds ty ll.Text mask 0 ll.Text.Length
+                |> List.filter (fun jc ->
+                    jc - 1 >= behind.Length
+                    && ll.Text.Substring(jc - 1 - behind.Length, behind.Length) = behind
+                    && (jc - 1 - behind.Length = 0 || not (isWord ll.Text[jc - 2 - behind.Length])))
+                |> List.map (fun jc ->
+                    let pl, pc = Assemble.translate ll jc
+                    pl, pc, ty.Length))
+            |> List.filter (fun (l, c, _) -> not (values.Contains(l, c)))
+        | _ -> []
+
+    listed @ typed |> List.distinct |> List.sort
+
+let private isModuleFile (stmts: (Assemble.LogicalLine * Statements.CheckedStatement) list) : bool =
+    stmts
+    |> List.exists (fun (_, c) ->
+        match c.Kind with
+        | Statements.KModule _ -> true
+        | _ -> false)
+
+/// what the occurrence is to an importer, when this file is a module
+/// and declares it
+let private moduleSymbolOf (path: string) (lines: string list) (o: FileOcc) : ModuleSymbol option =
+    let _, stmts, _, _, _ = analyzeCached path lines
+
+    if not (isModuleFile stmts) then
+        None
+    else
+        match o.Key with
+        | TopKey(n, j) when j >= 0 -> Some(ModValue n)
+        | MemberKey(k, m) when
+            stmts
+            |> List.exists (fun (_, c) ->
+                match c.Kind with
+                | Statements.KType(d, _) -> d.Name = k
+                | _ -> false)
+            ->
+            Some(ModMember(k, m))
+        | _ -> None
+
+/// the occurrence is an imported name: the module's file and lines,
+/// and where the module declares it
+let private importedTarget
+    (path: string)
+    (lines: string list)
+    (o: FileOcc)
+    : (string * string list * int * int) option =
+    let _, stmts, _, _, _ = analyzeCached path lines
+
+    let imports =
+        stmts
+        |> List.choose (fun (_, c) ->
+            match c.Kind with
+            | Statements.KImport lm -> Some(lm.Alias, lm.AbsPath, lm.TypeNames)
+            | _ -> None)
+
+    let split (qualified: string) =
+        match qualified.IndexOf '.' with
+        | -1 ->
+            // a type's bare key: the import that declares it
+            imports
+            |> List.tryFind (fun (_, _, types) -> List.contains qualified types)
+            |> Option.map (fun (_, file, _) -> file, qualified)
+        | i ->
+            imports
+            |> List.tryFind (fun (alias, _, _) -> alias = qualified.Substring(0, i))
+            |> Option.map (fun (_, file, _) -> file, qualified.Substring(i + 1))
+
+    let wanted =
+        match o.Key with
+        | TopKey(qn, -1) when qn.Contains '.' -> split qn |> Option.map (fun (file, n) -> file, Choice1Of2 n)
+        | MemberKey(k, m) -> split k |> Option.map (fun (file, ty) -> file, Choice2Of2(ty, m))
+        | _ -> None
+
+    wanted
+    |> Option.bind (fun (file, sym) ->
+        Sigs.targetSourceLines file
+        |> Option.bind (fun mlines ->
+            let _, mstmts0, _, _, partials = analyzeCached file mlines
+            let table = fileOccurrences (withPartials mstmts0 partials)
+
+            table
+            |> List.tryFind (fun x ->
+                x.OBinderSite
+                && (match sym, x.Key with
+                    | Choice1Of2 n, TopKey(n', j) -> j >= 0 && n' = n
+                    // a qualified case is a value to its importer
+                    | Choice1Of2 n, MemberKey(_, Some c) -> c = n
+                    | Choice2Of2(ty, m), MemberKey(k, m') -> k = ty && m' = m
+                    | _ -> false))
+            |> Option.map (fun site -> file, mlines, site.OLine, site.OCol)))
+
+/// textDocument/references across the workspace: (file, physLine,
+/// physCol, len, isBinderSite). The file's own occurrences, and for a
+/// module's name the uses in every file that imports it; from an
+/// importer the question is asked of the module.
+let rec workspaceOccurrencesFor
+    (path: string)
+    (lines: string list)
+    (line: int)
+    (col: int)
+    : (string * int * int * int * bool) list option =
+    match occurrenceAt path lines line col with
+    | None -> None
+    | Some(_, o) ->
+        match importedTarget path lines o with
+        | Some(file, mlines, ml, mc) when not (samePath file path) -> workspaceOccurrencesFor file mlines ml mc
+        | _ ->
+            let own =
+                occurrencesFor path lines line col
+                |> Option.defaultValue []
+                |> List.map (fun (l, c, len, site) -> path, l, c, len, site)
+
+            let others =
+                match moduleSymbolOf path lines o with
+                | None -> []
+                | Some sym ->
+                    importersOf path
+                    |> List.collect (fun imp ->
+                        importerSites imp sym
+                        |> List.map (fun (l, c, len) -> imp.IPath, l, c, len, false))
+
+            Some(own @ others)
+
+/// the range a rename would start from: the name's own characters. An
+/// imported name answers for its module, unless the module is vendored.
+let workspacePrepareRenameFor
+    (path: string)
+    (lines: string list)
+    (line: int)
+    (col: int)
+    : Result<int * int * int, string> =
+    if isVendored path then
+        Error
+            "this file is vendored under .weir/ and locked by hash — rename is refused here; change it where it comes from and update the lock"
+    else
+        match occurrenceAt path lines line col with
+        | Some(_, o) ->
+            match importedTarget path lines o with
+            | Some(file, _, _, _) when isVendored file ->
+                Error
+                    $"'{plainName o.OName}' belongs to a vendored module ({IO.Path.GetFileName file}, under .weir/), which is locked by hash — rename is refused; its uses here can only follow a change made where it comes from"
+            | Some(file, mlines, ml, mc) when not (samePath file path) ->
+                prepareRenameFor file mlines ml mc
+                |> Result.map (fun (_, _, len) -> o.OLine, o.OCol + o.OName.Length - len, len)
+            | _ -> prepareRenameFor path lines line col
+        | None -> prepareRenameFor path lines line col
+
+// the whole edit applied in memory, each importer checked against the
+// renamed module: a use this walk did not list shows as a new error
+// there, and the rename is refused naming it. The edited texts reach
+// the import channel through its override for the length of the check.
+let private renameBreaks
+    (modulePath: string)
+    (moduleLines: string list)
+    (importers: Importer list)
+    (edits: (string * (int * int * int) list) list)
+    (newName: string)
+    : string option =
+    let apply (lines: string list) (sites: (int * int * int) list) =
+        let arr = List.toArray lines
+
+        for l, c, len in sites |> List.sortByDescending (fun (l, c, _) -> l, c) do
+            if l >= 1 && l <= arr.Length && c >= 1 && c - 1 + len <= arr[l - 1].Length then
+                arr[l - 1] <- arr[l - 1].Substring(0, c - 1) + newName + arr[l - 1].Substring(c - 1 + len)
+
+        List.ofArray arr
+
+    let sitesOf (file: string) =
+        edits
+        |> List.tryFind (fun (f, _) -> samePath f file)
+        |> Option.map snd
+        |> Option.defaultValue []
+
+    let edited =
+        (modulePath, apply moduleLines (sitesOf modulePath))
+        :: (importers
+            |> List.map (fun imp -> imp.IPath, apply imp.ILines (sitesOf imp.IPath)))
+
+    let saved = ModuleLoader.importSourceOverride.Value
+
+    let through (file: string) : string list option =
+        match edited |> List.tryFind (fun (f, _) -> samePath f file) with
+        | Some(_, lines) -> Some lines
+        | None ->
+            match saved with
+            | Some f -> f file
+            | None ->
+                try
+                    if IO.File.Exists file then
+                        Some(ModuleLoader.splitSourceText (IO.File.ReadAllText file))
+                    else
+                        None
+                with _ ->
+                    None
+
+    let errorsIn (file: string) (diags: Diagnostics.Diagnostic list) =
+        diags |> List.filter (fun d -> d.Severity = "error" && samePath d.File file)
+
+    ModuleLoader.importSourceOverride.Value <- Some through
+
+    try
+        importers
+        |> List.tryPick (fun imp ->
+            let before, _, _, _, _ = analyzeCached imp.IPath imp.ILines
+            let lines = edited |> List.find (fun (f, _) -> samePath f imp.IPath) |> snd
+            let after, _, _, _, _ = Analyze.analyzeLinesAs false imp.IPath lines
+
+            if (errorsIn imp.IPath after).Length > (errorsIn imp.IPath before).Length then
+                let d = List.head (errorsIn imp.IPath after)
+
+                Some
+                    $"renaming to '{newName}' would leave an error in {IO.Path.GetFileName imp.IPath} at line {d.Line}: {d.Message} — nothing was changed; if a use there is one this rename did not list, rename it by hand"
+            else
+                None)
+    finally
+        ModuleLoader.importSourceOverride.Value <- saved
+
+/// textDocument/rename across the workspace: the edits per file, or the
+/// refusal. A module's name is renamed in the module (its signature
+/// line, its implementation, its uses there) and in every file that
+/// imports it; an importer in error refuses the whole rename, since a
+/// use there could be missed.
+let rec workspaceRenameFor
+    (path: string)
+    (lines: string list)
+    (line: int)
+    (col: int)
+    (newName: string)
+    : Result<(string * (int * int * int) list) list, string> =
+    match workspacePrepareRenameFor path lines line col with
+    | Error reason -> Error reason
+    | Ok _ ->
+        match occurrenceAt path lines line col with
+        | None ->
+            renameFor path lines line col newName
+            |> Result.map (fun edits -> [ path, edits ])
+        | Some(_, o) ->
+            match importedTarget path lines o with
+            | Some(file, mlines, ml, mc) when not (samePath file path) -> workspaceRenameFor file mlines ml mc newName
+            | _ ->
+                renameFor path lines line col newName
+                |> Result.bind (fun own ->
+                    match moduleSymbolOf path lines o with
+                    | None -> Ok [ path, own ]
+                    | Some sym ->
+                        let importers = importersOf path
+
+                        match importers |> List.tryFind (fun imp -> imp.IError.IsSome) with
+                        | Some imp ->
+                            let l, _ = imp.IError.Value
+
+                            Error
+                                $"{IO.Path.GetFileName imp.IPath} imports this module and has an error at line {l} — fix it first, so no use of '{o.OName}' is missed"
+                        | None ->
+                            let edits =
+                                (path, own)
+                                :: (importers
+                                    |> List.map (fun imp -> imp.IPath, importerSites imp sym)
+                                    |> List.filter (fun (_, sites) -> not sites.IsEmpty))
+
+                            match renameBreaks path lines importers edits newName with
+                            | Some reason -> Error reason
+                            | None -> Ok edits)
 
 // the within form answers [D:within-kinds] — one table, three
 // consumers. The kind hovers its doc + binds/consumes nature; the
@@ -4157,6 +4598,27 @@ let documentSymbolsFor (path: string) (lines: string list) : DocSymbol list =
         let l, c, _, _ = s.Range
         l, c)
 
+/// workspace/symbol [D:lsp-workspace]: every file's symbols whose name
+/// holds the query (any case; all of them for an empty one), with the
+/// file and the symbol that contains it. Bounded: an editor shows a page
+let workspaceSymbolsFor (query: string) : (string * string option * DocSymbol) list =
+    let rec flat (container: string option) (sy: DocSymbol) : (string option * DocSymbol) list =
+        (container, sy) :: (sy.Children |> List.collect (flat (Some sy.Name)))
+
+    workspaceFiles ""
+    |> Seq.collect (fun file ->
+        match Sigs.targetSourceLines file with
+        | Some lines ->
+            let container = Some(IO.Path.GetFileName file)
+
+            documentSymbolsFor file lines
+            |> List.collect (flat None)
+            |> List.filter (fun (_, sy) -> sy.Name.Contains(query, StringComparison.OrdinalIgnoreCase))
+            |> List.map (fun (c, sy) -> file, (c |> Option.orElse container), sy)
+        | None -> [])
+    |> Seq.truncate 500
+    |> List.ofSeq
+
 // ---- folding ranges [D:folding-ranges] --------------------------
 
 /// 1-based (start, end, kind) with kind ∈ comment | imports | None,
@@ -5127,6 +5589,20 @@ let run (debug: bool) : int =
                             with _ ->
                                 ())
 
+                        // every folder the editor opened [D:lsp-workspace]
+                        setWorkspaceRoots [
+                            for u in
+                                (jStr "rootUri" ps |> Option.toList)
+                                @ (match tryProp "workspaceFolders" ps with
+                                   | Some fs when fs.ValueKind = JsonValueKind.Array ->
+                                       [ for f in fs.EnumerateArray() -> jStr "uri" f ] |> List.choose id
+                                   | _ -> []) do
+                                try
+                                    uriToPath u
+                                with _ ->
+                                    ()
+                        ]
+
                         let textDocCaps = jObj "capabilities" ps |> Option.bind (jObj "textDocument")
 
                         textDocCaps
@@ -5166,7 +5642,7 @@ let run (debug: bool) : int =
                                 // <tag>+<hash>, all JSON-safe chars, so the placeholder
                                 // splice needs no escaping.
                                 w.WriteRawValue(
-                                    """{"capabilities":{"textDocumentSync":1,"hoverProvider":true,"codeActionProvider":{"codeActionKinds":["quickfix","source.fixAll"]},"definitionProvider":true,"referencesProvider":true,"documentHighlightProvider":true,"renameProvider":{"prepareProvider":true},"signatureHelpProvider":{"triggerCharacters":["("," "],"retriggerCharacters":[" "]},"documentFormattingProvider":true,"completionProvider":{"triggerCharacters":[".","-"," "]},"semanticTokensProvider":{"legend":{"tokenTypes":["weirCommandHead","weirArgv","weirSplice"],"tokenModifiers":[]},"full":true},"foldingRangeProvider":true,"documentSymbolProvider":true,"documentLinkProvider":{"resolveProvider":false},"inlayHintProvider":{"resolveProvider":false}},"serverInfo":{"name":"weir","version":"__WEIR_VERSION__"}}"""
+                                    """{"capabilities":{"textDocumentSync":1,"hoverProvider":true,"codeActionProvider":{"codeActionKinds":["quickfix","source.fixAll"]},"definitionProvider":true,"referencesProvider":true,"documentHighlightProvider":true,"renameProvider":{"prepareProvider":true},"workspaceSymbolProvider":true,"signatureHelpProvider":{"triggerCharacters":["("," "],"retriggerCharacters":[" "]},"documentFormattingProvider":true,"completionProvider":{"triggerCharacters":[".","-"," "]},"semanticTokensProvider":{"legend":{"tokenTypes":["weirCommandHead","weirArgv","weirSplice"],"tokenModifiers":[]},"full":true},"foldingRangeProvider":true,"documentSymbolProvider":true,"documentLinkProvider":{"resolveProvider":false},"inlayHintProvider":{"resolveProvider":false}},"serverInfo":{"name":"weir","version":"__WEIR_VERSION__"}}"""
                                         .Replace("__WEIR_VERSION__", Weir.Version.current)
                                 )))
                     | "initialized" -> ()
@@ -5369,15 +5845,19 @@ let run (debug: bool) : int =
                             | Some(uri, text), Some(line, col) ->
                                 let lines = ModuleLoader.splitSourceText text
 
-                                match referencesFor (uriToPath uri) lines line col includeDeclaration with
+                                let here = uriToPath uri
+
+                                match workspaceOccurrencesFor here lines line col with
                                 | Some occs ->
                                     w
                                     |> arr [
-                                        for pl, pc, len in occs ->
-                                            jobj {
-                                                "uri", uri
-                                                yield! writeRange pl pc len
-                                            }
+                                        for file, pl, pc, len, site in occs do
+                                            if includeDeclaration || not site then
+                                                jobj {
+                                                    // the document's own URI spelling [D:lsp-uri-spelling]
+                                                    "uri", (if file = here then uri else pathToUri file)
+                                                    yield! writeRange pl pc len
+                                                }
                                     ]
                                 | None -> nil w
                             | _ -> nil w
@@ -5412,7 +5892,7 @@ let run (debug: bool) : int =
                             | Some(uri, text), Some(line, col) ->
                                 let lines = ModuleLoader.splitSourceText text
 
-                                prepareRenameFor (uriToPath uri) lines line col
+                                workspacePrepareRenameFor (uriToPath uri) lines line col
                                 |> Result.map (fun (pl, pc, len) -> lines, pl, pc, len)
                             | _ -> Error "nothing to rename here — the document is not open"
 
@@ -5433,7 +5913,7 @@ let run (debug: bool) : int =
                             | Some(uri, text), Some(line, col), Some newName ->
                                 let lines = ModuleLoader.splitSourceText text
 
-                                renameFor (uriToPath uri) lines line col newName
+                                workspaceRenameFor (uriToPath uri) lines line col newName
                                 |> Result.map (fun edits -> uri, newName, edits)
                             | _, _, None -> Error "rename needs the new name"
                             | _ -> Error "nothing to rename here — the document is not open"
@@ -5448,14 +5928,17 @@ let run (debug: bool) : int =
                                     (jobj {
                                         "changes",
                                         jobj {
-                                            uri,
-                                            [
-                                                for pl, pc, len in edits ->
-                                                    jobj {
-                                                        yield! writeRange pl pc len
-                                                        "newText", newName
-                                                    }
-                                            ]
+                                            let here = uriToPath uri
+
+                                            for file, sites in edits do
+                                                (if file = here then uri else pathToUri file),
+                                                [
+                                                    for pl, pc, len in sites ->
+                                                        jobj {
+                                                            yield! writeRange pl pc len
+                                                            "newText", newName
+                                                        }
+                                                ]
                                         }
                                     })
                             | Error reason -> respondError (Some id) requestFailed reason)
@@ -5886,6 +6369,30 @@ let run (debug: bool) : int =
                                     }
                                 )
                             | None -> nil w
+
+                        idStr |> Option.iter (fun id -> respond id writeResult)
+                    | "workspace/symbol" ->
+                        let query = jStr "query" ps |> Option.defaultValue ""
+
+                        let writeResult (w: Text.Json.Utf8JsonWriter) =
+                            w
+                            |> arr [
+                                for file, container, sy in workspaceSymbolsFor query ->
+                                    let l1, c1, l2, c2 = sy.Selection
+
+                                    jobj {
+                                        "name", sy.Name
+                                        "kind", sy.Kind
+
+                                        "location",
+                                        jobj {
+                                            "uri", pathToUri file
+                                            "range", range (l1 - 1) (c1 - 1) (l2 - 1) (c2 - 1)
+                                        }
+
+                                        "containerName", orOmit container
+                                    }
+                            ]
 
                         idStr |> Option.iter (fun id -> respond id writeResult)
                     | "textDocument/documentSymbol" ->
