@@ -3276,7 +3276,6 @@ rxcase neq 'let b = 1 != 2' 'inequality is `<>`'
 rxcase negation "$(printf 'let ok = true\nlet b = !ok')" 'write `not x`'
 rxcase back-compose "$(printf 'let f n = n + 1\nlet g = f << f')" '`f << g` is `g >> f`'
 rxcase back-pipe "$(printf 'let f n = n + 1\nlet r = f <| 2')" 'weir has no `<|`'
-rxcase annotation 'let f (x: int) = x + 1' 'weir infers parameter types'
 rxcase range 'for i in 1..3 do print $"{i}"' 'wrap it in brackets'
 rxcase continuation "$(printf 'echo a \\\n    b')" 'continues a command line by indentation'
 rxcase escape 'find . -maxdepth 0 -exec echo {} \;' 'quote the word instead'
@@ -10212,9 +10211,8 @@ expect "an arm no regex matches is still the fall-through" 'unparsed nope' "$rxo
 expect "the failed read names the group and the reason, at the match" "rx.weir:4:5: error: Regex group 2: 70000 is not a port" "$rxout"
 printf '%s\n' 'let f = fun (x: int) -> x' 'print (f 1)' > "$rxdir/ann.weir"
 rxrc=0; rxout=$($BIN check "$rxdir/ann.weir" 2>&1) || rxrc=$?
-[ "$rxrc" -ne 0 ] || fail "a parameter's annotation must still refuse: $rxout"
-expect "the type is a Regex binder's alone" "weir infers parameter types" "$rxout"
-echo "e2e ok: typed regex groups (scalars, an enum and a validated type across a module, Option and Result outcomes, a failed read raises at the match, params stay inferred)"
+[ "$rxrc" -eq 0 ] || fail "a parameter's type is a pin [D:type-pins]: $rxout"
+echo "e2e ok: typed regex groups (scalars, an enum and a validated type across a module, Option and Result outcomes, a failed read raises at the match, a parameter's type is a pin)"
 # a single-quoted literal that ends a plain word joins it [D:glued-single-quote]
 out=$(printf "printf '%%s|' --name='a b' -o jsonpath='{.x}{\"\\\\n\"}' k='' end\n" | runPiped 2>&1) || fail "a glued single-quoted literal must run: $out"
 [ "$out" = '--name=a b|-o|jsonpath={.x}{"\n"}|k=|end|' ] || fail "the literal joins its word, byte for byte: $out"

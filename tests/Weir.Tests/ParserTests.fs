@@ -9138,10 +9138,13 @@ let moduleSignatureTests =
             | Ok(SSig("pick", _, _)) -> ()
             | other -> failtest $"expected generic SSig, got {other}"
 
-            // an '=' after the type gets the dedicated teaching
-            match Weir.Parser.parseLine cmdResolver "let f : int -> int = 5" with
-            | Error msg -> Expect.stringContains msg "alone is the signature" ""
-            | Ok _ -> failtest "a sig with an RHS must refuse"
+            // with a value it is a pinned binding [D:type-pins]
+            match Weir.Parser.parseLine cmdResolver "let f : int = 5" with
+            | Ok(SLet("f",
+                      {
+                          Kind = EPin({ Kind = EInt 5L }, TInt, _, None)
+                      })) -> ()
+            | other -> failtest $"expected a pinned let, got {other}"
         }
         test "a signature exports; an unsigned member is private and teaches the migration" {
             withDir
@@ -10483,16 +10486,60 @@ let reflexTeachingTests =
                 (Weir.Assemble.retiredDistrictMarker "if c then !e")
                 "a district header still teaches its retirement"
         }
-        test "type annotations teach inference" {
-            Expect.stringContains
-                (only [ "let f (x: int) = x + 1"; "print $\"{f 1}\"" ])
-                "weir infers parameter types"
-                "a parameter"
+        test "type annotations are pins: on a parameter, a binding and a result [D:type-pins]" {
+            Expect.isEmpty (errs [ "let f (x: int) = x + 1"; "print $\"{f 1}\"" ]) "a parameter"
+            Expect.isEmpty (errs [ "let x: int = 1"; "print $\"{x}\"" ]) "a binding"
+            Expect.isEmpty (errs [ "let add a b : int = a + b"; "print $\"{add 1 2}\"" ]) "a result settles +"
+            Expect.isEmpty (errs [ "let cat (a: string, b: string) = a + b"; "print (cat (\"x\", \"y\"))" ]) "a tuple's"
+
+            Expect.isEmpty
+                (errs [
+                    "let xs = [1; 2] |> Seq.map (fun (n: int) -> n + n)"
+                    "print (show (Seq.length xs))"
+                ])
+                "a lambda's"
+
+            Expect.isEmpty
+                (errs [
+                    "let go () ="
+                    "    let n: int = 3"
+                    "    let dbl (x: int) : int = x + x"
+                    "    dbl n"
+                    "print (show (go ()))"
+                ])
+                "inside a block"
+
+            Expect.isEmpty
+                (errs [ "[1; 2] |> Seq.iter (fun (n: int) -> echo $n)" ])
+                "a pinned lambda's command body still arms"
 
             Expect.stringContains
-                (only [ "let x: int = 1"; "print $\"{x}\"" ])
-                "weir infers a binding's type"
-                "a binding"
+                (only [ "let x: int = \"a\""; "print $\"{x}\"" ])
+                "this is pinned as int, but it is string"
+                "a pin the value disagrees with, said at the pin"
+
+            Expect.stringContains
+                (only [ "let f (x: int) = x + \"a\""; "print (f 1)" ])
+                "expected int, got string"
+                "a pinned parameter is its type in the body"
+
+            Expect.stringContains
+                (only [ "let f (x: Nope) = x"; "print (show (f 1))" ])
+                "unknown type 'Nope'"
+                "a pin names a real type"
+
+            Expect.stringContains
+                (only [
+                    "let same (a: 't) (b: 't) = [a; b]"
+                    "print (show (Seq.length (same 1 \"x\")))"
+                ])
+                "expected int, got string"
+                "one type variable is one type"
+
+            Expect.stringContains
+                (only [ "let f ((a, b): int) = a"; "print (show (f (1, 2)))" ])
+                "a type pin goes on a parameter's name"
+                "a pin on a pattern"
         }
         test "a bare range in for teaches the list" {
             Expect.stringContains (only [ "for i in 1..3 do print $\"{i}\"" ]) "wrap it in brackets" ""
