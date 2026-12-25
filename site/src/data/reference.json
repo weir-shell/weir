@@ -2746,7 +2746,7 @@
       "name": "plan",
       "signature": null,
       "summary": "Run an indented block as a dry run. Its reads happen; its file, directory and mutating-request changes are captured in order instead of performed, and the block\u0027s value is a \u0060Plan\u0060. \u0060Plan.preview\u0060 renders it, \u0060Plan.apply\u0060 performs it, and two plans compare with \u0060==\u0060.",
-      "example": "let p =\n    plan\n        File.write \u0022/tmp/weir-doc-plan.txt\u0022 [\u0022x\u0022]\nPlan.isEmpty p",
+      "example": "let p =\n    plan\n        File.write \u0022out.txt\u0022 [\u0022x\u0022]\nPlan.isEmpty p",
       "pointer": "A command, \u0060cd\u0060, a \u0060within\u0060 resource and parallel work are refused inside a plan: they cannot be captured. \u0060Plan.apply\u0060 is not transactional; it stops at the first change that fails."
     },
     {
