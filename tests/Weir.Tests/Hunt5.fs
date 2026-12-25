@@ -109,6 +109,56 @@ let hunt5Tests =
                 "a pure binder of that name, and the builtins unshadowed, stay pure"
         }
 
+        test "weir doc answers for a member, a module, a form and a keyword, as text and as data [D:weir-doc]" {
+            let text (name: string) =
+                match Weir.Repl.docAnswer name with
+                | Weir.Repl.DocText t -> t
+                | Weir.Repl.DocMiss m -> failtestf "%s: %s" name m
+
+            let json (name: string) =
+                match Weir.Repl.docJson name with
+                | Weir.Repl.DocText t -> System.Text.Json.JsonDocument.Parse(t).RootElement
+                | Weir.Repl.DocMiss m -> failtestf "%s: %s" name m
+
+            Expect.stringContains (text "Str.trim") "Drop leading and trailing whitespace" "a member"
+            Expect.stringContains (text "Str") "weir doc Str.<member>" "a module points at weir doc, not #help"
+            Expect.stringContains (text "") "Forms and keywords:" "alone, the modules and the forms"
+            Expect.equal (text "else") (text "if") "a word inside a form answers as its head"
+
+            for KeyValue(word, head) in Weir.Builtins.keywordHeads do
+                Expect.isTrue (Map.containsKey head Weir.Builtins.builtinDocs.Value) $"{word} -> {head}"
+
+            let manifest =
+                System.Text.Json.JsonDocument
+                    .Parse(
+                        File.ReadAllText(
+                            Path.Combine(__SOURCE_DIRECTORY__, "..", "..", "editors", "grammar-manifest.json")
+                        )
+                    )
+                    .RootElement
+
+            for k in manifest.GetProperty("keywords").EnumerateArray() do
+                match Weir.Repl.docAnswer (k.GetString()) with
+                | Weir.Repl.DocText _ -> ()
+                | Weir.Repl.DocMiss m -> failtestf "the keyword %s has no doc: %s" (k.GetString()) m
+
+            for dir in [ "from"; "to" ] do
+                for a in manifest.GetProperty("adapters").GetProperty(dir).EnumerateArray() do
+                    Expect.stringContains (text dir) $"`{a.GetString()}`" $"{dir} names {a.GetString()}"
+
+            Expect.equal ((json "Str.trim").GetProperty("kind").GetString()) "member" "a member"
+            Expect.equal ((json "Str").GetProperty("members").GetArrayLength() > 10) true "a module carries its members"
+            Expect.equal ((json "plan").GetProperty("kind").GetString()) "form" "a form"
+            Expect.equal ((json "map").GetProperty("name").GetString()) "Seq.map" "a bare alias is its member"
+            Expect.equal ((json "HttpRequest").GetProperty("kind").GetString()) "record" "a type"
+
+            match Weir.Repl.docAnswer "nope", Weir.Repl.docJson "nope", Weir.Repl.docFind "zzzzqq" with
+            | Weir.Repl.DocMiss a, Weir.Repl.DocMiss b, Weir.Repl.DocMiss c ->
+                for m in [ a; b; c ] do
+                    Expect.stringStarts m "weir doc: " "a miss is weir doc's own"
+            | other -> failtestf "a miss answered: %A" other
+        }
+
         test
             "readonly reads a request's method from a case, never from a name; a plan under it is walked [D:pure-stage2]" {
             let first (lines: string list) =

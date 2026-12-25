@@ -1,5 +1,25 @@
 # Changelog
 
+## v0.0.117
+
+### Added
+
+- **`weir doc <name>` prints the docs without a REPL.** It answers as
+  `#help` does for everything built in: a member (`weir doc Str.trim`),
+  a module (`weir doc Str`), a type, a form (`weir doc within`,
+  `weir doc from json`). Alone it lists the modules and the forms.
+  `weir doc --find <text>` searches names and summaries, and
+  `weir doc --json <name>` prints one name as a JSON object, for tools
+  and agents. A miss exits 1 and names the closest match. A script
+  named `doc` is now run as `weir ./doc`.
+- **The keywords have docs.** `let`, `fun`, `function`, `if`, `match`,
+  `for`, `pfor`, `type`, `module`, `import`, `plan`, `readonly`,
+  `always`, `until`, `from` and `to` each answer `#help` and
+  `weir doc`, and are in the site's reference. A word inside a form
+  answers as the form (`#help else` is `#help if`), and the reserved
+  words `rec`, `mutable`, `while` and `return` say what to write
+  instead. Hovering a keyword in the editor stays silent.
+
 ## v0.0.116
 
 ### Added

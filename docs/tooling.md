@@ -22,6 +22,9 @@ usage: weir                                    the REPL
        weir check --can [--strict] [--json] <script>  the static capability report
        weir fmt [--check] <script>...          canonical formatter
        weir test [paths...]                    run the *.test.weir files, one process each
+       weir doc [<name>]                       the docs for a module, member, type or form; alone, the modules
+       weir doc --find <text>                  search names and summaries
+       weir doc --json <name>                  one name's docs as JSON
 
        weir lsp                                language server (stdio)
        weir dap                                debug adapter (stdio), for an editor's debugger
@@ -118,6 +121,40 @@ Over several scripts the exit code is the highest any one gave.
 - In an init file, every `#session` field is seated at column 4.
 - A heredoc line indented less than the block's first line, a comment
   included, is refused with its line and column.
+
+### Looking things up: `weir doc`
+
+**`weir doc <name>`** prints what the REPL's `#help <name>` prints,
+without starting a session, for everything built in:
+
+```text
+$ weir doc Str.trim
+Str.trim (s: string) : string
+
+Drop leading and trailing whitespace.
+Str.trim "  x  "
+```
+
+- A member (`Str.trim`, or a bare name like `map`) gives its signature,
+  what it does and an example.
+- A module (`Str`) lists its members, one line each.
+- A type (`HttpRequest`) gives its fields or cases.
+- A form or a keyword (`within`, `plan`, `match`, `from json`) gives
+  how it is written. A word that lives inside a form answers as the
+  form: `weir doc else` is `weir doc if`.
+- `weir doc` alone lists the modules and the forms.
+
+`weir doc --find <text>` lists every name whose name or summary
+contains the text. `weir doc --json <name>` prints one JSON object with
+`name`, `kind` (`member`, `module`, `form`, `record` or `union`) and
+the fields that kind has: `signature`, `summary`, `example` and
+`pointer`; a module's `members`; a type's `fields` or `cases`. A
+module's listing shortens long summaries to the terminal's width, and
+the JSON never does.
+
+The exit code is 0 for an answer and 1 when nothing has that name; the
+miss goes to stderr with the closest name. It reads no files, so a
+script's own bindings and imports are not in it.
 
 ### Requiring a weir version: `#weir`
 

@@ -15204,7 +15204,7 @@ if [ "$IS_WINDOWS" = "0" ]; then
 fi
 # every command answers --help on stdout with 0; a word one slip from a
 # command is told so; check and fmt take several scripts
-for wtcmd in check fmt test lsp dap module sig schema lock; do
+for wtcmd in check fmt test doc lsp dap module sig schema lock; do
     wthelp=$("$BIN" $wtcmd --help 2>/dev/null) || fail "weir $wtcmd --help exits 0"
     echo "$wthelp" | grep -qF "usage: weir $wtcmd" || fail "weir $wtcmd --help prints its usage on stdout: $wthelp"
 done
@@ -15233,6 +15233,19 @@ wtcode=0
 (cd "$wtdir/empty" && "$BIN" fmt a.weir d.weir > /dev/null 2>&1) || wtcode=$?
 [ "$wtcode" = "3" ] || fail "fmt exits 3 for a script it cannot parse (got $wtcode)"
 rm "$wtdir/empty"/*.weir
+# weir doc is #help without a session [D:weir-doc]
+[ "$("$BIN" doc Str.trim)" = "$("$BIN" --repl-doc Str.trim)" ] || fail "weir doc answers as #help does"
+"$BIN" doc plan | grep -qF "dry run" || fail "weir doc answers for a keyword"
+[ "$("$BIN" doc else)" = "$("$BIN" doc if)" ] || fail "a word inside a form answers as the form"
+"$BIN" doc from json | grep -qF "JSON document" || fail "weir doc takes a two-word form unquoted"
+"$BIN" doc | grep -qF "Forms and keywords:" || fail "weir doc alone lists the modules and the forms"
+"$BIN" doc --find base64 | grep -qF "Str.toBase64" || fail "weir doc --find searches"
+"$BIN" doc --json Str.trim | grep -qF '"kind":"member","signature":"Str.trim (s: string) : string"' || fail "weir doc --json is the name as data"
+wtcode=0
+wtout=$("$BIN" doc nope 2>&1 >/dev/null) || wtcode=$?
+[ "$wtcode" = "1" ] || fail "weir doc exits 1 on a miss (got $wtcode)"
+echo "$wtout" | grep -qF "weir doc: unknown name 'nope'" || fail "weir doc's miss is its own, on stderr: $wtout"
+echo "e2e ok: weir doc answers for members, modules, forms and keywords, searches, and gives JSON [D:weir-doc]"
 echo "e2e ok: every command answers --help, a misspelt one is named, check and fmt take several scripts, fmt says nothing when nothing changed"
 echo "e2e ok: weir test finds the test files, runs each as its own process, cuts a hang, reports cases, output on failure, colour on request [D:weir-test]"
 # a helper a file leaves running holds its pipes: the timeout is still the

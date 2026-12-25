@@ -3795,7 +3795,7 @@ let private bareAliasHome (te: TypeEnv) (name: string) : string option =
     | _ -> None
 
 let private helpDirective (color: bool) (te: TypeEnv) (arg: string) : string =
-    match arg.Trim() with
+    match (let word = arg.Trim() in Map.tryFind word Builtins.keywordHeads |> Option.defaultValue word) with
     | "" ->
         // the directives alone, so the list stays on one screen; the
         // modules are #help modules [D:help-modules]
@@ -4176,6 +4176,146 @@ let knownForTest: string -> bool = knownIn initial.TypeEnv
 let knownWithAliasesForTest (aliases: Set<string>) : string -> bool = knownInWith aliases initial.TypeEnv
 let findFallbackForTest (query: string) : string = findFallback initial.TypeEnv query
 let findCandidatesForTest () : string list = findCandidates initial.TypeEnv
+
+/// `weir doc` [D:weir-doc]: the `#help` answers without a session, for
+/// the builtin surface — a name, the module list, a search
+type DocAnswer =
+    | DocText of string
+    | DocMiss of string
+
+let private docMiss (prefix: string) (text: string) =
+    DocMiss("weir doc: " + text.Substring prefix.Length)
+
+let private forDoc (text: string) = text.Replace("#help ", "weir doc ")
+
+let docForms () : string list =
+    Builtins.builtinDocs.Value
+    |> Map.keys
+    |> Seq.filter (fun k -> not (k.Contains '.') && not (Map.containsKey k initial.TypeEnv.Types))
+    |> List.ofSeq
+
+let docAnswer (name: string) : DocAnswer =
+    match name.Trim() with
+    | "" ->
+        DocText(
+            helpDirective false initial.TypeEnv "modules"
+            + "\n\nForms and keywords:\n  "
+            + (docForms () |> String.concat ", ")
+            + "\n\nweir doc <name> shows a module, a member, a type or a form; weir doc --find <text> searches"
+        )
+    | name ->
+        match helpDirective false initial.TypeEnv name with
+        | text when text.StartsWith "#help: " -> docMiss "#help: " text
+        | text -> DocText(forDoc text)
+
+let docFind (query: string) : DocAnswer =
+    match findFallback initial.TypeEnv query with
+    | text when text.StartsWith "#find: " -> docMiss "#find: " text
+    | text -> DocText text
+
+/// one name as data: what it is, and the fields its kind has
+let docJson (name: string) : DocAnswer =
+    let te = initial.TypeEnv
+    let name = name.Trim()
+    let name = Map.tryFind name Builtins.keywordHeads |> Option.defaultValue name
+
+    let docFields (d: Builtins.BuiltinDoc option) =
+        Json.jfields {
+            "summary", d |> Option.map _.Summary
+            "example", d |> Option.bind _.Example
+            "pointer", d |> Option.bind _.Pointer
+        }
+
+    let build (obj: System.Text.Json.Utf8JsonWriter -> unit) =
+        use ms = new MemoryStream()
+
+        use w =
+            new System.Text.Json.Utf8JsonWriter(
+                ms,
+                System.Text.Json.JsonWriterOptions(
+                    Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping
+                )
+            )
+
+        obj w
+        w.Flush()
+        DocText(Text.Encoding.UTF8.GetString(ms.ToArray()))
+
+    let memberOf (m: string) (mem: string) (ty: Ty) =
+        let q = $"{m}.{mem}"
+        let d = Map.tryFind q Builtins.builtinDocs.Value
+
+        Json.jobj {
+            "name", q
+            "kind", "member"
+            "signature", formatSignature q (d |> Option.map _.Params |> Option.defaultValue []) ty
+            yield! docFields d
+        }
+
+    match name.Split '.' with
+    | [| m |] when Map.containsKey m te.Modules ->
+        build (
+            Json.jobj {
+                "name", m
+                "kind", "module"
+                "summary", Map.tryFind m Builtins.moduleBlurbs
+                "members", [ for KeyValue(mem, sch) in te.Modules[m] -> memberOf m mem sch.Ty ]
+            }
+        )
+    | [| m; mem |] when te.Modules |> Map.tryFind m |> Option.exists (Map.containsKey mem) ->
+        build (memberOf m mem te.Modules[m].[mem].Ty)
+    | _ ->
+        match Map.tryFind name te.Types, Map.tryFind name Builtins.builtinDocs.Value, bareAliasHome te name with
+        | Some def, d, _ ->
+            build (
+                Json.jobj {
+                    "name", name
+                    yield! docFields d
+
+                    match def with
+                    | Types.Record r ->
+                        "kind", "record"
+
+                        "fields",
+                        [
+                            for f, ty in r.Fields ->
+                                Json.jobj {
+                                    "name", f
+                                    "type", Types.formatTy ty
+                                }
+                        ]
+                    | Types.Union u ->
+                        "kind", "union"
+
+                        "cases",
+                        [
+                            for c, payload in u.Cases ->
+                                Json.jobj {
+                                    "name", c
+                                    "payload", payload |> Option.map Types.formatTy
+                                }
+                        ]
+                }
+            )
+        | None, _, Some home -> build (memberOf home name te.Modules[home].[name].Ty)
+        | None, Some d, None ->
+            build (
+                Json.jobj {
+                    "name", name
+                    "kind", "form"
+
+                    "signature",
+                    Map.tryFind name te.Values
+                    |> Option.map (fun sch -> formatSignature name d.Params sch.Ty)
+
+                    yield! docFields (Some d)
+                }
+            )
+        | None, None, None ->
+            docAnswer name
+            |> (function
+            | DocMiss m -> DocMiss m
+            | DocText t -> DocMiss("weir doc: " + t))
 
 /// a prompt session seam [D:repl-import]: each call runs one entry
 /// through the single-line path's check + eval (a `#help` entry through
