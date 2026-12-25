@@ -12,6 +12,10 @@ stops being true fails the build.
   value — so declarations may precede the expression, but a lone
   declaration is refused (`-e` shows you a result, by design — a
   deliberate divergence from `python -c`).
+- `weir doc <name>` prints the docs for a builtin member (`Str.trim`),
+  module (`Str`), type or form/keyword (`plan`, `from json`);
+  `weir doc --find <text>` searches; `--json` gives it as data. Use it
+  before guessing a member's name or argument order.
 - `weir check` and `weir fmt` take several files. `weir <command>
   --help` prints that command's usage.
 - `weir fmt file.weir` canonicalizes indentation (4 per block depth);

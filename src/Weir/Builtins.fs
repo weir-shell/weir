@@ -8470,6 +8470,48 @@ let private bd (summary: string) (example: string option) (pointer: string optio
     Params = []
 }
 
+/// a keyword that lives inside a form answers as the form's head
+let keywordHeads: Map<string, string> =
+    Map [
+        "elif", "if"
+        "else", "if"
+        "then", "if"
+        "with", "match"
+        "when", "match"
+        "do", "for"
+        "in", "for"
+        "of", "type"
+        "false", "true"
+    ]
+
+/// the keywords documented as forms: a name spelled like one (`from`,
+/// `to`, a `true` literal) is not the form, so hover does not answer
+/// with it
+let keywordForms: Set<string> =
+    set [
+        "let"
+        "fun"
+        "function"
+        "if"
+        "match"
+        "for"
+        "pfor"
+        "type"
+        "module"
+        "import"
+        "plan"
+        "readonly"
+        "always"
+        "until"
+        "from"
+        "to"
+        "true"
+        "rec"
+        "mutable"
+        "while"
+        "return"
+    ]
+
 /// name a member's parameters for the annotated signature (a `{ bd … with
 /// Params = … }` shorthand for the sample; the full pass is half 2)
 let private named (ps: string list) (d: BuiltinDoc) : BuiltinDoc = { d with Params = ps }
@@ -8528,6 +8570,121 @@ let builtinDocs: Lazy<Map<string, BuiltinDoc>> =
                 "Mark a binding as pure: `let pure f x = …` asserts that its whole body has no side effects, and `weir check` reports an error if it does. It works the same as wrapping the body in a `pure` block; hover shows the binding with a (pure) badge."
                 (Some "let pure double n = n * 2")
                 (Some "See `#help pure` for the block form and the list of effects.")
+            // ---- the keywords: a word that starts a form answers like a
+            // member; the words inside a form answer as its head
+            // (keywordHeads). A declaration has no example: an example is
+            // run as a statement
+            "let",
+            bd
+                "Bind a name: `let x = 1` a value, `let f a b = a + b` a function, `let (a, b) = pair` and `let { name = n } = r` by pattern. A binding does not change; a later `let` of the same name is a new binding that hides the old one. The body may be an indented block, whose last expression is the value. A lowercase type annotation is a pin: `let n: int = …`."
+                (Some "let double n = n * 2\ndouble 21")
+                (Some
+                    "There is no `let rec` and no `let mutable`: iterate with `Seq.fold`, a `for`, or the `Tree` and `Graph` walks. In a module, a signature line `let f : int -> int` with no `=` exports the member.")
+            "fun",
+            bd
+                "A function written in place: `fun x -> x + 1`, `fun a b -> a + b`, `fun (k, v) -> k`. Used where a function is an argument."
+                (Some "[1; 2; 3] |> Seq.map (fun n -> n * 2)")
+                (Some "`function` is the form that matches on its one argument.")
+            "function",
+            bd
+                "A function that matches on its one argument: `function | pat -> e | …` is `fun x -> match x with …`. The first `|` is optional and guards work."
+                (Some "[Some 1; None; Some 3] |> Seq.choose (function | Some n -> Some (n * 2) | None -> None)")
+                None
+            "if",
+            bd
+                "Choose by a bool: `if c then a else b` is an expression, and both branches have one type. `elif` chains further conditions. The `else` may be left out only when the `then` branch is unit."
+                (Some "if 1 + 1 == 2 then \"eq\" else \"ne\"")
+                (Some "Equality is `==` and `<>`; negation is the word `not`.")
+            "match",
+            bd
+                "Choose by shape: `match x with` and one `| pattern -> result` arm per case. Patterns take apart union cases, tuples, records, lists (`[]`, `x :: rest`) and literals; `_` matches anything; `when` adds a condition to an arm. The checker reports a case no arm covers."
+                (Some "match Some 3 with\n| Some n when n > 2 -> \"big\"\n| Some _ -> \"small\"\n| None -> \"none\"")
+                (Some "For an Option alone, `Option.defaultValue` and `Option.map` are often shorter.")
+            "for",
+            bd
+                "Run a body once per element, for its effects: `for x in xs do body`, with the body on the line or indented below. It is `Seq.iter` as a statement, so the body is unit. The binder may be a pattern: `for (k, v) in pairs do …`. In a list, `[for x in xs -> e]` builds one element per item."
+                (Some "for n in [1; 2; 3] do print (show n)")
+                (Some
+                    "To transform or filter use `Seq.map` and `Seq.where`; a running total is `Seq.fold`. There is no `while`: `retry`, `poll` and `repeat` are the loops that wait.")
+            "pfor",
+            bd
+                "The parallel `for`: `pfor x in xs do body` runs the bodies at once and returns when all are done, as `Seq.piter` does. Their output interleaves and they finish in any order. Effects only; it is refused inside a `plan`."
+                (Some "pfor n in [1; 2; 3] do Duration.sleep 1ms")
+                (Some "For results in order use `Seq.pmap`; `Seq.piterWith n` caps how many run at once.")
+            "type",
+            bd
+                "Declare a type. A record: `type Port = { name: string; port: int }`. A union: `type Shape = | Circle of float | Square`. An alias: `type Ports = seq<Port>`. A single case with an indented `validate v = <bool>` block is a validated type, built only through its `create`. In a module, `pub type` exports it."
+                None
+                (Some
+                    "Field attributes such as `[<Wire \"type\">]` and `[<Default v>]` go before the field. `#help from json` shows how a type reads data.")
+            "module",
+            bd
+                "A file whose first line is `module` or `module Name` is a module: it holds only `type` and `let` declarations, is imported, and is never run. A signature line, `let helper : int -> int` with no `=`, exports a member and states its type; a member without one is private. `pub type` exports a type."
+                None
+                (Some "A file named `*.test.weir` sees the private members of a module it imports by path.")
+            "import",
+            bd
+                "Bring a module into scope: `import \"./lib/x.weir\"` or `import \"./lib/x.weir\" as X`. The path is a literal, relative to the importing file. Members are always reached qualified, `X.helper`; the alias defaults to the module's declared name. `import \"weir:<name>\" as M` imports a module vendored with `weir module add`."
+                None
+                None
+            "plan",
+            bd
+                "Run an indented block as a dry run. Its reads happen; its file, directory and mutating-request changes are captured in order instead of performed, and the block's value is a `Plan`. `Plan.preview` renders it, `Plan.apply` performs it, and two plans compare with `==`."
+                (Some "let p =\n    plan\n        File.write \"/tmp/weir-doc-plan.txt\" [\"x\"]\nPlan.isEmpty p")
+                (Some
+                    "A command, `cd`, a `within` resource and parallel work are refused inside a plan: they cannot be captured. `Plan.apply` is not transactional; it stops at the first change that fails.")
+            "readonly",
+            bd
+                "Assert that an indented block changes nothing outside the program: no file writes, commands, `cd`, console output, mutating requests or `within` resources. Reads are allowed: files, the environment, the clock, query requests. `weir check` reports a reachable change as an error naming it."
+                (Some "readonly\n    Env.get \"HOME\" |> Option.defaultValue \"/\"")
+                (Some
+                    "`pure` is the stricter block, which allows no reads either. A request whose method the checker cannot determine counts as a change.")
+            "always",
+            bd
+                "A cleanup block after a `within`: `always` at the `within`'s column, then an indented block that runs however the scope ends, whether normally, by an error, by `exit` or by a signal. A bare `within` with no kind exists to carry one."
+                (Some "within\n    print \"work\"\nalways\n    print \"cleanup\"")
+                (Some
+                    "`exit` inside `always` is refused. If the body failed and the cleanup fails too, the body's error is the one reported.")
+            "until",
+            bd
+                "Two uses. After the body of `retry` or `poll`, `until r` and an indented predicate decide whether the body's value `r` is the one to keep. After a `within`'s block, `until stopped` holds the scope open until the first stop signal, then closes it normally and exits 0."
+                (Some "retry attempts=3 delay=1ms\n    2\nuntil r\n    r > 1")
+                (Some "See `#help retry`, `#help poll` and `#help within`.")
+            "from",
+            bd
+                "Read lines of text into typed data: `<lines> |> from <format> <Type>`, where the lines are a file's, a command's or a response body's. The formats: `csv`, `json`, `jsonl`, `node`, `table`, `toml`, `xml`, `yaml`. Each has its own entry, `#help from json` and so on. `from` is a keyword only in that position."
+                (Some "[\"{\\\"n\\\": 1}\"] |> from json {| n: int |}")
+                (Some "A value that does not fit the type is an error naming the field path.")
+            "to",
+            bd
+                "Write data as text: `<value> |> to <format>`. The formats: `csv`, `json`, `jsonl`, `yaml`. Each has its own entry, `#help to json` and so on. `to` is a keyword only in that position."
+                (Some "{| n = 1 |} |> to json")
+                None
+            "true",
+            bd
+                "The bool values are `true` and `false`. `not` negates; `&&` and `||` combine."
+                (Some "not (true && false)")
+                None
+            "rec",
+            bd
+                "Reserved, and not used: weir has no recursive bindings. Fold over data with `Seq.fold`; walk a tree or a graph with `Tree.fold`, `Tree.walk` and the `Graph` module."
+                None
+                None
+            "mutable",
+            bd
+                "Reserved, and not used: a binding does not change. Bind a new name, or carry state through `Seq.fold` and `Seq.scan`."
+                None
+                None
+            "while",
+            bd
+                "Reserved for a helpful error: weir has no `while`. `for` runs over a sequence, `retry` repeats by attempts, `poll` by time, and `repeat` runs until the program is stopped."
+                None
+                None
+            "return",
+            bd
+                "Reserved for a helpful error: weir has no `return`. A block's value is its last expression; `exit n` ends the program and `fail \"…\"` raises."
+                None
+                None
             // ---- Instant: the UTC point [D:instant] ----
             "Instant.now",
             bd "The current instant (UTC)." (Some "Instant.now () > Instant.parse \"2020-01-01\"") None

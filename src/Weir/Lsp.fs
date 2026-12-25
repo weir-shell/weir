@@ -3340,7 +3340,10 @@ let hoverAt (path: string) (lines: string list) (line: int) (col: int) : string 
             node
             |> Option.bind (fun n ->
                 match n.Kind with
-                | Check.TEVar name when Map.containsKey name Builtins.builtinDocs.Value ->
+                | Check.TEVar name when
+                    Map.containsKey name Builtins.builtinDocs.Value
+                    && not (Builtins.keywordForms.Contains name)
+                    ->
                     let d = Builtins.builtinDocs.Value[name]
 
                     match n.Ty with
@@ -3531,6 +3534,7 @@ let hoverAt (path: string) (lines: string list) (line: int) (col: int) : string 
                 | Check.TEOrFail _ when word = Some "orFail" -> Some "orFail"
                 | Check.TETo(fmt, _, _, _, _, _) when word = Some "to" || word = Some fmt -> Some $"to {fmt}"
                 | _ -> None)
+            |> Option.filter (Builtins.keywordForms.Contains >> not)
             |> Option.bind (fun key -> Map.tryFind key Builtins.builtinDocs.Value)
 
         // a word is a builtin's only where it can BE the builtin
@@ -3575,6 +3579,7 @@ let hoverAt (path: string) (lines: string list) (line: int) (col: int) : string 
         let wordDoc =
             if wordIsName then
                 wordAt ll.Text jcol
+                |> Option.filter (Builtins.keywordForms.Contains >> not)
                 |> Option.bind (fun w -> Map.tryFind w Builtins.builtinDocs.Value)
             else
                 None

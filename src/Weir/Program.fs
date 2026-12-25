@@ -836,6 +836,9 @@ let main argv =
         + "       weir check --can [--strict] [--json] <script>  the static capability report\n"
         + "       weir fmt [--check] <script>...          canonical formatter\n"
         + "       weir test [paths...]                    run the *.test.weir files, one process each\n"
+        + "       weir doc [<name>]                       the docs for a module, member, type or form; alone, the modules\n"
+        + "       weir doc --find <text>                  search names and summaries\n"
+        + "       weir doc --json <name>                  one name's docs as JSON\n"
         + "\n"
         + "       weir lsp                                language server (stdio)\n"
         + "       weir dap                                debug adapter (stdio), for an editor's debugger\n"
@@ -855,7 +858,18 @@ let main argv =
         + "\n"
         + "       weir --version                          the build stamp"
 
-    let commands = [ "check"; "fmt"; "test"; "lsp"; "dap"; "module"; "sig"; "schema"; "lock" ]
+    let commands = [
+        "check"
+        "fmt"
+        "test"
+        "doc"
+        "lsp"
+        "dap"
+        "module"
+        "sig"
+        "schema"
+        "lock"
+    ]
 
     // a command's own lines of the usage, so the two cannot drift
     let commandUsage (cmd: string) =
@@ -908,6 +922,29 @@ let main argv =
         // highlighted line. Read-only (no user code, no eval); deliberately
         // absent from the usage text (an internal seam, lightly documented
         // in docs/repl.md).
+        // the docs without a session [D:weir-doc]: an answer on stdout
+        // and 0, a miss on stderr and 1
+        | "doc" :: rest ->
+            let say (a: Weir.Repl.DocAnswer) =
+                match a with
+                | Weir.Repl.DocText t ->
+                    Console.WriteLine t
+                    0
+                | Weir.Repl.DocMiss m ->
+                    Console.Error.WriteLine m
+                    1
+
+            match rest with
+            | [] -> say (Weir.Repl.docAnswer "")
+            | [ "--find"; query ] -> say (Weir.Repl.docFind query)
+            | [ "--json"; name ]
+            | [ name; "--json" ] when not (name.StartsWith "-") -> say (Weir.Repl.docJson name)
+            // a form of two words unquoted: `weir doc from json`
+            | names when names |> List.forall (fun n -> not (n.StartsWith "-")) ->
+                say (Weir.Repl.docAnswer (String.concat " " names))
+            | _ ->
+                Console.Error.WriteLine(commandUsage "doc")
+                2
         | [ "--repl-doc"; name ] ->
             Console.WriteLine(Weir.Repl.replDocText name)
             0

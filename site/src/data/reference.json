@@ -2491,6 +2491,13 @@
   ],
   "forms": [
     {
+      "name": "always",
+      "signature": null,
+      "summary": "A cleanup block after a \u0060within\u0060: \u0060always\u0060 at the \u0060within\u0060\u0027s column, then an indented block that runs however the scope ends, whether normally, by an error, by \u0060exit\u0060 or by a signal. A bare \u0060within\u0060 with no kind exists to carry one.",
+      "example": "within\n    print \u0022work\u0022\nalways\n    print \u0022cleanup\u0022",
+      "pointer": "\u0060exit\u0060 inside \u0060always\u0060 is refused. If the body failed and the cleanup fails too, the body\u0027s error is the one reported."
+    },
+    {
       "name": "bytes",
       "signature": null,
       "summary": "Run the command and return its output as Bytes, exactly as the program wrote it \u2014 nothing is decoded as text or split into lines. For a binary or encoding-sensitive result small enough to hold in memory: a digest, a key, an image. Raises on a nonzero exit.",
@@ -2540,11 +2547,25 @@
       "pointer": "Use \u0060exit n\u0060 to exit with a code and no message. fail never returns (its type is \u0060string -\u003E \u0027a\u0060), so it can stand in any branch, for example opposite a branch that returns a value."
     },
     {
+      "name": "for",
+      "signature": null,
+      "summary": "Run a body once per element, for its effects: \u0060for x in xs do body\u0060, with the body on the line or indented below. It is \u0060Seq.iter\u0060 as a statement, so the body is unit. The binder may be a pattern: \u0060for (k, v) in pairs do \u2026\u0060. In a list, \u0060[for x in xs -\u003E e]\u0060 builds one element per item.",
+      "example": "for n in [1; 2; 3] do print (show n)",
+      "pointer": "To transform or filter use \u0060Seq.map\u0060 and \u0060Seq.where\u0060; a running total is \u0060Seq.fold\u0060. There is no \u0060while\u0060: \u0060retry\u0060, \u0060poll\u0060 and \u0060repeat\u0060 are the loops that wait."
+    },
+    {
       "name": "freeze",
       "signature": "freeze (xs: seq\u003C\u0027a\u003E) : seq\u003C\u0027a\u003E",
       "summary": "Evaluate a lazy sequence now and keep the results. Same as Seq.freeze.",
       "example": "[1; 2; 3] |\u003E freeze",
       "pointer": null
+    },
+    {
+      "name": "from",
+      "signature": null,
+      "summary": "Read lines of text into typed data: \u0060\u003Clines\u003E |\u003E from \u003Cformat\u003E \u003CType\u003E\u0060, where the lines are a file\u0027s, a command\u0027s or a response body\u0027s. The formats: \u0060csv\u0060, \u0060json\u0060, \u0060jsonl\u0060, \u0060node\u0060, \u0060table\u0060, \u0060toml\u0060, \u0060xml\u0060, \u0060yaml\u0060. Each has its own entry, \u0060#help from json\u0060 and so on. \u0060from\u0060 is a keyword only in that position.",
+      "example": "[\u0022{\\\u0022n\\\u0022: 1}\u0022] |\u003E from json {| n: int |}",
+      "pointer": "A value that does not fit the type is an error naming the field path."
     },
     {
       "name": "from csv",
@@ -2610,10 +2631,38 @@
       "pointer": null
     },
     {
+      "name": "fun",
+      "signature": null,
+      "summary": "A function written in place: \u0060fun x -\u003E x \u002B 1\u0060, \u0060fun a b -\u003E a \u002B b\u0060, \u0060fun (k, v) -\u003E k\u0060. Used where a function is an argument.",
+      "example": "[1; 2; 3] |\u003E Seq.map (fun n -\u003E n * 2)",
+      "pointer": "\u0060function\u0060 is the form that matches on its one argument."
+    },
+    {
+      "name": "function",
+      "signature": null,
+      "summary": "A function that matches on its one argument: \u0060function | pat -\u003E e | \u2026\u0060 is \u0060fun x -\u003E match x with \u2026\u0060. The first \u0060|\u0060 is optional and guards work.",
+      "example": "[Some 1; None; Some 3] |\u003E Seq.choose (function | Some n -\u003E Some (n * 2) | None -\u003E None)",
+      "pointer": null
+    },
+    {
       "name": "id",
       "signature": "id (x: \u0027a) : \u0027a",
       "summary": "The identity function: returns its argument unchanged. Useful where a function is expected, as in \u0060Seq.choose id\u0060 over a seq of Options. Unlike \u0060not\u0060 or \u0060fst\u0060, \u0060id\u0060 can still be used as a variable name; a binding named \u0060id\u0060 simply shadows it.",
       "example": "[Some 1; None; Some 3] |\u003E Seq.choose id",
+      "pointer": null
+    },
+    {
+      "name": "if",
+      "signature": null,
+      "summary": "Choose by a bool: \u0060if c then a else b\u0060 is an expression, and both branches have one type. \u0060elif\u0060 chains further conditions. The \u0060else\u0060 may be left out only when the \u0060then\u0060 branch is unit.",
+      "example": "if 1 \u002B 1 == 2 then \u0022eq\u0022 else \u0022ne\u0022",
+      "pointer": "Equality is \u0060==\u0060 and \u0060\u003C\u003E\u0060; negation is the word \u0060not\u0060."
+    },
+    {
+      "name": "import",
+      "signature": null,
+      "summary": "Bring a module into scope: \u0060import \u0022./lib/x.weir\u0022\u0060 or \u0060import \u0022./lib/x.weir\u0022 as X\u0060. The path is a literal, relative to the importing file. Members are always reached qualified, \u0060X.helper\u0060; the alias defaults to the module\u0027s declared name. \u0060import \u0022weir:\u003Cname\u003E\u0022 as M\u0060 imports a module vendored with \u0060weir module add\u0060.",
+      "example": null,
       "pointer": null
     },
     {
@@ -2622,6 +2671,13 @@
       "summary": "Send a command\u0027s output to a file, as a shell\u0027s \u0060\u003E\u0060 does: \u0060\u003Ccommand\u003E | into path\u0060 creates or replaces the file, \u0060\u003Ccommand\u003E | into append path\u0060 adds to it. The file is the last program\u0027s own standard output, so the bytes are written exactly as produced, whatever their size, and nothing is decoded or split into lines. Raises on a nonzero exit; the file then holds what was written up to there.",
       "example": null,
       "pointer": "It ends a command chain and returns nothing, so it is a statement: \u0060tar c src | gzip | into \u0022src.tgz\u0022\u0060. To write a weir value to a file use File.write. Not allowed inside \u0060plan\u0060."
+    },
+    {
+      "name": "let",
+      "signature": null,
+      "summary": "Bind a name: \u0060let x = 1\u0060 a value, \u0060let f a b = a \u002B b\u0060 a function, \u0060let (a, b) = pair\u0060 and \u0060let { name = n } = r\u0060 by pattern. A binding does not change; a later \u0060let\u0060 of the same name is a new binding that hides the old one. The body may be an indented block, whose last expression is the value. A lowercase type annotation is a pin: \u0060let n: int = \u2026\u0060.",
+      "example": "let double n = n * 2\ndouble 21",
+      "pointer": "There is no \u0060let rec\u0060 and no \u0060let mutable\u0060: iterate with \u0060Seq.fold\u0060, a \u0060for\u0060, or the \u0060Tree\u0060 and \u0060Graph\u0060 walks. In a module, a signature line \u0060let f : int -\u003E int\u0060 with no \u0060=\u0060 exports the member."
     },
     {
       "name": "let pure",
@@ -2645,6 +2701,27 @@
       "pointer": null
     },
     {
+      "name": "match",
+      "signature": null,
+      "summary": "Choose by shape: \u0060match x with\u0060 and one \u0060| pattern -\u003E result\u0060 arm per case. Patterns take apart union cases, tuples, records, lists (\u0060[]\u0060, \u0060x :: rest\u0060) and literals; \u0060_\u0060 matches anything; \u0060when\u0060 adds a condition to an arm. The checker reports a case no arm covers.",
+      "example": "match Some 3 with\n| Some n when n \u003E 2 -\u003E \u0022big\u0022\n| Some _ -\u003E \u0022small\u0022\n| None -\u003E \u0022none\u0022",
+      "pointer": "For an Option alone, \u0060Option.defaultValue\u0060 and \u0060Option.map\u0060 are often shorter."
+    },
+    {
+      "name": "module",
+      "signature": null,
+      "summary": "A file whose first line is \u0060module\u0060 or \u0060module Name\u0060 is a module: it holds only \u0060type\u0060 and \u0060let\u0060 declarations, is imported, and is never run. A signature line, \u0060let helper : int -\u003E int\u0060 with no \u0060=\u0060, exports a member and states its type; a member without one is private. \u0060pub type\u0060 exports a type.",
+      "example": null,
+      "pointer": "A file named \u0060*.test.weir\u0060 sees the private members of a module it imports by path."
+    },
+    {
+      "name": "mutable",
+      "signature": null,
+      "summary": "Reserved, and not used: a binding does not change. Bind a new name, or carry state through \u0060Seq.fold\u0060 and \u0060Seq.scan\u0060.",
+      "example": null,
+      "pointer": null
+    },
+    {
       "name": "not",
       "signature": "not (b: bool) : bool",
       "summary": "Boolean negation.",
@@ -2657,6 +2734,20 @@
       "summary": "Stop with a message if it didn\u0027t work. After a command, \u0060\u003Ccommand\u003E | orFail \u0022msg\u0022\u0060 runs it with its output streaming to the terminal; if it exits nonzero, it raises with your message and the exit code. After an expression, \u0060\u003Cexpr\u003E |\u003E orFail\u0060 is the inverse of \u0060|\u003E try\u0060: \u0060Ok v\u0060 and \u0060Some v\u0060 give \u0060v\u0060, \u0060Error msg\u0060 raises \u0060msg\u0060, and \u0060None\u0060 raises \u0060orFail: no value (None)\u0060. With a message, \u0060|\u003E orFail \u0022msg\u0022\u0060 raises \u0060msg: \u003Cerror\u003E\u0060 for an Error and \u0060msg\u0060 for None.",
       "example": "Map.tryGet \u0022port\u0022 (Map.ofPairs [(\u0022port\u0022, \u00228080\u0022)]) |\u003E orFail \u0022no port\u0022",
       "pointer": "Use it to stop the script when a command fails: \u0060make test | orFail \u0022tests failed\u0022\u0060. The raise is an ordinary one: \u0060|\u003E try\u0060 catches it."
+    },
+    {
+      "name": "pfor",
+      "signature": null,
+      "summary": "The parallel \u0060for\u0060: \u0060pfor x in xs do body\u0060 runs the bodies at once and returns when all are done, as \u0060Seq.piter\u0060 does. Their output interleaves and they finish in any order. Effects only; it is refused inside a \u0060plan\u0060.",
+      "example": "pfor n in [1; 2; 3] do Duration.sleep 1ms",
+      "pointer": "For results in order use \u0060Seq.pmap\u0060; \u0060Seq.piterWith n\u0060 caps how many run at once."
+    },
+    {
+      "name": "plan",
+      "signature": null,
+      "summary": "Run an indented block as a dry run. Its reads happen; its file, directory and mutating-request changes are captured in order instead of performed, and the block\u0027s value is a \u0060Plan\u0060. \u0060Plan.preview\u0060 renders it, \u0060Plan.apply\u0060 performs it, and two plans compare with \u0060==\u0060.",
+      "example": "let p =\n    plan\n        File.write \u0022/tmp/weir-doc-plan.txt\u0022 [\u0022x\u0022]\nPlan.isEmpty p",
+      "pointer": "A command, \u0060cd\u0060, a \u0060within\u0060 resource and parallel work are refused inside a plan: they cannot be captured. \u0060Plan.apply\u0060 is not transactional; it stops at the first change that fails."
     },
     {
       "name": "poll",
@@ -2694,6 +2785,20 @@
       "pointer": null
     },
     {
+      "name": "readonly",
+      "signature": null,
+      "summary": "Assert that an indented block changes nothing outside the program: no file writes, commands, \u0060cd\u0060, console output, mutating requests or \u0060within\u0060 resources. Reads are allowed: files, the environment, the clock, query requests. \u0060weir check\u0060 reports a reachable change as an error naming it.",
+      "example": "readonly\n    Env.get \u0022HOME\u0022 |\u003E Option.defaultValue \u0022/\u0022",
+      "pointer": "\u0060pure\u0060 is the stricter block, which allows no reads either. A request whose method the checker cannot determine counts as a change."
+    },
+    {
+      "name": "rec",
+      "signature": null,
+      "summary": "Reserved, and not used: weir has no recursive bindings. Fold over data with \u0060Seq.fold\u0060; walk a tree or a graph with \u0060Tree.fold\u0060, \u0060Tree.walk\u0060 and the \u0060Graph\u0060 module.",
+      "example": null,
+      "pointer": null
+    },
+    {
       "name": "repeat",
       "signature": null,
       "summary": "Run an indented block until the program is asked to stop: \u0060repeat interval=1s\u0060 followed by the block, which runs, then the interval passes, then it runs again. The first stop signal (\u0060SIGINT\u0060, \u0060SIGTERM\u0060, \u0060SIGHUP\u0060; Ctrl\u002BC on Windows) lets the iteration in hand finish and returns, so the code after the loop runs and the program exits 0; a second signal tears down as usual. A bool block ends the loop when true; \u0060until r\u0060 binds a value block\u0027s result and returns it once the predicate holds; \u0060timeout=5m\u0060 raises when it passes, as poll\u0027s does. Waits inside the block are not ended by the request \u2014 only the interval is.",
@@ -2706,6 +2811,13 @@
       "summary": "Re-run an indented body until it succeeds: \u0060retry attempts=5 delay=30s\u0060 followed by the body. If the body returns a bool, true means success. If it returns another value, add \u0060until r\u0060 and a predicate block; retry then returns the value that passed. Running out of attempts raises. An error raised inside the body is not retried, it propagates; to retry a failing command, turn its result into data with \u0060| succeeds\u0060 or \u0060| complete\u0060.",
       "example": "retry attempts=2 delay=1ms true",
       "pointer": "The options are a record, so you can also write \u0060retry { Retry.defaults with attempts = 3 }\u0060. \u0060timeout=2m\u0060 sets the optional ceiling on the whole retry: in key=value options a plain value for an optional key means Some."
+    },
+    {
+      "name": "return",
+      "signature": null,
+      "summary": "Reserved for a helpful error: weir has no \u0060return\u0060. A block\u0027s value is its last expression; \u0060exit n\u0060 ends the program and \u0060fail \u0022\u2026\u0022\u0060 raises.",
+      "example": null,
+      "pointer": null
     },
     {
       "name": "show",
@@ -2736,6 +2848,13 @@
       "pointer": "To keep the exit code instead of raising, use \u0060| complete\u0060."
     },
     {
+      "name": "to",
+      "signature": null,
+      "summary": "Write data as text: \u0060\u003Cvalue\u003E |\u003E to \u003Cformat\u003E\u0060. The formats: \u0060csv\u0060, \u0060json\u0060, \u0060jsonl\u0060, \u0060yaml\u0060. Each has its own entry, \u0060#help to json\u0060 and so on. \u0060to\u0060 is a keyword only in that position.",
+      "example": "{| n = 1 |} |\u003E to json",
+      "pointer": null
+    },
+    {
       "name": "to csv",
       "signature": null,
       "summary": "Write a sequence of records as comma-separated values (RFC 4180), lazily: a header row, then one record per element, with the columns in the order the type declares its fields. A cell holding a comma, a quote, a line break or outer spaces is quoted; None is an empty cell.",
@@ -2764,11 +2883,39 @@
       "pointer": "Use it as a pipe stage: \u0060deployment |\u003E to yaml\u0060."
     },
     {
+      "name": "true",
+      "signature": null,
+      "summary": "The bool values are \u0060true\u0060 and \u0060false\u0060. \u0060not\u0060 negates; \u0060\u0026\u0026\u0060 and \u0060||\u0060 combine.",
+      "example": "not (true \u0026\u0026 false)",
+      "pointer": null
+    },
+    {
       "name": "try",
       "signature": null,
       "summary": "Turn a failure into a value: \u0060\u003Cexpr\u003E |\u003E try\u0060 gives Some value, or None if evaluating the expression raised (a failed command, a parse error, a fail, a missing file). \u0060\u003Cexpr\u003E |\u003E try result\u0060 gives Ok value or Error message instead. Everything to the left of \u0060|\u003E try\u0060 is captured, and its value is fully evaluated inside, so a lazy sequence cannot fail later. \u0060exit\u0060 still exits, and effects that happened before the failure are not undone.",
       "example": "File.read \u0022Cargo.toml\u0022 |\u003E from toml {| package: {| version: string |} |} |\u003E try",
       "pointer": "Commands have their own form: \u0060\u003Ccommand\u003E | complete\u0060 gives the exit code and output as a record."
+    },
+    {
+      "name": "type",
+      "signature": null,
+      "summary": "Declare a type. A record: \u0060type Port = { name: string; port: int }\u0060. A union: \u0060type Shape = | Circle of float | Square\u0060. An alias: \u0060type Ports = seq\u003CPort\u003E\u0060. A single case with an indented \u0060validate v = \u003Cbool\u003E\u0060 block is a validated type, built only through its \u0060create\u0060. In a module, \u0060pub type\u0060 exports it.",
+      "example": null,
+      "pointer": "Field attributes such as \u0060[\u003CWire \u0022type\u0022\u003E]\u0060 and \u0060[\u003CDefault v\u003E]\u0060 go before the field. \u0060#help from json\u0060 shows how a type reads data."
+    },
+    {
+      "name": "until",
+      "signature": null,
+      "summary": "Two uses. After the body of \u0060retry\u0060 or \u0060poll\u0060, \u0060until r\u0060 and an indented predicate decide whether the body\u0027s value \u0060r\u0060 is the one to keep. After a \u0060within\u0060\u0027s block, \u0060until stopped\u0060 holds the scope open until the first stop signal, then closes it normally and exits 0.",
+      "example": "retry attempts=3 delay=1ms\n    2\nuntil r\n    r \u003E 1",
+      "pointer": "See \u0060#help retry\u0060, \u0060#help poll\u0060 and \u0060#help within\u0060."
+    },
+    {
+      "name": "while",
+      "signature": null,
+      "summary": "Reserved for a helpful error: weir has no \u0060while\u0060. \u0060for\u0060 runs over a sequence, \u0060retry\u0060 repeats by attempts, \u0060poll\u0060 by time, and \u0060repeat\u0060 runs until the program is stopped.",
+      "example": null,
+      "pointer": null
     },
     {
       "name": "within",
