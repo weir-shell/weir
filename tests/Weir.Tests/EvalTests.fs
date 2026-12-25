@@ -6446,19 +6446,34 @@ let unusedBindingTests =
             | [ d ] -> Expect.stringContains d.Message "expected string, got int" "only the real error"
             | other -> failtest $"expected exactly the type error, got {other |> List.map (fun d -> d.Message)}"
         }
-        test "module: an unsigned member unread at home is dead private code; signed is exempt" {
+        test "module: an unsigned member unread at home is a warning, since its test file may read it; signed is exempt" {
+            let lines = [
+                "module M"
+                "let grade : int -> int"
+                "let dead n = n * 2"
+                "let grade n = n + 1"
+            ]
+
+            clean lines "an unread private member does not fail the module"
+
+            match diagsIn "ub.weir" lines |> List.filter (fun d -> d.Severity = "warning") with
+            | [ d ] ->
+                Expect.equal (d.Line, d.Code) (3, "unused-binding") "at the member, under the lint's own code"
+                Expect.stringContains d.Message "'dead' is not used in this module" "the module voice"
+                Expect.stringContains d.Message "its test file" "who else may read it"
+            | other -> failtest $"expected one warning, got {other |> List.map (fun d -> d.Message)}"
+
+            // a binder a member's own body never reads is still an error
             match
                 errsOf [
                     "module M"
                     "let grade : int -> int"
-                    "let dead n = n * 2"
-                    "let grade n = n + 1"
+                    "let grade n ="
+                    "    let spare = 1"
+                    "    n + 1"
                 ]
             with
-            | [ d ] ->
-                Expect.equal d.Line 3 "at the dead member"
-                Expect.stringContains d.Message "an unsigned module member is private dead code" "the module voice"
-                Expect.stringContains d.Message "export it with a signature" "the export repair"
+            | [ d ] -> Expect.stringContains d.Message "'spare' is bound but never used" "block-local"
             | other -> failtest $"expected one error, got {other |> List.map (fun d -> d.Message)}"
 
             // the signature is the use — a signed member unread at home is
@@ -8799,12 +8814,12 @@ let parallelImportTests =
                         "print (show (F.worse 1))"
                     ]
 
-                // diagnostics publish sorted by file, so the fast module's
-                // line leads; the slow one's is there, at its own site
+                // a module's diagnostics sit where its import line is, so
+                // the slow module's leads however late it arrives
                 let first = errorsOf entry
-                let (f1, _, _, _), (f2, l2, _, _) = first[0], first[1]
-                Expect.equal f1 fast "the fast module's error"
-                Expect.equal (f2, l2) (slow, List.length slowLines) "the slow module's error, at its site"
+                let (f1, l1, _, _), (f2, _, _, _) = first[0], first[1]
+                Expect.equal (f1, l1) (slow, List.length slowLines) "the slow module's error, at its site"
+                Expect.equal f2 fast "the fast module's error"
 
                 for i in 2..20 do
                     Expect.equal (errorsOf entry) first $"run {i} reports the same diagnostics in the same order")

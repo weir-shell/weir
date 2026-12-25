@@ -557,17 +557,19 @@ let jsonBuild (build: System.Text.Json.Utf8JsonWriter -> unit) : string =
     Text.Encoding.UTF8.GetString(ms.ToArray())
 
 let writeDiag (w: System.Text.Json.Utf8JsonWriter) (d: Diagnostic) =
+    let full (f: string) =
+        try
+            IO.Path.GetFullPath f
+        with _ ->
+            f
+
     (Json.jobj {
         // one file identity per document [D:ci-matrix-triage round 26]: an
         // imported module's diag carried the resolved path while the
         // importer's carried argv's spelling verbatim — on Windows the same
         // dir under two spellings (8.3 vs long, / vs \), breaking any
         // consumer that groups by file. GetFullPath is the one spelling.
-        "file",
-        (try
-            IO.Path.GetFullPath d.File
-         with _ ->
-             d.File)
+        "file", full d.File
 
         "line", d.Line
         "col", d.Col
@@ -588,7 +590,8 @@ let writeDiag (w: System.Text.Json.Utf8JsonWriter) (d: Diagnostic) =
             [
                 for (rf, rl, rc, rm) in d.Related ->
                     Json.jobj {
-                        "file", rf
+                        // the same one spelling as the diagnostic's own file
+                        "file", full rf
                         "line", rl
                         "col", rc
                         "message", rm

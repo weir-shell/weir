@@ -262,6 +262,18 @@ let directiveMisuses (rawLines: string list) : (int * string) list =
 /// product is the partials [D:block-recovery]: statements that did NOT
 /// check, with their recovered trees — never among `stmts`, so every
 /// diagnostic consumer sees exactly the checked ones
+/// where a diagnostic sorts in a file's report: by its own position, and
+/// one from an imported module by the import line that brought it in,
+/// ahead of the note on that line — an error is read before its "imported
+/// here", never after
+let private anchorOf (path: string) (d: Diagnostic) : int * int * int =
+    if d.File = path then
+        d.Line, d.Col, (if d.Severity = "note" then 1 else 0)
+    else
+        match d.Related |> List.tryFind (fun (f, _, _, _) -> f = path) with
+        | Some(_, l, c, _) -> l, c, -1
+        | None -> d.Line, d.Col, 0
+
 let private analyzeLinesBare
     (asInit: bool)
     (path: string)
@@ -1021,7 +1033,7 @@ let private analyzeLinesBare
              Col = f.UCol
              EndLine = Some f.ULine
              EndCol = Some f.UEndCol
-             Severity = "error"
+             Severity = (if f.UPrivateMember then "warning" else "error")
              Code = "unused-binding"
              Related = f.URelated |> List.map (fun (l, c, m) -> path, l, c, m)
              Fix = fixOf rawArr "unused-binding" f.UMessage f.ULine f.UCol (Some f.ULine) (Some f.UEndCol)
@@ -1088,7 +1100,7 @@ let private analyzeLinesBare
      @ sigCmdDiagnostics path sigInfos (List.ofSeq stmts)
      @ continuedCommandDiagnostics path sigInfos (List.ofSeq stmts)
      |> withInitRules
-     |> List.sortBy (fun d -> d.Line, d.Col)
+     |> List.sortBy (anchorOf path)
      // one diagnostic per source position [D:diagnostic-once]: an
      // or-pattern's body is checked once per alternative [D:or-patterns]
      |> List.distinctBy (fun d -> d.File, d.Line, d.Col, d.Code, d.Message)
@@ -1137,7 +1149,15 @@ let analyzeLinesAs (asInit: bool) (path: string) (rawLines: string list) =
             rawLines |> List.mapi (fun i l -> if stray.Contains(i + 1) then "" else l)
 
         let diags, stmts, env, lls, partials = analyzeLinesBare asInit path checkedLines
-        (directiveDiags @ diags |> List.sortBy (fun d -> d.Line)), stmts, env, lls, partials
+
+        (directiveDiags @ diags
+         |> List.sortBy (fun d ->
+             let l, _, r = anchorOf path d
+             l, r)),
+        stmts,
+        env,
+        lls,
+        partials
 
 let analyzeLines (path: string) (rawLines: string list) = analyzeLinesAs false path rawLines
 

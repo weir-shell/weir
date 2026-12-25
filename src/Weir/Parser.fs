@@ -6259,7 +6259,7 @@ let private letSig: Parser<Stmt, unit> =
                 eof >>% SSig(name, ty, nameSpan)
                 str_ws "="
                 >>. failFatally
-                        $"weir infers a binding's type — write `let {name} = …` with no `: <type>`; in a module, `let {name} : <type>` alone is the signature, and the implementation follows as its own let"
+                        $"weir infers a binding's type — write `let {name} =` and the value, with no `: <type>`; in a module, `let {name} : <type>` alone is the signature, and the implementation follows as its own let"
                 failFatally "unexpected content after the signature's type"
             ]
 

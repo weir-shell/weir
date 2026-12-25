@@ -2061,6 +2061,9 @@ type UnusedFinding = {
     UMessage: string
     // the rebinding site of the shadow variant [D:diagnostic-tags]
     URelated: (int * int * string) list
+    // a module's unsigned member nothing in the module reads: its test
+    // file may be what reads it, so it is advice [D:test-sees-private]
+    UPrivateMember: bool
 }
 
 /// the bare `_` binder's message — the one unused-binding variant that is
@@ -2103,6 +2106,7 @@ type UnusedTracker() =
                     else
                         plainMsg u.UName
                 URelated = []
+                UPrivateMember = false
             }
 
     /// register a top-level binder; an unread pending binder of the
@@ -2122,6 +2126,7 @@ type UnusedTracker() =
                      UMessage =
                          $"'{name}' is bound but never used before being rebound at line {l} — read it, or name it '_{name}' to keep it deliberately"
                      URelated = [ l, c, $"'{name}' is rebound here" ]
+                     UPrivateMember = false
                  }
              | _ -> ())
 
@@ -2179,10 +2184,11 @@ type UnusedTracker() =
                             UEndCol = e
                             UMessage =
                                 if isModule then
-                                    $"'{name}' is bound but never used — an unsigned module member is private dead code: use it, export it with a signature (let {name} : …), or name it '_{name}'"
+                                    $"'{name}' is not used in this module — an unsigned member is private, so only the module and its test file can read it: use it, export it with a signature line, or name it '_{name}'"
                                 else
                                     plainMsg name
                             URelated = []
+                            UPrivateMember = isModule
                         }
             ]
 

@@ -1742,7 +1742,7 @@ let lspRenameMemberTests =
             Expect.equal
                 (Weir.Lsp.prepareRenameFor f lines 1 12)
                 (Error
-                    "`r.id` at line 2 is row-typed — it could serve `R` or any record with a field `id`; this rename cannot tell which, so it renames nothing. Annotate the call or rename by hand.")
+                    "`r.id` at line 2 is row-typed — it could serve `R` or any record with a field `id`; this rename cannot tell which, so it renames nothing. Rename the field by hand, here and where the record is declared.")
                 "prepare refuses, naming the first site"
 
             Expect.equal (ren f lines 1 6 "S") (Ok [ (1, 6, 1) ]) "the type itself still renames"

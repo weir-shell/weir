@@ -11337,14 +11337,14 @@ let warnings (te: TypedExpr) : Warning list =
                          )
                      | TEStr ">" ->
                          Some(
-                             "'>' does not redirect in weir — pipe to File.write: "
-                             + "cmd |> File.write \"out.txt\" "
+                             "'>' does not redirect in weir — send the output to a file with "
+                             + "`cmd | into \"out.txt\"`, which writes the bytes as they are "
                              + "(if you meant a literal '>' argument, ignore this)"
                          )
                      | TEStr ">>" ->
                          Some(
-                             "'>>' does not redirect in weir — pipe to File.append: "
-                             + "cmd |> File.append \"out.txt\" "
+                             "'>>' does not redirect in weir — add the output to a file with "
+                             + "`cmd | into append \"out.txt\"`, which writes the bytes as they are "
                              + "(if you meant a literal '>>' argument, ignore this)"
                          )
                      // the two commonest bash chaining glyphs

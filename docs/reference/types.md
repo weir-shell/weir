@@ -126,7 +126,7 @@ By context ([guide](../GUIDE.md#lazy-values-a-let-is-a-recipe)):
 |---|---|
 | script | runs when the value is used |
 | REPL | the echo shows `name : type (command-backed — runs on each use; type name to run it)` and never runs it |
-| init file, modules | a command, a pipeline of commands, or a value piped into a command is allowed; eager forms and passing the command to a function are refused, since nothing may run at load |
+| init file, modules | a command, a pipeline of commands, or a value piped into a command is allowed; eager forms and passing the command to a function are refused, since no command runs at load (a builtin called in a top-level `let` still does) |
 
 ### List literals
 

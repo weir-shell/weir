@@ -2539,7 +2539,7 @@ let private renameTarget
                     match rowSite with
                     | Some(f, l, _, display) ->
                         Error
-                            $"`{display}` at line {l} is row-typed — it could serve `{key}` or any record with a field `{f}`; this rename cannot tell which, so it renames nothing. Annotate the call or rename by hand."
+                            $"`{display}` at line {l} is row-typed — it could serve `{key}` or any record with a field `{f}`; this rename cannot tell which, so it renames nothing. Rename the field by hand, here and where the record is declared."
                     | None -> Ok(table, o, (first, arr.Length - 1))
             | None ->
                 let plain = plainName key
@@ -4888,7 +4888,12 @@ let run (debug: bool) : int =
 
                                 "code", d.Code
                                 "source", "weir"
-                                "message", d.Message
+                                // a note on an import line says what it marks:
+                                // alone, "imported here" is a problem with no text
+                                "message",
+                                (match d.Code, d.Related with
+                                 | "imported-here", (_, _, _, m) :: _ -> $"{d.Message}: {m}"
+                                 | _ -> d.Message)
 
                                 let tags = diagnosticTags d |> List.filter (fun t -> Set.contains t clientTags)
 
