@@ -11,7 +11,9 @@ stops being true fails the build.
   boundaries, exactly as in a file) and echoes its LAST statement's
   value — so declarations may precede the expression, but a lone
   declaration is refused (`-e` shows you a result, by design — a
-  deliberate divergence from `python -c`).
+  deliberate divergence from `python -c`). `weir -e --raw '<program>'`
+  prints the result as `print` would (a string bare, a seq of strings
+  one per line) for `$(…)` capture in a shell; any other type refuses.
 - `weir doc <name>` prints the docs for a builtin member (`Str.trim`),
   module (`Str`), type or form/keyword (`plan`, `from json`);
   `weir doc --find <text>` searches; `--json` gives it as data. Use it

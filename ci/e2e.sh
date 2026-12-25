@@ -15233,6 +15233,17 @@ wtcode=0
 (cd "$wtdir/empty" && "$BIN" fmt a.weir d.weir > /dev/null 2>&1) || wtcode=$?
 [ "$wtcode" = "3" ] || fail "fmt exits 3 for a script it cannot parse (got $wtcode)"
 rm "$wtdir/empty"/*.weir
+# -e --raw is print of the result [D:e-raw]
+[ "$("$BIN" -e --raw '"a b"')" = "a b" ] || fail "-e --raw prints a string bare"
+[ "$("$BIN" -e --raw '["a"; "b"]')" = "$(printf 'a\nb')" ] || fail "-e --raw prints a seq of strings one per line"
+[ "$("$BIN" -e '"a b"' --raw)" = "a b" ] || fail "--raw may follow the program"
+wtcode=0
+wtout=$("$BIN" -e --raw 'print "ran"
+1 + 2' 2>&1) || wtcode=$?
+[ "$wtcode" = "1" ] || fail "-e --raw refuses another type (got $wtcode)"
+echo "$wtout" | grep -qF "this result is int" || fail "-e --raw names the type: $wtout"
+echo "$wtout" | grep -qF "ran" && fail "-e --raw refuses before anything runs: $wtout"
+echo "e2e ok: -e --raw prints a string or a seq of strings as print does, and refuses the rest before running [D:e-raw]"
 # weir doc is #help without a session [D:weir-doc]
 [ "$("$BIN" doc Str.trim)" = "$("$BIN" --repl-doc Str.trim)" ] || fail "weir doc answers as #help does"
 "$BIN" doc plan | grep -qF "dry run" || fail "weir doc answers for a keyword"

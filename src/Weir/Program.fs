@@ -10,7 +10,7 @@ open Weir.Types
 // is "-e evaluates something and shows you the result", a deliberate
 // divergence from python -c and friends [D:e-programs]. Strict like
 // files: bare module members live in the REPL session only.
-let private evalOnce (input: string) : int =
+let private evalOnce (raw: bool) (input: string) : int =
     let typeEnv, valueEnv =
         Prelude.extend Builtins.typeEnvStrict Builtins.valueEnv.Value
 
@@ -160,6 +160,24 @@ let private evalOnce (input: string) : int =
                         | Statements.KExpr _
                         | Statements.KCmd _ -> None)
 
+                // --raw is `print` of the result [D:e-raw]: only what print
+                // writes as it is, decided before anything runs
+                let lastKindError =
+                    lastKindError
+                    |> Option.orElseWith (fun () ->
+                        match checked' |> List.tryLast with
+                        | Some(_, chk) when raw ->
+                            match chk.Kind with
+                            | Statements.KExpr {
+                                                   Ty = Types.TStr | Types.TUnit | Types.TSeq Types.TStr
+                                               }
+                            | Statements.KCmd _ -> None
+                            | Statements.KExpr te ->
+                                Some
+                                    $"weir -e --raw prints a string, or a seq of strings one per line, as they are; this result is {formatEchoTy te.Ty} — end with `|> show` for its text or `|> to json` for data"
+                            | _ -> None
+                        | _ -> None)
+
                 match lastKindError with
                 | Some m ->
                     Console.Error.WriteLine m
@@ -198,7 +216,11 @@ let private evalOnce (input: string) : int =
                                     // the last statement is the result — the -e echo
                                     let v = Eval.eval venv te
 
-                                    if v <> Eval.VUnit then
+                                    if raw then
+                                        match Eval.lookupValue "print" valueEnv with
+                                        | Some(Eval.VBuiltin print) -> print v |> ignore
+                                        | _ -> ()
+                                    elif v <> Eval.VUnit then
                                         // the -e echo applies the same
                                         // binary refusal as the REPL's
                                         // [D:binary-echo], so every echo
@@ -831,6 +853,7 @@ let main argv =
         + "       weir <script> [args...]                 run a script\n"
         + "       weir --trace <script> [args...]         run it, each command shown on stderr\n"
         + "       weir -e <program>                       evaluate a program; the result is its last expression\n"
+        + "       weir -e --raw <program>                 the result as print writes it: a string bare, a seq one per line\n"
         + "\n"
         + "       weir check [--json] <script>...         diagnostics only (no evaluation)\n"
         + "       weir check --can [--strict] [--json] <script>  the static capability report\n"
@@ -897,7 +920,14 @@ let main argv =
 
     let dispatch () =
         match Array.toList argv with
-        | [ "-e"; input ] -> runOnMain (fun () -> evalOnce input)
+        | [ "-e"; "--raw" ]
+        | [ "--raw"; "-e" ] ->
+            Console.Error.WriteLine "weir -e --raw takes exactly one argument: the program"
+            2
+        | [ "-e"; input ] -> runOnMain (fun () -> evalOnce false input)
+        | [ "-e"; "--raw"; input ]
+        | [ "-e"; input; "--raw" ]
+        | [ "--raw"; "-e"; input ] -> runOnMain (fun () -> evalOnce true input)
         // asked for: stdout, exit 0; `weir test` prints its own
         | cmd :: rest when
             cmd <> "test"

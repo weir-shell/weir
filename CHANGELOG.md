@@ -12,6 +12,11 @@
   `weir doc --json <name>` prints one name as a JSON object, for tools
   and agents. A miss exits 1 and names the closest match. A script
   named `doc` is now run as `weir ./doc`.
+- **`weir -e --raw` prints the result for a shell to capture.** A
+  string comes out with no quotes and no type, a seq of strings one per
+  line: `v=$(weir -e --raw 'File.read "VERSION" |> Seq.head')`. Without
+  it the echo is `"1.2.3" : string`. Any other result type is refused
+  before anything runs, with `|> show` and `|> to json` named.
 - **The keywords have docs.** `let`, `fun`, `function`, `if`, `match`,
   `for`, `pfor`, `type`, `module`, `import`, `plan`, `readonly`,
   `always`, `until`, `from` and `to` each answer `#help` and
