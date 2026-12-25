@@ -56,6 +56,13 @@
 
 ### Fixed
 
+- **`readonly` no longer takes a piped request's method on trust.**
+  `Http.get u |> setPost |> Http.send` was checked as a GET, though the
+  function in the middle could set `method = Post`. A request that
+  passes through any function other than an `Http.*` constructor now
+  has an unknown method, and `readonly` refuses the send.
+  `u |> Http.get |> Http.send` and `{ Http.get u with … }` are read as
+  before.
 - **A mistake in a command's argument is reported as itself inside a
   block.** In a `for`, `if` or lambda body,
   `tool --type Story --body ($x |> f)` was refused with "'--' is not

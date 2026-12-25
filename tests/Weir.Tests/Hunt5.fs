@@ -132,6 +132,30 @@ let hunt5Tests =
             for m in [ "Get"; "Head"; "Other \"QUERY\"" ] do
                 Expect.equal (first (send m)) (0, "") m
 
+            let piped (f: string) (sink: string) = [
+                "let setPost r = { r with method = Post }"
+                "let _r ="
+                "    readonly"
+                $"        Http.get \"http://127.0.0.1:1/\" |> {f} |> {sink}"
+                "print \"x\""
+            ]
+
+            for f in [ "setPost"; "(fun r -> { r with method = Post })" ] do
+                for sink in [ "Http.send"; "Http.expect"; "Http.stream" ] do
+                    let line, msg = first (piped f sink)
+                    Expect.equal line 4 $"{f} {sink}"
+                    Expect.stringContains msg $"'{sink}' talks to the network" $"{f} {sink}"
+
+            Expect.equal
+                (first [
+                    "let _r ="
+                    "    readonly"
+                    "        \"http://127.0.0.1:1/\" |> Http.get |> Http.send"
+                    "print \"x\""
+                ])
+                (0, "")
+                "a constructor at the pipe's end still carries its method"
+
             for line, word in [ "cd \"/tmp\"", "'cd'"; "print \"x\"", "'print'"; "exit 7", "'exit'" ] do
                 let _, msg =
                     first [
