@@ -47,7 +47,7 @@ type Options = {
 let usage =
     "usage: weir test [paths...] [--only <text>] [--jobs <n>] [--timeout <duration>] [--show-output] [--list] [--json] [--color | --no-color]\n"
     + "       runs every test file under the paths (default: the working directory): the *.test.weir files (a named file runs whatever it is called);\n"
-    + "       each file is its own weir process; exit 0 when all pass, 1 when one fails, 2 on a usage error or when there is nothing to run"
+    + "       each file is its own weir process; exit 0 when all pass, 1 when one fails, 2 on a usage error, 3 when there are no test files"
 
 /// the options, or the usage error's message
 let parseArgs (args: string list) : Result<Options, string> =
@@ -498,7 +498,7 @@ let renderJson (r: FileRun) : string list =
 let private forTerminal (s: string) : string =
     if Console.IsOutputRedirected then s else quoteData s
 
-/// the whole command: 0 all passed, 1 a failure, 2 usage or nothing to run
+/// the whole command: 0 all passed, 1 a failure, 2 usage, 3 no test files
 let run (args: string list) : int =
     if args |> List.exists (fun a -> a = "--help" || a = "-h") then
         Console.WriteLine usage
@@ -518,7 +518,7 @@ let run (args: string list) : int =
                 Console.Error.WriteLine
                     "weir test: no test files — a test is a file named *.test.weir (name another file to run it as one: weir test <file>)"
 
-                2
+                3
             | Ok files when o.List ->
                 files |> List.iter (forTerminal >> Console.WriteLine)
                 0
@@ -562,6 +562,9 @@ let run (args: string list) : int =
                 // each file's lines as soon as every file before it is done
                 let mutable passed = 0
                 let mutable failed = 0
+                let mutable casesPassed = 0
+                let mutable casesFailed = 0
+                let mutable filesFailed = 0
 
                 for i in 0 .. files.Length - 1 do
                     ready[i].Wait()
@@ -569,6 +572,12 @@ let run (args: string list) : int =
                     let p, f = tally r
                     passed <- passed + p
                     failed <- failed + f
+                    let ok = r.Cases |> List.filter _.Ok |> List.length
+                    casesPassed <- casesPassed + ok
+                    casesFailed <- casesFailed + r.Cases.Length - ok
+
+                    if f > 0 then
+                        filesFailed <- filesFailed + 1
 
                     let lines =
                         if o.Json then
@@ -597,25 +606,32 @@ let run (args: string list) : int =
 
                 if o.Json then
                     Console.WriteLine
-                        $"{{\"summary\":{{\"passed\":{passed},\"failed\":{failed},\"files\":{files.Length},\"ms\":{clock.ElapsedMilliseconds}}}}}"
+                        $"{{\"summary\":{{\"passed\":{passed},\"failed\":{failed},\"files\":{files.Length},\"filesFailed\":{filesFailed},\"casesPassed\":{casesPassed},\"casesFailed\":{casesFailed},\"ms\":{clock.ElapsedMilliseconds}}}}}"
                 else
                     let green (s: string) =
                         if color then $"\x1b[32m{s}\x1b[0m" else s
 
-                    let failedText =
-                        if failed > 0 then
-                            Color.bold color (Color.red color $"{failed} failed")
-                        else
-                            $"{failed} failed"
+                    let part (n: int) (noun: string) (bad: bool) =
+                        let text = $"{n} {noun}"
 
-                    let passedText =
-                        if failed = 0 then
-                            green $"{passed} passed"
+                        if bad && n > 0 then Color.bold color (Color.red color text)
+                        elif not bad && filesFailed = 0 then green text
+                        else text
+
+                    let plural (n: int) (one: string) = if n = 1 then one else one + "s"
+
+                    // files and cases are counted apart: a file with no
+                    // cases is a file that passed, never a case
+                    let cases =
+                        if casesPassed + casesFailed = 0 then
+                            ""
                         else
-                            $"{passed} passed"
+                            let n = casesPassed + casesFailed
+
+                            $"""; {n} {plural n "case"}: {part casesFailed "failed" true}, {part casesPassed "passed" false}"""
 
                     Console.WriteLine(
-                        $"{failedText}, {passedText} in {files'} "
+                        $"""{files'}: {part filesFailed "failed" true}, {part (files.Length - filesFailed) "passed" false}{cases} """
                         + Color.dim color $"({duration clock.ElapsedMilliseconds})"
                     )
 

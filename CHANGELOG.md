@@ -35,6 +35,26 @@
 
 ### Changed
 
+- **The command line is more regular.**
+  - `--help` after any command (`weir fmt --help`, `weir module --help`)
+    prints that command's usage on stdout and exits 0. Before, only
+    `weir test` did; the others called it an unknown flag.
+  - A mistyped command is named: `weir chek x.weir` says
+    `Did you mean 'check'?` where it said `no such script: chek`. A
+    file of that name still runs.
+  - `weir check` and `weir fmt` take several scripts. The exit code is
+    the highest any one gave, and `check --json` prints one array.
+    `check --can` still takes one.
+  - `weir fmt` says nothing about a file that was already formatted
+    (it printed `already formatted`). Its exit codes are now
+    documented, 3 for a file that doesn't parse among them.
+  - `weir test` exits 3 when it finds no test files; that was 2, the
+    same as a usage error. **A script that tests for 2 needs changing.**
+  - `weir test`'s last line counts files and cases apart:
+    `4 files: 3 failed, 1 passed; 2 cases: 1 failed, 1 passed`. It was
+    `3 failed, 2 passed in 4 files`, which added the two together. The
+    `--json` summary keeps its keys and gains `filesFailed`,
+    `casesPassed` and `casesFailed`.
 - **The node type is `DNode`, with cases `DStr`, `DInt`, `DFloat`,
   `DBool`, `DNull`, `DSeq` and `DMap`.** It was `Yaml` with `Y` cases;
   `from node T` reads data that never was YAML, so the name no longer

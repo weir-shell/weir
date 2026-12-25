@@ -1266,24 +1266,36 @@ let printDiags (json: bool) (parsedAny: bool) (diags: Diagnostic list) : unit =
 let directiveMisuse (rawLines: string list) : (int * string) option =
     directiveMisuses rawLines |> List.tryHead
 
-let checkOnly (json: bool) (path: string) : int =
+let checkOnly (json: bool) (paths: string list) : int =
     dropModuleBodies <- true
 
-    match readEntryScript path with
-    | Error msg ->
-        Console.Error.WriteLine $"weir: {msg}"
-        2
-    | Ok rawLines ->
-        // the stray directive lines report as run reports them, and the
-        // rest of the file still checks with those lines blanked (line
-        // numbers kept) — never an expected-token dump at the `#`. An
-        // init-marked file checks as the init it is [D:init-marker]; its
-        // directives are analyzeLines' to judge
-        let diags, stmts, _, _, _ = analyzeLines path rawLines
-        let anyDirective = diags |> List.exists (fun d -> d.Code = "directive")
-        printDiags json (not (List.isEmpty stmts) || anyDirective) diags
+    let results =
+        paths
+        |> List.map (fun path ->
+            match readEntryScript path with
+            | Error msg ->
+                Console.Error.WriteLine $"weir: {msg}"
+                2, None
+            | Ok rawLines ->
+                // the stray directive lines report as run reports them, and the
+                // rest of the file still checks with those lines blanked (line
+                // numbers kept) — never an expected-token dump at the `#`. An
+                // init-marked file checks as the init it is [D:init-marker]; its
+                // directives are analyzeLines' to judge
+                let diags, stmts, _, _, _ = analyzeLines path rawLines
+                let anyDirective = diags |> List.exists (fun d -> d.Code = "directive")
 
-        if diags |> List.exists (fun d -> d.Severity = "error") then
-            1
-        else
-            0
+                if not json then
+                    printDiags false (not (List.isEmpty stmts) || anyDirective) diags
+
+                (if diags |> List.exists (fun d -> d.Severity = "error") then
+                     1
+                 else
+                     0),
+                Some diags)
+
+    // one array for every script read
+    if json && results |> List.exists (snd >> Option.isSome) then
+        printDiags true true (results |> List.collect (snd >> Option.defaultValue []))
+
+    results |> List.map fst |> List.max
