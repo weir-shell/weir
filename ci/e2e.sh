@@ -6766,8 +6766,8 @@ echo hi > out.txt
 echo hi >> out.txt
 WEOF
 errout=$(cd "$rdir" && $BIN redir.weir 2>&1 >/dev/null)
-echo "$errout" | grep -qF "File.write" || fail "command > must hint File.write: $errout"
-echo "$errout" | grep -qF "File.append" || fail "command >> must hint File.append: $errout"
+echo "$errout" | grep -qF '| into "out.txt"' || fail "command > must hint into: $errout"
+echo "$errout" | grep -qF '| into append "out.txt"' || fail "command >> must hint into append: $errout"
 out=$(cd "$rdir" && $BIN redir.weir 2>/dev/null)
 expect "> stays a literal argv word (safety pin unchanged)" "hi > out.txt" "$out"
 expect ">> stays a literal argv word (safety pin unchanged)" "hi >> out.txt" "$out"
