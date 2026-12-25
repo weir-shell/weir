@@ -2490,8 +2490,9 @@ if command -v python3 >/dev/null 2>&1; then
     # the VS Code client in a crash-restart loop)
     lspout=$(printf '' | $BIN lsp --stdio --clientProcessId=99 2>&1) || fail "lsp must tolerate conventional client argv (rc=$?)"
     echo "$lspout" | grep -qF "usage:" && fail "conventional argv must not trip the usage arm"
-    errout=$($BIN lsp --help 2>&1) && fail "lsp --help must still exit nonzero"
-    echo "$errout" | grep -qF "usage: weir lsp" || fail "lsp --help must still teach"
+    errout=$($BIN lsp --bogus 2>&1) && fail "lsp with an argv no client sends must still exit nonzero"
+    echo "$errout" | grep -qF "usage: weir lsp" || fail "lsp --bogus must still teach"
+    $BIN lsp --help 2>/dev/null | grep -qF "usage: weir lsp" || fail "lsp --help is the usage on stdout"
     echo "e2e ok: weir lsp tolerates --stdio/--clientProcessId, refuses the rest"
 
     # --debug logs dispatch + publishes to stderr [D:lsp-uri-spelling] —
