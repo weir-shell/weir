@@ -1,6 +1,6 @@
 # Changelog
 
-## v0.0.115
+## v0.0.116
 
 ### Added
 
@@ -25,13 +25,6 @@
   are skipped, so repeated, leading and trailing markers add nothing.
   It is lazy, so it works on a stream that never ends, such as
   `Http.lines`.
-- **`$*xs` passes a sequence as one argument.** The elements of a
-  `seq<string>` are joined with a line break into a single word:
-  `jira issue create --body $*i.todo`. It is the one-word twin of
-  `$@xs`, which passes each element as its own word. `$*(expr)` takes
-  an expression, and an empty sequence is one empty argument. Unlike
-  bash's `"$*"`, the separator is a line break, not a space; for any
-  other separator, write `(xs |> Str.join ", ")`.
 
 ### Changed
 
@@ -83,26 +76,6 @@
   has an unknown method, and `readonly` refuses the send.
   `u |> Http.get |> Http.send` and `{ Http.get u with … }` are read as
   before.
-- **A mistake in a command's argument is reported as itself inside a
-  block.** In a `for`, `if` or lambda body,
-  `tool --type Story --body ($x |> f)` was refused with "'--' is not
-  an operator", pointing at the first flag. It now gives the error the
-  same line gives at the top level, at the argument that is wrong.
-- **`$(xs |> f)` on a weir name points at the expression form.** The
-  refusal said the name is not a program; it now also names the
-  spelling that was meant: `(xs |> f)`, without the `$`.
-- **A sequence passed as one argument names the two spellings.**
-  `echo $xs` with a `seq<string>` said "command arguments must be
-  strings, ints or bools"; it now names `$@xs` (each element its own
-  word) and `$*xs` (one word).
-- **A bracket opened at the end of a `|>`, arm or `else` line continues
-  on the lines below.** `|> Seq.map (fun x -> {` with the fields
-  underneath and `})` back at the pipe's indent was a parse error
-  pointing at the last field; so were `|> Seq.append [`, `| 1 -> {`
-  and `else [`. These lines now follow the same rules as any other
-  multi-line record or list: a line break separates entries and the
-  closer sits at any indent. A bracket such a line leaves open is
-  named by its line.
 - **A read error under a `Secret`-holding type no longer prints a
   document's mapping key.** A failure under a `Map<string, T>` or
   `seq<string * T>` named the entry by its key (`field 'm["acct-123"].n'`);
@@ -282,6 +255,41 @@
   the default mode and narrowed right after, so on first use another
   local user could open it in between and keep reading what was typed
   later.
+
+## v0.0.115
+
+### Added
+
+- **`$*xs` passes a sequence as one argument.** The elements of a
+  `seq<string>` are joined with a line break into a single word:
+  `jira issue create --body $*i.todo`. It is the one-word twin of
+  `$@xs`, which passes each element as its own word. `$*(expr)` takes
+  an expression, and an empty sequence is one empty argument. Unlike
+  bash's `"$*"`, the separator is a line break, not a space; for any
+  other separator, write `(xs |> Str.join ", ")`.
+
+### Fixed
+
+- **A mistake in a command's argument is reported as itself inside a
+  block.** In a `for`, `if` or lambda body,
+  `tool --type Story --body ($x |> f)` was refused with "'--' is not
+  an operator", pointing at the first flag. It now gives the error the
+  same line gives at the top level, at the argument that is wrong.
+- **`$(xs |> f)` on a weir name points at the expression form.** The
+  refusal said the name is not a program; it now also names the
+  spelling that was meant: `(xs |> f)`, without the `$`.
+- **A sequence passed as one argument names the two spellings.**
+  `echo $xs` with a `seq<string>` said "command arguments must be
+  strings, ints or bools"; it now names `$@xs` (each element its own
+  word) and `$*xs` (one word).
+- **A bracket opened at the end of a `|>`, arm or `else` line continues
+  on the lines below.** `|> Seq.map (fun x -> {` with the fields
+  underneath and `})` back at the pipe's indent was a parse error
+  pointing at the last field; so were `|> Seq.append [`, `| 1 -> {`
+  and `else [`. These lines now follow the same rules as any other
+  multi-line record or list: a line break separates entries and the
+  closer sits at any indent. A bracket such a line leaves open is
+  named by its line.
 
 ## v0.0.114
 
