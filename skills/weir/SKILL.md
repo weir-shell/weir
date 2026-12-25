@@ -13,9 +13,8 @@ stops being true fails the build.
   declaration is refused (`-e` shows you a result, by design — a
   deliberate divergence from `python -c`). `-e --raw` prints
   a string/seq<string> result as `print` would, for shell capture.
-- `weir doc <name>`: docs for a member (`Str.trim`), module, type or
-  form/keyword (`plan`); `--find <text>` searches, `--json` is data.
-  Use it; never guess a name.
+- `weir doc <name>`: docs for a member, module, type or keyword;
+  `--find <text>` searches, `--json` is data. Never guess a name.
 - `weir check` and `weir fmt` take several files. `weir <command>
   --help` prints that command's usage.
 - `weir fmt file.weir` canonicalizes indentation (4 per block depth);
