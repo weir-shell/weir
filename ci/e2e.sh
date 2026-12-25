@@ -15208,9 +15208,16 @@ wtheld=$(mkweirtmp)
 printf '%s\n' '^sh -c "sleep 47 &"' > "$wtheld/a.test.weir"
 printf '%s\n' 'print "second file ran"' > "$wtheld/b.test.weir"
 wtstart=$(date +%s)
-wtout=$(cd "$wtheld" && timeout 30 "$BIN" test --jobs 2 --timeout 1s --no-color 2>&1) && fail "a file that outlives its timeout fails the run: $wtout" || wtcode=$?
+# to a file: on Windows the helper inherits a capture's pipe too, and
+# the capture would wait for it
+wtcode=0
+(cd "$wtheld" && timeout 30 "$BIN" test --jobs 2 --timeout 1s --no-color > "$wtheld/out.txt" 2>&1) || wtcode=$?
 wttook=$(( $(date +%s) - wtstart ))
-for wtpid in $(ps -eo pid=,args= | awk '$2 == "sleep" && $3 == "47" { print $1 }'); do kill "$wtpid" 2>/dev/null || true; done
+wtout=$(cat "$wtheld/out.txt")
+[ "$wtcode" != "0" ] || fail "a file that outlives its timeout fails the run: $wtout"
+if [ "$IS_WINDOWS" = "0" ]; then
+    for wtpid in $(ps -eo pid=,args= | awk '$2 == "sleep" && $3 == "47" { print $1 }'); do kill "$wtpid" 2>/dev/null || true; done
+fi
 [ "$wtcode" = "1" ] || fail "weir test with a held pipe exits 1, not $wtcode (124 is the outer timeout): $wtout"
 [ "$wttook" -lt 12 ] || fail "weir test waited ${wttook}s on a pipe a detached process held: $wtout"
 echo "$wtout" | grep -qF "a.test.weir  (timed out after 1.00s)" || fail "the held file is timed out: $wtout"
