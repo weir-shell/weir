@@ -11,13 +11,11 @@ stops being true fails the build.
   boundaries, exactly as in a file) and echoes its LAST statement's
   value — so declarations may precede the expression, but a lone
   declaration is refused (`-e` shows you a result, by design — a
-  deliberate divergence from `python -c`). `weir -e --raw '<program>'`
-  prints the result as `print` would (a string bare, a seq of strings
-  one per line) for `$(…)` capture in a shell; any other type refuses.
-- `weir doc <name>` prints the docs for a builtin member (`Str.trim`),
-  module (`Str`), type or form/keyword (`plan`, `from json`);
-  `weir doc --find <text>` searches; `--json` gives it as data. Use it
-  before guessing a member's name or argument order.
+  deliberate divergence from `python -c`). `-e --raw` prints
+  a string/seq<string> result as `print` would, for shell capture.
+- `weir doc <name>`: docs for a member (`Str.trim`), module, type or
+  form/keyword (`plan`); `--find <text>` searches, `--json` is data.
+  Use it before guessing a name or argument order.
 - `weir check` and `weir fmt` take several files. `weir <command>
   --help` prints that command's usage.
 - `weir fmt file.weir` canonicalizes indentation (4 per block depth);
