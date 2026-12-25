@@ -35,6 +35,26 @@
 
 ### Changed
 
+- **The command line is more regular.**
+  - `--help` after any command (`weir fmt --help`, `weir module --help`)
+    prints that command's usage on stdout and exits 0. Before, only
+    `weir test` did; the others called it an unknown flag.
+  - A mistyped command is named: `weir chek x.weir` says
+    `Did you mean 'check'?` where it said `no such script: chek`. A
+    file of that name still runs.
+  - `weir check` and `weir fmt` take several scripts. The exit code is
+    the highest any one gave, and `check --json` prints one array.
+    `check --can` still takes one.
+  - `weir fmt` says nothing about a file that was already formatted
+    (it printed `already formatted`). Its exit codes are now
+    documented, 3 for a file that doesn't parse among them.
+  - `weir test` exits 3 when it finds no test files; that was 2, the
+    same as a usage error. **A script that tests for 2 needs changing.**
+  - `weir test`'s last line counts files and cases apart:
+    `4 files: 3 failed, 1 passed; 2 cases: 1 failed, 1 passed`. It was
+    `3 failed, 2 passed in 4 files`, which added the two together. The
+    `--json` summary keeps its keys and gains `filesFailed`,
+    `casesPassed` and `casesFailed`.
 - **The node type is `DNode`, with cases `DStr`, `DInt`, `DFloat`,
   `DBool`, `DNull`, `DSeq` and `DMap`.** It was `Yaml` with `Y` cases;
   `from node T` reads data that never was YAML, so the name no longer
@@ -56,6 +76,13 @@
 
 ### Fixed
 
+- **`readonly` no longer takes a piped request's method on trust.**
+  `Http.get u |> setPost |> Http.send` was checked as a GET, though the
+  function in the middle could set `method = Post`. A request that
+  passes through any function other than an `Http.*` constructor now
+  has an unknown method, and `readonly` refuses the send.
+  `u |> Http.get |> Http.send` and `{ Http.get u with … }` are read as
+  before.
 - **A mistake in a command's argument is reported as itself inside a
   block.** In a `for`, `if` or lambda body,
   `tool --type Story --body ($x |> f)` was refused with "'--' is not
@@ -92,6 +119,46 @@
   body could wait had been decided once, by the first function it saw.
   It is now decided by what the body is bound to each time (24
   threads).
+- **A batch of errors now name the fix instead of a neighbour.**
+  - An unknown type offers weir's own spellings and ignores case:
+    `Bool` suggests `bool`, not `Poll`, and `map` suggests `Map`.
+  - `Map.get m "a"`, with the arguments swapped, said a Map cannot be
+    compared with `==`; it now says the key comes first.
+  - `==` on two sequences names `Seq.equal`; `print` on a value it
+    cannot take names `show`; sorting tuples names `Seq.sortBy`.
+  - `Int.parse` names `Str.toInt`; `printfn`, `sprintf`, `string` and
+    `ignore` each say what weir has in their place; `"abc".Length`
+    points at `Str`.
+  - `let rec` and `let mutable` say what to write, with no "this does
+    not look like a weir script" line above and no "unbound variable
+    'f'. Did you mean 'Off'?" below. A one-letter name is no longer
+    offered a suggestion at all.
+  - `1 :: xs` as an expression names `Seq.append`; an undecided `+`
+    says it adds three types and how to settle which.
+- **`weir test --timeout` holds when a test leaves a process
+  running.** A file that started a background process without
+  redirecting its output (`sh -c "server &"`) kept the runner waiting
+  for as long as that process lived: the timeout did not apply, nothing
+  was printed, and the files after it were never reported. The runner
+  now waits for the file's own process, reads what its pipes still
+  hold for one more second, and moves on.
+- **A planned request's body is read when it is captured.** A lazy
+  `body` on a mutating `Http.send` inside a `plan` was kept unread in
+  the plan, so `Plan.preview` or `show` ran it later, outside the
+  plan: a `File.write` in it wrote for real, also under `readonly`.
+  The body is now read while the plan is capturing, so such a write
+  is recorded as its own step, and `readonly` no longer excuses a
+  function's body for being written inside a plan.
+- **A comprehension's binder and a template `for`'s binder shadow a
+  program of the same name.** `[for git in xs -> $(git --version)]`
+  and a `yaml` block's `for git in items` with `$($(git --version))`
+  in its body passed the check and ran the program on `PATH`, while
+  `$git` in the same body read the binding. Every other binder already
+  refused this; both now say `'git' is a weir name, not a program` and
+  point at `^git`.
+- **An error inside a comprehension's element is reported as
+  itself.** Any mistake after the `->` came out as "a for header ends
+  with 'do'".
 - **The `>` warning names `| into`.** A command line with `>` or
   `>>` was told to pipe into `File.write` or `File.append`, which
   write lines and add a newline; `cmd | into "out.txt"` and

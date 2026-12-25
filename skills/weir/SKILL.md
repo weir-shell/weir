@@ -12,12 +12,16 @@ stops being true fails the build.
   value — so declarations may precede the expression, but a lone
   declaration is refused (`-e` shows you a result, by design — a
   deliberate divergence from `python -c`).
+- `weir check` and `weir fmt` take several files. `weir <command>
+  --help` prints that command's usage.
 - `weir fmt file.weir` canonicalizes indentation (4 per block depth);
-  `--check` for CI. `weir lsp` is the language server (stdio), `weir
+  `--check` for CI (exit 1: would change; 3: does not parse). Silent
+  when nothing changed. `weir lsp` is the language server (stdio), `weir
   dap` the debug adapter an editor's debugger starts.
 - `weir test [paths]` runs every file named `*.test.weir` (a named
   file whatever its name), each as its OWN process (exit 0 = pass; output
-  shown on failure; `--timeout`, `--jobs`, `--json`). A file may append
+  shown on failure; `--timeout`, `--jobs`, `--json`). Exit 1 = a failure,
+  3 = no test files; the last line counts files and cases apart. A file may append
   one JSON line per case (`name`, `ok`, optional `message`/`file`/
   `line`/`col`/`ms`) to the file `WEIR_TEST_REPORT` names.
   See docs/tooling.md.

@@ -1755,7 +1755,7 @@ out=$($BIN "$fmtdir/ugly.weir")
 expect "formatted file runs identically" "2" "$out"
 $BIN "$fmtdir/ugly.weir" >/dev/null 2>&1 && $BIN fmt "$fmtdir/ugly.weir" --check 2>/dev/null || fail "fmt takes --check after the script too"
 # a flag is never read as a script path: usage errors, exit 2
-for args in "--check" "--bogus $fmtdir/ugly.weir" "$fmtdir/ugly.weir $fmtdir/ugly.weir"; do
+for args in "--check" "--bogus $fmtdir/ugly.weir"; do
     rc=0
     out=$($BIN fmt $args 2>&1) || rc=$?
     [ "$rc" = "2" ] || fail "fmt $args: exit 2, got $rc: $out"
@@ -2490,8 +2490,9 @@ if command -v python3 >/dev/null 2>&1; then
     # the VS Code client in a crash-restart loop)
     lspout=$(printf '' | $BIN lsp --stdio --clientProcessId=99 2>&1) || fail "lsp must tolerate conventional client argv (rc=$?)"
     echo "$lspout" | grep -qF "usage:" && fail "conventional argv must not trip the usage arm"
-    errout=$($BIN lsp --help 2>&1) && fail "lsp --help must still exit nonzero"
-    echo "$errout" | grep -qF "usage: weir lsp" || fail "lsp --help must still teach"
+    errout=$($BIN lsp --bogus 2>&1) && fail "lsp with an argv no client sends must still exit nonzero"
+    echo "$errout" | grep -qF "usage: weir lsp" || fail "lsp --bogus must still teach"
+    $BIN lsp --help 2>/dev/null | grep -qF "usage: weir lsp" || fail "lsp --help is the usage on stdout"
     echo "e2e ok: weir lsp tolerates --stdio/--clientProcessId, refuses the rest"
 
     # --debug logs dispatch + publishes to stderr [D:lsp-uri-spelling] —
@@ -6625,7 +6626,7 @@ grep -qF 'let l2 = { lomo with Lomo = 100 }' "$fdir/ugly.weir" || fail "respace 
 after=$($BIN "$fdir/ugly.weir")
 [ "$before" = "$after" ] || fail "respace changed behavior: $before vs $after"
 errout=$($BIN fmt "$fdir/ugly.weir" 2>&1)
-echo "$errout" | grep -qF "already formatted" || fail "respace must be idempotent: $errout"
+[ -z "$errout" ] || fail "respace must be idempotent, and say nothing when there is nothing to do: $errout"
 echo "e2e ok: fmt respaces braces/spacing, behavior-identical, idempotent"
 
 cat > "$fdir/guard.weir" <<'WEOF'
@@ -6929,7 +6930,7 @@ echo "$errout" | grep -qF "'Ord' attaches to a record field or a union case, not
 echo "e2e ok: derived Ord — the key laws refuse: shared position, half-numbered union, declaration position"
 
 errout=$($BIN -e '[(1, 2)] |> Seq.sortBy (fun x -> x)' 2>&1 || true)
-echo "$errout" | grep -qF "tuples have no order; name the parts in a record and number them with [<Ord n>]" || fail "the tuple teaching: $errout"
+echo "$errout" | grep -qF "tuples have no order; sort by one part with" || fail "the tuple teaching: $errout"
 echo "e2e ok: derived Ord — the tuple refusal names the record spelling"
 
 printf 'type R = { [<Ord 1>] a: int }\nls |> Seq.sort |> Seq.length |> print\n' > "$oddir/code.weir"
@@ -10814,7 +10815,7 @@ if [ "$IS_WINDOWS" != "1" ]; then
     # (e) REPL-only: a script using an alias errors unknown-command (no leak)
     printf 'k get po\n' > "$acfg/uses-alias.weir"
     out=$(PATH="$astub:$PATH" XDG_CONFIG_HOME="$acfg" $BIN "$acfg/uses-alias.weir" 2>&1 || true)
-    echo "$out" | grep -qF "unbound variable 'k'" || fail "a script must not see aliases (no leak): $out"
+    echo "$out" | grep -qF "unknown command 'k'" || fail "a script must not see aliases (no leak): $out"
 
     # (f) a malformed #alias is a loud init error (all-or-nothing)
     printf '#init\n#alias = kubectl\n' > "$acfg/weir/init.weir"
@@ -15175,19 +15176,19 @@ wtout=$(cd "$wtdir" && "$BIN" test --timeout 2s 2>&1) || wtcode=$?
 [ "$wtcode" = "1" ] || fail "weir test exits 1 when something failed (got $wtcode): $wtout"
 for needle in "FAIL  src/boom.test.weir  (exited 3)" "        about to exit" "FAIL  src/hang.test.weir  (timed out after 2.00s)" \
     "ok    tests/cases.test.weir  adds" "FAIL  tests/cases.test.weir  bumps" "      tests/cases.test.weir:4:1" "        - 1" "        + 2" \
-    "        noise from the cases file" "ok    tests/plain.test.weir" "3 failed, 2 passed in 4 files"; do
+    "        noise from the cases file" "ok    tests/plain.test.weir" "4 files: 3 failed, 1 passed; 2 cases: 1 failed, 1 passed"; do
     echo "$wtout" | grep -qF -- "$needle" || fail "weir test's report lacks '$needle': $wtout"
 done
 echo "$wtout" | grep -qF "plain says hello" && fail "a passing file's output is not shown: $wtout"
 if echo "$wtout" | grep -q "$(printf '\033')"; then fail "weir test colours a pipe: $wtout"; fi
 (cd "$wtdir" && "$BIN" test --color tests/plain.test.weir) | grep -qF "$(printf '\033[32mok   \033[0m')" || fail "weir test --color paints ok green"
 wtok=$(cd "$wtdir" && "$BIN" test tests/plain.test.weir) || fail "weir test exits 0 when everything passed: $wtok"
-echo "$wtok" | grep -qF "0 failed, 1 passed in 1 file" || fail "weir test's summary for one passing file: $wtok"
+echo "$wtok" | grep -qF "1 file: 0 failed, 1 passed (" || fail "weir test's summary for one passing file: $wtok"
 (cd "$wtdir" && "$BIN" test --json tests/plain.test.weir) | grep -qF '{"summary":{"passed":1,"failed":0,"files":1,' || fail "weir test --json ends with the summary"
 wtcode=0
 mkdir -p "$wtdir/empty"
 (cd "$wtdir/empty" && "$BIN" test > /dev/null 2>&1) || wtcode=$?
-[ "$wtcode" = "2" ] || fail "weir test with nothing to run exits 2 (got $wtcode)"
+[ "$wtcode" = "3" ] || fail "weir test with no test files exits 3, apart from a usage error (got $wtcode)"
 wtcode=0
 (cd "$wtdir" && "$BIN" test --bogus > /dev/null 2>&1) || wtcode=$?
 [ "$wtcode" = "2" ] || fail "weir test with an unknown option exits 2 (got $wtcode)"
@@ -15199,9 +15200,63 @@ if [ "$IS_WINDOWS" = "0" ]; then
     wtlist=$(cd "$wtdir/lp" && "$BIN" test --list | tr '\n' ' ')
     [ "$wtlist" = "a.test.weir " ] || fail "weir test --list through a directory link loop: got '$wtlist'"
     wtloop=$(cd "$wtdir/lp" && "$BIN" test) || fail "weir test through a directory link loop: $wtloop"
-    echo "$wtloop" | grep -qF "0 failed, 1 passed in 1 file" || fail "a file behind a link loop runs once: $wtloop"
+    echo "$wtloop" | grep -qF "1 file: 0 failed, 1 passed (" || fail "a file behind a link loop runs once: $wtloop"
 fi
+# every command answers --help on stdout with 0; a word one slip from a
+# command is told so; check and fmt take several scripts
+for wtcmd in check fmt test lsp dap module sig schema lock; do
+    wthelp=$("$BIN" $wtcmd --help 2>/dev/null) || fail "weir $wtcmd --help exits 0"
+    echo "$wthelp" | grep -qF "usage: weir $wtcmd" || fail "weir $wtcmd --help prints its usage on stdout: $wthelp"
+done
+wtcode=0
+wtout=$(cd "$wtdir/empty" && "$BIN" chek x.weir 2>&1) || wtcode=$?
+[ "$wtcode" = "2" ] || fail "a misspelt command exits 2 (got $wtcode)"
+echo "$wtout" | grep -qF "Did you mean 'check'?" || fail "a misspelt command names the command: $wtout"
+printf 'print "a"\n' > "$wtdir/empty/a.weir"
+printf 'let x =   1\nprint (show x)\n' > "$wtdir/empty/b.weir"
+printf 'print (1 + "a")\n' > "$wtdir/empty/c.weir"
+wtcode=0
+wtout=$(cd "$wtdir/empty" && "$BIN" check a.weir b.weir c.weir 2>&1) || wtcode=$?
+[ "$wtcode" = "1" ] || fail "check over several scripts exits 1 when one has an error (got $wtcode)"
+echo "$wtout" | grep -qF "c.weir:1:12" || fail "check over several scripts names the file: $wtout"
+(cd "$wtdir/empty" && "$BIN" check a.weir b.weir) || fail "check over several clean scripts exits 0"
+wtcode=0
+(cd "$wtdir/empty" && "$BIN" fmt --check a.weir b.weir > /dev/null 2>&1) || wtcode=$?
+[ "$wtcode" = "1" ] || fail "fmt --check over several scripts exits 1 when one would change (got $wtcode)"
+wtout=$(cd "$wtdir/empty" && "$BIN" fmt a.weir b.weir 2>&1) || fail "fmt over several scripts: $wtout"
+[ "$wtout" = "weir fmt: formatted b.weir" ] || fail "fmt names only the file it changed: $wtout"
+wtcode=0
+(cd "$wtdir/empty" && "$BIN" fmt c.weir a.weir > /dev/null 2>&1) || wtcode=$?
+[ "$wtcode" = "0" ] || fail "fmt formats a script that parses, whatever its types (got $wtcode)"
+printf 'let = (\n' > "$wtdir/empty/d.weir"
+wtcode=0
+(cd "$wtdir/empty" && "$BIN" fmt a.weir d.weir > /dev/null 2>&1) || wtcode=$?
+[ "$wtcode" = "3" ] || fail "fmt exits 3 for a script it cannot parse (got $wtcode)"
+rm "$wtdir/empty"/*.weir
+echo "e2e ok: every command answers --help, a misspelt one is named, check and fmt take several scripts, fmt says nothing when nothing changed"
 echo "e2e ok: weir test finds the test files, runs each as its own process, cuts a hang, reports cases, output on failure, colour on request [D:weir-test]"
+# a helper a file leaves running holds its pipes: the timeout is still the
+# timeout, and the file beside it is still reported [D:weir-test]
+wtheld=$(mkweirtmp)
+printf '%s\n' '^sh -c "sleep 47 &"' > "$wtheld/a.test.weir"
+printf '%s\n' 'print "second file ran"' > "$wtheld/b.test.weir"
+wtstart=$(date +%s)
+# to a file: on Windows the helper inherits a capture's pipe too, and
+# the capture would wait for it
+wtcode=0
+(cd "$wtheld" && timeout 30 "$BIN" test --jobs 2 --timeout 1s --no-color > "$wtheld/out.txt" 2>&1) || wtcode=$?
+wttook=$(( $(date +%s) - wtstart ))
+wtout=$(cat "$wtheld/out.txt")
+[ "$wtcode" != "0" ] || fail "a file that outlives its timeout fails the run: $wtout"
+if [ "$IS_WINDOWS" = "0" ]; then
+    for wtpid in $(ps -eo pid=,args= | awk '$2 == "sleep" && $3 == "47" { print $1 }'); do kill "$wtpid" 2>/dev/null || true; done
+fi
+[ "$wtcode" = "1" ] || fail "weir test with a held pipe exits 1, not $wtcode (124 is the outer timeout): $wtout"
+[ "$wttook" -lt 12 ] || fail "weir test waited ${wttook}s on a pipe a detached process held: $wtout"
+echo "$wtout" | grep -qF "a.test.weir  (timed out after 1.00s)" || fail "the held file is timed out: $wtout"
+echo "$wtout" | grep -qE "^ok +b.test.weir" || fail "the file beside it is reported: $wtout"
+echo "$wtout" | grep -qF "2 files: 1 failed, 1 passed (" || fail "and the summary is printed: $wtout"
+echo "e2e ok: weir test's timeout holds when a detached process keeps the pipes, and the other files are reported [D:weir-test]"
 
 # ---- the lexical keyword table renders the gated manifest -----------------
 # docs/reference/lexical.md's keyword region is generated from

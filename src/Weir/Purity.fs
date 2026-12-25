@@ -307,8 +307,9 @@ let rec private httpSendMethod (arg: TypedExpr) : string option =
     // pipes/apps: strip to the constructor head
     | TEApp(f, _) -> httpSendMethod f
     | TEPipe(a, f) ->
-        // `u |> Http.get` shape: the fn carries the method
-        httpSendMethod f |> Option.orElseWith (fun () -> httpSendMethod a)
+        // `u |> Http.get` shape: the fn carries the method; any other fn
+        // applied to a request may change it, so it is unknown
+        httpSendMethod f
     | TEVar n ->
         match n.Split '.' with
         | [| "Http"; ("get" | "head" | "options" | "query" | "post" | "put" | "delete" | "patch") as m |] ->
@@ -463,8 +464,10 @@ let rec private firstMutationWith (captured: bool) (env: Map<string, bool>) (te:
     | TELetPat(p, v, b) ->
         firstMutationWith captured env v
         |> Option.orElseWith (fun () -> firstMutationWith captured (dropPat p env) b)
-    | TELambda(p, _, b) -> firstMutationWith captured (shadow p env) b
-    | TELambdaPat(p, b) -> firstMutationWith captured (dropPat p env) b
+    // a function may run after the plan's block has ended, where nothing
+    // is captured: its body is held to the rule outside a plan
+    | TELambda(p, _, b) -> firstMutationWith false (shadow p env) b
+    | TELambdaPat(p, b) -> firstMutationWith false (dropPat p env) b
     | TEMatch(s, arms) ->
         firstMutationWith captured env s
         |> Option.orElseWith (fun () ->

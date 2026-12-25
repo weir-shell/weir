@@ -826,9 +826,72 @@ let main argv =
     // lint diagnostic with a non-zero exit. `exit`/`fail` never reach
     // here (Environment.Exit terminates; ExitRequest is caught inside
     // run/-e), and it is re-raised in case.
+    let usage =
+        "usage: weir                                    the REPL\n"
+        + "       weir <script> [args...]                 run a script\n"
+        + "       weir --trace <script> [args...]         run it, each command shown on stderr\n"
+        + "       weir -e <program>                       evaluate a program; the result is its last expression\n"
+        + "\n"
+        + "       weir check [--json] <script>...         diagnostics only (no evaluation)\n"
+        + "       weir check --can [--strict] [--json] <script>  the static capability report\n"
+        + "       weir fmt [--check] <script>...          canonical formatter\n"
+        + "       weir test [paths...]                    run the *.test.weir files, one process each\n"
+        + "\n"
+        + "       weir lsp                                language server (stdio)\n"
+        + "       weir dap                                debug adapter (stdio), for an editor's debugger\n"
+        + "\n"
+        + "       weir module add <src>//<file>@<ref> --as <name>  vendor a remote module, lock it\n"
+        + "       weir module add <url> [--path <file>] --as <name>  the raw-URL form (--path: the URL is the root)\n"
+        + "       weir module add <name>[@<tag>] [--as <name>]    an official library module (github.com/weir-shell/lib); no tag = latest\n"
+        + "       weir module list | available [<name>] | update [<name>...] | remove <name>\n"
+        + "       weir sig add [--global] <tool>          generate a command signature from the installed binary\n"
+        + "       weir sig list | update [<tool>...] | remove <tool>\n"
+        + "       weir schema add <url> --as <name>       fetch an external contract, lock it\n"
+        + "       weir schema types <name>                generate weir types from a locked schema\n"
+        + "       weir schema list | update [<name>...] | remove <name>\n"
+        + "       weir lock list                          everything vendored, and what each was added as\n"
+        + "       weir lock restore                       re-create vendored files from the lock\n"
+        + "       weir lock verify [--probe-paths]        vendored files vs the lock\n"
+        + "\n"
+        + "       weir --version                          the build stamp"
+
+    let commands = [ "check"; "fmt"; "test"; "lsp"; "dap"; "module"; "sig"; "schema"; "lock" ]
+
+    // a command's own lines of the usage, so the two cannot drift
+    let commandUsage (cmd: string) =
+        usage.Split '\n'
+        |> Array.filter (fun l -> l.Contains $"weir {cmd} " || l.Contains $"weir {cmd}\t")
+        |> Array.mapi (fun i l -> (if i = 0 then "usage: " else "       ") + l.Substring 7)
+        |> String.concat "\n"
+
+    // a word that is no file and reads as a command misspelt
+    let misspeltCommand (word: string) =
+        if
+            word.IndexOfAny [| '/'; '\\'; '.' |] >= 0
+            || IO.File.Exists word
+            || IO.Directory.Exists word
+        then
+            None
+        else
+            commands
+            |> List.tryFind (fun c ->
+                let d = Types.editDistance word c
+
+                d = 1
+                || (d = 2
+                    && (word.Length >= 5 || Seq.sort word |> Seq.toList = (Seq.sort c |> Seq.toList))))
+
     let dispatch () =
         match Array.toList argv with
         | [ "-e"; input ] -> runOnMain (fun () -> evalOnce input)
+        // asked for: stdout, exit 0; `weir test` prints its own
+        | cmd :: rest when
+            cmd <> "test"
+            && List.contains cmd commands
+            && rest |> List.exists (fun a -> a = "--help" || a = "-h")
+            ->
+            Console.WriteLine(commandUsage cmd)
+            0
         // a signal's teardown of an evaluation ends the REPL by the signal
         // [D:die-by-signal]
         | [] -> Weir.Repl.run () |> Session.exitCodeOr
@@ -872,7 +935,7 @@ let main argv =
                 "usage: weir lsp — the language server, JSON-RPC over stdio (conventional client argv like --stdio is tolerated).\nWire your editor to run this command: see docs/editors.md"
 
             2
-        // check's flags in any order, one script [D:can-report]: --can
+        // check's flags in any order [D:can-report]: --can
         // implies the check; --strict (with --can) exits 2 on any opaque
         // site (CI's choice, not a default); --json for either report
         // the test runner [D:weir-test]: a file named `test` still runs
@@ -883,38 +946,41 @@ let main argv =
             let known = set [ "--json"; "--can"; "--strict" ]
 
             let usage (why: string) =
-                Console.Error.WriteLine $"weir check: {why}\nusage: weir check [--json] [--can [--strict]] <script>"
+                Console.Error.WriteLine
+                    $"weir check: {why}\nusage: weir check [--json] <script>...\n       weir check --can [--strict] [--json] <script>"
 
                 2
 
             match flags |> List.tryFind (fun f -> not (known.Contains f)), paths with
             | Some f, _ -> usage $"unknown flag {quoteData f}{didYouMean f known}"
             | None, [] -> usage "which script? — give its path"
-            | None, _ :: _ :: _ -> usage $"""one script at a time — got {paths |> String.concat " " |> quoteData}"""
-            | None, [ path ] ->
+            | None, _ ->
                 let has f = List.contains f flags
 
                 if has "--strict" && not (has "--can") then
                     usage "--strict applies to the capability report — add --can"
                 elif has "--can" then
-                    Can.run (has "--json") (has "--strict") path
+                    match paths with
+                    | [ path ] -> Can.run (has "--json") (has "--strict") path
+                    | _ ->
+                        usage
+                            $"""--can reports on one script at a time — got {paths |> String.concat " " |> quoteData}"""
                 else
-                    Analyze.checkOnly (has "--json") path
+                    Analyze.checkOnly (has "--json") paths
 
-        // fmt's one flag in either position, one script — a flag is
+        // fmt's one flag in either position — a flag is
         // never read as a script path, as check does
         | "fmt" :: rest ->
             let flags, paths = rest |> List.partition (fun a -> a.StartsWith "-" && a <> "-")
 
             let usage (why: string) =
-                Console.Error.WriteLine $"weir fmt: {why}\nusage: weir fmt [--check] <script>"
+                Console.Error.WriteLine $"weir fmt: {why}\nusage: weir fmt [--check] <script>..."
                 2
 
             match flags |> List.tryFind (fun f -> f <> "--check"), paths with
             | Some f, _ -> usage $"""unknown flag {quoteData f}{didYouMean f [ "--check" ]}"""
             | None, [] -> usage "which script? — give its path"
-            | None, _ :: _ :: _ -> usage $"""one script at a time — got {paths |> String.concat " " |> quoteData}"""
-            | None, [ path ] -> Fmt.formatFile (List.contains "--check" flags) path
+            | None, _ -> paths |> List.map (Fmt.formatFile (List.contains "--check" flags)) |> List.max
         // external contracts [D:contracts-spine]: `add <kind>` is
         // kind-aware (acquiring differs per kind); `restore`/`verify`
         // operate on the lockfile and are kind-agnostic by construction.
@@ -1306,6 +1372,11 @@ let main argv =
                 "usage: weir dap — the debug adapter an editor starts (the Debug Adapter Protocol on stdio)"
 
             2
+        | word :: _ when not (word.StartsWith "-") && (misspeltCommand word).IsSome ->
+            Console.Error.WriteLine
+                $"weir: no command or script '{quoteData word}'. Did you mean '{(misspeltCommand word).Value}'? (weir --help lists the commands)"
+
+            2
         | path :: rest when not (path.StartsWith "-") -> runOnMain (fun () -> Script.run path rest)
         | "--trace" :: path :: rest when not (path.StartsWith "-") ->
             Script.traceCommands.Value <- true
@@ -1356,35 +1427,6 @@ let main argv =
 
             2
         | args ->
-            let usage =
-                "usage: weir                                    the REPL\n"
-                + "       weir <script> [args...]                 run a script\n"
-                + "       weir --trace <script> [args...]         run it, each command shown on stderr\n"
-                + "       weir -e <program>                       evaluate a program; the result is its last expression\n"
-                + "\n"
-                + "       weir check [--json] <script>            diagnostics only (no evaluation)\n"
-                + "       weir check --can [--strict] [--json] <script>  the static capability report\n"
-                + "       weir fmt [--check] <script>             canonical formatter\n"
-                + "       weir test [paths...]                    run the *.test.weir files, one process each\n"
-                + "\n"
-                + "       weir lsp                                language server (stdio)\n"
-                + "       weir dap                                debug adapter (stdio), for an editor's debugger\n"
-                + "\n"
-                + "       weir module add <src>//<file>@<ref> --as <name>  vendor a remote module, lock it\n"
-                + "       weir module add <url> [--path <file>] --as <name>  the raw-URL form (--path: the URL is the root)\n"
-                + "       weir module add <name>[@<tag>] [--as <name>]    an official library module (github.com/weir-shell/lib); no tag = latest\n"
-                + "       weir module list | available [<name>] | update [<name>...] | remove <name>\n"
-                + "       weir sig add [--global] <tool>          generate a command signature from the installed binary\n"
-                + "       weir sig list | update [<tool>...] | remove <tool>\n"
-                + "       weir schema add <url> --as <name>       fetch an external contract, lock it\n"
-                + "       weir schema types <name>                generate weir types from a locked schema\n"
-                + "       weir schema list | update [<name>...] | remove <name>\n"
-                + "       weir lock list                          everything vendored, and what each was added as\n"
-                + "       weir lock restore                       re-create vendored files from the lock\n"
-                + "       weir lock verify [--probe-paths]        vendored files vs the lock\n"
-                + "\n"
-                + "       weir --version                          the build stamp"
-
             match args with
             | [ "--help" ] // asked for: stdout, exit 0
             | [ "-h" ] ->

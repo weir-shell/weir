@@ -431,6 +431,23 @@ let private ambiguousTypeMsg (name: string) (spellings: string list) : string =
 let private notInModuleMsg (m: string) (t: string) (owned: string list) : string =
     $"module '{m}' declares no type '{t}'{didYouMean t owned}"
 
+// the types that are not declarations, by the spelling a script writes
+let private builtinTypeSpellings = [
+    "int"
+    "float"
+    "string"
+    "bool"
+    "unit"
+    "seq"
+    "Map"
+    "Duration"
+    "Instant"
+    "Size"
+    "Uuid"
+    "Bytes"
+    "Secret"
+]
+
 /// the unknown-type message for a written name, naming the qualified
 /// spellings when the bare name is ambiguous [D:qualified-type-names]
 let unknownTypeMsg (env: TypeEnv) (n: string) : string =
@@ -446,7 +463,20 @@ let unknownTypeMsg (env: TypeEnv) (n: string) : string =
     | _ when n.IndexOf '.' > 0 ->
         let m = n.Substring(0, n.IndexOf '.')
         $"unknown type '{n}' — no import is named '{m}'{didYouMean m (Map.keys env.ModuleTypes)}"
-    | _ -> $"unknown type '{n}'{didYouMean n (Map.keys env.Types)}"
+    | _ ->
+        // the types weir spells itself are candidates too, and a name that
+        // differs only in case is that name: Bool is bool, not Poll
+        let known =
+            Seq.append builtinTypeSpellings (Map.keys env.Types)
+            |> Seq.distinct
+            |> List.ofSeq
+
+        match
+            known
+            |> List.tryFind (fun k -> System.String.Equals(k, n, System.StringComparison.OrdinalIgnoreCase))
+        with
+        | Some k -> $"unknown type '{n}'. Did you mean '{quoteData k}'?"
+        | None -> $"unknown type '{n}'{didYouMean n known}"
 
 /// a written type with every name resolved to its env key
 /// [D:qualified-type-names]; a name nothing resolves is left as written
@@ -1046,7 +1076,8 @@ let private ordTail (env: TypeEnv) (atUse: bool) (offender: Ty) : string =
             $"number its {(authorDeclared env n).Value} with [<Ord n>] to order it"
         else
             $"number its {(authorDeclared env n).Value} with [<Ord n>] to order it too"
-    | TTuple _ -> "tuples have no order; name the parts in a record and number them with [<Ord n>]"
+    | TTuple _ ->
+        "tuples have no order; sort by one part with `Seq.sortBy (fun (a, _) -> a)`, or name the parts in a record and number them with [<Ord n>]"
     | _ ->
         if atUse then
             "keys are int, float, string, bool, Duration, Size, Instant, Uuid, an Option of those, or a record or union numbered with [<Ord n>]"
@@ -1170,7 +1201,13 @@ let private instantiate (ctx: Ctx) (span: Span) (sch: Scheme) : Ty =
                                     elif (opaqueNominal t).IsSome then
                                         $"this use requires equatable values, got {formatTy t} — an opaque value cannot be compared with '=='"
                                     else
-                                        $"this use requires equatable values, got {formatTy t} — sequences and functions cannot be compared with '=='"
+                                        (match t with
+                                         // nobody wrote `==`: a Map where a key belongs
+                                         // is an argument out of place
+                                         | TNamed("Map", _) ->
+                                             $"this use requires equatable values, got {formatTy t} — a Map cannot be a key or be compared; if this is a call to Map.get, Map.tryGet or Map.has, the key comes first: `Map.get key m`, or `m |> Map.get key`"
+                                         | _ ->
+                                             $"this use requires equatable values, got {formatTy t} — sequences and functions cannot be compared with '=='")
                             | Cls.Show ->
                                 fun _ t ->
                                     match t with
@@ -1867,7 +1904,10 @@ let private printArgTy (ctx: Ctx) (env: TypeEnv) (span: Span) (ty: Ty) : Result<
          | TVar _ as v -> bind ctx env span TStr v |> Result.map (fun () -> TSeq TStr)
          | TStr -> Ok(TSeq TStr)
          | TUnit -> err span "print cannot take seq<unit> — a lazy effect sequence never runs; use Seq.iter"
-         | t -> err span $"print takes a string, int, float, bool, Uuid, or seq<string>; this is {formatTy (TSeq t)}")
+         | t ->
+             err
+                 span
+                 $"print takes a string, int, float, bool, Uuid, or seq<string>; this is {formatTy (TSeq t)} — `xs |> Seq.map show |> print` prints one element a line, `print (show xs)` the whole")
     | TSecret ->
         // a Secret refuses print [D:secret] — show s prints ***; the value
         // is the deliberate Secret.reveal
@@ -1876,7 +1916,10 @@ let private printArgTy (ctx: Ctx) (env: TypeEnv) (span: Span) (ty: Ty) : Result<
         // Bytes refuses print [D:bytes] — raw bytes wreck a terminal
         // (gzip output, say); the alternatives are deliberate
         err span "print will not render Bytes — Bytes.toBase64 b for text, or File.writeBytes path b for a file"
-    | t -> err span $"print takes a string, int, float, bool, Uuid, or seq<string>; this is {formatTy t}"
+    | t ->
+        err
+            span
+            $"print takes a string, int, float, bool, Uuid, or seq<string>; this is {formatTy t} — `print (show x)` prints how it reads"
 
 // a use of Seq.sum or Seq.average [D:seq-sum-additive]: the element
 // type is int, float, Duration or Size — whichever the statement makes
@@ -2043,7 +2086,11 @@ let rec private typeBinOp
                         elif (opaqueNominal t).IsSome then
                             $"'{op}' is not defined for {formatTy t}; an opaque value cannot be compared"
                         else
-                            $"'{op}' is not defined for {formatTy t}; sequences and functions cannot be compared"
+                            match t with
+                            | TSeq _ ->
+                                $"'{op}' is not defined for {formatTy t}; sequences and functions cannot be compared — `Seq.equal a b` compares two sequences element by element"
+                            | _ ->
+                                $"'{op}' is not defined for {formatTy t}; sequences and functions cannot be compared"
             }
 
             demand ctx env p a |> Result.map (fun () -> TBool))
@@ -3411,8 +3458,15 @@ let private noModuleMsg (env: TypeEnv) (m: string) : string =
     if Map.containsKey m env.Types then
         $"'{m}' is a type, not a value — read a field from a value of it, like `x.field`"
     else
-        let hint = didYouMean m (Map.keys env.Modules)
-        $"no module named '{m}'{hint} — a module comes from `import \"./file.weir\" as {m}` (or `weir:name` for a vendored one)"
+        match m with
+        // the number modules other languages have [D:fs-reflexes]
+        | "Int"
+        | "Int32"
+        | "Int64" ->
+            $"weir has no {m} module — text to int is `Str.toInt` (`Str.tryToInt` for an Option), int to float `Float.ofInt`, int to text `show`"
+        | _ ->
+            let hint = didYouMean m (Map.keys env.Modules)
+            $"no module named '{m}'{hint} — a module comes from `import \"./file.weir\" as {m}` (or `weir:name` for a vendored one)"
 
 // a type's written spelling: `A.T` for an imported type, so a message
 // naming two same-named unions tells them apart [D:qualified-case-patterns]
@@ -5303,7 +5357,9 @@ let rec private infer (ctx: Ctx) (env: TypeEnv) (expr: Expr) : Result<TypedExpr,
                                 else
                                     hint
 
-                            err expr.Span $"unbound variable '{name}'{hint}"
+                            match Types.foreignReflex name with
+                            | Some said -> err expr.Span $"unbound variable '{name}' — {said}"
+                            | None -> err expr.Span $"unbound variable '{name}'{hint}"
     | ELet(name, nameSpan, value, body) ->
         result {
             let! tvalue, scheme = letHead ctx env expr.Span name value
@@ -5696,9 +5752,12 @@ let rec private infer (ctx: Ctx) (env: TypeEnv) (expr: Expr) : Result<TypedExpr,
                         ->
                         let hint = didYouMean n (Map.keys env.Values |> Seq.filter Types.isUserName)
 
-                        err
-                            head.Span
-                            $"unbound variable '{n}'{hint} — if you meant to run a command here, wrap it: $({n} …)"
+                        match Types.foreignReflex n with
+                        | Some said -> err head.Span $"unbound variable '{n}' — {said}"
+                        | None ->
+                            err
+                                head.Span
+                                $"unbound variable '{n}'{hint} — if you meant to run a command here, wrap it: $({n} …)"
                     | _ -> Ok()
 
                 // the Map refusal is the more specific of the two, so it leads
@@ -6820,7 +6879,16 @@ let rec private infer (ctx: Ctx) (env: TypeEnv) (expr: Expr) : Result<TypedExpr,
                     Ty = fieldTy
                     Span = expr.Span
                 }
-            | ty -> return! err target.Span $"only records have fields; this expression has type {formatTy ty}"
+            | ty ->
+                // a method call from another language: the functions live
+                // in the type's module
+                let home =
+                    match ty with
+                    | TStr -> $" — a string's functions are in Str (`Str.length s`, `Str.trim s`)"
+                    | TSeq _ -> $" — a sequence's functions are in Seq (`Seq.length xs`, `Seq.head xs`)"
+                    | _ -> ""
+
+                return! err target.Span $"only records have fields; this expression has type {formatTy ty}{home}"
         }
     | ESlice(target, lo, hi, loEnd, hiEnd) ->
         // a type-directed node [D:range-slicing]: the target's
@@ -8949,7 +9017,10 @@ let private resolvePendingSplices (ctx: Ctx) (env: TypeEnv) (generic: Set<string
     |> Result.bind (fun () ->
         // a `+` nothing decided [D:plus-defer] — the first one written
         match ctx.AddsOpen |> Map.toList |> List.tryHead with
-        | Some(_, (span, _)) -> err span "cannot infer the operand types of '+'; pipe data in or use concrete values"
+        | Some(_, (span, _)) ->
+            err
+                span
+                "cannot infer the operand types of '+': it adds ints, floats and strings, and nothing here says which — make one operand's type known (`x + 0` for an int, `x + \"\"` for a string)"
         | None -> resolvePendingSplicesCore ctx env generic)
 
 // List.map that hands back `xs` itself when `f` changed no element

@@ -132,6 +132,30 @@ let hunt5Tests =
             for m in [ "Get"; "Head"; "Other \"QUERY\"" ] do
                 Expect.equal (first (send m)) (0, "") m
 
+            let piped (f: string) (sink: string) = [
+                "let setPost r = { r with method = Post }"
+                "let _r ="
+                "    readonly"
+                $"        Http.get \"http://127.0.0.1:1/\" |> {f} |> {sink}"
+                "print \"x\""
+            ]
+
+            for f in [ "setPost"; "(fun r -> { r with method = Post })" ] do
+                for sink in [ "Http.send"; "Http.expect"; "Http.stream" ] do
+                    let line, msg = first (piped f sink)
+                    Expect.equal line 4 $"{f} {sink}"
+                    Expect.stringContains msg $"'{sink}' talks to the network" $"{f} {sink}"
+
+            Expect.equal
+                (first [
+                    "let _r ="
+                    "    readonly"
+                    "        \"http://127.0.0.1:1/\" |> Http.get |> Http.send"
+                    "print \"x\""
+                ])
+                (0, "")
+                "a constructor at the pipe's end still carries its method"
+
             for line, word in [ "cd \"/tmp\"", "'cd'"; "print \"x\"", "'print'"; "exit 7", "'exit'" ] do
                 let _, msg =
                     first [
@@ -154,6 +178,37 @@ let hunt5Tests =
                 ])
                 (0, "")
                 "what a plan captures is no mutation"
+        }
+
+        test
+            "a request's lazy body is read while the plan captures, and a lambda under a plan is not excused [D:plan-apply]" {
+            match
+                errorsOf "lazy-body.weir" [
+                    "let _p ="
+                    "    readonly"
+                    "        plan"
+                    "            let body = [1] |> Seq.map (fun _ -> (File.write \"/tmp/never.txt\" [\"x\"]; \"line\"))"
+                    "            let _r = Http.send { Http.post \"http://127.0.0.1:1/\" with body = Lines body }"
+                    "            ()"
+                ]
+            with
+            | (4, m) :: _ -> Expect.stringContains m "'File.write' writes the filesystem" "the lambda's write"
+            | other -> failtest $"{other}"
+
+            withTempDir "weir-hunt5-lazy" (fun td ->
+                let mark = Path.Combine(td, "lazy.txt").Replace("\\", "/")
+
+                runClean "lazy-plan" [
+                    "let p ="
+                    "    plan"
+                    $"        let body = [1] |> Seq.map (fun _ -> (File.write \"{mark}\" [\"x\"]; \"line\"))"
+                    "        let _r = Http.send { Http.post \"http://127.0.0.1:1/\" with body = Lines body }"
+                    "        ()"
+                    "if (Plan.ops p |> Seq.length) <> 2 then fail \"the body's write is an Op of the plan\""
+                    "let shown = Plan.preview p |> Str.join \"|\""
+                    "if not (Str.contains \"Lines\" shown) then fail shown"
+                    $"if File.exists \"{mark}\" then fail \"showing the plan wrote the file\""
+                ])
         }
 
         test "cd is refused inside a plan, by the check and at run time [D:plan-apply]" {
@@ -179,6 +234,96 @@ let hunt5Tests =
                 "        File.write \"never.txt\" [ \"x\" ]"
                 "if (Plan.ops q |> Seq.length) <> 1 then fail \"within cd still plans\""
             ]
+        }
+
+        test "a comprehension's element and a template for's body know their binders [D:interior-arming]" {
+            let first (lines: string list) =
+                match errorsOf "binder.weir" lines with
+                | (line, m) :: _ -> line, m
+                | [] -> 0, ""
+
+            for elem in [ "$(git --version)"; "$(git --version | line)" ] do
+                for binder in [ "git"; "(git, _)" ] do
+                    let line, m =
+                        first [ $"let a = [for {binder} in [] -> {elem}]"; "print (show (Seq.length a))" ]
+
+                    Expect.equal line 1 $"{binder} {elem}"
+                    Expect.stringContains m "'git' is a weir name, not a program" $"{binder} {elem}"
+
+            let _, cond =
+                first [
+                    "let a = [for git in [\"x\"] -> if git --version | succeeds then 1 else 2]"
+                    "print (show a)"
+                ]
+
+            Expect.stringContains cond "'--' is not an operator" "a command condition under the binder is an expression"
+
+            let _, plain = first [ "let a = [for x in [1] -> x + ]"; "print (show a)" ]
+            Expect.isFalse (plain.Contains "a for header ends with 'do'") "an element's error is its own"
+
+            let tpl (header: string) (slot: string) = [
+                "let items = []"
+                "let y = yaml"
+                "    labels:"
+                $"        {header}"
+                $"            {slot}"
+                "y |> to yaml |> Seq.iter print"
+            ]
+
+            for header, slot in
+                [
+                    "for git in items", "ran: $($(git --version | line))"
+                    "for (git, _n) in items", "ran: $($(git --version | line))"
+                    "for git in items", "ran: $(if git --version | succeeds then 1 else 2)"
+                ] do
+                let line, m = first (tpl header slot)
+                Expect.equal line 5 $"{header} / {slot}"
+
+                Expect.isTrue
+                    (m.Contains "'git' is a weir name, not a program"
+                     || m.Contains "'--' is not an operator")
+                    $"{header} / {slot}: {m}"
+
+            Expect.isEmpty
+                (errorsOf "forced.weir" (tpl "for git in [\"x\"]" "ran: $($(^true | text))" |> List.tail))
+                "the forced head still reaches the program"
+        }
+
+        test "an error names the fix: the second message batch [D:fs-reflexes]" {
+            let said (lines: string list) =
+                diagsIn "msg.weir" lines
+                |> List.map (fun d -> d.Message)
+                |> String.concat " // "
+
+            for lines, want in
+                [
+                    [ "type R = { a: Bool }"; "print (show 1)" ], "Did you mean 'bool'?"
+                    [ "type R = { a: map<string, int> }"; "print (show 1)" ], "Did you mean 'Map'?"
+                    [ "let m = Map.ofPairs [(\"a\", 1)]"; "print (show (Map.get m \"a\"))" ], "the key comes first"
+                    [ "if [1; 2] == [1; 2] then print \"y\" else print \"n\"" ], "`Seq.equal a b`"
+                    [ "print [1; 2]" ], "Seq.map show"
+                    [ "print 10MiB" ], "`print (show x)`"
+                    [ "print (show (Int.parse \"42\"))" ], "`Str.toInt`"
+                    [ "let xs = 1 :: [2]"; "print (show xs)" ], "`Seq.append [x] xs`"
+                    [ "print (show (\"abc\".Length))" ], "`Str.length s`"
+                    [ "print (show (Seq.sort [(2, \"b\"); (1, \"a\")]))" ], "`Seq.sortBy"
+                    [ "let double x = x + x"; "print $\"{double 3}\"" ], "it adds ints, floats and strings"
+                    [ "print (string 1)" ], "`show x`"
+                    [ "[1] |> Seq.length |> ignore" ], "weir has no ignore"
+                ] do
+                Expect.stringContains (said lines) want (String.concat " / " lines)
+
+            let recSaid = said [ "let rec f x = x"; "print (show (f 1))" ]
+            Expect.stringContains recSaid "`Tree.fold`" "rec names the walks"
+            Expect.isFalse (recSaid.Contains "unbound variable") "and the name it failed to bind is not reported again"
+
+            let mutSaid = said [ "let mutable x = 1"; "x <- 2" ]
+            Expect.stringContains mutSaid "weir has no mutable bindings" "mutable"
+            Expect.isFalse (mutSaid.Contains "command not found") "nor read as a command"
+
+            Expect.isFalse
+                ((said [ "let g = 1"; "print (show (f 1))" ]).Contains "Did you mean")
+                "a one-letter name is offered no neighbour"
         }
 
         test "a diamond of imports is walked once a module, by a run and by --can" {

@@ -1194,9 +1194,6 @@ let formatFile (checkOnly: bool) (path: string) : int =
             3
         | Ok(result, changed) ->
             if not changed then
-                if not checkOnly then
-                    System.Console.Error.WriteLine "weir fmt: already formatted"
-
                 0
             elif checkOnly then
                 System.Console.Error.WriteLine $"weir fmt: {Weir.Types.quoteData path} would be reformatted"

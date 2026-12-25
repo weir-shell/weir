@@ -1815,13 +1815,29 @@ let editDistance (a: string) (b: string) : int =
         d[a.Length, b.Length]
 
 let didYouMean (name: string) (candidates: seq<string>) : string =
-    candidates
+    // a one-letter name is two edits from every short name: `f` is not
+    // `Off`, and saying so sends the reader the wrong way
+    (if name.Length < 2 then Seq.empty else candidates)
     |> Seq.map (fun c -> c, editDistance name c)
     |> Seq.filter (fun (_, d) -> d <= 2)
     |> Seq.sortBy snd
     |> Seq.tryHead
     |> Option.map (fun (c, _) -> $". Did you mean '{quoteData c}'?")
     |> Option.defaultValue ""
+
+/// a name another language's habit reaches for, and what weir has in its
+/// place [D:fs-reflexes] — said in place of a guess from the registry
+let foreignReflex (name: string) : string option =
+    match name with
+    | "printfn"
+    | "printf"
+    | "eprintfn"
+    | "sprintf" ->
+        Some
+            $"weir has no {name} — put the values in the string: `print $\"{{n}} files\"` prints, `$\"{{n}} files\"` alone is the text"
+    | "string" -> Some "weir has no string function — `show x` is a value as text, and `$\"{x}\"` puts it in a string"
+    | "ignore" -> Some "weir has no ignore — bind what is not needed to a `_` name: `let _unused = expr`"
+    | _ -> None
 
 // the did-you-mean inverse [D:structured-fixes]: (typo, suggestion)
 // read back from a message carrying the tail above — the typo is the

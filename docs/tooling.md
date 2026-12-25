@@ -18,9 +18,9 @@ usage: weir                                    the REPL
        weir --trace <script> [args...]         run it, each command shown on stderr
        weir -e <program>                       evaluate a program; the result is its last expression
 
-       weir check [--json] <script>            diagnostics only (no evaluation)
+       weir check [--json] <script>...         diagnostics only (no evaluation)
        weir check --can [--strict] [--json] <script>  the static capability report
-       weir fmt [--check] <script>             canonical formatter
+       weir fmt [--check] <script>...          canonical formatter
        weir test [paths...]                    run the *.test.weir files, one process each
 
        weir lsp                                language server (stdio)
@@ -71,7 +71,9 @@ usage: weir                                    the REPL
 **`weir check script.weir`** prints every diagnostic, each with its
 location and code, without running anything. A command that isn't on
 PATH is only a warning here (running the script makes it an error), so
-you can work on scripts for tools you haven't installed.
+you can work on scripts for tools you haven't installed. Give it
+several scripts and it checks each: the exit code is 1 if any has an
+error, and `--json` prints one array for all of them.
 
 `--json` prints the same diagnostics as JSON, for other tools and AI
 agents:
@@ -93,9 +95,20 @@ anything weir can't look inside (`sh -c` and other interpreters), so
 CI can reject scripts that can't be analysed. `--json` gives
 machine-readable output.
 
-**`weir fmt script.weir`** formats the script in place. `--check`
-writes nothing and exits nonzero if the file isn't formatted, which is
-what you want in CI.
+**`weir fmt script.weir`** formats the script in place, and several
+scripts when given several. It names each file it changed and says
+nothing about a file that was already formatted. `--check` writes
+nothing and exits 1 if a file isn't formatted, which is what you want
+in CI.
+
+| Exit code | Meaning |
+|---|---|
+| 0 | formatted, or already so |
+| 1 | `--check`: a file would change |
+| 2 | usage error, or a file that can't be read or written |
+| 3 | a file doesn't parse |
+
+Over several scripts the exit code is the highest any one gave.
 
 - A shebang line is left exactly as written, and a formatted file ends
   in one newline. A file of only blank lines becomes that one newline;
@@ -213,11 +226,14 @@ stops with a line naming the new one.
 
 ### Conventions
 
-- `weir --help` prints usage on stdout and exits 0 when asked for;
-  any unrecognized invocation exits 2 with a message on stderr: the
+- `weir --help` prints usage on stdout and exits 0 when asked for, and
+  so does `--help` after a command (`weir fmt --help`), with that
+  command's lines. Any unrecognized invocation exits 2 with a message on stderr: the
   usage (of the subcommand, if one was named), or for an unknown
   option a pointer to `weir --help`.
-- If you mistype an option, weir suggests the closest one.
+- If you mistype an option, weir suggests the closest one. A mistyped
+  command (`weir chek x.weir`) is named too, when no file has that
+  name.
 - `weir dap` is the debug adapter: the Debug Adapter Protocol over
   stdio, for an editor's debugger. It starts the script as a child
   process and relays its output, so nothing but the protocol is on its
@@ -244,7 +260,7 @@ FAIL  tests/semver.weir  bump keeps tags
         parsing 1.2.3
 FAIL  tools/deploy.test.weir  (exited 3)  12ms
 ok    tests/paths.weir  16ms
-2 failed, 2 passed in 3 files (0.04s)
+3 files: 2 failed, 1 passed; 2 cases: 1 failed, 1 passed (0.04s)
 ```
 
 **Which files.** Under each path you give (the working directory when
@@ -275,7 +291,11 @@ number of processors, at most 8) and are reported in a fixed order. A
 file that runs longer than `--timeout <duration>` (default `60s`) is
 killed with its children and reported as timed out. Its stdin is
 closed, and its commands write to a pipe, not the terminal, so a tool
-that colours its output only at a terminal won't.
+that colours its output only at a terminal won't. A process the file
+detached (`sh -c "server &"`) is not one of its children any more: it
+is not killed, and `weir test` does not wait for it, though a file
+that itself waits on such a process's output runs into the timeout.
+Start a helper with `within proc`, which ends it with the block.
 
 **Output.** What a file prints is shown only when it fails;
 `--show-output` shows it always. The report is coloured at a terminal;
@@ -283,8 +303,14 @@ that colours its output only at a terminal won't.
 and `NO_COLOR` turn it off. `--json` prints one JSON object per result
 and a final `{"summary": …}` line instead.
 
+**The last line** counts files and cases apart. A file fails when it
+exits nonzero, times out or reports a failed case; the cases are those
+the files reported, and are left out when none did. With `--json` the
+summary carries the same counts as `files`, `filesFailed`,
+`casesPassed` and `casesFailed`.
+
 **Exit code.** 0 when everything passed, 1 when something failed, 2 for
-a usage error or when there were no test files.
+a usage error, 3 when there were no test files.
 
 ### Reporting cases from a file
 
