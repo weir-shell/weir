@@ -13,9 +13,8 @@ stops being true fails the build.
   declaration is refused (`-e` shows you a result, by design — a
   deliberate divergence from `python -c`). `-e --raw` prints
   a string/seq<string> result as `print` would, for shell capture.
-- `weir doc <name>`: docs for a member (`Str.trim`), module, type or
-  form/keyword (`plan`); `--find <text>` searches, `--json` is data.
-  Use it before guessing a name or argument order.
+- `weir doc <name>`: docs for a member, module, type or keyword;
+  `--find <text>` searches, `--json` is data. Never guess a name.
 - `weir check` and `weir fmt` take several files. `weir <command>
   --help` prints that command's usage.
 - `weir fmt file.weir` canonicalizes indentation (4 per block depth);
@@ -1828,8 +1827,8 @@ within tmp d
   `$"…"`, a name, a parenthesized expression). It is unit — a
   statement — raises on a nonzero exit, takes a value head's stdin and
   an env prefix like the others, and is refused inside `plan`. A weir
-  VALUE goes to a file with `|> File.write` (lines) or
-  `File.writeBytes`. `cmd | bytes` is the RAW CAPTURE:
+  VALUE goes to a file with `|> File.write` (lines),
+  `File.writeText` (exact string) or `File.writeBytes`. `cmd | bytes` is the RAW CAPTURE:
   stdout as `Bytes`, exactly as written (`openssl
   rand 32 | bytes`, `curl -s $url | bytes |> Bytes.sha256`) — in
   memory, under the capture cap, so a large output belongs in a file
@@ -3112,7 +3111,7 @@ not the teaching.
 - `Dir`: `copy` `create` `delete` `deleteAll` `exists` `list` `move` `stat`
 - `Duration`: `h` `m` `measure` `ms` `parse` `s` `sleep` `toMillis` `toSeconds` `tryParse`
 - `Env`: `fromFile` `get` `getOr` `load` `need` `ofPairs` `pair` `vars`
-- `File`: `append` `copy` `delete` `exists` `isExecutable` `mode` `move` `read` `readBytes` `readBytesAt` `readFrom` `readSecret` `sha1` `sha256` `size` `stat` `write` `writeAtomic` `writeBytes` — `append` is kernel-atomic for CONCURRENT appenders (one write per call: calls land contiguous and intact); `write` is in-place (same inode; the file is untouched when its payload raises); `writeAtomic` is the whole-file swap (same-dir temp + fsync + rename): a reader sees complete old or complete new, but the INODE CHANGES (hardlinks split, held handles and `tail -f` keep the old file, a single-file bind mount breaks); details in `#help File.writeAtomic`
+- `File`: `append` `appendText` `copy` `delete` `exists` `isExecutable` `mode` `move` `read` `readBytes` `readBytesAt` `readFrom` `readSecret` `sha1` `sha256` `size` `stat` `write` `writeAtomic` `writeBytes` `writeText` — `append` is kernel-atomic for CONCURRENT appenders (one write per call: calls land contiguous and intact); `write` is in-place (same inode; the file is untouched when its payload raises); `writeAtomic` is the whole-file swap (same-dir temp + fsync + rename): a reader sees complete old or complete new, but the INODE CHANGES (hardlinks split, held handles and `tail -f` keep the old file, a single-file bind mount breaks); details in `#help File.writeAtomic`
 - `Float`: `abs` `near` `ofInt` `parse` `round` `toInt` `tryParse`
 - `Instant`: `epochMs` `now` `ofEpochMs` `parse` `parseWith` `tryParse` `tryParseWith`
 - `Uuid`: `fromBytes` `instant` `max` `nil` `ns` `parse` `toBytes` `toString` `tryParse` `v4` `v5` `v7` `v7At` `version`

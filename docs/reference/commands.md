@@ -337,8 +337,9 @@ any size, with nothing decoded or split into lines
 file, as `>>` does. The path is one atom: a string, a `$"…"`, a name
 or a parenthesized expression. It raises on a nonzero exit, with the
 file holding what was written, and is refused inside `plan`. A weir
-value goes to a file with `|> File.write` (lines) or
-`File.writeBytes`; `| into` is for a command's bytes.
+value goes to a file with `|> File.write` (lines), `File.writeText` (a
+string exactly as it is) or `File.writeBytes`; `| into` is for a
+command's bytes.
 
 ```weir
 within tmp d
