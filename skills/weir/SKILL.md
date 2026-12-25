@@ -15,7 +15,7 @@ stops being true fails the build.
   a string/seq<string> result as `print` would, for shell capture.
 - `weir doc <name>`: docs for a member (`Str.trim`), module, type or
   form/keyword (`plan`); `--find <text>` searches, `--json` is data.
-  Use it before guessing a name or argument order.
+  Use it; never guess a name.
 - `weir check` and `weir fmt` take several files. `weir <command>
   --help` prints that command's usage.
 - `weir fmt file.weir` canonicalizes indentation (4 per block depth);
@@ -1828,8 +1828,8 @@ within tmp d
   `$"…"`, a name, a parenthesized expression). It is unit — a
   statement — raises on a nonzero exit, takes a value head's stdin and
   an env prefix like the others, and is refused inside `plan`. A weir
-  VALUE goes to a file with `|> File.write` (lines) or
-  `File.writeBytes`. `cmd | bytes` is the RAW CAPTURE:
+  VALUE goes to a file with `|> File.write` (lines),
+  `File.writeText` (exact string) or `File.writeBytes`. `cmd | bytes` is the RAW CAPTURE:
   stdout as `Bytes`, exactly as written (`openssl
   rand 32 | bytes`, `curl -s $url | bytes |> Bytes.sha256`) — in
   memory, under the capture cap, so a large output belongs in a file

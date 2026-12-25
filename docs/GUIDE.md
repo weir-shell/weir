@@ -756,7 +756,9 @@ Things weir command lines don't do:
   arguments, with a warning telling you what to use instead. A
   command's output goes to a file with `cmd | into "out.txt"` (`>`)
   or `cmd | into append "out.txt"` (`>>`); a weir value goes with
-  `|> File.write` or `File.append`.
+  `|> File.write` or `File.append`. Those take lines and end each
+  with a newline; `File.writeText` and `File.appendText` take one
+  string and write it exactly as it is.
 
 In an expression, a home path is `$"{$HOME}/.bashrc"`, or
 `Path.home ()`, which falls back to the platform's lookup when `HOME`

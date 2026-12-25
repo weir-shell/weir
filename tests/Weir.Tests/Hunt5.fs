@@ -109,6 +109,37 @@ let hunt5Tests =
                 "a pure binder of that name, and the builtins unshadowed, stay pure"
         }
 
+        test "File.writeText and File.appendText write the string as it is [D:file-write-text]" {
+            runClean "exact text" [
+                "let d = Path.newTempDir ()"
+                "let f = $\"{d}/a.txt\""
+                "File.writeText f \"h\u00e9llo\""
+                "if File.size f <> 6B then fail $\"no line ending is added, got {File.size f}\""
+                "File.appendText f \" x\\n\""
+                "File.appendText f \"y\""
+                "if (File.readBytes f |> Str.fromUtf8) <> \"h\u00e9llo x\\ny\" then fail \"appended as it is\""
+                "\"piped\" |> File.writeText f"
+                "if (File.readBytes f |> Str.fromUtf8) <> \"piped\" then fail \"the file is replaced\""
+                "File.appendText $\"{d}/new.txt\" \"made\""
+                "if not (File.exists $\"{d}/new.txt\") then fail \"an append makes the file\""
+                "let r = (plan (File.writeText f \"in a plan\")) |> try result"
+                "match r with"
+                "| Ok _ -> fail \"a plan cannot capture exact text\""
+                "| Error e -> if not (Str.contains \"File.writeText\" e) then fail e"
+                "if (File.readBytes f |> Str.fromUtf8) <> \"piped\" then fail \"and nothing was written\""
+                "Dir.deleteAll d"
+            ]
+
+            for m in [ "writeText"; "appendText" ] do
+                let errs =
+                    errorsOf "ro.weir" [ "let _x ="; "    readonly"; $"        File.{m} \"x.txt\" \"a\"" ]
+
+                Expect.stringContains
+                    (errs |> List.map snd |> String.concat "\n")
+                    $"'File.{m}' writes the filesystem"
+                    $"readonly refuses File.{m}"
+        }
+
         test "weir doc answers for a member, a module, a form and a keyword, as text and as data [D:weir-doc]" {
             let text (name: string) =
                 match Weir.Repl.docAnswer name with

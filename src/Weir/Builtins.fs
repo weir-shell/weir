@@ -5928,6 +5928,57 @@ let private fsMoreFileMembers: (string * Ty * Value) list = [
 
                     VUnit
             | _ -> unreachable "the checker rejects 'File.writeBytes' on these arguments"))
+    // text as it is [D:file-write-text]: the string's UTF-8 bytes, no
+    // line ending added, no BOM kept — File.write and File.append are the
+    // line-oriented pair
+    "writeText",
+    TFun(TStr, TFun(TStr, TUnit)),
+    VBuiltin(fun pathV ->
+        VBuiltin(fun textV ->
+            match pathV, textV with
+            | VStr path, VStr text ->
+                let r = Session.resolveFs path
+
+                match refuseInPlan "File.writeText" "the WriteFile Op carries text lines, not exact text" with
+                | Some _ -> VUnit
+                | None ->
+                    writeGuard "File.writeText" r
+
+                    ioGuarded "File.writeText" r (fun () ->
+                        let b = utf8Strict.GetBytes text
+
+                        match Session.openPolledWrite r with
+                        | Some s ->
+                            use s = s
+                            s.Write(b, 0, b.Length)
+                        | None -> System.IO.File.WriteAllBytes(r, b))
+
+                    VUnit
+            | _ -> unreachable "the checker rejects 'File.writeText' on these arguments"))
+    "appendText",
+    TFun(TStr, TFun(TStr, TUnit)),
+    VBuiltin(fun pathV ->
+        VBuiltin(fun textV ->
+            match pathV, textV with
+            | VStr path, VStr text ->
+                let r = Session.resolveFs path
+
+                match refuseInPlan "File.appendText" "an append is a read-modify-write with no captured Op" with
+                | Some _ -> VUnit
+                | None ->
+                    writeGuard "File.appendText" r
+
+                    ioGuarded "File.appendText" r (fun () ->
+                        let b = utf8Strict.GetBytes text
+
+                        match Session.openPolledWrite r with
+                        | Some s ->
+                            use s = s
+                            s.Write(b, 0, b.Length)
+                        | None -> AppendNative.appendBytes r b)
+
+                    VUnit
+            | _ -> unreachable "the checker rejects 'File.appendText' on these arguments"))
     "sha256",
     // streams internally [D:bytes] — the value type is bounded, the
     // implementation is not required to materialise; the install
@@ -9913,6 +9964,20 @@ let builtinDocs: Lazy<Map<string, BuiltinDoc>> =
                 None
                 None
              |> named [ "path"; "bytes" ])
+            "File.writeText",
+            (bd
+                "Write a string to a file exactly as it is: its UTF-8 bytes, with no line ending added. The file is replaced. Use it for text that is already whole, such as a rendered template or a `to json` result joined by hand; `File.write` takes lines and ends each with LF."
+                (Some
+                    "let d = Path.newTempDir ()\nFile.writeText $\"{d}/a.txt\" \"no newline\"\nFile.size $\"{d}/a.txt\" |> show |> print\nDir.deleteAll d")
+                (Some "Inside a `plan` it is refused, because a plan records lines; write with `File.write` there.")
+             |> named [ "path"; "text" ])
+            "File.appendText",
+            (bd
+                "Append a string to a file exactly as it is, with no line ending added. Like `File.append`, each call is one append, so text from several processes does not interleave within a call. The file is created when missing."
+                (Some
+                    "let d = Path.newTempDir ()\nFile.appendText $\"{d}/a.txt\" \"a\"\nFile.appendText $\"{d}/a.txt\" \"b\\n\"\nFile.read $\"{d}/a.txt\" |> print\nDir.deleteAll d")
+                None
+             |> named [ "path"; "text" ])
             "File.sha256",
             (bd
                 "The SHA-256 digest of a file's bytes, as lowercase hex (same output as sha256sum). The file is streamed, never loaded into memory whole."

@@ -17,6 +17,14 @@
   line: `v=$(weir -e --raw 'File.read "VERSION" |> Seq.head')`. Without
   it the echo is `"1.2.3" : string`. Any other result type is refused
   before anything runs, with `|> show` and `|> to json` named.
+- **`File.writeText` and `File.appendText` write a string exactly as
+  it is.** `File.write` and `File.append` take lines and end each with
+  a newline, so a string that was already whole (a rendered template, a
+  file with no final newline) had to be split first or went out with
+  one byte too many. `File.writeText path text` writes the string's
+  UTF-8 bytes and nothing else; `File.appendText` adds them to the end
+  in one append. Both are refused inside a `plan`, which records lines,
+  and both count as writes for `readonly`, `pure` and `check --can`.
 - **The keywords have docs.** `let`, `fun`, `function`, `if`, `match`,
   `for`, `pfor`, `type`, `module`, `import`, `plan`, `readonly`,
   `always`, `until`, `from` and `to` each answer `#help` and

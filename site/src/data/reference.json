@@ -408,6 +408,13 @@
           "pointer": null
         },
         {
+          "name": "appendText",
+          "signature": "File.appendText (path: string) (text: string) : unit",
+          "summary": "Append a string to a file exactly as it is, with no line ending added. Like \u0060File.append\u0060, each call is one append, so text from several processes does not interleave within a call. The file is created when missing.",
+          "example": "let d = Path.newTempDir ()\nFile.appendText $\u0022{d}/a.txt\u0022 \u0022a\u0022\nFile.appendText $\u0022{d}/a.txt\u0022 \u0022b\\n\u0022\nFile.read $\u0022{d}/a.txt\u0022 |\u003E print\nDir.deleteAll d",
+          "pointer": null
+        },
+        {
           "name": "copy",
           "signature": "File.copy (src: string) (dst: string) : unit",
           "summary": "Copy a file from src to dst. The arguments are in the usual (src, dst) order rather than data-last, since neither one is the data. Raises, naming the path, if the destination exists; delete it first to overwrite.",
@@ -532,6 +539,13 @@
           "summary": "Write raw bytes to a file exactly as given (File.write instead encodes lines and ends each with LF).",
           "example": null,
           "pointer": null
+        },
+        {
+          "name": "writeText",
+          "signature": "File.writeText (path: string) (text: string) : unit",
+          "summary": "Write a string to a file exactly as it is: its UTF-8 bytes, with no line ending added. The file is replaced. Use it for text that is already whole, such as a rendered template or a \u0060to json\u0060 result joined by hand; \u0060File.write\u0060 takes lines and ends each with LF.",
+          "example": "let d = Path.newTempDir ()\nFile.writeText $\u0022{d}/a.txt\u0022 \u0022no newline\u0022\nFile.size $\u0022{d}/a.txt\u0022 |\u003E show |\u003E print\nDir.deleteAll d",
+          "pointer": "Inside a \u0060plan\u0060 it is refused, because a plan records lines; write with \u0060File.write\u0060 there."
         }
       ]
     },
