@@ -23,8 +23,9 @@
   file with no final newline) had to be split first or went out with
   one byte too many. `File.writeText path text` writes the string's
   UTF-8 bytes and nothing else; `File.appendText` adds them to the end
-  in one append. Both are refused inside a `plan`, which records lines,
-  and both count as writes for `readonly`, `pure` and `check --can`.
+  in one append. A `plan` records `File.writeText` and refuses
+  `File.appendText`; both count as writes for `readonly`, `pure` and
+  `check --can`.
 - **`Args.load` takes `--flag=value` and bundled short flags.**
   `--port=8080` is `--port 8080`; a `bool` flag takes `=true` or
   `=false`. `-vq` is `-v -q`, and the last letter of a bundle may take

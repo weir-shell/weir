@@ -2048,7 +2048,8 @@ module PlanMode =
         let through = canon true
 
         match op with
-        | VUnion(("WriteFile" | "WriteFileAtomic"), Some(VTuple [ VStr p; _ ])) -> setLeaf top (through p) 1
+        | VUnion(("WriteFile" | "WriteFileAtomic" | "WriteText"), Some(VTuple [ VStr p; _ ])) ->
+            setLeaf top (through p) 1
         | VUnion(("DeleteFile" | "DeleteDir" | "DeleteTree"), Some(VStr p)) -> setLeaf top (entry p) 3
         | VUnion("MakeDir", Some(VStr p)) ->
             let p = through p
@@ -2070,7 +2071,7 @@ module PlanMode =
     // the filesystem paths an Op names (HttpSend names none)
     let private opPaths (op: Value) : string list =
         match op with
-        | VUnion(("WriteFile" | "WriteFileAtomic"), Some(VTuple [ VStr p; _ ])) -> [ p ]
+        | VUnion(("WriteFile" | "WriteFileAtomic" | "WriteText"), Some(VTuple [ VStr p; _ ])) -> [ p ]
         | VUnion(_, Some(VStr p)) -> [ p ]
         | VUnion(_, Some(VTuple [ VStr a; VStr b ])) -> [ a; b ]
         | _ -> []
@@ -2100,7 +2101,9 @@ module PlanMode =
 
             // a write lands where a final symlink points; a delete or
             // move changes the link itself [D:plan-guard-links]
-            let followLeaf = case = "WriteFile" || case = "WriteFileAtomic"
+            let followLeaf =
+                case = "WriteFile" || case = "WriteFileAtomic" || case = "WriteText"
+
             let cache = linkCache ()
 
             for p in targets do
@@ -2112,7 +2115,7 @@ module PlanMode =
                 // an in-place write changes the file under every hard
                 // link to it [D:plan-guard-inode]; an atomic write
                 // replaces the inode, so the other links keep their content
-                if case = "WriteFile" then
+                if case = "WriteFile" || case = "WriteText" then
                     match FileId.ofPath p with
                     | ValueSome id -> frame.Files.TryAdd(id, shown) |> ignore
                     | ValueNone -> ()
