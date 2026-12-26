@@ -55,6 +55,7 @@ let allTests =
         hoverReflowTests
         tomlTests
         fromNodeTests
+        jsonBinderTests
         tryTests
         callSiteTests
         orFailTests

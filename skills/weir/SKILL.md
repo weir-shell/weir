@@ -1156,8 +1156,10 @@ Deploy { replicas = 2 } |> to json |> Seq.iter print
   mapping (an object whose keys are DATA — k8s `labels`; pairs in
   document order), a `Map<string, T>`, or an opaque `DNode` (any
   subtree, read whole and written back). An `Option` field reads a
-  missing key OR `null` as `None`; a required field that is missing
-  or `null` errors — a missing array too. `to json` OMITS a `None`
+  missing key OR `null` as `None`; a missing or `null` seq, mapping
+  or Map reads EMPTY; any other required field that is missing or
+  `null` errors. A refusal names the line and the field path
+  (`from json: line 4: inner.n: …`). `to json` OMITS a `None`
   field. `Duration`/`Size`/`Instant` fields need their encoding
   attribute. A self-referential record is refused.
 - `Map<K, V>` takes any key with equality (not float, seq, function

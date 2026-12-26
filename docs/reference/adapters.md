@@ -58,8 +58,14 @@ error naming the cycle.
 - A top-level JSON array is spelled in the type: `from json seq<Peer>`.
 - `float` fields accept integer-looking numbers (JSON has one number
   type).
-- A missing array is an error, not a silent `[]`. Use `Option` for
-  fields that may be absent.
+- A missing or `null` array, mapping or `Map` field reads as empty,
+  as `from yaml` reads it. Declare the field `Option` to tell an
+  absent one from an empty one.
+- A value that does not fit is refused naming its line and field
+  path: `from json: line 4: inner.n: expected int, got '1.5' — …`.
+  `from jsonl` counts its elements as lines, blank ones too. Under a
+  type that holds a `Secret` a refusal that would quote the document
+  keeps its place and withholds the rest.
 - Unknown keys are ignored on read.
 - `[<Wire "key">]` maps a key that isn't a legal weir identifier. Two
   fields mapping to the same key are an error at the declaration.
@@ -646,7 +652,7 @@ print $"{bad}"
 ```
 
 (prints `{"name":"ada","email":"Ada@Example.org"}`, then
-`Error "from json: users[0].email: not an email: x"`.)
+`Error "from json: line 1: users[0].email: not an email: x"`.)
 
 `Args.load` and `Env.load` parse the payload like a plain field (an
 `int` for `Small of int`), then validate. A refusal joins the load's

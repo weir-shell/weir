@@ -509,7 +509,7 @@ let h3r2e1 d =
 // ---- H3R2-E2: adapter errors echo a Secret field's value ---------------------
 
 let ctlJsonExcerptPlain d =
-    let r = runIn d "30" [put d "c.weir" ["type Plain = { token: string; ttl: int }"; """let v = ["{\"token\": \"hvs-H3R2-PLAIN\", \"ttl\": \"3600\"}"] |> from json Plain"""; "print (show v)"]]
+    let r = runIn d "30" [put d "c.weir" ["type Plain = { token: string; ttl: int }"; """let v = ["{\"token\": \"hvs-H3R2-PLAIN\", \"ttl\": 3600,,}"] |> from json Plain"""; "print (show v)"]]
     codeOf r == 1 && (diagOf r |> Str.contains "ttl") && (diagOf r |> Str.contains "hvs-H3R2-PLAIN")
 
 let h3r2e2 d =

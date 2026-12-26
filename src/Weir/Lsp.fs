@@ -1602,7 +1602,7 @@ let definitionTarget
                             else None)
                     // `from json T`: the adapter's type name jumps to its
                     // declaration [PLAN-diagnostics-arc A3]
-                    | Check.TEFrom(_, top, _, _, _, _) ->
+                    | Check.TEFrom(_, top, _, _, _, _, _) ->
                         let topName =
                             match top with
                             | Check.TopRec d -> d.Name
@@ -3926,8 +3926,8 @@ let hoverAt (path: string) (lines: string list) (line: int) (col: int) : string 
                             None
 
                     match nd.Kind with
-                    | Check.TEFrom(_, Check.TopRec d, _, _, _, _) -> named d.Name
-                    | Check.TEFrom(_, Check.TopUnion u, _, _, _, _) -> named u.Name
+                    | Check.TEFrom(_, Check.TopRec d, _, _, _, _, _) -> named d.Name
+                    | Check.TEFrom(_, Check.TopUnion u, _, _, _, _, _) -> named u.Name
                     | Check.TEFromYaml(tyName, _, _)
                     | Check.TEFromToml(tyName, _) -> named tyName
                     | Check.TEFromNode(tyName, _) -> named tyName
@@ -3967,7 +3967,7 @@ let hoverAt (path: string) (lines: string list) (line: int) (col: int) : string 
                 | Check.TEVar name -> Some(Builtins.reifierSurface name |> Option.defaultValue name)
                 | Check.TEEnvLoad _ when word = Some "load" -> Some "Env.load"
                 | Check.TEArgsLoad _ when word = Some "load" -> Some "Args.load"
-                | Check.TEFrom(fmt, _, _, _, _, _) when word = Some "from" || word = Some fmt -> Some $"from {fmt}"
+                | Check.TEFrom(fmt, _, _, _, _, _, _) when word = Some "from" || word = Some fmt -> Some $"from {fmt}"
                 | Check.TEFromYaml _ when word = Some "from" || word = Some "yaml" -> Some "from yaml"
                 | Check.TEFromToml _ when word = Some "from" || word = Some "toml" -> Some "from toml"
                 | Check.TEFromNode _ when word = Some "from" || word = Some "node" -> Some "from node"

@@ -30,6 +30,9 @@ type Shape =
     | SSeq of Shape
     // seq<string * X> — an open mapping (labels/annotations)
     | SPairs of Shape
+    // Map<string, X> — the ID-keyed object, read at the JSON boundary
+    // [D:map-string]
+    | SMap of Shape
     // the opaque `DNode` [D:yaml-empty-flow]: a field whose shape is
     // undecided (e.g. #infer's empty-mapping fallback) reads structure
     // whole into the public DNode union — the read sibling of the write
