@@ -624,7 +624,7 @@ print cfg
   WriteFile(p, c)` (a recorded op holds the ABSOLUTE path). REFUSED
   inside a plan: commands, `cd`, the parallel combinators and `pfor`,
   `within serve`, `repeat`, `until stopped`, `| into`,
-  `File.writeText`/`appendText`, `Plan.apply`, and a read of a path
+  `File.append`/`appendText`, `Plan.apply`, and a read of a path
   an earlier captured op changes. Its own head — never `within
   plan`. See docs/GUIDE.md, "Dry-run as a primitive".
 
@@ -1781,7 +1781,7 @@ the checker's own environment — same contract as above:
 - type `HttpStream`: { `status` `headers` `id` }
 - type `HttpServerRequest`: { `method` `path` `query` `headers` `body` }
 - type `HttpServerResponse`: { `status` `headers` `body` }
-- type `Op`: `WriteFile` `WriteFileAtomic` `DeleteFile` `Copy` `Move` `CopyDir` `MoveDir` `MakeDir` `DeleteDir` `DeleteTree` `HttpSend`
+- type `Op`: `WriteFile` `WriteFileAtomic` `WriteText` `DeleteFile` `Copy` `Move` `CopyDir` `MoveDir` `MakeDir` `DeleteDir` `DeleteTree` `HttpSend`
 - type `Option`: `Some` `None`
 - type `Poll`: { `timeout` `interval` }
 - type `Repeat`: { `interval` `timeout` }

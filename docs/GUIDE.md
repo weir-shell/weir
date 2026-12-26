@@ -3077,6 +3077,7 @@ These are the operations a plan can hold (the `Op` union):
 |---|---|
 | `WriteFile` | `File.write` |
 | `WriteFileAtomic` | `File.writeAtomic`; `apply` replaces the file atomically too |
+| `WriteText` | `File.writeText`; the text whole, no line ending added |
 | `DeleteFile` | `File.delete` |
 | `Copy`, `Move` | `File.copy`, `File.move` |
 | `CopyDir`, `MoveDir` | `Dir.copy`, `Dir.move` |

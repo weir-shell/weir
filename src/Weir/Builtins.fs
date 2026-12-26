@@ -5182,9 +5182,23 @@ let private capPath2 (pre: FsProbe -> unit) (case: string) (resolvedSrc: string)
 let private refuseInPlan (op: string) (why: string) : Value option =
     if PlanMode.active () then
         failwith
-            $"{op}: no Plan Op in v1 — {why}; a plan captures File.write/delete/copy/move, Dir.create/delete/deleteAll/move/copy, and mutating Http.send. Restructure to those, or run this outside the plan"
+            $"{op}: no Plan Op in v1 — {why}; a plan captures File.write/writeAtomic/writeText/delete/copy/move, Dir.create/delete/deleteAll/move/copy, and mutating Http.send. Restructure to those, or run this outside the plan"
     else
         None
+
+// File.writeText's performer [D:file-write-text]: the string's UTF-8
+// bytes, nothing added
+let private doWriteText (op: string) (r: string) (text: string) : unit =
+    writeGuard op r
+
+    ioGuarded op r (fun () ->
+        let b = utf8Strict.GetBytes text
+
+        match Session.openPolledWrite r with
+        | Some s ->
+            use s = s
+            s.Write(b, 0, b.Length)
+        | None -> System.IO.File.WriteAllBytes(r, b))
 
 // the performers [D:plan-apply]: one body per mutation, shared by the
 // direct builtin and Plan.apply's replay of its Op, so an applied plan
@@ -5939,21 +5953,14 @@ let private fsMoreFileMembers: (string * Ty * Value) list = [
             | VStr path, VStr text ->
                 let r = Session.resolveFs path
 
-                match refuseInPlan "File.writeText" "the WriteFile Op carries text lines, not exact text" with
-                | Some _ -> VUnit
-                | None ->
-                    writeGuard "File.writeText" r
+                // a plan records the text whole [D:plan-write-text]
+                if PlanMode.active () then
+                    preWrite planProbe "File.writeText" r
+                    PlanMode.capture (VUnion("WriteText", Some(VTuple [ VStr r; VStr text ]))) [ r ]
+                else
+                    doWriteText "File.writeText" r text
 
-                    ioGuarded "File.writeText" r (fun () ->
-                        let b = utf8Strict.GetBytes text
-
-                        match Session.openPolledWrite r with
-                        | Some s ->
-                            use s = s
-                            s.Write(b, 0, b.Length)
-                        | None -> System.IO.File.WriteAllBytes(r, b))
-
-                    VUnit
+                VUnit
             | _ -> unreachable "the checker rejects 'File.writeText' on these arguments"))
     "appendText",
     TFun(TStr, TFun(TStr, TUnit)),
@@ -7311,6 +7318,8 @@ let private previewOp (op: Value) : string =
     | VUnion("WriteFile", Some(VTuple [ VStr p; VSeq lines ])) -> $"write {shown p} ({lines |> Seq.length} line(s))"
     | VUnion("WriteFileAtomic", Some(VTuple [ VStr p; VSeq lines ])) ->
         $"write {shown p} atomically ({lines |> Seq.length} line(s))"
+    | VUnion("WriteText", Some(VTuple [ VStr p; VStr text ])) ->
+        $"write {shown p} ({System.Text.Encoding.UTF8.GetByteCount text} byte(s) of text)"
     | VUnion("DeleteFile", Some(VStr p)) -> $"delete file {shown p}"
     | VUnion("MakeDir", Some(VStr p)) -> $"make dir {shown p}"
     | VUnion("DeleteDir", Some(VStr p)) -> $"delete dir {shown p}"
@@ -7339,6 +7348,7 @@ let private applyOp (op: Value) : unit =
         writeGuard "Plan.apply (WriteFileAtomic)" r
         refuseFifoAtomic "Plan.apply (WriteFileAtomic)" r
         ioGuarded "Plan.apply (WriteFileAtomic)" r (fun () -> atomicReplace r lines)
+    | VUnion("WriteText", Some(VTuple [ VStr r; VStr text ])) -> doWriteText "Plan.apply (WriteText)" r text
     | VUnion("DeleteFile", Some(VStr r)) -> doFileDelete "Plan.apply (DeleteFile)" r
     | VUnion("MakeDir", Some(VStr r)) -> doDirCreate "Plan.apply (MakeDir)" r
     | VUnion("DeleteDir", Some(VStr r)) -> doDirDelete "Plan.apply (DeleteDir)" r
@@ -9969,7 +9979,7 @@ let builtinDocs: Lazy<Map<string, BuiltinDoc>> =
                 "Write a string to a file exactly as it is: its UTF-8 bytes, with no line ending added. The file is replaced. Use it for text that is already whole, such as a rendered template or a `to json` result joined by hand; `File.write` takes lines and ends each with LF."
                 (Some
                     "let d = Path.newTempDir ()\nFile.writeText $\"{d}/a.txt\" \"no newline\"\nFile.size $\"{d}/a.txt\" |> show |> print\nDir.deleteAll d")
-                (Some "Inside a `plan` it is refused, because a plan records lines; write with `File.write` there.")
+                (Some "Inside a `plan` it is recorded as a `WriteText` op, the text whole.")
              |> named [ "path"; "text" ])
             "File.appendText",
             (bd
@@ -10831,7 +10841,7 @@ let builtinDocs: Lazy<Map<string, BuiltinDoc>> =
                 None
             "Op",
             bd
-                "One change a `plan` block captured instead of performing: WriteFile, WriteFileAtomic, DeleteFile, Copy, Move, CopyDir, MoveDir, MakeDir, DeleteDir, DeleteTree or HttpSend. `Plan.ops` lists them; `Plan.apply` performs them in order."
+                "One change a `plan` block captured instead of performing: WriteFile, WriteFileAtomic, WriteText, DeleteFile, Copy, Move, CopyDir, MoveDir, MakeDir, DeleteDir, DeleteTree or HttpSend. `Plan.ops` lists them; `Plan.apply` performs them in order."
                 None
                 None
         ]

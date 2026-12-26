@@ -107,7 +107,7 @@ let source = [
     // Op/Plan are Eq-admitted by an explicit carve-out in Check (the
     // testing story), and Show masks the Secret via the recursive
     // renderer [D:secret].
-    "type Op = WriteFile of string * seq<string> | WriteFileAtomic of string * seq<string> | DeleteFile of string | Copy of string * string | Move of string * string | CopyDir of string * string | MoveDir of string * string | MakeDir of string | DeleteDir of string | DeleteTree of string | HttpSend of HttpRequest"
+    "type Op = WriteFile of string * seq<string> | WriteFileAtomic of string * seq<string> | WriteText of string * string | DeleteFile of string | Copy of string * string | Move of string * string | CopyDir of string * string | MoveDir of string * string | MakeDir of string | DeleteDir of string | DeleteTree of string | HttpSend of HttpRequest"
 ]
 
 // the declarations, parsed once per process
