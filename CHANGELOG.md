@@ -69,6 +69,27 @@
 
 ### Changed
 
+- **`from json` and `from jsonl` name the line and the field path.**
+  They now read through the same binder as `from yaml`, `from toml` and
+  `from node`. A value that does not fit is refused as
+  `from json: line 4: inner.n: expected int, got '1.5' — declare the
+  field float to read a decimal`, where it used to quote an excerpt of
+  the document; `from jsonl` counts its elements as lines. Scripts that
+  match on the old text (`field 'x' expected …, in: …`) need updating.
+  Three rules changed with it:
+  - A missing or `null` array, mapping or `Map` field reads as empty,
+    as yaml reads it. It was an error. Declare the field `Option` to
+    tell absent from empty.
+  - A non-object element of a `seq<T>` document, and a non-object
+    value under a `Map<string, T>` key, are reported at their path.
+  - Under a type that holds a `Secret`, a refusal that quotes nothing
+    of the document (a missing field, a string where a number goes) is
+    said whole with its line and path; one that would quote it is
+    withheld as before.
+  `from yaml` and `from toml` gain two messages from the same work: a
+  decimal in an `int` field names `float`, and TOML says "got a
+  boolean" for `true` in a number field. A TOML union tag must now be a
+  string.
 - **The skill file is 43% smaller and sends member questions to
   `weir doc`.** `skills/weir/SKILL.md` went from 160 KB to 91 KB: it
   keeps the rules a script needs to check, every form once, and the

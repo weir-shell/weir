@@ -3831,20 +3831,32 @@ let secretTests =
                 Expect.isFalse (m.Contains "S3CRET") $"{what}: no secret in the message: {m}"
 
             let doc = "[\"{\\\"token\\\": \\\"S3CRET\\\", \\\"ttl\\\": \\\"3600\\\"}\"]"
-            withheld (errOf (doc + " |> from json {| token: Secret; ttl: int |}")) "a field mismatch"
-            withheld (errOf (doc + " |> from jsonl {| token: Secret; ttl: int |}")) "jsonl"
+            // a refusal that quotes nothing of the document is said whole
+            let bare (m: string) (what: string) =
+                Expect.stringContains m "line 1: ttl: expected int, got a string" $"{what}: the place and the kinds"
+                Expect.isFalse (m.Contains "S3CRET") $"{what}: no secret in the message: {m}"
+
+            bare (errOf (doc + " |> from json {| token: Secret; ttl: int |}")) "a field mismatch"
+            bare (errOf (doc + " |> from jsonl {| token: Secret; ttl: int |}")) "jsonl"
 
             withheld (errOf "[\"{\\\"token\\\": \\\"S3CRET\\\"\"] |> from json {| token: Secret |}") "malformed JSON"
 
-            withheld
+            bare
                 (errOf (doc + " |> from json {| ttl: int; inner: Option<seq<{| key: Secret |}>> |}"))
                 "a Secret at depth"
 
-            // no Secret in the type: the excerpt is cited as before
+            let scalar = "[\"{\\\"token\\\": \\\"t\\\", \\\"ttl\\\": 1.5}\"]"
+
+            Expect.equal
+                (errOf (scalar + " |> from json {| token: Secret; ttl: int |}"))
+                "from json: line 1: ttl: the value does not read as its declared type, <excerpt withheld: the type holds a Secret>"
+                "a refusal that quotes the value is withheld, its place kept"
+
+            // no Secret in the type: the value is cited
             Expect.stringContains
-                (errOf (doc + " |> from json {| token: string; ttl: int |}"))
-                "in: {\"token\": \"S3CRET\", \"ttl\": \"3600\"}"
-                "no Secret, the excerpt stays"
+                (errOf (scalar + " |> from json {| token: string; ttl: int |}"))
+                "line 1: ttl: expected int, got '1.5'"
+                "no Secret, the value stays"
 
             // a codec's and a validator's own message quote the value they
             // refuse: json and yaml withhold those too
@@ -3868,8 +3880,8 @@ let secretTests =
                 "    | Error m when m == expected -> ()"
                 "    | other -> fail $\"{what}: {other}\""
                 "let j at mail = [$\"{{\\\"at\\\": {at}, \\\"n\\\": 1, \\\"mail\\\": \\\"{mail}\\\", \\\"tok\\\": \\\"x\\\"}}\"]"
-                "j \"\\\"S3CRET\\\"\" \"a@b\" |> from json T |> try result |> want \"json codec\" (withheld \"from json: field 'at'\")"
-                "j \"1\" \"S3CRET\" |> from json T |> try result |> want \"json validator\" (withheld \"from json: mail\")"
+                "j \"\\\"S3CRET\\\"\" \"a@b\" |> from json T |> try result |> want \"json codec\" (withheld \"from json: line 1: at\")"
+                "j \"1\" \"S3CRET\" |> from json T |> try result |> want \"json validator\" (withheld \"from json: line 1: mail\")"
                 "[\"at: S3CRET\"; \"n: 1\"; \"mail: a@b\"; \"tok: x\"] |> from yaml T |> try result |> want \"yaml codec\" (withheld \"from yaml: line 1\")"
                 "[\"at: 1\"; \"n: S3CRET\"; \"mail: a@b\"; \"tok: x\"] |> from yaml T |> try result |> want \"yaml scalar\" (withheld \"from yaml: line 2\")"
                 "[\"at: 1\"; \"n: 1\"; \"mail: S3CRET\"; \"tok: x\"] |> from yaml T |> try result |> want \"yaml validator\" (withheld \"from yaml: line 3\")"
@@ -4781,7 +4793,7 @@ let recursiveFieldTests =
 
             Expect.equal (read "{\"r\":null,\"xs\":[]}" "_.r") (VUnion("None", None)) "a null record is None"
         }
-        test "a MISSING array is an error, not a silent [] — absence is Option's job" {
+        test "a missing array reads as the empty seq, as the one binder reads it [D:json-binder]" {
             let e = env |> declare "type W = { tags: seq<string> }"
 
             match Weir.Parser.parseStmt "src |> from json W |> _.tags" with
@@ -4789,8 +4801,7 @@ let recursiveFieldTests =
                 match Weir.Check.typecheck e expr with
                 | Ok te ->
                     let venv = Map.add "src" (VSeq [ VStr "{}" ]) valueEnv
-                    let ex = Expect.throwsC (fun () -> Weir.Eval.eval venv te |> ignore) id
-                    Expect.stringContains ex.Message "missing field 'tags'" "the required-field rule, unchanged"
+                    Expect.equal (Weir.Eval.eval venv te |> Weir.Eval.formatValue) "[]" "no element, no error"
                 | Error terr -> failtest (formatError terr)
             | other -> failtest $"unexpected: {other}"
         }
@@ -4926,11 +4937,11 @@ let jsonBoundaryTests =
                     e.Message
 
             let bytesTrue = msg "{\"name\": \"x\", \"bytes\": true, \"readOnly\": false}"
-            Expect.stringContains bytesTrue "field 'bytes' expected int, got bool" "bool, not True"
+            Expect.stringContains bytesTrue "line 1: bytes: expected int, got a boolean" "a boolean, not True"
             let bytesStr = msg "{\"name\": \"x\", \"bytes\": \"s\", \"readOnly\": false}"
-            Expect.stringContains bytesStr "field 'bytes' expected int, got string" "string, not String"
+            Expect.stringContains bytesStr "line 1: bytes: expected int, got a string" "a string, not String"
             let nameArr = msg "{\"name\": [1], \"bytes\": 1, \"readOnly\": false}"
-            Expect.stringContains nameArr "field 'name' expected string, got an array" "an array, not Array"
+            Expect.stringContains nameArr "line 1: name: expected string, got an array" "an array, not Array"
 
             let lone = msg "{\"name\": \"\\ud800\", \"bytes\": 1, \"readOnly\": false}"
             Expect.stringContains lone "from json: a string escape is a lone surrogate" "named"
@@ -5004,7 +5015,7 @@ let formatSurfaceTests =
                 with e ->
                     e.Message
 
-            Expect.stringContains m "is out of int range (int64) — declare it DNode" ""
+            Expect.stringContains m "is out of int range (int64) — declare the field DNode" ""
             Expect.isFalse (m.Contains "decimal") "the overflow is named for what it is"
         }
         test "a decimal into int still teaches float" {
@@ -5021,7 +5032,7 @@ let formatSurfaceTests =
                 with e ->
                     e.Message
 
-            Expect.stringContains m "got a decimal number — declare it float" ""
+            Expect.stringContains m "expected int, got '1.5' — declare the field float" ""
         }
         test "over-deep nesting rejects with the teaching, never a raw parser word [D:json-depth]" {
             let deep = String.replicate 101 "{\"a\":" + "1" + String.replicate 101 "}"
@@ -5086,7 +5097,7 @@ let fromJsonSeqTests =
                 with e ->
                     e.Message
 
-            Expect.stringContains m "array element [1] is a JSON number, not an object" ""
+            Expect.stringContains m "line 1: [1]: expected an object (JRow), got a number" ""
         }
         test "json error paths index arrays from zero, as weir's xs[i] does (B30)" {
             let msgOf' (json: string) prog =
@@ -5101,7 +5112,7 @@ let fromJsonSeqTests =
 
             Expect.stringContains
                 (msgOf' ("[" + row + ", " + bad + "]") "src |> from json seq<JRow>")
-                "field '[1].bytes'"
+                "line 1: [1].bytes: "
                 "a top-level element's field names its zero-based index"
 
             let e = env |> declare "type JXs = { xs: seq<int> }"
@@ -5109,7 +5120,7 @@ let fromJsonSeqTests =
             match Weir.Check.typecheck e (parse "[\"{\\\"xs\\\": [1, \\\"two\\\"]}\"] |> from json JXs") with
             | Ok te ->
                 let ex = Expect.throwsC (fun () -> eval valueEnv te |> ignore) id
-                Expect.stringContains ex.Message "field 'xs[1]'" "the second element is xs[1]"
+                Expect.stringContains ex.Message "line 1: xs[1]: " "the second element is xs[1]"
             | Error terr -> failtest (formatError terr)
         }
         test "the wrap is json+yaml: jsonl alone gates with the category teaching [D:yaml-seq]" {
@@ -5400,7 +5411,7 @@ let floatBoundaryTests =
                 | Error terr -> failtest terr.Message
 
             let ex = Expect.throwsC (fun () -> eval valueEnv te |> ignore) id
-            Expect.stringContains ex.Message "expected int, got a decimal number — declare it float" ""
+            Expect.stringContains ex.Message "expected int, got '1.5' — declare the field float" ""
         }
         test "to json: 1.0 emits as 1.0 (the show shape; a float field is not an integer field)" {
             let e = env |> declare "type FE = { r: float }"
@@ -5517,7 +5528,11 @@ let anonRecordTests =
             let anon =
                 msgOf env "[\"{\\\"ip\\\": \\\"x\\\"}\"] |> from json {| ip: string; port: int |} |> _.ip"
 
-            Expect.equal anon declared "the anonymous shape validates exactly as a declared record"
+            Expect.equal
+                anon
+                (declared
+                 |> Option.map (fun m -> m.Replace("'P'", "'{| ip: string; port: int |}'")))
+                "the anonymous shape validates exactly as a declared record"
 
             // wrong field at check time: the declared-record wording with
             // the shape standing where the name stands
@@ -5951,7 +5966,7 @@ let mapStringTests =
                 with e ->
                     e.Message
 
-            Expect.stringContains m "field '[\"k\"].name' is null" "the map key IS the path segment"
+            Expect.stringContains m "line 1: [\"k\"]: field 'name' is null" "the map key IS the path segment"
         }
         test "a non-object value under a key refuses naming key and kind" {
             let m =
@@ -5963,7 +5978,7 @@ let mapStringTests =
                 with e ->
                     e.Message
 
-            Expect.stringContains m "key \"k\" expected an object (JRow), got number" ""
+            Expect.stringContains m "line 1: [\"k\"]: expected an object (JRow), got a number" ""
         }
         test "an object where an array is declared says 'got object'" {
             let m =
@@ -5975,7 +5990,7 @@ let mapStringTests =
                 with e ->
                     e.Message
 
-            Expect.stringContains m "field 'xs' expected an array (seq<int>), got object in:" ""
+            Expect.stringContains m "line 1: xs: expected an array, got an object" ""
         }
         test "a top-level array under Map refuses, pointing at seq<T>" {
             let m =
@@ -6075,7 +6090,7 @@ let mapStringTests =
                 with e ->
                     e.Message
 
-            Expect.stringContains m "field '[\"k\"]' expected int, got string" "the key is the path"
+            Expect.stringContains m "line 1: [\"k\"]: expected int, got a string" "the key is the path"
 
             Expect.stringContains
                 (checkErr "[\"\"] |> from json Map<string, int -> int>").Message
@@ -8124,7 +8139,7 @@ let validatedTypeTests =
                     expectIs "(Pos.create \"x\" |> try result)" "Error \"toInt: not an integer: \\\"x\\\"\""
                     expectIs "(Dig.create \"x\" |> try result)" "Error \"not digits\""
                     "let r = [\"{\\\"p\\\": \\\"x\\\"}\"] |> from json Row |> try result"
-                    expectErr "r" "\"from json: p: toInt: not an integer: \\\"x\\\"\""
+                    expectErr "r" "\"from json: line 1: p: toInt: not an integer: \\\"x\\\"\""
                 ]
                 "raising validators"
 
@@ -8384,18 +8399,18 @@ let validatedTypeTests =
                      "let (Email got) = u.email"
                      "if got <> \"Q@W.E\" then fail got"
                      "let deep = [\"{\\\"users\\\": [{\\\"name\\\": \\\"a\\\", \\\"email\\\": \\\"x\\\"}]}\"] |> from json {| users: seq<User> |} |> try result"
-                     expectErr "deep" "\"from json: users[0].email: not an email: x\""
+                     expectErr "deep" "\"from json: line 1: users[0].email: not an email: x\""
                      "let opt = [\"{\\\"name\\\": \\\"a\\\", \\\"email\\\": \\\"a@b\\\", \\\"cc\\\": \\\"c\\\"}\"] |> from json User |> try result"
-                     expectErr "opt" "\"from json: cc: not an email: c\""
+                     expectErr "opt" "\"from json: line 1: cc: not an email: c\""
                      "let doc = [\"[\\\"M@N\\\", \\\"bad\\\"]\"] |> from json seq<Email> |> try result"
-                     expectErr "doc" "\"from json: [1]: not an email: bad\""
+                     expectErr "doc" "\"from json: line 1: [1]: not an email: bad\""
                      "let one = [\"\\\"M@N\\\"\"] |> from json Email"
                      "let (Email m) = one"
                      "if m <> \"M@N\" then fail m"
                      "let keyed = [\"{\\\"k\\\": \\\"bad\\\"}\"] |> from json Map<string, Email> |> try result"
-                     expectErr "keyed" "\"from json: [\\\"k\\\"]: not an email: bad\""
+                     expectErr "keyed" "\"from json: line 1: [\\\"k\\\"]: not an email: bad\""
                      "let lines = [\"{\\\"name\\\": \\\"a\\\", \\\"email\\\": \\\"x\\\"}\"] |> from jsonl User |> Seq.freeze |> try result"
-                     expectErr "lines" "\"from jsonl: email: not an email: x\""
+                     expectErr "lines" "\"from jsonl: line 1: email: not an email: x\""
                  ])
                 "json"
         }
@@ -8749,7 +8764,7 @@ let validatedTypeTests =
                         "if bare <> \"Z@W\" then fail bare"
                         expectIs "(Mail.mk \"nope\" |> try result)" "Error \"not an email: nope\""
                         "let c = [\"{\\\"name\\\": \\\"n\\\", \\\"email\\\": \\\"bad\\\"}\"] |> from json Mail.Contact |> try result"
-                        expectErr "c" "\"from json: email: not an email: bad\""
+                        expectErr "c" "\"from json: line 1: email: not an email: bad\""
                     ]
                 ]
                 "use.weir"
@@ -10533,7 +10548,7 @@ let fromNodeTests =
                         (withheldAt "m[…].pin")
                     expectErr
                         "([\"{\\\"m\\\": {\\\"S3CRET\\\": {\\\"pin\\\": 1}}}\"] |> from json {| m: Map<string, Vault> |})"
-                        "\"from json: field 'm[…].pin' expected string, got a number in: <excerpt withheld: the type holds a Secret>\""
+                        "\"from json: line 1: m[…].pin: expected string, got a number\""
                 ]
                 "withheld"
         }
@@ -12342,7 +12357,7 @@ let hunt3r5FormatTests =
             let m =
                 msgOf "([\"{\\\"id\\\": 18446744073709551615}\"] |> from json {| id: int |}).id"
 
-            Expect.stringContains m "declare it DNode to keep its digits" "json"
+            Expect.stringContains m "declare the field DNode to keep its digits" "json"
             Expect.isFalse (m.Contains "declare it float") "float would round it"
 
             Expect.stringContains
@@ -13044,5 +13059,131 @@ let receiptTests =
                     id
 
             Expect.equal raised.Message completedUpdate "the receipt refuses"
+        }
+    ]
+
+// from json / from jsonl on the one binder [D:json-binder]
+let jsonBinderTests =
+    // a self-checking script: it `fail`s on any wrong value
+    let runs (lines: string list) label =
+        let td =
+            Path.Combine(Path.GetTempPath(), "weir-jsonb-" + System.Guid.NewGuid().ToString "N")
+
+        Directory.CreateDirectory td |> ignore
+
+        try
+            let f = Path.Combine(td, "v.weir")
+            File.WriteAllLines(f, lines)
+            Expect.isEmpty (errorMsgsIn "v.weir" lines) $"{label}: checks clean"
+            Expect.equal (Weir.Script.run f []) 0 $"{label}: runs clean"
+        finally
+            Directory.Delete(td, true)
+
+    let types = [
+        "type Inner = { n: int; tags: seq<string> }"
+        "type Row = { name: string; inner: Inner; labels: seq<string * string>; m: Map<string, int> }"
+        "[<Tag \"kind\">]"
+        "type Ev = | Up of {| at: int |} | Down"
+        "type Coded = {"
+        "    [<Iso8601>]"
+        "    at: Instant"
+        "    [<Millis>]"
+        "    took: Duration"
+        "}"
+    ]
+
+    let refusedDef = [
+        "let refused expected got ="
+        "    match got with"
+        "    | Error m when m == expected -> ()"
+        "    | other -> fail $\"{expected}: {show other}\""
+    ]
+
+    let readsDef = [
+        "let reads expected got = if show got <> expected then fail $\"{expected}: {show got}\""
+    ]
+
+    // a helper a script does not use is an unused binding
+    let script (body: string list) =
+        let uses (word: string) =
+            body |> List.exists (fun l -> l.Contains word)
+
+        types
+        @ (if uses "|> refused " then refusedDef else [])
+        @ (if uses "|> reads " then readsDef else [])
+        @ body
+
+    testSequenced
+    <| testList "from json on the one binder [D:json-binder]" [
+        test "a refusal names the line and the field path; jsonl counts its elements, blank ones too" {
+            runs
+                (script [
+                    "[\"{\"; \"  \\\"name\\\": \\\"a\\\",\"; \"  \\\"inner\\\": {\"; \"    \\\"n\\\": 1.5\"; \"  }\"; \"}\"] |> from json Row |> try result |> refused \"from json: line 4: inner.n: expected int, got '1.5' — declare the field float to read a decimal\""
+                    "[\"{\\\"n\\\": 1}\"; \"\"; \"{\\\"n\\\": true}\"] |> from jsonl Inner |> Seq.freeze |> try result |> refused \"from jsonl: line 3: n: expected int, got a boolean\""
+                    "[\"[{\\\"n\\\": 1}, 3]\"] |> from json seq<Inner> |> try result |> refused \"from json: line 1: [1]: expected an object (Inner), got a number\""
+                    "[\"3\"] |> from json Inner |> try result |> refused \"from json: the top level is a JSON number, not an object — from json T reads one object document, in: 3\""
+                    "[\"{\\\"n\\\": [}\"] |> from json Inner |> try result |> refused \"from json: not valid JSON: {\\\"n\\\": [}\""
+                ])
+                "binder"
+        }
+        test
+            "a missing or null seq, mapping and Map read empty, as yaml reads them; an empty array is the empty mapping [D:json-empty-mapping]" {
+            runs
+                (script [
+                    "let empty = \"{ name = \\\"a\\\"; inner = { n = 1; tags = [] }; labels = []; m = map [] }\""
+                    "[\"{\\\"name\\\": \\\"a\\\", \\\"inner\\\": {\\\"n\\\": 1, \\\"tags\\\": null}, \\\"labels\\\": null, \\\"m\\\": null}\"] |> from json Row |> reads empty"
+                    "[\"{\\\"name\\\": \\\"a\\\", \\\"inner\\\": {\\\"n\\\": 1}}\"] |> from json Row |> reads empty"
+                    "[\"{\\\"name\\\": \\\"a\\\", \\\"inner\\\": {\\\"n\\\": 1}, \\\"labels\\\": []}\"] |> from json Row |> reads empty"
+                    "[\"{\\\"name\\\": \\\"a\\\", \\\"inner\\\": {\\\"n\\\": 1}, \\\"labels\\\": [1]}\"] |> from json Row |> try result |> refused \"from json: line 1: labels: expected an object, got an array\""
+                    "[\"{\\\"name\\\": \\\"a\\\", \\\"inner\\\": {\\\"n\\\": 1}, \\\"m\\\": []}\"] |> from json Row |> try result |> refused \"from json: line 1: m: expected an object, got an array\""
+                ])
+                "binder"
+        }
+        test "a JSON value keeps its type: a string is no number, a number no string, an integer widens into a float" {
+            runs
+                (script [
+                    "[\"{\\\"name\\\": 5, \\\"inner\\\": {\\\"n\\\": 1}}\"] |> from json Row |> try result |> refused \"from json: line 1: name: expected string, got a number\""
+                    "[\"{\\\"n\\\": \\\"1\\\"}\"] |> from json Inner |> try result |> refused \"from json: line 1: n: expected int, got a string\""
+                    "[\"{\\\"n\\\": 99999999999999999999}\"] |> from json Inner |> try result |> refused \"from json: line 1: n: '99999999999999999999' is out of int range (int64) — declare the field DNode to keep its digits (a float would round them)\""
+                    "[\"{\\\"x\\\": 1}\"] |> from json {| x: float |} |> reads \"{ x = 1.0 }\""
+                    "[\"{\\\"x\\\": 1e400}\"] |> from json {| x: float |} |> try result |> refused \"from json: line 1: x: expected float, got '1e400'\""
+                    "[\"{\\\"x\\\": 1e400}\"] |> from json {| x: DNode |} |> try result |> refused \"from json: line 1: x: number 1e400 is out of float range\""
+                    "[\"{\\\"x\\\": 99999999999999999999}\"] |> from json {| x: DNode |} |> to json |> reads \"[\\\"{\\\\\\\"x\\\\\\\":99999999999999999999}\\\"]\""
+                ])
+                "binder"
+        }
+        test
+            "a tag is a string in a typed document; a codec takes a JSON string as text and a JSON number as its integer" {
+            runs
+                (script [
+                    "[\"{\\\"kind\\\": 1}\"] |> from json Ev |> try result |> refused \"from json: line 1: tag field 'kind' (Ev) expects a string\""
+                    "[\"{\\\"kind\\\": \\\"Sideways\\\"}\"] |> from json Ev |> try result |> refused \"from json: line 1: tag 'kind' is 'Sideways', which matches no case of Ev (cases: Up, Down)\""
+                    "[\"{\\\"at\\\": 1}\"] |> from json Ev |> try result |> refused \"from json: line 1: missing tag field 'kind' (Ev)\""
+                    "[\"kind = 1\"] |> from toml Ev |> try result |> refused \"from toml: line 1: tag field 'kind' (Ev) expects a string scalar\""
+                    "[\"{\\\"at\\\": 5, \\\"took\\\": 3}\"] |> from json Coded |> try result |> refused \"from json: line 1: at: [<Iso8601>] reads an ISO 8601 string, got a number\""
+                    "[\"{\\\"at\\\": \\\"2024-03-01T10:00:00Z\\\", \\\"took\\\": \\\"3\\\"}\"] |> from json Coded |> try result |> refused \"from json: line 1: took: [<Millis>] reads milliseconds (an integer), got '3'\""
+                    "[\"{\\\"at\\\": \\\"2024-03-01T10:00:00Z\\\", \\\"took\\\": 1.5}\"] |> from json Coded |> try result |> refused \"from json: line 1: took: [<Millis>] reads an integer, got 1.5\""
+                    "[\"{\\\"at\\\": \\\"2024-03-01T10:00:00Z\\\", \\\"took\\\": true}\"] |> from json Coded |> try result |> refused \"from json: line 1: took: expected a [<Millis>] string or number, got a boolean\""
+                ])
+                "binder"
+        }
+        test
+            "a repeated key last-wins at its first position [D:mapping-dupkeys]; an anonymous shape takes the wire's order [D:record-order]" {
+            runs
+                (script [
+                    "[\"{\\\"n\\\": 1, \\\"n\\\": 2, \\\"tags\\\": [\\\"a\\\"]}\"] |> from json Inner |> reads \"{ n = 2; tags = [\\\"a\\\"] }\""
+                    "[\"{\\\"m\\\": {\\\"b\\\": 1, \\\"a\\\": 2, \\\"b\\\": 3}}\"] |> from json {| m: seq<string * int> |} |> reads \"{ m = [(\\\"b\\\", 3); (\\\"a\\\", 2)] }\""
+                    "[\"{\\\"b\\\": 1, \\\"a\\\": \\\"x\\\"}\"] |> from json {| a: string; b: int |} |> reads \"{ b = 1; a = \\\"x\\\" }\""
+                ])
+                "binder"
+        }
+        test
+            "the teaching the binder gained reaches yaml and toml: a decimal in an int field, a boolean in a number field" {
+            runs
+                (script [
+                    "[\"n: 1.5\"] |> from yaml Inner |> try result |> refused \"from yaml: line 1: expected int, got '1.5' — declare the field float to read a decimal\""
+                    "[\"n = true\"; \"tags = []\"] |> from toml Inner |> try result |> refused \"from toml: line 1: expected int, got a boolean\""
+                ])
+                "binder"
         }
     ]

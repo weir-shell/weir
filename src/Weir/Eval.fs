@@ -3384,43 +3384,6 @@ let yamlCoreNonFinite (raw: string) =
     | ".NAN" -> true
     | _ -> false
 
-let private jsonLastWins (o: System.Text.Json.JsonElement) : (string * System.Text.Json.JsonElement) list =
-    let props = o.EnumerateObject() |> List.ofSeq
-    let last = props |> List.map (fun p -> p.Name, p.Value) |> Map.ofList
-
-    props
-    |> List.map (fun p -> p.Name)
-    |> List.distinct
-    |> List.map (fun k -> k, last[k])
-
-let rec private jsonYamlNode (where: string) (e: System.Text.Json.JsonElement) : Value =
-    match e.ValueKind with
-    | System.Text.Json.JsonValueKind.Object ->
-        VUnion(
-            "DMap",
-            Some(
-                VSeq(
-                    jsonLastWins e
-                    |> List.map (fun (k, v) -> VTuple [ VStr k; jsonYamlNode where v ])
-                )
-            )
-        )
-    | System.Text.Json.JsonValueKind.Array ->
-        VUnion("DSeq", Some(VSeq(e.EnumerateArray() |> Seq.map (jsonYamlNode where) |> List.ofSeq)))
-    | System.Text.Json.JsonValueKind.String -> VUnion("DStr", Some(VStr(e.GetString())))
-    | System.Text.Json.JsonValueKind.True -> VUnion("DBool", Some(VBool true))
-    | System.Text.Json.JsonValueKind.False -> VUnion("DBool", Some(VBool false))
-    | System.Text.Json.JsonValueKind.Number ->
-        let raw = e.GetRawText()
-
-        match System.Int64.TryParse raw with
-        | true, n -> VUnion("DInt", Some(VInt n))
-        | _ ->
-            match parseFloat raw with
-            | Ok f -> yamlFloatNode raw f
-            | Error _ -> failwith $"{where}: number {quoteData raw} is out of float range"
-    | _ -> VUnion("DNull", None)
-
 // a mapping's keys are unique on the wire [D:mapping-dupkeys]: a pair
 // seq or DMap holding a key twice would write a document weir reads
 // last-wins (json) or refuses (yaml) — the writer refuses, naming it
@@ -3645,30 +3608,6 @@ let private jsonLine
 
         System.Text.Encoding.UTF8.GetString buffer.WrittenSpan)
 
-let private jsonKindName (k: System.Text.Json.JsonValueKind) : string =
-    match k with
-    | System.Text.Json.JsonValueKind.Array -> "array"
-    | System.Text.Json.JsonValueKind.Number -> "number"
-    | System.Text.Json.JsonValueKind.String -> "string"
-    | System.Text.Json.JsonValueKind.True
-    | System.Text.Json.JsonValueKind.False -> "boolean"
-    | System.Text.Json.JsonValueKind.Null -> "null"
-    | System.Text.Json.JsonValueKind.Object -> "object"
-    | _ -> "non-object"
-
-// the value a field met, in weir's words beside a weir type — never
-// System.Text.Json's enum names (`True`, `String`) [D:json-boundary]
-let private jsonGotWord (k: System.Text.Json.JsonValueKind) : string =
-    match k with
-    | System.Text.Json.JsonValueKind.True
-    | System.Text.Json.JsonValueKind.False -> "bool"
-    | System.Text.Json.JsonValueKind.String -> "string"
-    | System.Text.Json.JsonValueKind.Number -> "a number"
-    | System.Text.Json.JsonValueKind.Array -> "an array"
-    | System.Text.Json.JsonValueKind.Object -> "an object"
-    | System.Text.Json.JsonValueKind.Null -> "null"
-    | _ -> "nothing"
-
 // ---- validated types [D:validated-types] ---------------------------------
 
 /// every validated type's derived `create`, by the declaration's id: the
@@ -3706,14 +3645,6 @@ let runCreate (id: string) (payload: Value) : Result<Value, string> =
         | ex -> Error ex.Message
     | _ -> unreachable $"validated type {id} is used before its declaration ran"
 
-/// a boundary's located validation failure: the who prefix, the path
-/// (field, element, flag or variable), the validator's own message
-let private validationFailed (who: string) (path: string) (msg: string) : 'a =
-    if path = "" then
-        failwith $"{who}: {msg}"
-    else
-        failwith $"{who}: {path}: {msg}"
-
 // a refusal that quotes nothing the document chose: the guard on a
 // Secret-holding read keeps it whole, and rewrites every other
 // [D:from-secret-excerpt]
@@ -3721,409 +3652,6 @@ let private refuse (msg: string) : 'a =
     let e = Failure msg
     e.Data["weir.refusal"] <- true
     raise e
-
-/// one object document/element -> one row of `def`. `who` names the
-/// adapter in every message ("from json" / "from jsonl") and `shown`
-/// is the input to cite — the line for jsonl, a snippet for a joined
-/// document [D:from-jsonl]
-/// parse one document and read it under the declared shape: wantSeq
-/// demands a top-level array (one row per element), otherwise an
-/// object — the type decides what the top level must be, never the
-/// input [D:from-json-seq]
-let private jsonDocRead
-    (who: string)
-    (wantSeq: bool)
-    (wantMap: bool)
-    (top: JsonTop)
-    (defs: Map<string, RecordDef>)
-    (udefs: Map<string, UnionDef>)
-    (holdsSecret: bool)
-    (shown: string)
-    (text: string)
-    : Value =
-    // a key the document chose is its text, as the excerpt is
-    // [D:from-secret-excerpt]
-    let keyed (k: string) =
-        if holdsSecret then "[…]" else $"[\"{k}\"]"
-
-    use doc =
-        match parseJsonBounded text with
-        | Ok d -> d
-        // never System.Text.Json's words [D:json-boundary]
-        | Error(Some why) -> refuse $"{who}: valid JSON, but {why}: {shown}"
-        | Error None -> refuse $"{who}: not valid JSON: {shown}"
-
-    let root = doc.RootElement
-
-    // read a scalar of type `scalarTy` from an already-fetched, non-null
-    // property [D:json-option]
-    let readScalar (name: string) (scalarTy: Ty) (prop: System.Text.Json.JsonElement) =
-        match scalarTy, prop.ValueKind with
-        | TInt, System.Text.Json.JsonValueKind.Number ->
-            match prop.TryGetInt64() with
-            | true, n -> VInt n
-            | _ ->
-                // TryGetInt64 fails for both decimals and integer-shaped
-                // overflow — the raw token tells them apart, so the message
-                // never calls 99999999999999999999 "a decimal"
-                // [D:format-surface-json]
-                let raw = prop.GetRawText()
-
-                if raw.Contains '.' || raw.Contains 'e' || raw.Contains 'E' then
-                    failwith $"{who}: field '{name}' expected int, got a decimal number — declare it float"
-                else
-                    // a float would round it [D:yaml-node-bigint]
-                    failwith
-                        $"{who}: field '{name}': {excerpt raw} is out of int range (int64) — declare it DNode to keep its digits (a float would round them)"
-        | TFloat, System.Text.Json.JsonValueKind.Number ->
-            // integer-shaped numbers widen here [D:floats-boundaries]:
-            // JSON has one number type, and this is a parse, not weir
-            // arithmetic, so the no-implicit-widening rule does not
-            // apply
-            let d = prop.GetDouble()
-
-            if System.Double.IsFinite d then
-                VFloat(if d = 0.0 then 0.0 else d)
-            else
-                failwith $"{who}: field '{name}': number out of float range"
-        | TStr, System.Text.Json.JsonValueKind.String -> VStr(prop.GetString())
-        // reading into a Secret wraps on the way in [D:secret-read]
-        | TSecret, System.Text.Json.JsonValueKind.String -> VSecret(prop.GetString())
-        // the document holds the secret: never echo it
-        | TSecret, kind -> failwith $"{who}: field '{name}' expected a string (Secret), got {jsonGotWord kind}"
-        | TUuid, System.Text.Json.JsonValueKind.String ->
-            match parseUuid (prop.GetString()) with
-            | Ok g -> VUuid g
-            | Error e -> failwith $"{who}: field '{name}': {e}"
-        | TBool, System.Text.Json.JsonValueKind.True -> VBool true
-        | TBool, System.Text.Json.JsonValueKind.False -> VBool false
-        | ty, kind -> refuse $"{who}: field '{name}' expected {formatTy ty}, got {jsonGotWord kind} in: {shown}"
-
-    // the recursive reader [D:recursive-fields]: nested objects
-    // convert through `defs` (the check-time closure — eval has no
-    // env), arrays through the element type; Option means the same
-    // thing at every depth (null -> None), and paths name the location
-    let rec readValue (name: string) (ty: Ty) (prop: System.Text.Json.JsonElement) : Value =
-        match ty with
-        | TNamed("Option", [ inner ]) ->
-            if prop.ValueKind = System.Text.Json.JsonValueKind.Null then
-                VUnion("None", None)
-            else
-                VUnion("Some", Some(readValue name inner prop))
-        | TSeq(TTuple [ TStr; v ]) ->
-            // the open mapping (yaml's seq<string * _> rule at the
-            // json boundary [D:repl-infer]): a JSON object whose keys
-            // are data reads as pairs in document order. An empty
-            // array reads as the empty mapping too
-            // [D:json-empty-mapping]; a populated array still refuses.
-            if
-                prop.ValueKind = System.Text.Json.JsonValueKind.Array
-                && prop.GetArrayLength() = 0
-            then
-                VSeq Seq.empty
-            elif prop.ValueKind <> System.Text.Json.JsonValueKind.Object then
-                refuse
-                    $"{who}: field '{name}' expected an object ({formatTy ty}), got {jsonKindName prop.ValueKind} in: {shown}"
-            else
-                // forced before the document disposes; a repeated key
-                // last-wins at its first position [D:mapping-dupkeys]
-                jsonLastWins prop
-                |> List.map (fun (k, el) -> VTuple [ VStr k; readValue $"{name}{keyed k}" v el ])
-                |> List.toSeq
-                |> VSeq
-        | TSeq elem ->
-            if prop.ValueKind <> System.Text.Json.JsonValueKind.Array then
-                refuse
-                    $"{who}: field '{name}' expected an array ({formatTy ty}), got {jsonKindName prop.ValueKind} in: {shown}"
-
-            // forced before the document disposes; paths index from zero
-            // [D:paths-zero-based]
-            prop.EnumerateArray()
-            |> Seq.mapi (fun i el -> readValue $"{name}[{i}]" elem el)
-            |> List.ofSeq
-            |> List.toSeq
-            |> VSeq
-        | TNamed("Map", [ TStr; inner ]) ->
-            // the ID-keyed object [D:map-string]: every property value
-            // reads as the map's value type; duplicate keys last-win
-            // (System.Text.Json's own lookup, the stated boundary
-            // rule)
-            if prop.ValueKind <> System.Text.Json.JsonValueKind.Object then
-                refuse
-                    $"{who}: field '{name}' expected an object ({formatTy ty}), got {jsonKindName prop.ValueKind} in: {shown}"
-
-            prop.EnumerateObject()
-            |> Seq.fold (fun m p -> Map.add (VStr p.Name) (readValue $"{name}{keyed p.Name}" inner p.Value) m) Map.empty
-            |> VMap
-        | TNamed("DNode", []) -> jsonYamlNode $"{who}: field '{name}'" prop
-        | TNamed(n, []) when defs.ContainsKey n ->
-            if prop.ValueKind <> System.Text.Json.JsonValueKind.Object then
-                refuse $"{who}: field '{name}' expected an object ({n}), got {jsonKindName prop.ValueKind} in: {shown}"
-
-            objRow $"{name}." defs[n] prop
-        // a validated type reads its payload, then runs `create`
-        // [D:validated-types]; the path is the field's
-        | TNamed(n, []) when udefs.ContainsKey n && udefs[n].Validated.IsSome ->
-            match udefs[n].Cases with
-            | [ (_, Some payloadTy) ] ->
-                match runCreate udefs[n].Validated.Value (readValue name payloadTy prop) with
-                | Ok v -> v
-                | Error msg -> validationFailed who name msg
-            | _ -> unreachable "checkDecl admits validate on one case with a payload"
-        | TNamed(n, []) when udefs.ContainsKey n ->
-            if prop.ValueKind <> System.Text.Json.JsonValueKind.Object then
-                refuse $"{who}: field '{name}' expected an object ({n}), got {jsonKindName prop.ValueKind} in: {shown}"
-
-            readUnion $"{name}." udefs[n] prop
-        | scalarTy -> readScalar name scalarTy prop
-
-    // the tag dispatch [D:wire-unions]: the discriminator field picks
-    // the case, and the whole object reads as its payload record (the
-    // tag sits among the fields — internal tagging, the ecosystem's
-    // shape); an unmatched value takes the [<Other>] fallback or
-    // refuses naming the cases; a missing tag field is a malformed
-    // document, never Other's
-    and readUnion (prefix: string) (udef: UnionDef) (root: System.Text.Json.JsonElement) : Value =
-        let tagField = udef.Tag |> Option.defaultValue "?"
-        let mutable prop = Unchecked.defaultof<System.Text.Json.JsonElement>
-
-        if not (root.TryGetProperty(tagField, &prop)) then
-            refuse $"{who}: missing tag field '{prefix}{tagField}' ({udef.Name}) in: {shown}"
-        elif prop.ValueKind <> System.Text.Json.JsonValueKind.String then
-            refuse
-                $"{who}: tag field '{prefix}{tagField}' ({udef.Name}) expected a string, got {jsonKindName prop.ValueKind} in: {shown}"
-        else
-            let tagValue = prop.GetString()
-
-            match
-                udef.Cases
-                |> List.tryFind (fun (c, _) -> Some c <> udef.OtherCase && Types.caseWire udef c = tagValue)
-            with
-            | Some(c, Some(TNamed(pn, []))) -> VUnion(c, Some(objRow prefix defs[pn] root))
-            | Some(c, None) -> VUnion(c, None)
-            | Some(c, Some ty) -> unreachable $"the declaration law rejects case '{c}' of {formatTy ty}"
-            | None ->
-                match udef.OtherCase with
-                | Some oc ->
-                    let hasPayload = udef.Cases |> List.exists (fun (c, p) -> c = oc && p.IsSome)
-
-                    VUnion(oc, (if hasPayload then Some(VStr tagValue) else None))
-                | None ->
-                    let cases =
-                        udef.Cases
-                        |> List.map (fun (c, _) -> Types.caseWire udef c)
-                        |> String.concat ", "
-
-                    let is =
-                        if holdsSecret then
-                            ""
-                        else
-                            $" is '{quoteData tagValue}', which"
-
-                    refuse
-                        $"{who}: tag '{prefix}{tagField}'{is} matches no case of {udef.Name} (cases: {cases}) in: {shown}"
-
-    // one object element -> one row (the param shadows the document
-    // root on purpose: the field readers below say `root` either way);
-    // `prefix` is the dotted path above this object ("" at the top)
-    and objRow (prefix: string) (rdef: RecordDef) (root: System.Text.Json.JsonElement) =
-        let readField (name: string, ty: Ty) =
-            let shownName = prefix + name
-            // the wire key [D:wire-keys]: [<Wire "type">] kind reads
-            // the document's "type"; paths keep the weir field name
-            let wire = Types.wireName rdef name
-            let mutable prop = Unchecked.defaultof<System.Text.Json.JsonElement>
-            let present = root.TryGetProperty(wire, &prop)
-            let isNull = present && prop.ValueKind = System.Text.Json.JsonValueKind.Null
-
-            // a coded field reads through its codec [D:wire-codecs]; the
-            // Option/missing/null rules below are unchanged
-            let readV (ty: Ty) (p: System.Text.Json.JsonElement) =
-                match Types.fieldCodec rdef name with
-                | None -> readValue shownName ty p
-                | Some c ->
-                    let where = $"{who}: field '{shownName}'"
-
-                    let one (e: System.Text.Json.JsonElement) =
-                        match e.ValueKind with
-                        | System.Text.Json.JsonValueKind.String -> decodeCoded where c (Some(e.GetString())) None
-                        | System.Text.Json.JsonValueKind.Number ->
-                            match e.TryGetInt64() with
-                            | true, n -> decodeCoded where c None (Some n)
-                            | _ ->
-                                failwith
-                                    $"{where}: [<{codecName c}>] reads an integer, got {quoteData (e.GetRawText())}"
-                        | k -> failwith $"{where}: [<{codecName c}>] expects a string or a number, got {jsonKindName k}"
-
-                    match ty, p.ValueKind with
-                    | TSeq _, System.Text.Json.JsonValueKind.Array ->
-                        VSeq(p.EnumerateArray() |> Seq.map one |> List.ofSeq)
-                    | TSeq _, k -> failwith $"{where}: expected an array, got {jsonKindName k}"
-                    | _ -> one p
-
-            let value =
-                match ty with
-                // an Option field: missing key or explicit null -> None;
-                // present -> Some (readValue keeps the rule at depth)
-                | TNamed("Option", [ inner ]) ->
-                    if not present || isNull then
-                        VUnion("None", None)
-                    else
-                        VUnion("Some", Some(readV inner prop))
-                // a required field: missing or null both fail, and the
-                // message names the fix (a missing array is an error
-                // too: absence is Option's job, [] is not guessed)
-                | _ when not present ->
-                    let wireNote = if wire <> name then $" (wire key \"{wire}\")" else ""
-
-                    // the error suggests the Option repair (as
-                    // from-table does): a type drafted from a sample
-                    // only sees what the sample had [D:schema-types]
-                    refuse
-                        $"{who}: missing field '{shownName}'{wireNote} in: {shown} — if the field is sometimes absent, declare it Option<{formatTy ty}>; a type drafted from a sample only sees what the sample had"
-                // a null is a `DNode` like any other, as `from yaml`
-                // reads it [D:json-yaml-field]
-                | TNamed("DNode", []) when isNull -> VUnion("DNull", None)
-                | _ when isNull ->
-                    refuse
-                        $"{who}: field '{shownName}' is null; declare it Option<{formatTy ty}> to allow it, in: {shown}"
-                | _ -> readV ty prop
-
-            name, value
-
-        // fields read in declaration order; an anonymous shape takes
-        // the wire's order instead [D:record-order] — the one place
-        // order comes from data, which is what makes read-modify-write
-        // roundtrips hold for shapes the author never declared
-        let fields = rdef.Fields |> List.map readField
-
-        let ordered =
-            if rdef.Name.StartsWith "{|" then
-                let wireIndex (k: string) =
-                    root.EnumerateObject()
-                    |> Seq.tryFindIndex (fun p -> p.Name = k)
-                    |> Option.defaultValue System.Int32.MaxValue
-
-                fields |> List.sortBy (fst >> wireIndex)
-            else
-                fields
-
-        VRecord(rdef.Name, ordered)
-
-    // record and tagged-union tops read the same way at every position
-    // below — one element, one dispatch [D:wire-unions]
-    let topName =
-        match top with
-        | TopRec d -> d.Name
-        | TopUnion u -> u.Name
-        | TopValue ty -> formatTy ty
-
-    let readTopEl (prefix: string) (el: System.Text.Json.JsonElement) =
-        match top with
-        | TopRec d -> objRow prefix d el
-        | TopUnion u -> readUnion prefix u el
-        // a validated type in the slot [D:validated-types]: the path
-        // drops the trailing dot a record prefix carries
-        | TopValue ty -> readValue (prefix.TrimEnd '.') ty el
-
-    match top with
-    // a validated type's document [D:validated-types]: one value, or an
-    // array of them — the payload's JSON kind, not necessarily an object
-    | TopValue ty when not wantMap ->
-        match wantSeq, root.ValueKind with
-        | true, System.Text.Json.JsonValueKind.Array ->
-            root.EnumerateArray()
-            |> Seq.mapi (fun i el -> readTopEl $"[{i}]." el)
-            |> List.ofSeq
-            |> List.toSeq
-            |> VSeq
-        | true, k ->
-            refuse
-                $"{who}: the top level is a JSON {jsonKindName k}, but the declared type is seq<{topName}>, in: {shown}"
-        | false, _ -> readTopEl "" root
-    | TopValue ty when wantMap ->
-        // a non-record value type [D:map-values]: each property reads
-        // as a Map<string, V> field's values do, paths through the key
-        match root.ValueKind with
-        | System.Text.Json.JsonValueKind.Object ->
-            root.EnumerateObject()
-            |> Seq.fold (fun m p -> Map.add (VStr p.Name) (readValue (keyed p.Name) ty p.Value) m) Map.empty
-            |> VMap
-        | k ->
-            refuse
-                $"{who}: the top level is a JSON {jsonKindName k}, but the declared type is Map<string, {topName}>, in: {shown}"
-    | _ ->
-
-        if wantMap then
-            // the ID-keyed object [D:map-string]: the top level is the map
-            // — each property value reads as one row; duplicate keys
-            // last-win
-            match root.ValueKind with
-            | System.Text.Json.JsonValueKind.Object ->
-                root.EnumerateObject()
-                |> Seq.fold
-                    (fun m p ->
-                        if p.Value.ValueKind <> System.Text.Json.JsonValueKind.Object then
-                            let key = if holdsSecret then "a key" else $"key \"{p.Name}\""
-
-                            refuse
-                                $"{who}: {key} expected an object ({topName}), got {jsonKindName p.Value.ValueKind} in: {shown}"
-
-                        Map.add (VStr p.Name) (readTopEl $"{keyed p.Name}." p.Value) m)
-                    Map.empty
-                |> VMap
-            | System.Text.Json.JsonValueKind.Array ->
-                refuse
-                    $"{who}: the top level is a JSON array, but the declared type is Map<string, {topName}> — declare seq<{topName}> to read an array, in: {shown}"
-            | k ->
-                refuse
-                    $"{who}: the top level is a JSON {jsonKindName k}, but the declared type is Map<string, {topName}>, in: {shown}"
-        else
-
-            match wantSeq, root.ValueKind with
-            | false, System.Text.Json.JsonValueKind.Object -> readTopEl "" root
-            | true, System.Text.Json.JsonValueKind.Array ->
-                root.EnumerateArray()
-                |> Seq.mapi (fun i el ->
-                    if el.ValueKind <> System.Text.Json.JsonValueKind.Object then
-                        refuse
-                            $"{who}: array element [{i}] is a JSON {jsonKindName el.ValueKind}, not an object, in: {shown}"
-                    else
-                        readTopEl $"[{i}]." el)
-                // forced before the document disposes; then seq for the ctor
-                |> List.ofSeq
-                |> List.toSeq
-                |> VSeq
-            | true, System.Text.Json.JsonValueKind.Object ->
-                refuse
-                    $"{who}: expected an array (the declared type is seq<{topName}>); got an object — write from json {topName}, in: {shown}"
-            | true, k ->
-                refuse
-                    $"{who}: the top level is a JSON {jsonKindName k}, but the declared type is seq<{topName}>, in: {shown}"
-            | false, System.Text.Json.JsonValueKind.Array when who = "from json" ->
-                // the suggested seq<T> spelling exists, so the message can
-                // point at it
-                refuse
-                    $"{who}: the top level is a JSON array, not an object — declare seq<{topName}> to read it, in: {shown}"
-            | false, k ->
-                let contract =
-                    if who = "from json" then
-                        "from json T reads one object document"
-                    else
-                        "from jsonl T reads one object per element"
-
-                refuse $"{who}: the top level is a JSON {jsonKindName k}, not an object — {contract}, in: {shown}"
-
-// a string's decode is the one InvalidOperationException a parsed
-// document can still raise: an escape naming a lone surrogate
-// (`"\ud800"`) is valid JSON grammar but not text — named in weir's
-// words, never System.Text.Json's [D:json-boundary]
-let private jsonDoc who wantSeq wantMap top defs udefs holdsSecret (shown: string) text =
-    try
-        jsonDocRead who wantSeq wantMap top defs udefs holdsSecret shown text
-    with :? System.InvalidOperationException ->
-        refuse
-            $"{who}: a string escape is a lone surrogate (\\uD800-\\uDFFF without its pair), which is not text, in: {shown}"
 
 // a document snippet for error messages: whole if short, truncated if
 // not (a joined body can be megabytes; the message stays a message)
@@ -4951,35 +4479,6 @@ and private fromAdapterRaw
         if holdsSecret then secretExcerpt else quoteData excerpt
 
     match fmt with
-    // one document -> T: join the elements back into the text they
-    // came from (a pretty-printed body pipes straight in) [D:from-jsonl]
-    | "json" ->
-        VBuiltin(fun v ->
-            match v with
-            | VSeq lines ->
-                let text = lines |> Seq.map (lineText "from") |> String.concat "\n"
-
-                if text.Trim() = "" then
-                    refuse "from json: empty input — expected one JSON document"
-
-                jsonDoc "from json" seqOf mapOf top defs udefs holdsSecret (cite (jsonSnippet text)) text
-            | v -> unreachable $"the checker rejects 'from' on {formatValue v}")
-    // one document per element -> seq<T> (NDJSON, `to json`'s shape)
-    | "jsonl" ->
-        VBuiltin(fun v ->
-            match v with
-            | VSeq lines ->
-                // a blank line separates nothing — a trailing newline
-                // (a file's last line, `printf '…\n\n'`) is not a document
-                VSeq(
-                    lines
-                    |> Seq.choose (fun l ->
-                        match l with
-                        | VStr s when s.Trim() = "" -> None
-                        | VStr s -> Some(jsonDoc "from jsonl" false false top defs udefs holdsSecret (cite s) s)
-                        | v -> unreachable $"the checker rejects 'from' on non-string elements: {formatValue v}")
-                )
-            | v -> unreachable $"the checker rejects 'from' on {formatValue v}")
     // one document -> T, reading the root element [D:from-xml]; the
     // lines join back into the text they came from, as json does
     | "xml" ->
@@ -5097,6 +4596,22 @@ let rec yamlNodeValue (node: Yaml.Node) : Value =
             )
         )
 
+// a binder refusal on its way out [D:validated-types]: the path grows
+// as it passes each mapping field and sequence item, and the adapter's
+// entry point turns it into its located error
+// `place` is the path without the document's own text: a mapping key
+// read as data is `[…]` there [D:from-secret-excerpt]
+// `pathed`: the yaml and toml edges cite the path beside the line — a
+// validator's refusal; the rest are located by their line alone
+// `bare`: the message quotes nothing the document chose [D:json-binder]
+exception private YamlInvalid of path: string * place: string * line: int * pathed: bool * bare: bool * msg: string
+
+let private yamlRefuse (line: int) (msg: string) : 'a =
+    raise (YamlInvalid("", "", line, false, false, msg))
+
+let private yamlRefuseBare (line: int) (msg: string) : 'a =
+    raise (YamlInvalid("", "", line, false, true, msg))
+
 // ruling R3 [D:yaml-number-text]: a typed read of a leading-zero
 // literal refuses — 1.2 reads decimal, the 1.1 readers beside weir
 // (PyYAML, kubectl) do not; `asInt` offers the 0o spelling, which a
@@ -5121,19 +4636,9 @@ let private yamlLeadingZeroRefusal (line: int) (raw: string) (asInt: bool) : Val
         else
             "a string", ""
 
-    failwith
-        $"from yaml: line {line}: '{quoteData raw}' has a leading zero — YAML 1.2 (weir) reads decimal {n}, YAML 1.1 readers (PyYAML, kubectl) read it as {theirs}; write {octal}{n} for decimal, or quote it for a string"
-
-// a yaml/toml validation failure on its way out [D:validated-types]: the
-// path grows as it passes each mapping field and sequence item, and the
-// adapter's entry point turns it into its located error
-// `place` is the path without the document's own text: a mapping key
-// read as data is `[…]` there [D:from-secret-excerpt]
-exception private YamlInvalid of path: string * place: string * line: int * msg: string
-
-// a node built in weir has no line [D:from-node]: its failures carry 0,
-// and the path is what locates them
-let private lineless = "from yaml: line 0: "
+    yamlRefuse
+        line
+        $"'{quoteData raw}' has a leading zero — YAML 1.2 (weir) reads decimal {n}, YAML 1.1 readers (PyYAML, kubectl) read it as {theirs}; write {octal}{n} for decimal, or quote it for a string"
 
 let private yamlUnderAs (seg: string) (shown: string) (f: unit -> Value) : Value =
     let joined (seg: string) (path: string) =
@@ -5143,32 +4648,74 @@ let private yamlUnderAs (seg: string) (shown: string) (f: unit -> Value) : Value
 
     try
         f ()
-    with
-    | YamlInvalid(path, place, line, msg) -> raise (YamlInvalid(joined seg path, joined shown place, line, msg))
-    | Failure msg when msg.StartsWith lineless -> raise (YamlInvalid(seg, shown, 0, msg.Substring lineless.Length))
+    with YamlInvalid(path, place, line, pathed, bare, msg) ->
+        raise (YamlInvalid(joined seg path, joined shown place, line, pathed, bare, msg))
 
 let private yamlUnder (seg: string) (f: unit -> Value) : Value = yamlUnderAs seg seg f
 
-/// a yaml-family conversion with its validation failures located: the
-/// line, the field path, the validator's message
+/// a yaml-family conversion with its refusals located: the line, and for
+/// a validator's the field path
 let private yamlLocated (who: string) (f: unit -> Value) : Value =
     try
         f ()
-    with YamlInvalid(path, _, line, msg) ->
-        let at = if path = "" then "" else $"{path}: "
+    with YamlInvalid(path, _, line, pathed, _, msg) ->
+        let at = if pathed && path <> "" then $"{path}: " else ""
         failwith $"{who}: line {line}: {at}{msg}"
 
-// `localDate line raw`: is this scalar an offset-less TOML datetime
-// [D:toml-local-instant] — false for every yaml read
-// `typedScalars`: the document's scalars carry their type (TOML) — an
-// unquoted one is a number or boolean, never text [D:toml-string-strict]
-let rec private yamlConvertWith
-    (localDate: int -> string -> bool)
-    (typedScalars: bool)
-    (shape: Yaml.Shape)
-    (node: Yaml.Node)
-    : Value =
-    let yamlConvert = yamlConvertWith localDate typedScalars
+// what the one binder is told about the document's format
+// [D:json-binder]
+type private Dialect = {
+    // is this scalar an offset-less TOML datetime [D:toml-local-instant]
+    LocalDate: int -> string -> bool
+    // the document's scalars carry their type (TOML, JSON) — an unquoted
+    // one is a number or boolean, never text [D:toml-string-strict]
+    Typed: bool
+    Json: bool
+    // the format's word for a scalar its spelling makes a string
+    Quoted: string
+    // what follows the refusal of an unquoted scalar in a string field
+    Unquoted: string
+}
+
+let private yamlDialect = {
+    LocalDate = fun _ _ -> false
+    Typed = false
+    Json = false
+    Quoted = "a quoted scalar"
+    Unquoted = ""
+}
+
+// a JSON subtree as a `DNode` [D:json-yaml-field]: a number is DInt when
+// integer-shaped and in range, else DFloat
+let rec private jsonNodeValue (node: Yaml.Node) : Value =
+    match node with
+    | Yaml.NMap(entries, _) ->
+        VUnion(
+            "DMap",
+            Some(
+                VSeq(
+                    entries
+                    |> List.map (fun (k, v) -> VTuple [ VStr k; jsonNodeValue v ])
+                    |> List.toSeq
+                )
+            )
+        )
+    | Yaml.NSeq(items, _) -> VUnion("DSeq", Some(VSeq(items |> List.map jsonNodeValue |> List.toSeq)))
+    | Yaml.NScalar(s, true, _) -> VUnion("DStr", Some(VStr s))
+    | Yaml.NScalar("true", false, _) -> VUnion("DBool", Some(VBool true))
+    | Yaml.NScalar("false", false, _) -> VUnion("DBool", Some(VBool false))
+    | Yaml.NScalar(raw, false, line) ->
+        match System.Int64.TryParse raw with
+        | true, n -> VUnion("DInt", Some(VInt n))
+        | _ ->
+            match parseFloat raw with
+            | Ok f -> yamlFloatNode raw f
+            | Error _ -> yamlRefuse line $"number {quoteData raw} is out of float range"
+    | Yaml.NNull _ -> VUnion("DNull", None)
+    | Yaml.NBlock _ -> unreachable "a JSON document holds no block scalar"
+
+let rec private yamlConvertWith (d: Dialect) (shape: Yaml.Shape) (node: Yaml.Node) : Value =
+    let yamlConvert = yamlConvertWith d
 
     match shape, node with
     // a validated type reads its payload, then runs `create`
@@ -5176,12 +4723,24 @@ let rec private yamlConvertWith
     | Yaml.SValid(_, id, inner), n ->
         match runCreate id (yamlConvert inner n) with
         | Ok v -> v
-        | Error msg -> raise (YamlInvalid("", "", Yaml.nodeLine n, msg))
+        | Error msg -> raise (YamlInvalid("", "", Yaml.nodeLine n, true, false, msg))
     | Yaml.SOpt _, Yaml.NNull _ -> VUnion("None", None)
     | Yaml.SOpt inner, n -> VUnion("Some", Some(yamlConvert inner n))
+    // a typed document's boolean is no number [D:toml-string-strict]
+    | (Yaml.SInt | Yaml.SFloat), Yaml.NScalar(("true" | "false"), false, line) when d.Typed ->
+        let want = if shape = Yaml.SInt then "int" else "float"
+        yamlRefuseBare line $"expected {want}, got a boolean"
+    | (Yaml.SInt | Yaml.SFloat | Yaml.SBool), Yaml.NScalar(_, true, line) when d.Json ->
+        let want =
+            match shape with
+            | Yaml.SInt -> "int"
+            | Yaml.SFloat -> "float"
+            | _ -> "bool"
+
+        yamlRefuseBare line $"expected {want}, got a string"
     | Yaml.SInt, Yaml.NScalar(raw, quoted, line) ->
         if quoted then
-            failwith $"from yaml: line {line}: a quoted scalar is a string; this field expects int"
+            yamlRefuseBare line $"{d.Quoted} is a string; this field expects int"
         else
             match System.Int64.TryParse raw with
             | true, _ when yamlLeadingZero raw -> yamlLeadingZeroRefusal line raw true
@@ -5190,26 +4749,30 @@ let rec private yamlConvertWith
                 match yamlCoreRadixInt raw with
                 | Some(Some n) -> VInt n
                 | Some None ->
-                    failwith
-                        $"from yaml: line {line}: '{quoteData raw}' is out of int range (int64) — declare the field DNode to keep its text"
+                    yamlRefuse
+                        line
+                        $"'{quoteData raw}' is out of int range (int64) — declare the field DNode to keep its text"
                 | None when integerShaped raw ->
-                    failwith
-                        $"from yaml: line {line}: '{quoteData raw}' is out of int range (int64) — declare the field DNode to keep its digits (a float would round them)"
-                | None -> failwith $"from yaml: line {line}: expected int, got '{quoteData raw}'"
+                    yamlRefuse
+                        line
+                        $"'{quoteData raw}' is out of int range (int64) — declare the field DNode to keep its digits (a float would round them)"
+                | None when (parseFloat raw).IsOk ->
+                    yamlRefuse line $"expected int, got '{quoteData raw}' — declare the field float to read a decimal"
+                | None -> yamlRefuse line $"expected int, got '{quoteData raw}'"
     | Yaml.SBool, Yaml.NScalar(raw, quoted, line) ->
         // exactly true/false (Env.load's rule: `yes`/`on`/`1` are
         // data, not booleans — the Norway problem cannot fire)
         if quoted then
-            failwith $"from yaml: line {line}: a quoted scalar is a string; this field expects bool"
+            yamlRefuseBare line $"{d.Quoted} is a string; this field expects bool"
         elif raw = "true" then
             VBool true
         elif raw = "false" then
             VBool false
         else
-            failwith $"from yaml: line {line}: expected bool (exactly true/false), got '{quoteData raw}'"
+            yamlRefuse line $"expected bool (exactly true/false), got '{quoteData raw}'"
     | Yaml.SFloat, Yaml.NScalar(raw, quoted, line) ->
         if quoted then
-            failwith $"from yaml: line {line}: a quoted scalar is a string; this field expects float"
+            yamlRefuseBare line $"{d.Quoted} is a string; this field expects float"
         else
             // parseFloat rejects non-finite; .inf/.nan get a dedicated
             // message — yaml can spell them, weir forbids the value
@@ -5223,58 +4786,65 @@ let rec private yamlConvertWith
             | "-inf"
             | "nan"
             | "-nan" ->
-                failwith
-                    $"from yaml: line {line}: '{quoteData raw}' is not representable — weir floats are finite (non-finite results raise; there is no value to read into)"
+                yamlRefuse
+                    line
+                    $"'{quoteData raw}' is not representable — weir floats are finite (non-finite results raise; there is no value to read into)"
             | _ ->
                 match parseFloat raw with
                 // a float field is no way around the int refusal
                 // [D:yaml-float-text]
                 | Ok f when yamlLeadingZero raw -> yamlLeadingZeroRefusal line raw false
                 | Ok f -> VFloat f
-                | Error _ -> failwith $"from yaml: line {line}: expected float, got '{quoteData raw}'"
-    | (Yaml.SStr | Yaml.SSecret), Yaml.NScalar(raw, false, line) when typedScalars ->
+                | Error _ -> yamlRefuse line $"expected float, got '{quoteData raw}'"
+    | (Yaml.SStr | Yaml.SSecret), Yaml.NScalar(raw, false, line) when d.Typed ->
         let got =
             if raw = "true" || raw = "false" then
                 "a boolean"
             else
                 "a number"
 
-        failwith
-            $"from yaml: line {line}: expected string, got {got} — a TOML string is quoted; quote the value, or declare the field's own type"
+        yamlRefuseBare line $"expected string, got {got}{d.Unquoted}"
     | Yaml.SStr, Yaml.NScalar(raw, _, _) -> VStr raw
     | Yaml.SSecret, Yaml.NScalar(raw, _, _) -> VSecret raw
-    | Yaml.SCodec Iso8601, Yaml.NScalar(raw, _, line) when localDate line raw ->
+    | Yaml.SCodec Iso8601, Yaml.NScalar(raw, _, line) when d.LocalDate line raw ->
         let what =
             if not (raw.Contains ':') then "a local date"
             elif not (raw.Contains '-') then "a local time"
             else "a local date-time"
 
-        failwith
-            $"from yaml: line {line}: {quoteData raw} is {what} — it has no offset, so it names no instant; write an offset date-time (2024-03-01T10:00:00Z, or +02:00 for the zone), or read it into a string field"
-    | Yaml.SCodec c, Yaml.NScalar(raw, quoted, line) ->
-        let num =
+        yamlRefuse
+            line
+            $"{quoteData raw} is {what} — it has no offset, so it names no instant; write an offset date-time (2024-03-01T10:00:00Z, or +02:00 for the zone), or read it into a string field"
+    // a JSON boolean is no codec's input: it takes the mismatch below
+    | Yaml.SCodec c, Yaml.NScalar(raw, quoted, line) when not (d.Json && not quoted && (raw = "true" || raw = "false")) ->
+        // a JSON number is its integer and no text, a JSON string its
+        // text and no integer [D:wire-codecs]
+        let text, num =
             match (if quoted then (false, 0L) else System.Int64.TryParse raw) with
-            | true, n -> Some n
-            | _ -> None
+            | true, n -> (if d.Json then None else Some raw), Some n
+            | _ when d.Json && not quoted -> yamlRefuse line $"[<{codecName c}>] reads an integer, got {quoteData raw}"
+            | _ -> Some raw, None
 
-        decodeCoded $"from yaml: line {line}" c (Some raw) num
+        let where = $"from yaml: line {line}"
+
+        try
+            decodeCoded where c text num
+        with Failure msg when msg.StartsWith(where + ": ") ->
+            yamlRefuse line (msg.Substring(where.Length + 2))
     | Yaml.SUuid, Yaml.NScalar(raw, _, line) ->
         match parseUuid raw with
         | Ok g -> VUuid g
-        | Error e -> failwith $"from yaml: line {line}: {e}"
+        | Error e -> yamlRefuse line e
     // blockness is quotedness's sibling [D:block-scalars]: a block
     // scalar is unambiguously a string
     | Yaml.SStr, Yaml.NBlock(text, _) -> VStr text
     | Yaml.SSecret, Yaml.NBlock(text, _) -> VSecret text
-    | Yaml.SInt, Yaml.NBlock(_, line) ->
-        failwith $"from yaml: line {line}: a block scalar is a string; this field expects int"
-    | Yaml.SFloat, Yaml.NBlock(_, line) ->
-        failwith $"from yaml: line {line}: a block scalar is a string; this field expects float"
-    | Yaml.SBool, Yaml.NBlock(_, line) ->
-        failwith $"from yaml: line {line}: a block scalar is a string; this field expects bool"
+    | Yaml.SInt, Yaml.NBlock(_, line) -> yamlRefuseBare line "a block scalar is a string; this field expects int"
+    | Yaml.SFloat, Yaml.NBlock(_, line) -> yamlRefuseBare line "a block scalar is a string; this field expects float"
+    | Yaml.SBool, Yaml.NBlock(_, line) -> yamlRefuseBare line "a block scalar is a string; this field expects bool"
     | Yaml.SRec(name, fields), Yaml.NMap(entries, line) ->
-        // extra keys are ignored (as in from-json); a missing or null
-        // required field suggests Option (matching json-option)
+        // extra keys are ignored; a missing or null required field
+        // suggests Option [D:json-option]
         let get fname =
             entries |> List.tryFind (fun (k, _) -> k = fname)
 
@@ -5289,23 +4859,39 @@ let rec private yamlConvertWith
                 match get wire, fshape with
                 | None, Yaml.SOpt _ -> fname, VUnion("None", None)
                 | None, (Yaml.SSeq _ | Yaml.SPairs _) -> fname, VSeq Seq.empty
+                | None, Yaml.SMap _ -> fname, VMap Map.empty
                 | None, _ ->
-                    failwith
-                        $"from yaml: line {line}: missing field '{fname}'{wireNote} in '{name}' — if the field is sometimes absent, declare it Option<…>; a type drafted from a sample only sees what the sample had"
+                    yamlRefuseBare
+                        line
+                        $"missing field '{fname}'{wireNote} in '{name}' — if the field is sometimes absent, declare it Option<…>; a type drafted from a sample only sees what the sample had"
                 | Some(_, Yaml.NNull l),
                   (Yaml.SInt | Yaml.SFloat | Yaml.SStr | Yaml.SSecret | Yaml.SBool | Yaml.SUuid | Yaml.SCodec _ | Yaml.SRec _ | Yaml.SValid _) ->
-                    failwith $"from yaml: line {l}: field '{fname}' is null; declare it Option<…> to allow it"
+                    yamlRefuseBare l $"field '{fname}' is null; declare it Option<…> to allow it"
                 | Some(_, v), _ -> fname, yamlUnder fname (fun () -> yamlConvert fshape v))
 
-        VRecord(name, fieldValues)
+        // an anonymous shape read from JSON takes the wire's order
+        // [D:record-order]
+        if d.Json && name.StartsWith "{|" then
+            let wireOf = fields |> List.map (fun (fname, wire, _) -> fname, wire) |> Map.ofList
+
+            let wireIndex (fname: string) =
+                entries
+                |> List.tryFindIndex (fun (k, _) -> k = wireOf[fname])
+                |> Option.defaultValue System.Int32.MaxValue
+
+            VRecord(name, fieldValues |> List.sortBy (fst >> wireIndex))
+        else
+            VRecord(name, fieldValues)
     // the tag dispatch [D:wire-unions]: the discriminator entry picks
     // the case, and the whole mapping reads as its payload record;
     // unmatched values take [<Other>] or refuse naming the cases; a
     // missing tag is a malformed document, never Other's
     | Yaml.SUnion(uname, tag, ucases, other), Yaml.NMap(entries, line) ->
         match entries |> List.tryFind (fun (k, _) -> k = tag) with
-        | None -> failwith $"from yaml: line {line}: missing tag field '{tag}' ({uname})"
-        | Some(_, Yaml.NScalar(tagValue, _, _)) ->
+        | None -> yamlRefuseBare line $"missing tag field '{tag}' ({uname})"
+        // a typed document's tag is a string, never a number
+        // [D:toml-string-strict]
+        | Some(_, Yaml.NScalar(tagValue, quoted, _)) when quoted || not d.Typed ->
             match ucases |> List.tryFind (fun (_, w, _) -> w = tagValue) with
             | Some(c, _, Some payloadShape) -> VUnion(c, Some(yamlConvert payloadShape node))
             | Some(c, _, None) -> VUnion(c, None)
@@ -5315,10 +4901,12 @@ let rec private yamlConvertWith
                 | None ->
                     let cases = ucases |> List.map (fun (_, w, _) -> w) |> String.concat ", "
 
-                    failwith
-                        $"from yaml: line {line}: tag '{tag}' is '{quoteData tagValue}', which matches no case of {uname} (cases: {cases})"
+                    yamlRefuse
+                        line
+                        $"tag '{tag}' is '{quoteData tagValue}', which matches no case of {uname} (cases: {cases})"
         | Some(_, n) ->
-            failwith $"from yaml: line {Yaml.nodeLine n}: tag field '{tag}' ({uname}) expects a string scalar"
+            let want = if d.Json then "a string" else "a string scalar"
+            yamlRefuseBare (Yaml.nodeLine n) $"tag field '{tag}' ({uname}) expects {want}"
     | Yaml.SSeq inner, Yaml.NSeq(items, _) ->
         VSeq(
             items
@@ -5336,10 +4924,51 @@ let rec private yamlConvertWith
             |> List.toSeq
         )
     | Yaml.SPairs _, Yaml.NNull _ -> VSeq Seq.empty
+    // JSON's empty array reads as the empty mapping
+    // [D:json-empty-mapping]
+    | Yaml.SPairs _, Yaml.NSeq([], _) when d.Json -> VSeq Seq.empty
+    // the ID-keyed object [D:map-string]
+    | Yaml.SMap inner, Yaml.NMap(entries, _) ->
+        entries
+        |> List.fold
+            (fun m (k, v) -> Map.add (VStr k) (yamlUnderAs $"[\"{k}\"]" "[…]" (fun () -> yamlConvert inner v)) m)
+            Map.empty
+        |> VMap
+    | Yaml.SMap _, Yaml.NNull _ -> VMap Map.empty
     // the opaque `DNode` field reads structure whole [D:yaml-empty-flow]
     // — an empty `{}` is DMap [], an empty `[]` is DSeq [], and any
     // node passes through
-    | Yaml.SNode, n -> yamlNodeValue n
+    | Yaml.SNode, n -> if d.Json then jsonNodeValue n else yamlNodeValue n
+    | shape, node when d.Json ->
+        let want =
+            match shape with
+            | Yaml.SInt -> "int"
+            | Yaml.SFloat -> "float"
+            | Yaml.SStr -> "string"
+            | Yaml.SSecret -> "a string (Secret)"
+            | Yaml.SBool -> "bool"
+            | Yaml.SUuid -> "a uuid string"
+            | Yaml.SCodec c -> $"a [<{codecName c}>] string or number"
+            | Yaml.SRec(n, _) -> $"an object ({n})"
+            | Yaml.SUnion(n, _, _, _) -> $"an object ({n})"
+            | Yaml.SSeq _ -> "an array"
+            | Yaml.SPairs _
+            | Yaml.SMap _ -> "an object"
+            | Yaml.SOpt _ -> "an optional value"
+            | Yaml.SNode -> "a value"
+            | Yaml.SValid(n, _, _) -> $"a {n}"
+
+        let got =
+            match node with
+            | Yaml.NScalar(_, true, _) -> "a string"
+            | Yaml.NScalar(("true" | "false"), false, _) -> "a boolean"
+            | Yaml.NScalar _ -> "a number"
+            | Yaml.NBlock _ -> "a string"
+            | Yaml.NNull _ -> "null"
+            | Yaml.NSeq _ -> "an array"
+            | Yaml.NMap _ -> "an object"
+
+        yamlRefuseBare (Yaml.nodeLine node) $"expected {want}, got {got}"
     | shape, node ->
         let want =
             match shape with
@@ -5353,7 +4982,8 @@ let rec private yamlConvertWith
             | Yaml.SRec(n, _) -> $"a mapping ({n})"
             | Yaml.SUnion(n, _, _, _) -> $"a mapping ({n})"
             | Yaml.SSeq _ -> "a sequence"
-            | Yaml.SPairs _ -> "a mapping"
+            | Yaml.SPairs _
+            | Yaml.SMap _ -> "a mapping"
             | Yaml.SOpt _ -> "an optional value"
             | Yaml.SNode -> "a yaml node"
             | Yaml.SValid(n, _, _) -> $"a {n}"
@@ -5366,16 +4996,17 @@ let rec private yamlConvertWith
             | Yaml.NSeq _ -> "a sequence"
             | Yaml.NMap _ -> "a mapping"
 
-        failwith $"from yaml: line {Yaml.nodeLine node}: expected {want}, got {got}"
+        yamlRefuseBare (Yaml.nodeLine node) $"expected {want}, got {got}"
 
-let private yamlConvert = yamlConvertWith (fun _ _ -> false) false
+let private yamlConvert = yamlConvertWith yamlDialect
 
-/// does a yaml/toml shape hold a Secret anywhere [D:from-secret-excerpt]
+/// does a wire shape hold a Secret anywhere [D:from-secret-excerpt]
 let rec private shapeHoldsSecret (shape: Yaml.Shape) : bool =
     match shape with
     | Yaml.SSecret -> true
     | Yaml.SOpt s
     | Yaml.SSeq s
+    | Yaml.SMap s
     | Yaml.SPairs s -> shapeHoldsSecret s
     | Yaml.SRec(_, fields) -> fields |> List.exists (fun (_, _, s) -> shapeHoldsSecret s)
     | Yaml.SUnion(_, _, cases, _) -> cases |> List.exists (fun (_, _, p) -> Option.exists shapeHoldsSecret p)
@@ -5466,16 +5097,6 @@ let rec private nodeFromImpl (shape: Yaml.Shape) : Value =
 
 and private nodeFromRaw (shape: Yaml.Shape) : Value =
     VBuiltin(fun v ->
-        // a DStr is the node's own word for what yaml calls quoted
-        let worded (msg: string) =
-            msg.Replace("a quoted scalar is a string", "a DStr is a string")
-
-        let relabel (msg: string) =
-            if msg.StartsWith lineless then
-                "from node: " + msg.Substring lineless.Length
-            else
-                "from node: " + msg.Substring "from yaml: ".Length
-
         // under a Secret-holding type the detail is withheld here, by the
         // place and not by the message's shape [D:from-secret-excerpt]: a
         // top-level failure has no path for withholdDetail to keep
@@ -5486,17 +5107,17 @@ and private nodeFromRaw (shape: Yaml.Shape) : Value =
         let secret = shapeHoldsSecret shape
 
         try
-            yamlConvert shape (nodeOfValue v)
+            // a DStr is the node's own word for what yaml calls quoted
+            yamlConvertWith { yamlDialect with Quoted = "a DStr" } shape (nodeOfValue v)
         with
-        | YamlInvalid(_, place, _, _) when secret -> withheld place
+        | YamlInvalid(_, place, _, _, _, _) when secret -> withheld place
         | Failure _ when secret -> withheld ""
-        | YamlInvalid(path, _, _, msg) ->
+        | YamlInvalid(path, _, _, _, _, msg) ->
             let at = if path = "" then "" else $"{path}: "
-            failwith (worded $"from node: {at}{msg}")
-        | Failure msg when msg.StartsWith "from yaml: " -> failwith (worded (relabel msg)))
+            failwith $"from node: {at}{msg}")
 
 // from toml T [D:from-toml]: the toml parser builds the yaml node tree and
-// the yaml binder converts it — the binder's messages are relabelled
+// the yaml binder converts it
 let rec private tomlFromImpl (shape: Yaml.Shape) : Value =
     if shapeHoldsSecret shape then
         withholding (tomlFromRaw shape)
@@ -5515,17 +5136,277 @@ and private tomlFromRaw (shape: Yaml.Shape) : Value =
                 refuse $"from toml: line {line}: not a valid TOML document (detail withheld: the type holds a Secret)"
             | Error(line, msg) -> failwith $"from toml: line {line}: {msg}"
             | Ok doc ->
-                try
-                    yamlLocated "from toml" (fun () ->
-                        yamlConvertWith (fun line raw -> doc.LocalDates.Contains((line, raw))) true shape doc.Root)
-                with Failure msg when msg.StartsWith "from yaml: " ->
-                    failwith (
-                        "from toml: "
-                        + msg
-                            .Substring("from yaml: ".Length)
-                            .Replace("a quoted scalar is a string", "the value is a string")
-                    )
+                let dialect = {
+                    LocalDate = fun line raw -> doc.LocalDates.Contains((line, raw))
+                    Typed = true
+                    Json = false
+                    Quoted = "the value"
+                    Unquoted = " — a TOML string is quoted; quote the value, or declare the field's own type"
+                }
+
+                yamlLocated "from toml" (fun () -> yamlConvertWith dialect shape doc.Root)
         | v -> unreachable $"the checker rejects 'from toml' on {formatValue v}")
+
+// ---- the json boundary on the one binder [D:json-binder] -------------------
+
+// one JSON document as the binder's tree: a string is a quoted scalar, a
+// number or boolean an unquoted one; a repeated key last-wins at its
+// first position [D:mapping-dupkeys]. A node's line counts from
+// `firstLine`. Error (Some why) for a valid document weir bounds, Error
+// None for text that is not JSON
+type private JsonFrame = {
+    IsObject: bool
+    Line: int
+    Keys: System.Collections.Generic.List<string>
+    Index: System.Collections.Generic.Dictionary<string, int>
+    Items: System.Collections.Generic.List<Yaml.Node>
+    mutable Key: string
+}
+
+let private jsonNodeTree (firstLine: int) (text: string) : Result<Yaml.Node, string option> =
+    let bytes = System.Text.Encoding.UTF8.GetBytes text
+
+    // the document parser skips a UTF-8 BOM; the bare reader does not
+    let start =
+        if bytes.Length >= 3 && bytes[0] = 0xEFuy && bytes[1] = 0xBBuy && bytes[2] = 0xBFuy then
+            3
+        else
+            0
+
+    let mutable reader =
+        System.Text.Json.Utf8JsonReader(
+            System.ReadOnlySpan<byte>(bytes, start, bytes.Length - start),
+            System.Text.Json.JsonReaderOptions(MaxDepth = jsonMaxDepth)
+        )
+
+    let stack = System.Collections.Generic.Stack<JsonFrame>()
+    let mutable root = Yaml.NNull firstLine
+    let mutable line = firstLine
+    let mutable pos = start
+
+    let frame (isObject: bool) (line: int) = {
+        IsObject = isObject
+        Line = line
+        Keys = System.Collections.Generic.List<string>()
+        Index = System.Collections.Generic.Dictionary<string, int>()
+        Items = System.Collections.Generic.List<Yaml.Node>()
+        Key = ""
+    }
+
+    let add (node: Yaml.Node) : Yaml.Node option =
+        if stack.Count = 0 then
+            Some node
+        else
+            let f = stack.Peek()
+
+            if f.IsObject then
+                match f.Index.TryGetValue f.Key with
+                | true, i -> f.Items[i] <- node
+                | _ ->
+                    f.Index[f.Key] <- f.Items.Count
+                    f.Keys.Add f.Key
+                    f.Items.Add node
+            else
+                f.Items.Add node
+
+            None
+
+    let close () : Yaml.Node =
+        let f = stack.Pop()
+
+        if f.IsObject then
+            Yaml.NMap(List.init f.Items.Count (fun i -> f.Keys[i], f.Items[i]), f.Line)
+        else
+            Yaml.NSeq(List.ofSeq f.Items, f.Line)
+
+    try
+        while reader.Read() do
+            let at = start + int reader.TokenStartIndex
+
+            while pos < at do
+                if bytes[pos] = 10uy then
+                    line <- line + 1
+
+                pos <- pos + 1
+
+            let done' =
+                match reader.TokenType with
+                | System.Text.Json.JsonTokenType.StartObject ->
+                    stack.Push(frame true line)
+                    None
+                | System.Text.Json.JsonTokenType.StartArray ->
+                    stack.Push(frame false line)
+                    None
+                | System.Text.Json.JsonTokenType.PropertyName ->
+                    stack.Peek().Key <- reader.GetString()
+                    None
+                | System.Text.Json.JsonTokenType.EndObject
+                | System.Text.Json.JsonTokenType.EndArray -> add (close ())
+                | System.Text.Json.JsonTokenType.String -> add (Yaml.NScalar(reader.GetString(), true, line))
+                | System.Text.Json.JsonTokenType.Number ->
+                    add (Yaml.NScalar(System.Text.Encoding.UTF8.GetString reader.ValueSpan, false, line))
+                | System.Text.Json.JsonTokenType.True -> add (Yaml.NScalar("true", false, line))
+                | System.Text.Json.JsonTokenType.False -> add (Yaml.NScalar("false", false, line))
+                | _ -> add (Yaml.NNull line)
+
+            match done' with
+            | Some node -> root <- node
+            | None -> ()
+
+        Ok root
+    with :? System.Text.Json.JsonException ->
+        match parseJsonBounded text with
+        | Error why -> Error why
+        | Ok doc ->
+            doc.Dispose()
+            Error None
+
+let private jsonDialect = {
+    LocalDate = fun _ _ -> false
+    Typed = true
+    Json = true
+    Quoted = "the value"
+    Unquoted = ""
+}
+
+let private jsonKindOf (node: Yaml.Node) : string =
+    match node with
+    | Yaml.NMap _ -> "object"
+    | Yaml.NSeq _ -> "array"
+    | Yaml.NNull _ -> "null"
+    | Yaml.NScalar(_, true, _)
+    | Yaml.NBlock _ -> "string"
+    | Yaml.NScalar(("true" | "false"), false, _) -> "boolean"
+    | Yaml.NScalar _ -> "number"
+
+/// parse one document and read it under the declared shape: the type
+/// decides what the top level must be, never the input
+/// [D:from-json-seq]. `who` names the adapter and `shown` is the input a
+/// top-level refusal cites — the line for jsonl, a snippet for a joined
+/// document [D:from-jsonl]; below the top level a refusal is located by
+/// its line and field path
+let private jsonBind
+    (who: string)
+    (wantSeq: bool)
+    (wantMap: bool)
+    (top: JsonTop)
+    (shape: Yaml.Shape)
+    (holdsSecret: bool)
+    (shown: string)
+    (firstLine: int)
+    (text: string)
+    : Value =
+    let root =
+        try
+            match jsonNodeTree firstLine text with
+            | Ok node -> node
+            // never System.Text.Json's words [D:json-boundary]
+            | Error(Some why) -> refuse $"{who}: valid JSON, but {why}: {shown}"
+            | Error None -> refuse $"{who}: not valid JSON: {shown}"
+        // an escape naming a lone surrogate (`"\ud800"`) is valid JSON
+        // grammar but not text [D:json-boundary]
+        with :? System.InvalidOperationException ->
+            refuse
+                $"{who}: a string escape is a lone surrogate (\\uD800-\\uDFFF without its pair), which is not text, in: {shown}"
+
+    let topName, rows =
+        match top with
+        | TopRec d -> d.Name, true
+        | TopUnion u -> u.Name, true
+        | TopValue ty -> formatTy ty, false
+
+    let kind = jsonKindOf root
+
+    if wantMap then
+        match root with
+        | Yaml.NMap _ -> ()
+        | Yaml.NSeq _ when rows ->
+            refuse
+                $"{who}: the top level is a JSON array, but the declared type is Map<string, {topName}> — declare seq<{topName}> to read an array, in: {shown}"
+        | _ ->
+            refuse
+                $"{who}: the top level is a JSON {kind}, but the declared type is Map<string, {topName}>, in: {shown}"
+    elif wantSeq then
+        match root with
+        | Yaml.NSeq _ -> ()
+        | Yaml.NMap _ when rows ->
+            refuse
+                $"{who}: expected an array (the declared type is seq<{topName}>); got an object — write from json {topName}, in: {shown}"
+        | _ -> refuse $"{who}: the top level is a JSON {kind}, but the declared type is seq<{topName}>, in: {shown}"
+    elif rows then
+        match root with
+        | Yaml.NMap _ -> ()
+        // the suggested seq<T> spelling exists, so the message can point
+        // at it
+        | Yaml.NSeq _ when who = "from json" ->
+            refuse
+                $"{who}: the top level is a JSON array, not an object — declare seq<{topName}> to read it, in: {shown}"
+        | _ ->
+            let contract =
+                if who = "from json" then
+                    "from json T reads one object document"
+                else
+                    "from jsonl T reads one object per element"
+
+            refuse $"{who}: the top level is a JSON {kind}, not an object — {contract}, in: {shown}"
+
+    try
+        yamlConvertWith jsonDialect shape root
+    with YamlInvalid(path, place, line, _, bare, msg) ->
+        let at (p: string) = if p = "" then "" else $"{p}: "
+
+        // under a Secret-holding type a refusal that quotes the document
+        // is withheld, its place kept [D:from-secret-excerpt]
+        if not holdsSecret then
+            failwith $"{who}: line {line}: {at path}{msg}"
+        elif bare then
+            refuse $"{who}: line {line}: {at place}{msg}"
+        else
+            refuse $"{who}: line {line}: {at place}the value does not read as its declared type, {secretExcerpt}"
+
+let rec private jsonFromImpl (fmt: string) (seqOf: bool) (mapOf: bool) (top: JsonTop) (shape: Yaml.Shape) : Value =
+    if shapeHoldsSecret shape then
+        withholding (jsonFromRaw fmt seqOf mapOf top shape)
+    else
+        jsonFromRaw fmt seqOf mapOf top shape
+
+and private jsonFromRaw (fmt: string) (seqOf: bool) (mapOf: bool) (top: JsonTop) (shape: Yaml.Shape) : Value =
+    let holdsSecret = shapeHoldsSecret shape
+
+    let cite (excerpt: string) =
+        if holdsSecret then secretExcerpt else quoteData excerpt
+
+    match fmt with
+    // one document -> T: join the elements back into the text they
+    // came from (a pretty-printed body pipes straight in) [D:from-jsonl]
+    | "json" ->
+        VBuiltin(fun v ->
+            match v with
+            | VSeq lines ->
+                let text = lines |> Seq.map (lineText "from") |> String.concat "\n"
+
+                if text.Trim() = "" then
+                    refuse "from json: empty input — expected one JSON document"
+
+                jsonBind "from json" seqOf mapOf top shape holdsSecret (cite (jsonSnippet text)) 1 text
+            | v -> unreachable $"the checker rejects 'from' on {formatValue v}")
+    // one document per element -> seq<T> (NDJSON, `to json`'s shape)
+    | _ ->
+        VBuiltin(fun v ->
+            match v with
+            | VSeq lines ->
+                // a blank line separates nothing — a trailing newline
+                // (a file's last line, `printf '…\n\n'`) is not a document
+                VSeq(
+                    lines
+                    |> Seq.indexed
+                    |> Seq.choose (fun (i, l) ->
+                        match l with
+                        | VStr s when s.Trim() = "" -> None
+                        | VStr s -> Some(jsonBind "from jsonl" false false top shape holdsSecret (cite s) (i + 1) s)
+                        | v -> unreachable $"the checker rejects 'from' on non-string elements: {formatValue v}")
+                )
+            | v -> unreachable $"the checker rejects 'from' on {formatValue v}")
 
 // the renderer: value-driven (records/seqs/scalars/Option/DNodes).
 // Record fields render alphabetically (the VRecord representation's
@@ -8767,7 +8648,8 @@ and private evalNode (env: Scope) (te: TypedExpr) : Value =
     | TECmd(head, args, cenvO) -> commandLines false env te head args cenvO
     | TEInterp parts ->
         armInterp (fun e t -> evalIn e t) (fun sb str -> interpAppend sb str) (fun v -> interpPiece v) env parts
-    | TEFrom(fmt, top, defs, udefs, seqOf, mapOf) -> fromAdapter fmt seqOf mapOf top defs udefs
+    | TEFrom(fmt, top, _, _, seqOf, mapOf, Some shape) -> jsonFromImpl fmt seqOf mapOf top shape
+    | TEFrom(fmt, top, defs, udefs, seqOf, mapOf, None) -> fromAdapter fmt seqOf mapOf top defs udefs
     | TEFromYaml(_, shape, stream) -> yamlFromImpl shape stream
     | TEFromToml(_, shape) -> tomlFromImpl shape
     | TEFromNode(_, shape) -> nodeFromImpl shape

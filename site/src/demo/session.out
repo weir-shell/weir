@@ -105,7 +105,7 @@ type User = { name: string; email: Email }
 File.read "users.jsonl" |> from jsonl User |> Seq.iter (fun u -> print u.name)
 $ weir users.weir
 ada
-users.weir:6: error: from jsonl: email: not an email: bob.example.org
+users.weir:6: error: from jsonl: line 2: email: not an email: bob.example.org
 
 // heredocs are values: interpolate them, pipe them
 $ cat motd.weir

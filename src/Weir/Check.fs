@@ -193,7 +193,10 @@ and TypedKind =
         // — the reader's dispatch tables (eval has no env.Types)
         udefs: Map<string, UnionDef> *
         seqOf: bool *
-        mapOf: bool
+        mapOf: bool *
+        // the whole document's shape, for the adapters the one binder
+        // reads [D:json-binder]
+        shape: Yaml.Shape option
     // from yaml T [D:yaml-v1]: eval has no env.Types, so the checker packs
     // the resolved target tree (the pattern [D:env-enums] set)
     | TEFromYaml of tyName: string * shape: Yaml.Shape * stream: bool
@@ -2894,7 +2897,8 @@ let rec private jsonGuide (env: TypeEnv) (ty: Ty) : Yaml.Shape =
 // declaration cycles.
 
 // the from-side: build the shape eval will convert through
-let rec private yamlShape
+let rec private yamlShapeWith
+    (maps: bool)
     (span: Span)
     (env: TypeEnv)
     (seen: Set<string>)
@@ -2919,9 +2923,11 @@ let rec private yamlShape
     | TNamed("DNode", []) -> Ok Yaml.SNode
     | TNamed("Option", [ TNamed("Option", _) ]) ->
         err span $"{at}Option<Option<…>> has no yaml reading; flatten the type"
-    | TNamed("Option", [ inner ]) -> yamlShape span env seen path inner |> Result.map Yaml.SOpt
-    | TSeq(TTuple [ TStr; v ]) -> yamlShape span env seen path v |> Result.map Yaml.SPairs
-    | TSeq elem -> yamlShape span env seen path elem |> Result.map Yaml.SSeq
+    | TNamed("Option", [ inner ]) -> yamlShapeWith maps span env seen path inner |> Result.map Yaml.SOpt
+    | TSeq(TTuple [ TStr; v ]) -> yamlShapeWith maps span env seen path v |> Result.map Yaml.SPairs
+    | TSeq elem -> yamlShapeWith maps span env seen path elem |> Result.map Yaml.SSeq
+    // the ID-keyed object crosses at the JSON boundary [D:map-string]
+    | TNamed("Map", [ TStr; v ]) when maps -> yamlShapeWith maps span env seen path v |> Result.map Yaml.SMap
     | TNamed(n, []) ->
         if seen.Contains n then
             err span $"{at}'{n}' is recursive; the yaml boundary needs finite trees"
@@ -2941,7 +2947,7 @@ let rec private yamlShape
                                 | _ -> Yaml.SCodec c
                             )
                         | None, Some teach -> err span $"field '{sub fname}': {teach}"
-                        | None, None -> yamlShape span env (seen.Add n) (sub fname) fty
+                        | None, None -> yamlShapeWith maps span env (seen.Add n) (sub fname) fty
 
                     fieldShape |> Result.map (fun s -> fname, wireName def fname, s))
                 |> Result.map (fun fs -> Yaml.SRec(def.Name, fs))
@@ -2959,7 +2965,7 @@ let rec private yamlShape
                             else
                                 match payload with
                                 | Some pty ->
-                                    yamlShape span env (seen.Add n) (sub c) pty
+                                    yamlShapeWith maps span env (seen.Add n) (sub c) pty
                                     |> Result.map (fun s -> (c, caseWire udef c, Some s) :: cs)
                                 | None -> Ok((c, caseWire udef c, None) :: cs)))
                     (Ok [])
@@ -2975,7 +2981,7 @@ let rec private yamlShape
             // a validated type reads its payload, then runs `create`
             // [D:validated-types]
             | Some(Union({ Cases = [ (_, Some pty) ] } as udef)) when udef.Validated.IsSome ->
-                yamlShape span env (seen.Add n) path pty
+                yamlShapeWith maps span env (seen.Add n) path pty
                 |> Result.map (fun inner -> Yaml.SValid(n, udef.Validated.Value, inner))
             | Some(Union _) ->
                 err
@@ -2984,7 +2990,7 @@ let rec private yamlShape
             | None when List.contains n deflessBuiltinNominals ->
                 err span $"{at}{n} is an opaque value with no YAML form — encode the fields you need into a record"
             | None -> err span $"{at}{unknownTypeMsg env n}"
-    | TVar v when v.StartsWith "__hole" ->
+    | ty when tyVars ty |> Set.exists (fun v -> v.StartsWith "__hole") ->
         // cascade suppression [PLAN-diagnostics-arc B6]: the hole means
         // an earlier error was already reported — never print its name
         Ok Yaml.SStr
@@ -2992,6 +2998,8 @@ let rec private yamlShape
         err
             span
             $"{at}type {formatTy ty} cannot cross the yaml boundary (scalars, records, seqs, seq<string * _>, Option)"
+
+let private yamlShape = yamlShapeWith false
 
 // the to-side: the same law, plus `DNode` render directly
 let rec private yamlableOut
@@ -7400,6 +7408,20 @@ let rec private infer (ctx: Ctx) (env: TypeEnv) (expr: Expr) : Result<TypedExpr,
                 else
                     Ok()
 
+            // the document's shape for the one binder [D:json-binder]: the
+            // admission law above it has spoken, so a refusal here is a
+            // type that law admits and the binder cannot read
+            let jsonShape (wenv: TypeEnv) (ty: Ty) =
+                yamlShapeWith true expr.Span wenv Set.empty "" ty
+                |> Result.map (fun s ->
+                    if mapOf then Yaml.SMap s
+                    elif fmt = "json" && seqOf then Yaml.SSeq s
+                    else s)
+                |> Result.mapError (fun e -> {
+                    e with
+                        Message = e.Message.Replace("yaml", "JSON")
+                })
+
             match fmt, tyName with
             // from json Map<string, V> with a non-record V
             // [D:map-values]: V is admitted iff a Map<string, V> field
@@ -7412,17 +7434,10 @@ let rec private infer (ctx: Ctx) (env: TypeEnv) (expr: Expr) : Result<TypedExpr,
                 ->
                 let wireTy, wenv = wireMono ctx env slotTy
                 do! jsonAdmitted true expr.Span wenv [] "" wireTy
+                let! shape = yamlShapeWith true expr.Span wenv Set.empty "" wireTy
 
                 return {
-                    Kind =
-                        TEFrom(
-                            fmt,
-                            TopValue wireTy,
-                            jsonDefsClosure wenv Map.empty wireTy,
-                            jsonUnionsClosure wenv Map.empty wireTy,
-                            false,
-                            true
-                        )
+                    Kind = TEFrom(fmt, TopValue wireTy, Map.empty, Map.empty, false, true, Some(Yaml.SMap shape))
                     Ty = TFun(TSeq TStr, TNamed("Map", [ TStr; slotTy ]))
                     Span = expr.Span
                 }
@@ -7442,17 +7457,10 @@ let rec private infer (ctx: Ctx) (env: TypeEnv) (expr: Expr) : Result<TypedExpr,
                 match typeDefFor env name with
                 | Some(Record def) when def.Params.IsEmpty ->
                     do! jsonAdmitted true expr.Span env [] "" (TNamed(name, []))
-
-                    let defs =
-                        def.Fields
-                        |> List.fold (fun a (_, fty) -> jsonDefsClosure env a fty) (Map.ofList [ def.Name, def ])
-
-                    let udefs =
-                        def.Fields
-                        |> List.fold (fun a (_, fty) -> jsonUnionsClosure env a fty) Map.empty
+                    let! shape = jsonShape env (TNamed(name, []))
 
                     return {
-                        Kind = TEFrom(fmt, TopRec def, defs, udefs, seqOf, mapOf)
+                        Kind = TEFrom(fmt, TopRec def, Map.empty, Map.empty, seqOf, mapOf, Some shape)
                         Ty = TFun(TSeq TStr, resultTy)
                         Span = expr.Span
                     }
@@ -7461,12 +7469,10 @@ let rec private infer (ctx: Ctx) (env: TypeEnv) (expr: Expr) : Result<TypedExpr,
                 // NDJSON, `from json seq<KDoc>` a mixed array
                 | Some(Union udef) when udef.Tag.IsSome ->
                     do! jsonableElem true expr.Span env (TNamed(name, []))
-
-                    let defs = jsonDefsClosure env Map.empty (TNamed(name, []))
-                    let udefs = jsonUnionsClosure env Map.empty (TNamed(name, []))
+                    let! shape = jsonShape env (TNamed(name, []))
 
                     return {
-                        Kind = TEFrom(fmt, TopUnion udef, defs, udefs, seqOf, mapOf)
+                        Kind = TEFrom(fmt, TopUnion udef, Map.empty, Map.empty, seqOf, mapOf, Some shape)
                         Ty = TFun(TSeq TStr, resultTy)
                         Span = expr.Span
                     }
@@ -7475,17 +7481,10 @@ let rec private infer (ctx: Ctx) (env: TypeEnv) (expr: Expr) : Result<TypedExpr,
                 | Some(Union udef) when udef.Validated.IsSome ->
                     let ty = TNamed(name, [])
                     do! jsonAdmitted true expr.Span env [] "" ty
+                    let! shape = jsonShape env ty
 
                     return {
-                        Kind =
-                            TEFrom(
-                                fmt,
-                                TopValue ty,
-                                jsonDefsClosure env Map.empty ty,
-                                jsonUnionsClosure env Map.empty ty,
-                                seqOf,
-                                mapOf
-                            )
+                        Kind = TEFrom(fmt, TopValue ty, Map.empty, Map.empty, seqOf, mapOf, Some shape)
                         Ty = TFun(TSeq TStr, resultTy)
                         Span = expr.Span
                     }
@@ -7645,7 +7644,7 @@ let rec private infer (ctx: Ctx) (env: TypeEnv) (expr: Expr) : Result<TypedExpr,
                         |> List.fold (fun a (_, fty) -> jsonDefsClosure env a fty) (Map.ofList [ def.Name, def ])
 
                     return {
-                        Kind = TEFrom("xml", TopRec def, defs, Map.empty, false, false)
+                        Kind = TEFrom("xml", TopRec def, defs, Map.empty, false, false, None)
                         Ty = TFun(TSeq TStr, TNamed(name, []))
                         Span = expr.Span
                     }
@@ -7669,7 +7668,7 @@ let rec private infer (ctx: Ctx) (env: TypeEnv) (expr: Expr) : Result<TypedExpr,
                     do! tableableRecord expr.Span def
 
                     return {
-                        Kind = TEFrom("table", TopRec def, Map.ofList [ def.Name, def ], Map.empty, false, false)
+                        Kind = TEFrom("table", TopRec def, Map.ofList [ def.Name, def ], Map.empty, false, false, None)
                         Ty = TFun(TSeq TStr, TSeq(TNamed(name, [])))
                         Span = expr.Span
                     }
@@ -7700,7 +7699,8 @@ let rec private infer (ctx: Ctx) (env: TypeEnv) (expr: Expr) : Result<TypedExpr,
                                 Map.ofList [ def.Name, def ],
                                 jsonUnionsClosure env Map.empty (TNamed(name, [])),
                                 false,
-                                false
+                                false,
+                                None
                             )
                         // an instance reads as itself [D:wire-generics]
                         Ty = TFun(TSeq TStr, TSeq slotTy)

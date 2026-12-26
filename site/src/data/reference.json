@@ -2591,14 +2591,14 @@
     {
       "name": "from json",
       "signature": null,
-      "summary": "Parse one JSON document, which may span several lines (so a pretty-printed HTTP body can be piped straight in), into a declared record. Fields can be int, string, bool, float, or an Option of one of those; a missing key or null becomes None.",
+      "summary": "Parse one JSON document, which may span several lines (so a pretty-printed HTTP body can be piped straight in), into a declared record. Fields can be int, string, bool, float, or an Option of one of those; a missing key or null becomes None, and a missing or null seq, mapping or Map field reads as empty. A value that does not fit is refused naming its line and field path.",
       "example": null,
       "pointer": "Use it as a pipe stage: \u0060resp.body |\u003E from json Config\u0060."
     },
     {
       "name": "from jsonl",
       "signature": null,
-      "summary": "Parse JSON lines (NDJSON, one document per line, as \u0060to jsonl\u0060 writes) into declared records.",
+      "summary": "Parse JSON lines (NDJSON, one document per line, as \u0060to jsonl\u0060 writes) into declared records. A refusal names the line (the element\u0027s position, blank ones counted) and the field path.",
       "example": null,
       "pointer": "Use it as a pipe stage: \u0060xs |\u003E from jsonl Config\u0060."
     },

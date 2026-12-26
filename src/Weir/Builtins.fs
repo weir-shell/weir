@@ -10528,12 +10528,12 @@ let builtinDocs: Lazy<Map<string, BuiltinDoc>> =
             // ---- boundary forms: adapters between text and typed data ----
             "from json",
             bd
-                "Parse one JSON document, which may span several lines (so a pretty-printed HTTP body can be piped straight in), into a declared record. Fields can be int, string, bool, float, or an Option of one of those; a missing key or null becomes None."
+                "Parse one JSON document, which may span several lines (so a pretty-printed HTTP body can be piped straight in), into a declared record. Fields can be int, string, bool, float, or an Option of one of those; a missing key or null becomes None, and a missing or null seq, mapping or Map field reads as empty. A value that does not fit is refused naming its line and field path."
                 None
                 (Some "Use it as a pipe stage: `resp.body |> from json Config`.")
             "from jsonl",
             bd
-                "Parse JSON lines (NDJSON, one document per line, as `to jsonl` writes) into declared records."
+                "Parse JSON lines (NDJSON, one document per line, as `to jsonl` writes) into declared records. A refusal names the line (the element's position, blank ones counted) and the field path."
                 None
                 (Some "Use it as a pipe stage: `xs |> from jsonl Config`.")
             "to json",

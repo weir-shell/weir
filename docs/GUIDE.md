@@ -1992,9 +1992,9 @@ print doc.entityids.entityid
 ```
 
 A record that contains itself is an error, and the message shows the
-loop; data read this way has to have a fixed depth. A missing array
-is an error rather than an empty `[]`. If a field may be missing,
-make it an `Option`.
+loop; data read this way has to have a fixed depth. A missing or
+`null` array reads as an empty one. If any other field may be
+missing, make it an `Option`.
 
 When an object's keys are data rather than fixed field names, like
 objects keyed by ID, read it as a `Map<string, T>`. That works for a

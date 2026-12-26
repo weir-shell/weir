@@ -10592,7 +10592,7 @@ expect "--help shows a validated flag's type name" "--recipient <Email>" "$out"
 expect "--help shows the type doc beside a validated flag" "Sends mail." "$out"
 printf 'import "./vt-mail.weir"\nlet u = ["{\\"users\\": [{\\"name\\": \\"a\\", \\"email\\": \\"x\\"}]}"] |> from json {| users: seq<Mail.User> |}\nprint $"{u.users |> Seq.length}"\n' > "$mdir/vt-json.weir"
 rc=0; out=$($BIN "$mdir/vt-json.weir" 2>&1) || rc=$?
-expect "a JSON field refuses a bad value, naming its path" "from json: users[0].email: not an email: x" "$out"
+expect "a JSON field refuses a bad value, naming its path" "from json: line 1: users[0].email: not an email: x" "$out"
 [ "$rc" = 1 ] || fail "a JSON validation refusal exits 1, got $rc"
 printf '{"name":" Ada ","email":"Ada.Lovelace@Example.ORG"}\n' > "$mdir/vt-user.json"
 printf 'import "./vt-mail.weir"\nFile.read "%s" |> from json Mail.User |> to json |> Seq.iter print\n' "$mdir/vt-user.json" > "$mdir/vt-round.weir"
@@ -12764,18 +12764,18 @@ echo "e2e ok: schema types — a string-or-array anyOf drafts DNode with a note,
 cat > "$gtdir/proj/sub/teach.weir" <<'WEOF'
 type C = {
     name: string
-    env: seq<string>
+    image: string
 }
 
 let c = ["{\"name\":\"x\"}"] |> from json C
 print c.name
 WEOF
 out=$( cd "$gtdir/proj/sub" && $BIN teach.weir 2>&1 ) && fail "the missing required field must raise" || true
-echo "$out" | grep -qF "missing field 'env'" || fail "the field is named: $out"
-echo "$out" | grep -qF "if the field is sometimes absent, declare it Option<seq<string>>" || fail "the Option repair rides the error: $out"
+echo "$out" | grep -qF "missing field 'image'" || fail "the field is named: $out"
+echo "$out" | grep -qF "if the field is sometimes absent, declare it Option<…>" || fail "the Option repair rides the error: $out"
 echo "$out" | grep -qF "a type drafted from a sample only sees what the sample had" || fail "the sample teach: $out"
-# (yaml reads a missing seq as empty by its own law, so the yaml teach
-# pins on a missing scalar field)
+# (a missing seq reads as empty by the binder's law [D:json-binder], so
+# both teaches pin on a missing scalar field)
 cat > "$gtdir/proj/sub/teachy.weir" <<'WEOF'
 type Y = {
     name: string
