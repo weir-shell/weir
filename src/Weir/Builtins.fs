@@ -8683,7 +8683,7 @@ let builtinDocs: Lazy<Map<string, BuiltinDoc>> =
                 "Run an indented block as a dry run. Its reads happen; its file, directory and mutating-request changes are captured in order instead of performed, and the block's value is a `Plan`. `Plan.preview` renders it, `Plan.apply` performs it, and two plans compare with `==`."
                 (Some "let p =\n    plan\n        File.write \"out.txt\" [\"x\"]\nPlan.isEmpty p")
                 (Some
-                    "A command, `cd`, a `within` resource and parallel work are refused inside a plan: they cannot be captured. `Plan.apply` is not transactional; it stops at the first change that fails.")
+                    "A command, `cd`, `within serve`, `repeat`, `until stopped`, `Plan.apply` and parallel work are refused inside a plan: they cannot be captured. `within tmp` and `within cd` run there. `Plan.apply` is not transactional; it stops at the first change that fails.")
             "readonly",
             bd
                 "Assert that an indented block changes nothing outside the program: no file writes, commands, `cd`, console output, mutating requests or `within` resources. Reads are allowed: files, the environment, the clock, query requests. `weir check` reports a reachable change as an error naming it."
