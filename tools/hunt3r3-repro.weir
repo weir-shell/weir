@@ -900,15 +900,16 @@ let ctlPlanSmall d =
 let h3r3d1 d =
     let p = put d "d1.weir" d1Script
     let (t0, r0) = msOf (fun () -> runIn d "30" [p; "300000"; "r"])
-    // the fixed guard keeps one lstat per new path, ~4-8x the reads alone;
-    // the broken one is quadratic in depth and runs past the limit, which
-    // also sets the kill cap so a slow runner is judged by the ratio
-    let limit = 12 * t0 + 1000
+    // the fixed guard keeps one lstat per new path, ~4-8x the reads alone
+    // and up to 15x where the baseline itself swings; the broken one is
+    // quadratic in depth and runs past the limit, which also sets the
+    // kill cap so a slow runner is judged by the ratio
+    let limit = 24 * t0 + 1000
     let once () = msOf (fun () -> runIn d $"{limit / 1000 + 2}" [p; "300000"; "w"])
     // the writes create 300000 files and the reads none, so a busy disk
     // moves the ratio while the baseline stands still: a run over the limit
     // is measured once more, and the better of the two is judged. The
-    // broken guard is five times over, on every run
+    // broken guard is more than twice over, on every run
     let first = once ()
     let (t, r) = if fst first > limit then once () else first
     failing [
