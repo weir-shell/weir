@@ -27,8 +27,10 @@
 ; reads as one only right after `until`
 ((keyword) @_until . (identifier) @keyword
  (#eq? @_until "until") (#eq? @keyword "stopped"))
+(let_head "pub" @keyword)
 (let_head "let" @keyword)
 (let_head name: (identifier) @variable)
+(type_head "pub" @keyword)
 (type_head "type" @keyword)
 (type_head name: (constructor) @type)
 (within_head "within" @keyword)
