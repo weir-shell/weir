@@ -100,6 +100,10 @@
 
 ### Fixed
 
+- **`weir doc plan` lists what a plan refuses.** It said every
+  `within` resource is refused; `within tmp` and `within cd` run in a
+  plan, and `within serve`, `repeat`, `until stopped` and `Plan.apply`
+  are the ones refused.
 - **`weir doc type` described a validated type's block wrongly.** It
   showed `validate v = <bool>`; the block returns unit and refuses by
   raising, as the checker requires. `weir doc Str.splitOnce` now says
