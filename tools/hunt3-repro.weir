@@ -588,9 +588,21 @@ let ctlArgsSecretSpaced d =
     let r = runIn d "30" [put d "c.weir" e2Script; "--token"; "h3-hunter2"; "--port"; "1"]
     codeOf r == 0 && not (diagOf r |> Str.contains "h3-hunter2")
 
+// the attached form reads [D:args-attached]; the value stays out of every
+// stream, on the run that loads it and on each usage error that carries it
 let h3e2 d =
-    let r = runIn d "30" [put d "e2.weir" e2Script; "--token=h3-hunter2"; "--port"; "1"]
-    failing [ ($"--token=VALUE echoed (exit {codeOf r})", codeOf r == 2 && not (diagOf r |> Str.contains "h3-hunter2")) ]
+    let p = put d "e2.weir" e2Script
+    let withheld r = not (diagOf r |> Str.contains "h3-hunter2")
+    let loaded = runIn d "30" [p; "--token=h3-hunter2"; "--port"; "1"]
+    let twice = runIn d "30" [p; "--token=h3-hunter2"; "--token=h3-hunter2"; "--port"; "1"]
+    let typo = runIn d "30" [p; "--tokn=h3-hunter2"; "--port"; "1"]
+    let sibling = runIn d "30" [p; "--token=h3-hunter2"; "--port=x"]
+    failing [
+        ($"--token=VALUE echoed (exit {codeOf loaded})", codeOf loaded == 0 && withheld loaded)
+        ($"a repeated --token=VALUE echoed (exit {codeOf twice})", codeOf twice == 2 && withheld twice)
+        ($"a misspelt --tokn=VALUE echoed (exit {codeOf typo})", codeOf typo == 2 && withheld typo)
+        ($"--token=VALUE beside a bad flag echoed (exit {codeOf sibling})", codeOf sibling == 2 && withheld sibling)
+    ]
 
 // ---- H3-E3: an env key containing `=` becomes another variable ----------------
 

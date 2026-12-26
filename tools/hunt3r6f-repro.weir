@@ -1272,12 +1272,12 @@ let bRawCtl s = (s |> Str.contains esc) || (s |> Str.contains bel) || (s |> Str.
 
 let e5Script = ["type Cli = { tok: Secret; n: Option<int> }"; "let a = Args.load Cli"; "print (show a)"]
 
-// the spaced form loads and shows masked; --tok=v is refused without the value
+// the spaced form and --tok=v [D:args-attached] both load and show masked
 let ctlBArgsSecret d =
     let p = put d "c.weir" e5Script
     let ok = runIn d "20" [p; "--tok"; "hunter2"]
     let eq = runIn d "20" [p; "--tok=hunter2"]
-    codeOf ok == 0 && outOf ok == "{ tok = ***; n = None }" && codeOf eq <> 0 && not (diagOf eq |> Str.contains "hunter2")
+    codeOf ok == 0 && outOf ok == "{ tok = ***; n = None }" && codeOf eq == 0 && outOf eq == "{ tok = ***; n = None }" && not (diagOf eq |> Str.contains "hunter2")
 
 let h3r6e5 d =
     let p = put d "e5.weir" e5Script
