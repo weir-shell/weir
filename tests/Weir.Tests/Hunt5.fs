@@ -109,6 +109,160 @@ let hunt5Tests =
                 "a pure binder of that name, and the builtins unshadowed, stay pure"
         }
 
+        test "references and rename follow a module's names into the files that import it [D:lsp-workspace]" {
+            withTempDir "weir-lspws" (fun td ->
+                let write (name: string) (lines: string list) =
+                    let p = Path.Combine(td, name)
+                    Directory.CreateDirectory(Path.GetDirectoryName p) |> ignore
+                    File.WriteAllLines(p, lines)
+                    p, lines
+
+                let lib, libLines =
+                    write "lib.weir" [
+                        "module Lib"
+                        ""
+                        "pub type Shape ="
+                        "    | Circle of float"
+                        "    | Square"
+                        ""
+                        "pub type Box = { width: int; label: string }"
+                        ""
+                        "let double : int -> int"
+                        ""
+                        "let double n = n + n"
+                        ""
+                        "let grow : Box -> Box"
+                        ""
+                        "let grow (b: Box) : Box = { b with width = double b.width }"
+                    ]
+
+                let main, mainLines =
+                    write "main.weir" [
+                        "import \"./lib.weir\""
+                        "let n = Lib.double 4"
+                        "let b: Lib.Box = { width = n; label = \"x\" }"
+                        "let s = Lib.Circle 2.0"
+                        "print $\"{Lib.double b.width}\""
+                        "print (show s)"
+                    ]
+
+                let other, _ =
+                    write "sub/other.weir" [
+                        "import \"../lib.weir\" as L"
+                        "type Crate = { inner: L.Box }"
+                        "let area (s: L.Shape) ="
+                        "    match s with"
+                        "    | L.Circle r -> r"
+                        "    | L.Square -> 1.0"
+                        "print (show (area L.Square))"
+                    ]
+
+                // hidden and vendored trees are no part of the workspace
+                write ".hidden/x.weir" [ "import \"../lib.weir\""; "print (show (Lib.double 1))" ]
+                |> ignore
+
+                Weir.Lsp.setWorkspaceRoots [ td ]
+
+                try
+                    let name (f: string) =
+                        Path.GetRelativePath(td, f).Replace('\\', '/')
+
+                    let refs (file: string) (lines: string list) (l: int) (c: int) =
+                        Weir.Lsp.workspaceOccurrencesFor file lines l c
+                        |> Option.defaultValue []
+                        |> List.map (fun (f, l, c, len, _) -> name f, l, c, len)
+
+                    let rename (file: string) (lines: string list) (l: int) (c: int) (nn: string) =
+                        Weir.Lsp.workspaceRenameFor file lines l c nn
+                        |> Result.map (List.map (fun (f, sites) -> name f, sites))
+
+                    let doubleSites = [
+                        "lib.weir", 9, 5, 6
+                        "lib.weir", 11, 5, 6
+                        "lib.weir", 15, 44, 6
+                        "main.weir", 2, 13, 6
+                        "main.weir", 5, 14, 6
+                    ]
+
+                    Expect.equal (refs lib libLines 9 5) doubleSites "a member, asked of its signature line"
+                    Expect.equal (refs main mainLines 2 13) doubleSites "and of a use in an importer: the same answer"
+
+                    Expect.equal
+                        (rename main mainLines 2 13 "twice")
+                        (Ok [
+                            "lib.weir", [ 9, 5, 6; 11, 5, 6; 15, 44, 6 ]
+                            "main.weir", [ 2, 13, 6; 5, 14, 6 ]
+                        ])
+                        "a rename from an importer edits the module and every importer"
+
+                    Expect.equal
+                        (Weir.Lsp.workspacePrepareRenameFor main mainLines 2 10)
+                        (Ok(2, 13, 6))
+                        "the range is the name, past the alias"
+
+                    Expect.equal
+                        (refs lib libLines 4 7 |> List.map (fun (f, l, _, _) -> f, l))
+                        [ "lib.weir", 4; "main.weir", 4; "sub/other.weir", 5 ]
+                        "a case: built in one importer, matched in another"
+
+                    Expect.equal
+                        (refs lib libLines 7 18 |> List.map (fun (f, l, _, _) -> f, l))
+                        [
+                            "lib.weir", 7
+                            "lib.weir", 15
+                            "lib.weir", 15
+                            "main.weir", 3
+                            "main.weir", 5
+                        ]
+                        "a field"
+
+                    Expect.equal
+                        (rename lib libLines 7 10 "Carton" |> Result.map (List.map fst))
+                        (Ok [ "lib.weir"; "main.weir"; "sub/other.weir" ])
+                        "a type: its pins, its signature and an importer's declaration"
+
+                    match rename lib libLines 7 10 "Crate" with
+                    | Error m ->
+                        Expect.stringContains
+                            m
+                            "would leave an error in other.weir"
+                            "a clash in an importer refuses the whole rename"
+                    | Ok edits -> failtestf "renaming onto an importer's own type went through: %A" edits
+
+                    File.WriteAllLines(other, [ "import \"../lib.weir\" as L"; "print (show (L.double \"x\"))" ])
+
+                    match rename lib libLines 9 5 "twice" with
+                    | Error m ->
+                        Expect.stringContains
+                            m
+                            "other.weir imports this module and has an error at line 2"
+                            "an importer in error refuses"
+                    | Ok edits -> failtestf "a rename went through an importer in error: %A" edits
+
+                    let symbols =
+                        Weir.Lsp.workspaceSymbolsFor "doub"
+                        |> List.map (fun (f, _, sy) -> name f, sy.Name)
+                        |> List.distinct
+
+                    Expect.equal
+                        symbols
+                        [ "lib.weir", "double" ]
+                        "workspace symbols: by a part of the name, hidden trees left out"
+                finally
+                    Weir.Lsp.setWorkspaceRoots [])
+
+            withTempDir "weir-lspvend" (fun td ->
+                let dir = Path.Combine(td, ".weir", "modules", "kit")
+                Directory.CreateDirectory dir |> ignore
+                let kit = Path.Combine(dir, "kit.weir")
+                let kitLines = [ "module Kit"; ""; "let twice : int -> int"; ""; "let twice n = n + n" ]
+                File.WriteAllLines(kit, kitLines)
+
+                match Weir.Lsp.workspacePrepareRenameFor kit kitLines 3 5 with
+                | Error m -> Expect.stringContains m "vendored" "a vendored file's names do not rename"
+                | Ok r -> failtestf "a vendored member renamed: %A" r)
+        }
+
         test "File.writeText and File.appendText write the string as it is [D:file-write-text]" {
             runClean "exact text" [
                 "let d = Path.newTempDir ()"

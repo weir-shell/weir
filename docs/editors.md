@@ -27,7 +27,8 @@ the `.weir` extension and by the shebang line.
     ones keep their names. The same holds in signature help.
 - **Go to definition** for locals, module members, import paths,
   signature files and vendored schemas.
-- **Find references**, **highlight** and **rename**: see below.
+- **Find references**, **highlight** and **rename**, across files
+  for a module's names, and **workspace symbols**: see below.
 - **Completion** of module members (type `Lib.`) and of the `within`
   kinds after `within `.
 - **Signature help**: a space or `(` after a function shows its
@@ -72,7 +73,8 @@ fixed.
 
 ### Find references and highlight
 
-These cover a name's uses across the file:
+These cover a name's uses across the file, and for a module's names
+across the workspace:
 
 - **Values**: every binder (top-level and block `let`s, params, pattern
   binders, `within`/`until` binders, yaml `for` binders) and its uses
@@ -84,18 +86,31 @@ These cover a name's uses across the file:
   `Env.load T` / `Args.load T` slots, a validated type's `T.create`,
   types inside an anonymous adapter type (`from json {| p: Point |}`),
   and type references in other declarations.
-- **Builtins and imported members**: their uses in this file. An
-  imported union case's expression and pattern uses are listed
-  together.
+- **A module's members, types, fields and cases**: the module's own
+  sites and the uses in every file that imports it, whichever of those
+  files you ask from. A type is followed into type pins, signatures
+  and other files' declarations (`inner: Lib.Box`).
+- **Builtins**: their uses in this file.
+
+The workspace is every `*.weir` file under the folders the editor
+opened (the file's own directory when it opened none). Directories
+whose name starts with a dot are skipped, so vendored modules under
+`.weir/` are not searched. Files are read as they are when you ask,
+open buffers first, so nothing has to be saved or re-indexed.
 
 Comments and strings are never included. A row-typed access (`let
 label r = r.id`) belongs to no named field, so it isn't listed.
 
 ### Rename
 
-F2 renames a value binder, or a type, record field or union case
-declared in the file, over the same sites references lists. The sig
-line of a signed module member renames with it.
+F2 renames a value binder, or a type, record field or union case,
+over the same sites references lists. The sig line of a signed module
+member renames with it.
+
+A module's name renames across the workspace in one edit: the module's
+signature line, its implementation and its own uses, and every use in
+the files that import it. You can start from the module or from any
+use, such as the `double` in `Lib.double`.
 
 A field is a wire name. Renaming it changes what `from json`/`to json`
 read and write and the `Args.load` flag or `Env.load` variable it
@@ -105,9 +120,16 @@ with `[<Wire "…">]` keeps its key, and the attribute line is untouched.
 Rename either completes or is refused with the reason. It's refused
 when:
 
-- the cursor isn't on a value, type, field or case declared in this
-  file (a builtin's field or case, or an imported member: rename it in
-  its module)
+- the cursor isn't on a value, type, field or case that a file in the
+  workspace declares (a builtin's field or case, say)
+- the name belongs to a vendored module, or the file is one: files
+  under `.weir/` are locked by hash, so a rename there would break
+  `weir lock verify`
+- a file that imports the module has an error. A use in it could be
+  missed, so fix it first; the refusal names the file and line.
+- the rename would leave a new error in a file that imports the
+  module, for example when the new name is one that file already uses.
+  Nothing is changed.
 - a statement in the name's scope has an error (for a member: anywhere
   from its declaration to the end of the file)
 - the new name isn't a binder name, or starts with `_` (a `_` binder is
@@ -128,8 +150,15 @@ when:
   re-align other lines. Pick a name of the same length, or rename by
   hand and re-align.
 
-Init files and signature files don't rename. Other files that import a
-renamed member show the breakage as diagnostics on their next refresh.
+Init files and signature files don't rename. A file outside the
+workspace folders that imports a renamed member is not edited; it shows
+the breakage as diagnostics when it is next opened.
+
+### Workspace symbols
+
+The editor's "go to symbol in workspace" lists the top-level bindings
+and types of every `*.weir` file in the workspace whose name contains
+what you type, in any letter case.
 
 ### Inlay hints
 

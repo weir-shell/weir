@@ -45,6 +45,20 @@
   modules too, where the signature line still decides the export.
   `(e : int)` on an arbitrary expression and a pin on a pattern are
   still refused.
+- **The language server follows a module's names across files.**
+  - **Find references** on a module's member, type, field or case
+    lists its uses in every file that imports the module, and answers
+    the same from the module or from any use.
+  - **Rename** edits them all at once: the signature line, the
+    implementation, the module's own uses and every importer's. Before,
+    renaming a member in its module left the importers broken, and a
+    rename started on `Lib.double` was refused.
+  - A rename is refused, with nothing changed, when an importing file
+    has an error, when the result would leave a new error in one, or
+    when the name belongs to a vendored module under `.weir/`.
+  - **Workspace symbols** ("go to symbol in workspace") is new.
+  - The workspace is every `*.weir` under the folders the editor
+    opened, dot-directories skipped, read fresh on each request.
 - **The keywords have docs.** `let`, `fun`, `function`, `if`, `match`,
   `for`, `pfor`, `type`, `module`, `import`, `plan`, `readonly`,
   `always`, `until`, `from` and `to` each answer `#help` and
