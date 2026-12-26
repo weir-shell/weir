@@ -772,6 +772,22 @@ let private vendoredNameFault (path: string) : bool =
 // the sig loader reads it after the load
 let mutable dropModuleBodies = false
 
+// an unsigned member nothing in its module reads refuses the module for
+// every importer but the module's own test file [D:test-sees-private]
+let private refuseDeadPrivate (r: Result<LoadedModule, ImportError>) : Result<LoadedModule, ImportError> =
+    match r with
+    | Ok {
+             AbsPath = abs
+             DeadPrivate = Some(l, c, msg)
+         } ->
+        Error {
+            File = Some abs
+            Line = l
+            Col = c
+            Message = msg
+        }
+    | r -> r
+
 let rec loadModuleCachedWith
     (sigContract: bool)
     (mkR: TypeEnv -> Parser.Resolver)
@@ -876,7 +892,9 @@ let rec loadModuleCachedWith
                             // transitive: a reached module's own imports resolve, sharing
                             // the cache, with this module pushed on the chain
                             let childLoader: ImportLoader =
-                                fun p _ a -> loadModuleCachedWith false mkR loads (key :: chain) absPath p a
+                                fun p _ a ->
+                                    loadModuleCachedWith false mkR loads (key :: chain) absPath p a
+                                    |> refuseDeadPrivate
 
                             // a module-content error reports at the module's own site
                             let at line col msg : Result<_, ImportError> =
@@ -1043,6 +1061,8 @@ let rec loadModuleCachedWith
                                              |> List.tryFind (fun (_, implLine) -> d.Line = implLine)
                                              |> Option.map (fun (n, _) -> n, d)))
 
+                                let mutable deadPrivate = None
+
                                 let lawError =
                                     match orphan with
                                     | Some(name, sd) ->
@@ -1062,13 +1082,19 @@ let rec loadModuleCachedWith
                                         | None when not sigContract ->
                                             // a binder a member's body never reads refuses the
                                             // module [D:unused-bindings]; an unsigned member the
-                                            // module never reads does not — its test file may
-                                            // read it, and the module's own check says so
-                                            // [D:test-sees-private]
-                                            moduleUnused.Flush sc.Signed true
-                                            |> List.filter (fun f -> not f.UPrivateMember)
-                                            |> List.tryHead
-                                            |> Option.map (fun f -> f.ULine, f.UCol, f.UMessage)
+                                            // module never reads refuses it at the importer —
+                                            // its test file may be what reads it, and that
+                                            // import alone goes through [D:test-sees-private]
+                                            let dead, rest =
+                                                moduleUnused.Flush sc.Signed true
+                                                |> List.partition (fun f -> f.UPrivateMember)
+
+                                            deadPrivate <-
+                                                dead
+                                                |> List.tryHead
+                                                |> Option.map (fun f -> f.ULine, f.UCol, f.UMessage)
+
+                                            rest |> List.tryHead |> Option.map (fun f -> f.ULine, f.UCol, f.UMessage)
                                         | None -> None
 
                                 match lawError with
@@ -1254,6 +1280,7 @@ let rec loadModuleCachedWith
                                              else
                                                  moduleBody)
                                         MayRebind = false
+                                        DeadPrivate = deadPrivate
                                         Internals = {
                                             Members = hiddenMembers
                                             TypeNames = hiddenDefs |> List.map fst
@@ -1402,6 +1429,7 @@ let checkVendoredModule (absPath: string) : Result<int, string> =
             let phantom = absPath + ".add"
 
             loadModuleCachedWith false resolver loads [] phantom absPath None
+            |> refuseDeadPrivate
             |> memberCountOf
 
 // ---- vendoring a module's closure [D:add-module-closure] ------------------
@@ -1512,6 +1540,7 @@ let checkVendoredClosure (dir: string) (entryRel: string) : Result<int, string> 
     let loads = ModuleLoads()
 
     loadModuleCachedWith false resolver loads [] (entryAbs + ".add") entryAbs None
+    |> refuseDeadPrivate
     |> memberCountOf
 
 // where a file's imports resolve from: its real location, through a
@@ -1642,7 +1671,7 @@ let fileImportLoader (mkR: TypeEnv -> Parser.Resolver) (importingAbsPath: string
         if isTest && not (p.StartsWith "weir:") then
             lm |> Result.map withInternals
         else
-            lm
+            refuseDeadPrivate lm
 
 // the session import loader [D:repl-import]: the prompt and -e resolve an
 // import against the session cwd at the moment it runs — a phantom
@@ -1651,7 +1680,9 @@ let fileImportLoader (mkR: TypeEnv -> Parser.Resolver) (importingAbsPath: string
 let sessionImportLoader: ImportLoader =
     fun p _ alias ->
         let phantom = IO.Path.Combine(Session.Cwd(), "(session)")
+
         loadModuleCachedWith false resolver (ModuleLoads()) [] phantom p alias
+        |> refuseDeadPrivate
 
 // the no-import loader: a form with no place for an import statement (an
 // #infer source, a completion repair, a test harness) refuses it
