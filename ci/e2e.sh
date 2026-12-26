@@ -15897,6 +15897,18 @@ printf '%s\n' 'import "weir:v" as V' 'print $"{V.hid 1}"' > "$tpdir/v.test.weir"
 tprc=0; tpout=$($BIN check "$tpdir/v.test.weir" 2>&1) || tprc=$?
 [ "$tprc" -ne 0 ] || fail "a vendored module keeps its privates from a test file: $tpout"
 expect "a vendored module's private member refuses in a test file too" "'V.hid' is module-private" "$tpout"
+# a member only the test file reads: the test runs, the module's own check
+# and any other importer refuse it
+printf '%s\n' 'module H' 'let pure helper n = n * 2' 'let total : int -> int' 'let total n = n + 1' > "$tpdir/h.weir"
+printf '%s\n' 'import "./h.weir" as H' 'print $"{H.helper 2} {H.total 1}"' > "$tpdir/h.test.weir"
+printf '%s\n' 'import "./h.weir" as H' 'print $"{H.total 1}"' > "$tpdir/huse.weir"
+tpout=$($BIN "$tpdir/h.test.weir" 2>&1) || fail "a test file runs a module whose helper only it reads: $tpout"
+[ "$tpout" = "4 2" ] || fail "the helper runs under its test file: $tpout"
+for tpf in h.weir huse.weir; do
+    tprc=0; tpout=$($BIN check "$tpdir/$tpf" 2>&1) || tprc=$?
+    [ "$tprc" -ne 0 ] || fail "$tpf: a member nothing in the module reads must fail outside its test file: $tpout"
+    expect "$tpf names the unread member" "'helper' is not used in this module" "$tpout"
+done
 echo "e2e ok: test files see internals (private members, types and cases by a relative import; not under another name; not a vendored module)"
 
 # ---- the dependency commands, grouped [D:cli-groups] ----------------------

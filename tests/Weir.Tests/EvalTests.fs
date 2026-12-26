@@ -6446,7 +6446,7 @@ let unusedBindingTests =
             | [ d ] -> Expect.stringContains d.Message "expected string, got int" "only the real error"
             | other -> failtest $"expected exactly the type error, got {other |> List.map (fun d -> d.Message)}"
         }
-        test "module: an unsigned member unread at home is a warning, since its test file may read it; signed is exempt" {
+        test "module: an unsigned member unread at home is an error there; signed is exempt [D:test-sees-private]" {
             let lines = [
                 "module M"
                 "let grade : int -> int"
@@ -6454,14 +6454,12 @@ let unusedBindingTests =
                 "let grade n = n + 1"
             ]
 
-            clean lines "an unread private member does not fail the module"
-
-            match diagsIn "ub.weir" lines |> List.filter (fun d -> d.Severity = "warning") with
+            match diagsIn "ub.weir" lines |> List.filter (fun d -> d.Severity = "error") with
             | [ d ] ->
                 Expect.equal (d.Line, d.Code) (3, "unused-binding") "at the member, under the lint's own code"
                 Expect.stringContains d.Message "'dead' is not used in this module" "the module voice"
                 Expect.stringContains d.Message "its test file" "who else may read it"
-            | other -> failtest $"expected one warning, got {other |> List.map (fun d -> d.Message)}"
+            | other -> failtest $"expected one error, got {other |> List.map (fun d -> d.Message)}"
 
             // a binder a member's own body never reads is still an error
             match

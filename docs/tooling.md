@@ -324,9 +324,10 @@ tested directly, with no need to export it. This comes from the file's
 name, not from `weir test`, so `weir check` and the editor agree with
 the run. A vendored module (`weir:name`) shows a test file only its
 exports, like any importer. A private member that only a test uses is
-unused as far as its module can tell, so the module's own check warns
-about it; the warning does not fail the check, and the test file's
-check, which sees the use, says nothing.
+unused as far as its module can tell: the module's own check fails on
+it, and so does any other file that imports the module. The test file
+still loads the module and runs, so a helper can be tested before
+anything calls it.
 
 **One process per file.** An `exit`, a crash or a hang in one file
 can't affect another. Files run in parallel (`--jobs <n>`, default the
