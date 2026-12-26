@@ -37,7 +37,8 @@ type Cli = {
     // py-def's `def f():` left the def teaching by ruling [D:def-shape];
     // pasted-indented-command teaches [D:continued-command]
     // the second batch: thirteen receipts, and the redirect and ignore cases
-    [<Default 47>]
+    // three annotation cases left the corpus: a pin is weir now [D:type-pins]
+    [<Default 44>]
     baseline: int
 }
 
@@ -58,7 +59,6 @@ let corpus =
       ("fsharp-rec", [ @"let rec f n = n"; @"print (show (f 1))" ])
       ("fsharp-while", [ @"while true do"; @"    print (show 1)" ])
       ("fsharp-equals", [ @"let n = if 1 = 1 then 1 else 2"; @"print (show n)" ])
-      ("fsharp-annotation", [ @"let x: int = 1"; @"print (show x)" ])
       ("py-colon", [ @"for x in [1]:"; @"    print (show x)" ])
       ("py-def", [ @"def f():"; @"    print (show 1)" ])
       ("py-return", [ @"let f n ="; @"    return n"; @"print (show (f 1))" ])
@@ -97,8 +97,6 @@ let corpus =
       // the DX batch's reflexes [D:left-to-right-ops] [D:argv-backslash]
       ("c-inequality", [ @"let b = 1 != 2"; @"print (show b)" ])
       ("c-negation", [ @"let ok = true"; @"let b = !ok"; @"print (show b)" ])
-      ("fs-param-annotation", [ @"let f (x: int) = x + 1"; @"print (show (f 1))" ])
-      ("fs-let-annotation", [ @"let x: int = 1"; @"print (show x)" ])
       ("fs-bare-range", [ @"for i in 1..3 do print (show i)" ])
       ("fs-back-pipe", [ @"let f n = n + 1"; @"print (show (f <| 2))" ])
       ("fs-backward-compose", [ @"let f n = n + 1"; @"let g = f << f"; @"print (show (g 1))" ])
@@ -136,7 +134,7 @@ let teachPhrases =
       "weir's sequences are"
       // the DX batch's reflex teachings
       "write `"
-      "weir infers"
+      "pin a type"
       "wrap it in"
       "weir has no"
       "weir composes"

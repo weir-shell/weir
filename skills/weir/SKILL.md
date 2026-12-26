@@ -10,8 +10,7 @@ stops being true fails the build.
 - `weir -e '<program>'` evaluates a PROGRAM (newlines are statement
   boundaries, exactly as in a file) and echoes its LAST statement's
   value — so declarations may precede the expression, but a lone
-  declaration is refused (`-e` shows you a result, by design — a
-  deliberate divergence from `python -c`). `-e --raw` prints
+  declaration is refused. `-e --raw` prints
   a string/seq<string> result as `print` would, for shell capture.
 - `weir doc <name>`: docs for a member, module, type or keyword;
   `--find <text>` searches, `--json` is data. Never guess a name.
@@ -394,7 +393,8 @@ print $"{w}"
 ```
 - `let f x y = ...` defines a curried function (desugars to nested
   `fun`). Params are idents, `()`, or PARENTHESIZED irrefutable
-  patterns (`let dist (x, y) = ...`) — no type annotations. A
+  patterns (`let dist (x, y) = ...`). Type pins are optional:
+  `(x: int)`, `let n: int = …`, `let f x : int = …` (settles `+`). A
   param-ful let TAKES a command RHS
   (`let revParse r = git rev-parse $r |> Seq.exactlyOne`): params shadow
   PATH inside their own RHS (bindings-beat-PATH's scope; `^x` still

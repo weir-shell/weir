@@ -370,10 +370,10 @@ let warningTests =
             Expect.stringContains (msg "(_: int, t)") "a type on '_' reads nothing" "a typed wildcard"
             Expect.stringContains (msg "(n: int)") "this regex has 2 capture group(s)" "arity still counts"
 
-            // the precedent is the Regex binder's alone
+            // a parameter's is a pin [D:type-pins], another form
             match Weir.Parser.parseLine cmdResolver "let g = fun (x: int) -> x in g 1" with
-            | Error m -> Expect.stringContains m "weir infers parameter types" "a lambda parameter takes no type"
-            | Ok _ -> failtest "a lambda parameter's annotation must still refuse"
+            | Ok _ -> ()
+            | Error m -> failtest $"a lambda parameter takes a pin: {m}"
         }
         test "Regex pattern: arities 0/1/2 bind statically" {
             expectValue "match \"# x\" with | Regex @\"^#\" () -> \"comment\" | _ -> \"code\"" (VStr "comment")

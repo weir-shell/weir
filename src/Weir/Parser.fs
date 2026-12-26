@@ -2220,6 +2220,58 @@ let private rejectDupParams (ps: Pattern list) =
 
 let private curryParams = Desugar.curryParams
 
+// type pins [D:type-pins]: `(x: int)` on a parameter, `: int` before a
+// binding's `=`. The type grammar is set where it is defined.
+let private pinTySyn, private pinTySynRef = createParserForwardedToRef<Ty, unit>()
+
+type private ParamPin = string * Span * Ty * Span
+
+// `: <type>`, never the `::` of a cons pattern
+let private pinTail: Parser<Ty * Span, unit> =
+    attempt (pchar ':' .>> notFollowedBy (pchar ':')) >>. ws >>. spanned pinTySyn
+    .>> ws
+
+// a parenthesised parameter whose names carry pins: `(x: int)`,
+// `(a: int, b: string)`. One without a pin is a pattern like any other
+let private pinnedParam: Parser<Pattern * ParamPin list, unit> =
+    attempt (
+        spanned (str_ws "(" >>. sepBy1 (identSpanned .>>. opt pinTail) (str_ws ",") .>> pchar ')')
+        .>> ws
+        >>= fun (elems, span) ->
+            let pins =
+                elems
+                |> List.choose (fun ((n, ns), pin) -> pin |> Option.map (fun (ty, at) -> n, ns, ty, at))
+
+            if pins.IsEmpty then
+                ifail "no pin — the pattern path takes it"
+            else
+                let vars = elems |> List.map (fun ((n, ns), _) -> { PKind = PVar n; PSpan = ns })
+
+                match vars with
+                | [ one ] -> preturn (one, pins)
+                | many -> preturn ({ PKind = PTuple many; PSpan = span }, pins)
+    )
+    <|> (binderParam |>> fun p -> p, [])
+
+// each pinned parameter is held to its type before the body is read,
+// then the body to its own pin
+let private withPins (pins: ParamPin list) (ret: (Ty * Span) option) (body: Expr) : Expr =
+    let body =
+        match ret with
+        | Some(ty, at) -> {
+            Kind = EPin(body, ty, at, None)
+            Span = body.Span
+          }
+        | None -> body
+
+    List.foldBack
+        (fun (n, ns, ty, at) rest -> {
+            Kind = EPin({ Kind = EVar n; Span = ns }, ty, at, Some rest)
+            Span = rest.Span
+        })
+        pins
+        body
+
 let rec private paramLeafNames (pt: Pattern) : string list =
     match pt.PKind with
     | PVar n -> [ n ]
@@ -2260,14 +2312,17 @@ let private lambdaBody =
     // params shadow PATH exactly as let params do [D:paramful-rhs]
     getPosition
     >>= fun p ->
-        (keyword "fun" >>. many1 binderParam >>= fun ps -> rejectDupParams ps >>% ps
+        (keyword "fun" >>. many1 pinnedParam
+         >>= fun pps -> rejectDupParams (List.map fst pps) >>% pps
          .>> str_ws "->")
-        >>= fun ps ->
+        >>= fun pps ->
+            let ps = List.map fst pps
+
             // a lambda body is a statement body [D:lambda-lets]: it
             // grants command lets wherever it sits, as the spine does
             withParamNames ps (withExprParen false (withStmtLetCmd seqExpr))
             |>> fun body ->
-                let inner = curryParams ps body
+                let inner = curryParams ps (withPins (List.collect snd pps) None body)
 
                 {
                     inner with
@@ -2329,10 +2384,12 @@ let private letInBody =
             }
         getPosition
         >>= fun p ->
-            (keyword "let" >>. spanned ident .>>. many binderParam
-             >>= fun (n, ps) -> rejectDupParams ps >>% (n, ps))
+            (keyword "let" >>. spanned ident .>>. many pinnedParam .>>. opt pinTail
+             >>= fun ((n, pps), ret) -> rejectDupParams (List.map fst pps) >>% (n, pps, ret))
             .>> str_ws "="
-            >>= fun ((name, nameSpan), ps) ->
+            >>= fun ((name, nameSpan), pps, ret) ->
+                let ps = List.map fst pps
+                let pinned = withPins (List.collect snd pps) ret
                 // the block-let command RHS [D:block-let-cmd]: the same
                 // grammar the top-level bare RHS takes (in-stop argv, one
                 // gate), live on the spine and in every statement
@@ -2394,7 +2451,7 @@ let private letInBody =
                 >>= fun value ->
                     withAmbientName name (withExprParen false (undeepen seqExpr))
                     |>> fun body -> {
-                        Kind = ELet(name, nameSpan, curryParams ps value, body)
+                        Kind = ELet(name, nameSpan, curryParams ps (pinned value), body)
                         Span = { Start = pos p; End = body.Span.End }
                     }
     ]
@@ -2507,14 +2564,14 @@ let private commaPats =
             }
           }
 
-// an annotated parameter `(x: int)` teaches inference [D:left-to-right-ops]
-// — F#'s spelling, refused in weir scripts (no-type-ascription)
+// a `:` after a parenthesised pattern that is no pinned name
+// [D:type-pins]: `((a, b): int)`, a pattern in a match arm
 let private patAnnotationTeaching: Parser<unit, unit> =
     attempt (getPosition .>> pchar ':' .>> notFollowedBy (pchar ':'))
     >>= fun at ->
         failFatallyAt
             at
-            "weir infers parameter types — drop the annotation (`(x: int)` is `x`); a module states a function's type on a signature line, `let f : int -> int`"
+            "a type pin goes on a parameter's name, `(x: int)` or `(a: int, b: string)`, and names a type — this is a pattern, or what follows the ':' is not a type"
 
 let private patParens =
     between (str_ws "(") (str_ws ")") (commaPats .>> (patAnnotationTeaching <|> preturn ()))
@@ -5905,6 +5962,8 @@ tySynRef.Value <-
                     preturn (List.reduceBack (fun a b -> TFun(a, b)) parts)
     )
 
+pinTySynRef.Value <- tySyn
+
 // literal-only attribute arguments [D:attributes]
 let private attrArgLit =
     choice [
@@ -6146,90 +6205,102 @@ let private typeDecl =
 // of the logical line, so commit-to-command semantics carry over.
 // Expression-level `let ... in` stays expression-only — a greedy
 // command grammar would eat `in x` as barewords.
-let private topLet (r: Resolver) =
+// a top-level let from its `=` on: the head is topLet's, or a pinned
+// name's (`let n: int = …`) [D:type-pins]
+let private topLetTail
+    (pureMod: string option)
+    (name: string)
+    (pps: (Pattern * ParamPin list) list)
+    (ret: (Ty * Span) option)
+    : Parser<Stmt, unit> =
+    let ps = List.map fst pps
+    let pinned = withPins (List.collect snd pps) ret
+
+    (rejectDupParams ps
+     >>= fun () ->
+         // RHS takes sequenced blocks too, and commands
+         // [D:paramful-rhs] — param splices are boundary-safe.
+         // params shadow PATH in their own RHS
+         // [D:paramful-rhs] — bindings-beat-PATH; ^x still
+         // reaches the binary
+         let paramNames = ps |> List.collect paramLeafNames |> Set.ofList
+         let r = ambientResolver.Value
+
+         let r' = {
+             r with
+                 IsKnown = fun n -> Set.contains n paramNames || r.IsKnown n
+         }
+
+         // command-first body [D:sibling-sentinel]: the command
+         // is one statement; the sentinel-separated tail (inner
+         // block-lets and expressions) sequences after it, so
+         // `cmd ⟨sib⟩ let x = … in body` parses as a real ESeq
+         // instead of command mode over-running the boundary. A
+         // user ';' after the command is still a bareword arg
+         // (eaten by cmdArg), so only the machine sentinel splits.
+         let rhsCmd =
+             // the spine RHS memoizes its granted span too
+             // [D:statement-lets]: topLet's attempt swallows the
+             // arming fatals (the exit-discard teaching among
+             // them), and the refused re-parse behind it must
+             // fall through to the same teaching, not the $() one
+             (fun stream ->
+                 let off = stream.Index
+                 let reply = letRhsCmdShared stream
+
+                 if reply.Status = ReplyStatus.Ok then
+                     grantedRhsRanges.Value.Add(struct (off, stream.Index))
+
+                 reply)
+             .>>. many (str_ws sibSepStr >>. stmtElem)
+             >>= fun (h, rest) -> armSeq (Choice1Of2 h :: rest)
+
+         let rhsP = rhsCmd <|> ((seqExpr >>= pipeOrHint))
+
+         // the RHS spine carries the flag + the param-extended
+         // resolver, so interior block lets parse commands with
+         // params and earlier block names known [D:block-let-cmd]
+         let withSpine (p: Parser<'a, unit>) : Parser<'a, unit> =
+             fun stream ->
+                 let saved = ambientResolver.Value
+                 let savedMask = aliasMasked.Value
+                 ambientResolver.Value <- r'
+                 // a param beats the alias table [D:alias-binding-shadow]
+                 aliasMasked.Value <- Set.union paramNames savedMask
+
+                 try
+                     (withLetCmd true p) stream
+                 finally
+                     ambientResolver.Value <- saved
+                     aliasMasked.Value <- savedMask
+
+         withSpine (rhsP .>> eof)
+         |>> fun rhs ->
+             let curried = curryParams ps (pinned rhs)
+
+             let value =
+                 match pureMod with
+                 | Some _ ->
+                     // the modifier is a pure region spanning the
+                     // whole RHS (params included — the region
+                     // wraps the curried lambda) [D:pure-stage1]
+                     {
+                         Kind = EWithin(Ast.WithinPure, None, None, None, curried)
+                         Span = curried.Span
+                     }
+                 | None -> curried
+
+             SLet(name, value))
+
+let private topLet (_: Resolver) =
     attempt (
         // `let pure f …` [D:pure-stage1]: weir's first post-let modifier
         // (no let rec/inline/mutable exists) — a new let-head production,
         // one token, no list; desugars below to a body-spanning pure block
         keyword "let" >>. opt (attempt (keyword "pure"))
-        .>>. (ident .>>. many binderParam)
+        .>>. (ident .>>. many pinnedParam .>>. opt pinTail)
         .>> str_ws "="
-        >>= fun (pureMod, (name, ps)) ->
-            rejectDupParams ps
-            >>= fun () ->
-                // RHS takes sequenced blocks too, and commands
-                // [D:paramful-rhs] — param splices are boundary-safe.
-                // params shadow PATH in their own RHS
-                // [D:paramful-rhs] — bindings-beat-PATH; ^x still
-                // reaches the binary
-                let paramNames = ps |> List.collect paramLeafNames |> Set.ofList
-                let r = ambientResolver.Value
-
-                let r' = {
-                    r with
-                        IsKnown = fun n -> Set.contains n paramNames || r.IsKnown n
-                }
-
-                // command-first body [D:sibling-sentinel]: the command
-                // is one statement; the sentinel-separated tail (inner
-                // block-lets and expressions) sequences after it, so
-                // `cmd ⟨sib⟩ let x = … in body` parses as a real ESeq
-                // instead of command mode over-running the boundary. A
-                // user ';' after the command is still a bareword arg
-                // (eaten by cmdArg), so only the machine sentinel splits.
-                let rhsCmd =
-                    // the spine RHS memoizes its granted span too
-                    // [D:statement-lets]: topLet's attempt swallows the
-                    // arming fatals (the exit-discard teaching among
-                    // them), and the refused re-parse behind it must
-                    // fall through to the same teaching, not the $() one
-                    (fun stream ->
-                        let off = stream.Index
-                        let reply = letRhsCmdShared stream
-
-                        if reply.Status = ReplyStatus.Ok then
-                            grantedRhsRanges.Value.Add(struct (off, stream.Index))
-
-                        reply)
-                    .>>. many (str_ws sibSepStr >>. stmtElem)
-                    >>= fun (h, rest) -> armSeq (Choice1Of2 h :: rest)
-
-                let rhsP = rhsCmd <|> ((seqExpr >>= pipeOrHint))
-
-                // the RHS spine carries the flag + the param-extended
-                // resolver, so interior block lets parse commands with
-                // params and earlier block names known [D:block-let-cmd]
-                let withSpine (p: Parser<'a, unit>) : Parser<'a, unit> =
-                    fun stream ->
-                        let saved = ambientResolver.Value
-                        let savedMask = aliasMasked.Value
-                        ambientResolver.Value <- r'
-                        // a param beats the alias table [D:alias-binding-shadow]
-                        aliasMasked.Value <- Set.union paramNames savedMask
-
-                        try
-                            (withLetCmd true p) stream
-                        finally
-                            ambientResolver.Value <- saved
-                            aliasMasked.Value <- savedMask
-
-                withSpine (rhsP .>> eof)
-                |>> fun rhs ->
-                    let curried = curryParams ps rhs
-
-                    let value =
-                        match pureMod with
-                        | Some _ ->
-                            // the modifier is a pure region spanning the
-                            // whole RHS (params included — the region
-                            // wraps the curried lambda) [D:pure-stage1]
-                            {
-                                Kind = EWithin(Ast.WithinPure, None, None, None, curried)
-                                Span = curried.Span
-                            }
-                        | None -> curried
-
-                    SLet(name, value)
+        >>= fun (pureMod, ((name, pps), ret)) -> topLetTail pureMod name pps ret
     )
 
 // `let <keyword>` [D:anchor-before-read]: a keyword in the binder-name
@@ -6284,13 +6355,12 @@ let private letKeywordGuard: Parser<Stmt, unit> =
 let private letSig: Parser<Stmt, unit> =
     attempt (keyword "let" >>. identSpanned .>> str_ws ":")
     >>= fun (name, nameSpan) ->
-        tySyn .>> ws
-        >>= fun ty ->
+        spanned tySyn .>> ws
+        >>= fun (ty, at) ->
             choice [
                 eof >>% SSig(name, ty, nameSpan)
-                str_ws "="
-                >>. failFatally
-                        $"weir infers a binding's type — write `let {name} =` and the value, with no `: <type>`; in a module, `let {name} : <type>` alone is the signature, and the implementation follows as its own let"
+                // with a value it is a pinned binding [D:type-pins]
+                str_ws "=" >>. topLetTail None name [] (Some(ty, at))
                 failFatally "unexpected content after the signature's type"
             ]
 

@@ -239,8 +239,8 @@ The longer story behind some of those rows:
   transform or accumulate, and `for … do` (the same as `Seq.iter`) for
   effects.
 - The signature line is also what exports a function: members without
-  one are private to the module. The definition itself stays free of
-  type annotations.
+  one are private to the module. The definition needs no type
+  annotations, though it can pin a type as any `let` can.
 - In a pattern, the type of the value being matched tells weir which
   union a case belongs to, imported unions included.
 - There's one raw interpolated string form; F#'s scheme of multiple
@@ -299,9 +299,10 @@ print word
   order), on threads inside weir rather than as child processes.
 - Classes, interfaces, members. Use records and functions.
 - `mutable`, `<-`. Use copy-and-update: `{ r with F = v }`.
-- Type annotations on parameters, `(e : ty)` ascription. weir infers
-  types; to pin one, use an expression that forces it (`x + 0` makes
-  `x` an int). Higher-order parameters need no annotation either
+- `(e : ty)` ascription on an expression. weir infers types. Where
+  you want to say one, a parameter, a binding and a result each take a
+  pin as in F#: `let f (x: int) : int = …`, `let n: int = …`. They are
+  rarely needed; higher-order parameters need none
   (`let apply f x = f x`).
 
 ## Coming from PowerShell

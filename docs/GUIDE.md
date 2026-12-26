@@ -480,8 +480,19 @@ print (apply (fun n -> n + 1) 1)
 ```
 
 There's one case where inference gives up: `+` between two values of
-unknown type, since it could be int or string addition. Pin one side
-down, for example `x + 0`.
+unknown type, since it could be int, float or string addition. Say
+which with a type pin:
+
+```weir
+let add (a: int) b = a + b
+let join a b : string = a + b
+print $"{add 1 2} {join "x" "y"}"
+```
+
+A pin goes on a parameter's name, `(a: int)`, before a binding's `=`,
+`let n: int = …`, or after the parameters for the result,
+`let f x : int = …`. It is a hint to inference and a check: a value
+that disagrees is an error at the pin. Most code needs none.
 
 A `()` parameter makes a function that takes no input:
 `let cleanup () = ...` runs when you call `cleanup ()`, and

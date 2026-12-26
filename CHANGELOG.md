@@ -33,6 +33,18 @@
   does not hold names the letter at fault (`no flag is '-z'`, or that a
   value flag goes last). A short flag's attached value (`-p8080`) is
   still refused, and a Secret's value is still never echoed.
+- **Type pins.** A type can now be written in three places, as an
+  inference hint and a check: on a parameter (`let f (x: int) = …`,
+  `fun (x: int) -> …`), on a binding (`let n: int = …`) and on a result
+  (`let f x : int = …`). Each was refused before with "weir infers…".
+  The case that needed them is `let add a b = a + b`, where `+` could
+  be int, float or string addition: `let add (a: int) b = a + b`
+  settles it, and the error for an undecided `+` now names the pin. Any
+  type can be pinned, generics and `'a` variables included; a value
+  that disagrees with its pin is an error at the pin. Pins work in
+  modules too, where the signature line still decides the export.
+  `(e : int)` on an arbitrary expression and a pin on a pattern are
+  still refused.
 - **The keywords have docs.** `let`, `fun`, `function`, `if`, `match`,
   `for`, `pfor`, `type`, `module`, `import`, `plan`, `readonly`,
   `always`, `until`, `from` and `to` each answer `#help` and

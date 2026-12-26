@@ -1583,6 +1583,8 @@ let rec private checkStatementCore
                             | ELambdaPat(_, b)
                             | ELet(_, _, _, b)
                             | ELetPat(_, _, b)
+                            | EPin(_, _, _, Some b)
+                            | EPin(b, _, _, None)
                             | ESeq(_, b) -> endsInCommand b
                             | ECmd _ -> true
                             | EPipe(_, stage) ->
