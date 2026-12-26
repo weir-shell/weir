@@ -25,6 +25,14 @@
   UTF-8 bytes and nothing else; `File.appendText` adds them to the end
   in one append. Both are refused inside a `plan`, which records lines,
   and both count as writes for `readonly`, `pure` and `check --can`.
+- **`Args.load` takes `--flag=value` and bundled short flags.**
+  `--port=8080` is `--port 8080`; a `bool` flag takes `=true` or
+  `=false`. `-vq` is `-v -q`, and the last letter of a bundle may take
+  the next argument: `-vp 8080`. Both were refused before, with a
+  message telling the user to write the separate form. A bundle that
+  does not hold names the letter at fault (`no flag is '-z'`, or that a
+  value flag goes last). A short flag's attached value (`-p8080`) is
+  still refused, and a Secret's value is still never echoed.
 - **The keywords have docs.** `let`, `fun`, `function`, `if`, `match`,
   `for`, `pfor`, `type`, `module`, `import`, `plan`, `readonly`,
   `always`, `until`, `from` and `to` each answer `#help` and

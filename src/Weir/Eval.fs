@@ -6654,8 +6654,9 @@ let private argvParseValue
     | Ok v -> values[f] <- v
     | Error e -> problems.AddFor(f, $"{flagTok}: {e}")
 
-// an unknown long flag's message; `--name=value` for a known `--name`
-// teaches the separate-argument spelling (weir's argv has no `=` form).
+// an unknown long flag's message. A known flag's `--name=value` never
+// reaches it [D:args-attached], but a presence flag given a value other
+// than true or false does.
 // A value is echoed only for a known non-Secret flag [D:args-secret-echo]:
 // a Secret field's shows as ***, an unknown flag's not at all (it may be
 // a misspelled Secret).
@@ -6705,8 +6706,42 @@ let private attachedShortMessage (t: string) (shorts: Map<string, ShortOwner>) (
         $"unexpected argument '{quoteData t}'"
     | Some(ShortOf flag) when isSecret (tyOf flag) ->
         $"unknown flag '{quoteData short}***' — a flag's value is the next argument: write '{quoteData short} <value>'"
+    // a bundle that did not hold [D:args-attached]: the letter that broke it
     | Some(ShortOf flag) when tyOf flag = Some TBool ->
-        $"unknown flag '{quoteData t}' — '{quoteData short}' ({flag}) is a presence flag and takes no value"
+        let letters = t.Substring 1 |> Seq.map string |> List.ofSeq
+
+        let broke =
+            letters
+            |> List.indexed
+            |> List.tryPick (fun (i, l) ->
+                match Map.tryFind l shorts with
+                | None -> Some $"no flag is '-{quoteData l}'"
+                | Some(AmbiguousShort candidates) -> Some $"""'-{l}' is ambiguous: {String.concat ", " candidates}"""
+                | Some(ShortOf f) when tyOf f <> Some TBool && i < letters.Length - 1 ->
+                    Some $"'-{l}' ({f}) takes a value, so it goes last"
+                | Some(ShortOf _) -> None)
+            |> Option.defaultValue $"'{quoteData short}' ({flag}) is a presence flag and takes no value"
+
+        // what follows a Secret's letter may be its value
+        let secretIn =
+            letters
+            |> List.exists (fun l ->
+                match Map.tryFind l shorts with
+                | Some(ShortOf f) -> isSecret (tyOf f)
+                | _ -> false)
+
+        let shown = if secretIn then quoteData short + "…" else quoteData t
+        $"unknown flag '{shown}' — {broke}"
+    // every letter a flag: a bundle with its value flag first [D:args-attached]
+    | Some(ShortOf flag) when
+        not (t.Contains '=')
+        && t.Substring 2
+           |> Seq.forall (fun c ->
+               match Map.tryFind (string c) shorts with
+               | Some(ShortOf _) -> true
+               | _ -> false)
+        ->
+        $"unknown flag '{quoteData t}' — '{quoteData short}' ({flag}) takes a value, so it goes last"
     | Some(ShortOf _) ->
         $"unknown flag '{quoteData t}' — a flag's value is the next argument: write '{quoteData short} {quoteData value}'"
     | Some(AmbiguousShort _)
@@ -6718,6 +6753,81 @@ let private argvLongFlags (def: RecordDef) : (string * (string * Ty * bool)) lis
     (Argv.flagFields def
      |> List.map (fun (f, ty) -> "--" + Argv.kebabFlag f, (f, ty, false)))
     @ (Argv.mintedFlags def |> List.map (fun (f, m) -> "--" + m, (f, TBool, true)))
+
+// the two attached spellings [D:args-attached]: `--name=value` is
+// `--name value`, and a bundle of short presence flags (`-vq`, the last
+// of which may take the next argument) is its letters one by one. Only
+// a spelling that is known whole is rewritten; anything else stays as it
+// was written, for the unknown-flag messages. A flag's value and what
+// follows `--` are never read as flags.
+let private argvExpand
+    (longs: Map<string, string * Ty * bool>)
+    (shorts: Map<string, ShortOwner>)
+    (tokens: string list)
+    : string list =
+    let takesValue (flag: string) =
+        match Map.tryFind flag longs with
+        | Some(_, ty, _) -> ty <> TBool
+        | None -> false
+
+    let shortFlag (letter: char) =
+        match Map.tryFind (string letter) shorts with
+        | Some(ShortOf flag) when Map.containsKey flag longs -> Some flag
+        | _ -> None
+
+    let attached (t: string) : string list option =
+        match t.IndexOf '=' with
+        | i when t.StartsWith "--" && i > 2 ->
+            let name, value = t.Substring(0, i), t.Substring(i + 1)
+
+            match Map.tryFind name longs with
+            | Some(_, ty, _) when ty <> TBool -> Some [ name; value ]
+            | Some _ when value = "true" -> Some [ name ]
+            | Some(f, _, neg) when value = "false" ->
+                // the other polarity where the flag has one; a presence
+                // flag without one is false by being absent
+                longs
+                |> Map.tryFindKey (fun _ (f', _, neg') -> f' = f && neg' <> neg)
+                |> Option.map List.singleton
+                |> Option.orElse (Some [])
+            | _ -> None
+        | _ when t.StartsWith "-" && not (t.StartsWith "--") && t.Length > 2 ->
+            let flags = t.Substring 1 |> Seq.map shortFlag |> List.ofSeq
+
+            if
+                flags |> List.forall Option.isSome
+                && flags
+                   |> List.take (flags.Length - 1)
+                   |> List.forall (Option.get >> takesValue >> not)
+            then
+                Some [ for c in t.Substring 1 -> "-" + string c ]
+            else
+                None
+        | _ -> None
+
+    let valueFollows (t: string) =
+        if t.StartsWith "--" then
+            takesValue t
+        elif t.Length = 2 && t.StartsWith "-" then
+            shortFlag t[1] |> Option.exists takesValue
+        else
+            false
+
+    let rec go (ts: string list) (acc: string list) =
+        match ts with
+        | [] -> List.rev acc
+        | "--" :: _ -> List.rev acc @ ts
+        | t :: rest ->
+            let out = attached t |> Option.defaultValue [ t ]
+            let acc = List.rev out @ acc
+
+            // `--name=value` carried its value; otherwise the next token is one
+            match out, rest with
+            | [ _; _ ], _ when t.StartsWith "--" -> go rest acc
+            | _ :: _, v :: rest' when valueFollows (List.last out) -> go rest' (v :: acc)
+            | _ -> go rest acc
+
+    go tokens []
 
 let private argvFields
     (problems: ArgvProblems)
@@ -6810,6 +6920,7 @@ let private argvParseRecord (helpScope: string) (def: RecordDef) (tokens: string
     let flagged = argvLongFlags def
     let longIndex = Map.ofList flagged
     let shortOf, shortIndex = Argv.shortTables def
+    let tokens = argvExpand longIndex shortIndex tokens
     let problems = ArgvProblems()
     let values = System.Collections.Generic.Dictionary<string, Value>()
     let seen = System.Collections.Generic.HashSet<string>()
@@ -6914,7 +7025,12 @@ let private argvLoadShared
     let sharedLong = argvLongFlags sharedDef |> Map.ofList
 
     let caseTable = udef.Cases |> List.map (fun (c, p) -> c.ToLowerInvariant(), (c, p))
-    let caseAt = argvFindCase sharedDef unionField (List.map fst caseTable) argv
+    let findCase = argvFindCase sharedDef unionField (List.map fst caseTable)
+
+    // the shared flags' attached spellings first: they decide where the
+    // command is; the selected case's follow below [D:args-attached]
+    let argv = argvExpand sharedLong (snd (Argv.shortTables sharedDef)) argv
+    let caseAt = findCase argv
 
     let selected =
         caseAt
@@ -6932,7 +7048,11 @@ let private argvLoadShared
 
     let _, scopeShorts = Argv.shortTables (scopeDef sharedDef payloadDef)
 
-    let caseIdx = caseAt |> Option.map fst |> Option.defaultValue System.Int32.MaxValue
+    let argv =
+        argvExpand (Map.fold (fun m k v -> Map.add k v m) payloadLong sharedLong) scopeShorts argv
+
+    let caseIdx =
+        findCase argv |> Option.map fst |> Option.defaultValue System.Int32.MaxValue
 
     // tier-aware did-you-mean: before the case token, shared flags and
     // case names; after it, shared plus the selected payload's flags

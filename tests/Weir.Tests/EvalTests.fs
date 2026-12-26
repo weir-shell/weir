@@ -7700,7 +7700,7 @@ let argsSecretEchoTests =
                 "type Cli = { token: Secret; port: int }"
                 "match Args.load Cli |> try result with"
                 "| Error m when Str.contains \"h3-hunter\" m -> exit 3"
-                "| Error m when Str.contains \"--token=***\" m && Str.contains \"write '--token <value>'\" m && Str.contains \"--tokn=…\" m -> exit 0"
+                "| Error m when Str.contains \"--tokn=…\" m -> exit 0"
                 "| Error m -> fail m"
                 "| Ok _ -> exit 4"
             ]
@@ -7715,17 +7715,42 @@ let argsSecretEchoTests =
                 "| Ok _ -> exit 4"
             ]
 
-            Expect.equal (runArgs optional [ "--token=h3-hunter2" ]) 0 "an Option<Secret> field is masked too"
+            Expect.equal
+                (runArgs optional [ "--token=h3-hunter2"; "--tokn=h3-hunter3" ])
+                0
+                "an Option<Secret> field is masked too"
+
+            Expect.equal (runArgs optional [ "--token=h3-hunter2" ]) 4 "and --token=value is the flag and its value"
 
             let plain = [
-                "type Cli = { port: int }"
+                "type Cli = { port: int; verbose: bool; quiet: bool; [<Default true>] color: bool }"
                 "match Args.load Cli |> try result with"
-                "| Error m when Str.contains \"write '--port 8'\" m -> exit 0"
+                "| Error m when Str.contains \"takes no value\" m -> exit 5"
+                "| Error m when Str.contains \"no flag is '-z'\" m -> exit 6"
+                "| Error m when Str.contains \"'-p' (--port) takes a value, so it goes last\" m -> exit 7"
                 "| Error m -> fail m"
-                "| Ok _ -> exit 4"
+                "| Ok c -> if c.port == 8 && c.verbose && not c.quiet && not c.color then exit 0 else exit 4"
             ]
 
-            Expect.equal (runArgs plain [ "--port=8" ]) 0 "a plain field still teaches with its value"
+            Expect.equal (runArgs plain [ "--port=8"; "-v"; "--no-color" ]) 0 "--name=value is the flag and its value"
+            Expect.equal (runArgs plain [ "-vp"; "8"; "--color=false" ]) 0 "a bundle, its last letter taking the value"
+
+            Expect.equal
+                (runArgs plain [ "--port=8"; "--verbose=true"; "--quiet=false"; "--no-color=true" ])
+                0
+                "true and false"
+
+            Expect.equal (runArgs plain [ "--port=8"; "--verbose=yes" ]) 5 "a presence flag takes true or false only"
+            Expect.equal (runArgs plain [ "--port=8"; "-vz" ]) 6 "a bundle names the letter that is no flag"
+            Expect.equal (runArgs plain [ "-pv"; "8" ]) 7 "a value flag goes last in a bundle"
+
+            let greedy = [
+                "type Cli = { msg: string; port: Option<int> }"
+                "let c = Args.load Cli"
+                "if c.msg == \"--port=8\" && c.port == None then exit 0 else exit 4"
+            ]
+
+            Expect.equal (runArgs greedy [ "--msg"; "--port=8" ]) 0 "a flag's value is never read as a flag"
         }
         test "Args.load never echoes a Secret's attached short value (-t=x, -tx) [D:args-secret-echo]" {
             let probe = [
