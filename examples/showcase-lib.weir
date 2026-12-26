@@ -9,6 +9,4 @@ pub type Ctx = { name: string; port: int }
 /// derive a display label from a context
 // the SIGNATURE is the export [D:module-signatures]: its types flow
 // into the implementation's check, so the fields resolve against Ctx
-let label : Ctx -> string
-
-let label c = $"{c.name}:{c.port}"
+pub let label (c: Ctx) : string = $"{c.name}:{c.port}"
