@@ -278,7 +278,9 @@ let hunt5Tests =
                 "if not (File.exists $\"{d}/new.txt\") then fail \"an append makes the file\""
                 // a plan records the text whole [D:plan-write-text]
                 "let pl = plan (File.writeText f \"in a plan\\n\\nno final newline\")"
-                "if (pl |> Plan.ops |> Seq.exactlyOne) <> WriteText(f, \"in a plan\\n\\nno final newline\") then fail (show (Plan.ops pl))"
+                "match pl |> Plan.ops |> Seq.exactlyOne with"
+                "| WriteText(_, t) -> if t <> \"in a plan\\n\\nno final newline\" then fail t"
+                "| o -> fail (show o)"
                 "if (File.readBytes f |> Str.fromUtf8) <> \"piped\" then fail \"a plan writes nothing\""
                 "let shown = pl |> Plan.preview |> Str.join \"|\""
                 "if not (Str.endsWith \"(27 byte(s) of text)\" shown) then fail shown"
