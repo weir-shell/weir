@@ -92,6 +92,8 @@ let internal declName (code: string) : (int * int) option =
 
     if trimmed.StartsWith "let " then
         identAt (indent + 3)
+    elif trimmed.StartsWith "pub let " then
+        identAt (indent + 7)
     elif trimmed.StartsWith "type " then
         identAt (indent + 4)
     elif trimmed.StartsWith "pub type " then
@@ -562,7 +564,10 @@ let classifyPiece (piece: string) : PieceClass = {
             || piece = "always"
         then
             PieceKind.ElseHead
-        elif piece.StartsWith "let " && not (hasInlineIn piece) then
+        elif
+            (piece.StartsWith "let " || piece.StartsWith "pub let ")
+            && not (hasInlineIn piece)
+        then
             PieceKind.LetHead
         else
             PieceKind.Plain
@@ -680,7 +685,7 @@ let dangleEnders = [| "="; "then"; "else"; "with"; "->" |]
 // argument words, so the classifier keys on the keyword, as the yaml
 // marker does (a lexical rule shared by assembler and REPL, never a parse)
 let private afterLetEq (t: string) : string =
-    if t.StartsWith "let " then
+    if t.StartsWith "let " || t.StartsWith "pub let " then
         match t.IndexOf '=' with
         | -1 -> t
         | i -> t.Substring(i + 1).TrimStart()
@@ -2503,6 +2508,7 @@ let assembleWith (onMisaligned: int -> int -> unit) (numbered: (int * string) li
                                         | (kind, bline, _) :: _ when
                                             indent = 0
                                             && (piece.StartsWith "let "
+                                                || piece.StartsWith "pub let "
                                                 || piece.StartsWith "type "
                                                 || piece.StartsWith "pub type ")
                                             ->

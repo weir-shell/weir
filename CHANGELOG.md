@@ -46,6 +46,14 @@
   modules too, where the signature line still decides the export.
   `(e : int)` on an arbitrary expression and a pin on a pattern are
   still refused.
+- **`pub let` exports a member from its definition.** In a module,
+  `pub let grade (n: int) : Verdict = …` exports `grade` as
+  `int -> Verdict` with no signature line above it;
+  `pub let version : string = "1.0"` exports a value. Every parameter
+  and the result take a type: a missing one is an error that names it
+  and shows the type the checker infers. Signature lines work as
+  before, and a member takes one form or the other. `///` docs sit
+  directly above the `pub let`.
 - **The language server follows a module's names across files.**
   - **Find references** on a module's member, type, field or case
     lists its uses in every file that imports the module, and answers

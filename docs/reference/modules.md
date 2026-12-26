@@ -77,6 +77,14 @@ above the implementation.
   general implementation is an error.
 - **Order.** The signature comes first. A signature with no
   implementation is an error.
+- **`pub let`.** A definition that spells its own types is its own
+  signature: `pub let twice (n: int) : int = n + n` exports `twice`
+  as `int -> int`, with no line above it. Every parameter and the
+  result take a type (`pub let version : string = "1.0"` for a
+  value); a missing one is an error that names it and shows the type
+  the checker infers. Its `///` docs go directly above it. A member
+  takes one form or the other, never both, and a script refuses
+  `pub let`.
 - **Docs.** `///` goes on the signature line. `///` lines directly
   above the `module` line document the module itself: `#help modules`
   shows the first line, `#help Name` and the editor's hover show all
@@ -93,6 +101,30 @@ above the implementation.
 - **Tests.** A file named `*.test.weir` sees a module's private
   members and types too, when it imports the module by path. See
   [`weir test`](../tooling.md).
+
+```weir
+let pubSrc = <<<
+    module PubMod
+
+    let base = 2
+
+    /// doubles
+    pub let twice (n: int) : int = n * base
+
+    pub let version : string = "1.0"
+
+let usePub = <<<
+    import "./pubmod.weir" as P
+
+    print $"{P.twice 21} {P.version}"
+
+pubSrc |> File.write "pubmod.weir"
+usePub |> File.write "use-pubmod.weir"
+weir use-pubmod.weir
+```
+
+(prints `42 1.0`; `base` has no `pub` and no signature line, so it is
+private.)
 
 ## Qualified access, and what never leaks
 

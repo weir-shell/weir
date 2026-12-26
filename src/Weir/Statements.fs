@@ -580,8 +580,11 @@ type StmtDiag = {
 type CheckedStatement = {
     Kind: CheckedKind
     Env: TypeEnv // the env AFTER this statement (bindings added)
-    Warnings: (int * int * string) list
-} // physical line, col, message
+    Warnings: (int * int * string) list // physical line, col, message
+    // a `pub let` is its own signature [D:pub-let]: the member it
+    // exports, where a signature line would have come before it
+    Export: MemberSig option
+}
 
 // gateExprs: scripts apply the statement rule (values must be bound or
 // printed); the REPL and -e echo values instead — the same pipeline,
@@ -1144,6 +1147,81 @@ let withInternals (lm: LoadedModule) : LoadedModule = {
 }
 
 // the file's private types a type reaches [D:pub-types]
+// the type a `pub let`'s pins spell [D:pub-let]: every parameter and
+// the result carry one. Error names what is missing, at its span when
+// it has one
+let private pubLetSig (value: Expr) : Result<Ty, Span option * string> =
+    // `let pure` wraps the curried value [D:pure-stage1]
+    let value =
+        match value.Kind with
+        | EWithin(WithinPure, None, None, None, inner) -> inner
+        | _ -> value
+
+    let rec lambdas (e: Expr) acc =
+        match e.Kind with
+        | ELambda(n, span, body) -> lambdas body (Choice1Of2(n, span) :: acc)
+        | ELambdaPat(pat, body) -> lambdas body (Choice2Of2 pat :: acc)
+        | _ -> List.rev acc, e
+
+    let rec pins (e: Expr) (acc: Map<string, Ty>) =
+        match e.Kind with
+        | EPin({ Kind = EVar n }, ty, _, Some rest) -> pins rest (Map.add n ty acc)
+        | _ -> acc, e
+
+    let ps, body = lambdas value []
+    let pinned, inner = pins body Map.empty
+
+    let needs (n: string) =
+        $"the parameter '{n}' has no type — write ({n}: <type>)"
+
+    let paramTy (p: Choice<string * Span, Pattern>) : Result<Ty, Span option * string> =
+        match p with
+        | Choice1Of2("()", _) -> Ok TUnit
+        | Choice1Of2(n, span) ->
+            match Map.tryFind n pinned with
+            | Some ty -> Ok ty
+            | None -> Error(Some span, needs n)
+        | Choice2Of2 { PKind = PTuple parts; PSpan = span } ->
+            parts
+            |> List.fold
+                (fun acc part ->
+                    match acc, part.PKind with
+                    | Error e, _ -> Error e
+                    | Ok tys, PVar n ->
+                        match Map.tryFind n pinned with
+                        | Some ty -> Ok(ty :: tys)
+                        | None -> Error(Some part.PSpan, needs n)
+                    | Ok _, _ ->
+                        Error(Some span, "a parameter that is a pattern has no type — name it and pin it: (x: <type>)"))
+                (Ok [])
+            |> Result.map (List.rev >> TTuple)
+        | Choice2Of2 pat ->
+            Error(Some pat.PSpan, "a parameter that is a pattern has no type — name it and pin it: (x: <type>)")
+
+    let tys = ps |> List.map paramTy
+
+    let firstMissing =
+        tys
+        |> List.tryPick (fun t ->
+            match t with
+            | Error e -> Some e
+            | Ok _ -> None)
+
+    match firstMissing, inner.Kind with
+    | Some e, _ -> Error e
+    | None, EPin(_, result, _, None) ->
+        Ok(
+            List.foldBack
+                (fun t rest ->
+                    match t with
+                    | Ok ty -> TFun(ty, rest)
+                    | Error _ -> rest)
+                tys
+                result
+        )
+    | None, _ when ps.IsEmpty -> Error(None, "the value has no type — write 'pub let name : <type> = …'")
+    | None, _ -> Error(None, "the result has no type — write ': <type>' before the '='")
+
 let private privateTypesIn (tenv: TypeEnv) (ty: Ty) : string list =
     let rec walk (ty: Ty) : string list =
         match ty with
@@ -1437,6 +1515,7 @@ let rec private checkStatementCore
                         Kind = KType(decl, validator)
                         Env = tenv'
                         Warnings = []
+                        Export = None
                     })
         | Ok(SSig(name, ty, nameSpan)) ->
             let sigErr msg = Error(typedAt StmtTag.Let nameSpan msg)
@@ -1482,6 +1561,7 @@ let rec private checkStatementCore
                                     )
                                 Env = tenv'
                                 Warnings = []
+                                Export = None
                             }
         | Ok(SLetPat({ PKind = PWildcard } as pat, _)) when gateExprs ->
             // a bare `_` binder discards anonymously — binding is how
@@ -1530,13 +1610,14 @@ let rec private checkStatementCore
                         Kind = KLetPat(pat, schemes, te)
                         Env = schemes |> List.fold (fun e (n, sch) -> bindValue n sch e) tenv
                         Warnings = warningsOf te
+                        Export = None
                     }
         | Ok(SLet(name, e)) ->
             // SLet carries the name as a bare string, so re-derive its own
             // columns from the statement text (grammar: ws `let` ws name)
             // [D:squiggle-on-binder]
             let nameSpan =
-                let m = Text.RegularExpressions.Regex.Match(ll.Text, @"^\s*let\s+")
+                let m = Text.RegularExpressions.Regex.Match(ll.Text, @"^\s*(pub\s+)?let\s+")
 
                 if m.Success then
                     {
@@ -1551,101 +1632,170 @@ let rec private checkStatementCore
 
             let tenv = Check.withAnonDefs tenv e
 
-            match sigCtx |> Option.bind (fun sc -> Map.tryFind name sc.Pending) with
-            | Some sd ->
-                // check-against-sig [D:module-signatures]: the signature's
-                // types flow into the implementation's checking; the
-                // exported scheme is the signature's (plus the
-                // implementation's constraint residue)
-                // the signature line rides as related [D:diagnostic-tags]
-                let sigErrAt (span: Span) msg =
-                    Error {
-                        typedAt StmtTag.Let span msg with
-                            Related = [ sd.Line, sd.Col, $"the signature declares {formatTy sd.Ty}" ]
-                    }
+            // `pub let` [D:pub-let]: the pins spell the signature, and the
+            // statement is its own export
+            let pubSig: Result<(MemberSig * TypeEnv) option, StmtDiag> =
+                if not (Text.RegularExpressions.Regex.IsMatch(ll.Text, @"^\s*pub\s+let\s")) then
+                    Ok None
+                else
+                    let pubErr (span: Span) msg = Error(typedAt StmtTag.Let span msg)
 
-                match Check.checkBinderName nameSpan name with
-                | Error terr -> Error(typed StmtTag.Let terr)
-                | Ok() ->
-                    match Check.typecheckAgainstSig tenv sd.Ty e with
-                    | Error(Check.SigBody terr) -> typedOrMissing StmtTag.Let terr
-                    | Error(Check.SigShape(implTy, span)) ->
-                        // a body ending in a command returns its output
-                        // where the signature says unit [D:module-signatures]
-                        let rec result (t: Ty) =
-                            match t with
-                            | TFun(_, r) -> result r
-                            | t -> t
-
-                        let rec endsInCommand (x: Expr) =
-                            match x.Kind with
-                            | ELambda(_, _, b)
-                            | ELambdaPat(_, b)
-                            | ELet(_, _, _, b)
-                            | ELetPat(_, _, b)
-                            | EPin(_, _, _, Some b)
-                            | EPin(b, _, _, None)
-                            | ESeq(_, b) -> endsInCommand b
-                            | ECmd _ -> true
-                            | EPipe(_, stage) ->
-                                (match stage.Kind with
-                                 | ECmd _ -> true
-                                 | _ -> false)
-                            | _ -> false
-
-                        let hint =
-                            match result sd.Ty, result implTy with
-                            | TUnit, TSeq TStr when endsInCommand e ->
-                                " — its last line is a command, so it returns the command's output (seq<string>); end the body with `()`"
-                            | _ -> ""
-
-                        sigErrAt
-                            span
-                            ($"the implementation of '{name}' does not match its signature: "
-                             + $"the signature (line {sd.Line}) declares {formatTy sd.Ty}, but the implementation is {formatTy implTy}"
-                             + hint)
-                    | Error(Check.SigPinned(v, pinnedTy, span)) ->
-                        sigErrAt
-                            span
-                            ($"the implementation of '{name}' is less general than its signature: "
-                             + $"'{v} (line {sd.Line}) is pinned to {formatTy pinnedTy} here — generalize the implementation, or narrow the signature")
-                    | Error(Check.SigMerged(v1, v2, span)) ->
-                        sigErrAt
-                            span
-                            ($"the implementation of '{name}' is less general than its signature: "
-                             + $"'{v1} and '{v2} (line {sd.Line}) are forced to one type here — the signature promises they stay independent")
-                    | Ok(te, scheme) ->
-                        Ok {
-                            Kind = KLet(name, scheme, te)
-                            Env = bindValue name scheme tenv
-                            Warnings = warningsOf te
-                        }
-            | None ->
-                match sigCtx with
-                | Some sc when Set.contains name sc.Signed ->
-                    // paired already — a second implementation would let the
-                    // last binding win at replay while the export keeps the
-                    // signature's, so the split is refused
-                    Error(
-                        typedAt
-                            StmtTag.Let
+                    match sigCtx with
+                    | None ->
+                        pubErr
                             nameSpan
-                            $"'{name}' already implements its signature — one implementation per signed member"
-                    )
-                | _ ->
-                    match
-                        Check.checkBinderName nameSpan name
-                        |> Result.bind (fun () -> Check.typecheckWith tenv e)
-                    with
-                    | Error terr -> typedOrMissing StmtTag.Let terr
-                    | Ok(te, cs, origins, holeDefaults) ->
-                        let scheme = generalizeWithOrigins cs origins holeDefaults te.Ty
+                            $"'pub' exports a module's member, and this is not a module — write 'let {name} …'"
+                    | Some sc when Map.containsKey name sc.Pending ->
+                        pubErr
+                            nameSpan
+                            $"'{name}' has a signature line, which already exports it — drop 'pub', or drop the signature line"
+                    | Some sc when Set.contains name sc.Signed || Set.contains name sc.Implemented ->
+                        pubErr nameSpan $"'{name}' is already defined above — an exported member is defined once"
+                    | Some _ ->
+                        match pubLetSig e with
+                        | Error(span, missing) ->
+                            let inferred =
+                                match Check.typecheckWith tenv e with
+                                | Ok(te, _, _, _) -> $" (the checker infers {formatTy te.Ty})"
+                                | Error _ -> ""
 
-                        Ok {
-                            Kind = KLet(name, scheme, te)
-                            Env = bindValue name scheme tenv
-                            Warnings = warningsOf te
+                            pubErr
+                                (defaultArg span nameSpan)
+                                $"'pub let {name}' spells its whole signature, and {missing}{inferred}"
+                        | Ok ty ->
+                            match Check.validateSigTy tenv nameSpan ty with
+                            | Error terr -> Error(typed StmtTag.Let terr)
+                            | Ok(tenv', ty) when not (privateTypesIn tenv' ty).IsEmpty ->
+                                let t = privateTypesIn tenv' ty |> List.head
+
+                                pubErr
+                                    nameSpan
+                                    $"the signature of '{name}' names the private type '{t}' — write 'pub type {t}' to export it, or keep it out of the signature"
+                            | Ok(tenv', ty) ->
+                                let line, col = translate ll nameSpan.Start.Col
+
+                                Ok(
+                                    Some(
+                                        {
+                                            Ty = ty
+                                            Scheme = generalize ty
+                                            Line = line
+                                            Col = col
+                                        },
+                                        tenv'
+                                    )
+                                )
+
+            match pubSig with
+            | Error d -> Error d
+            | Ok pubSig ->
+                let export = pubSig |> Option.map fst
+
+                let tenv =
+                    match pubSig with
+                    | Some(_, tenv') -> tenv'
+                    | None -> tenv
+
+                match
+                    export
+                    |> Option.orElse (sigCtx |> Option.bind (fun sc -> Map.tryFind name sc.Pending))
+                with
+                | Some sd ->
+                    // check-against-sig [D:module-signatures]: the signature's
+                    // types flow into the implementation's checking; the
+                    // exported scheme is the signature's (plus the
+                    // implementation's constraint residue)
+                    // the signature line rides as related [D:diagnostic-tags]
+                    let sigErrAt (span: Span) msg =
+                        Error {
+                            typedAt StmtTag.Let span msg with
+                                Related = [ sd.Line, sd.Col, $"the signature declares {formatTy sd.Ty}" ]
                         }
+
+                    match Check.checkBinderName nameSpan name with
+                    | Error terr -> Error(typed StmtTag.Let terr)
+                    | Ok() ->
+                        match Check.typecheckAgainstSig tenv sd.Ty e with
+                        | Error(Check.SigBody terr) -> typedOrMissing StmtTag.Let terr
+                        | Error(Check.SigShape(implTy, span)) ->
+                            // a body ending in a command returns its output
+                            // where the signature says unit [D:module-signatures]
+                            let rec result (t: Ty) =
+                                match t with
+                                | TFun(_, r) -> result r
+                                | t -> t
+
+                            let rec endsInCommand (x: Expr) =
+                                match x.Kind with
+                                | ELambda(_, _, b)
+                                | ELambdaPat(_, b)
+                                | ELet(_, _, _, b)
+                                | ELetPat(_, _, b)
+                                | EPin(_, _, _, Some b)
+                                | EPin(b, _, _, None)
+                                | ESeq(_, b) -> endsInCommand b
+                                | ECmd _ -> true
+                                | EPipe(_, stage) ->
+                                    (match stage.Kind with
+                                     | ECmd _ -> true
+                                     | _ -> false)
+                                | _ -> false
+
+                            let hint =
+                                match result sd.Ty, result implTy with
+                                | TUnit, TSeq TStr when endsInCommand e ->
+                                    " — its last line is a command, so it returns the command's output (seq<string>); end the body with `()`"
+                                | _ -> ""
+
+                            sigErrAt
+                                span
+                                ($"the implementation of '{name}' does not match its signature: "
+                                 + $"the signature (line {sd.Line}) declares {formatTy sd.Ty}, but the implementation is {formatTy implTy}"
+                                 + hint)
+                        | Error(Check.SigPinned(v, pinnedTy, span)) ->
+                            sigErrAt
+                                span
+                                ($"the implementation of '{name}' is less general than its signature: "
+                                 + $"'{v} (line {sd.Line}) is pinned to {formatTy pinnedTy} here — generalize the implementation, or narrow the signature")
+                        | Error(Check.SigMerged(v1, v2, span)) ->
+                            sigErrAt
+                                span
+                                ($"the implementation of '{name}' is less general than its signature: "
+                                 + $"'{v1} and '{v2} (line {sd.Line}) are forced to one type here — the signature promises they stay independent")
+                        | Ok(te, scheme) ->
+                            Ok {
+                                Kind = KLet(name, scheme, te)
+                                Env = bindValue name scheme tenv
+                                Warnings = warningsOf te
+                                Export = export
+                            }
+                | None ->
+                    match sigCtx with
+                    | Some sc when Set.contains name sc.Signed ->
+                        // paired already — a second implementation would let the
+                        // last binding win at replay while the export keeps the
+                        // signature's, so the split is refused
+                        Error(
+                            typedAt
+                                StmtTag.Let
+                                nameSpan
+                                $"'{name}' already implements its signature — one implementation per signed member"
+                        )
+                    | _ ->
+                        match
+                            Check.checkBinderName nameSpan name
+                            |> Result.bind (fun () -> Check.typecheckWith tenv e)
+                        with
+                        | Error terr -> typedOrMissing StmtTag.Let terr
+                        | Ok(te, cs, origins, holeDefaults) ->
+                            let scheme = generalizeWithOrigins cs origins holeDefaults te.Ty
+
+                            Ok {
+                                Kind = KLet(name, scheme, te)
+                                Env = bindValue name scheme tenv
+                                Warnings = warningsOf te
+                                Export = None
+                            }
         | Ok(SCmd e) ->
             let tenv = Check.withAnonDefs tenv e
 
@@ -1701,6 +1851,7 @@ let rec private checkStatementCore
                         Kind = KExpr te
                         Env = tenv
                         Warnings = warningsOf te
+                        Export = None
                     }
                 | TBool ->
                     Error(
@@ -1741,12 +1892,14 @@ let rec private checkStatementCore
                         Kind = KExpr te
                         Env = tenv
                         Warnings = warningsOf te
+                        Export = None
                     }
                 | _ ->
                     Ok {
                         Kind = KCmd te
                         Env = tenv
                         Warnings = warningsOf te
+                        Export = None
                     }
         | Ok(SExpr e) ->
             // statement position demands unit, so a commandish tail arms
@@ -1801,6 +1954,7 @@ let rec private checkStatementCore
                         Kind = KExpr te
                         Env = tenv
                         Warnings = warningsOf te
+                        Export = None
                     }
         | Ok(SModule(nameOpt, kwSpan)) ->
             // the marker adds no bindings; decl-only enforcement and the
@@ -1809,6 +1963,7 @@ let rec private checkStatementCore
                 Kind = KModule(nameOpt, kwSpan)
                 Env = tenv
                 Warnings = []
+                Export = None
             }
         | Ok(SImport(path, pathSpan, aliasOpt)) ->
             let importLine, importCol = translate ll pathSpan.Start.Col
@@ -1918,6 +2073,7 @@ let rec private checkStatementCore
                         Kind = KImport lm
                         Env = mergeModule tenv lm
                         Warnings = []
+                        Export = None
                     }
     finally
         Check.toPhys.Value <- None
@@ -2137,7 +2293,8 @@ type UnusedTracker() =
     /// the KLet binder's own span, re-derived from the statement text
     /// exactly as the squiggle does [D:squiggle-on-binder]
     member this.LetBinder (ll: LogicalLine) (name: string) =
-        let m = Text.RegularExpressions.Regex.Match(ll.Text, @"^\s*let\s+(?:pure\s+)?")
+        let m =
+            Text.RegularExpressions.Regex.Match(ll.Text, @"^\s*(?:pub\s+)?let\s+(?:pure\s+)?")
 
         let at = if m.Success then m.Length + 1 else 1
         this.Binder ll name at (at + name.Length)
@@ -2186,7 +2343,7 @@ type UnusedTracker() =
                             UEndCol = e
                             UMessage =
                                 if isModule then
-                                    $"'{name}' is not used in this module — an unsigned member is private, so only the module and its test file can read it: use it, export it with a signature line, or name it '_{name}'"
+                                    $"'{name}' is not used in this module — an unsigned member is private, so only the module and its test file can read it: use it, export it with a signature line or 'pub let', or name it '_{name}'"
                                 else
                                     plainMsg name
                             URelated = []

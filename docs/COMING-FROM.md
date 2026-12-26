@@ -240,7 +240,9 @@ The longer story behind some of those rows:
   effects.
 - The signature line is also what exports a function: members without
   one are private to the module. The definition needs no type
-  annotations, though it can pin a type as any `let` can.
+  annotations, though it can pin a type as any `let` can. A fully
+  annotated definition can export itself with `pub let`, as an F#
+  `let` in a module does.
 - In a pattern, the type of the value being matched tells weir which
   union a case belongs to, imported unions included.
 - There's one raw interpolated string form; F#'s scheme of multiple

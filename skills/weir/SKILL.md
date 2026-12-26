@@ -1354,7 +1354,10 @@ conf |> Seq.iter print
   declares a member's type AND exports it; the implementation follows
   as its own plain `let helper n = …`. An unsigned member is
   module-PRIVATE (importing one errors with the signature to add).
-  `///` docs live on the signature line. A type exports with `pub
+  `///` docs live on the signature line. OR a definition that pins
+  every parameter and its result exports itself: `pub let helper
+  (n: int) : int = …` (a value: `pub let v : string = …`; its `///`
+  sits above it; one form per member). A type exports with `pub
   type T = …`; a plain `type` is private. A file named `*.test.weir`
   sees ALL of a module it imports by path. SCRIPTS refuse the
   signature form. An imported type is `X.Ty` in ANY type position —

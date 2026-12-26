@@ -6303,6 +6303,14 @@ let private topLet (_: Resolver) =
         >>= fun (pureMod, ((name, pps), ret)) -> topLetTail pureMod name pps ret
     )
 
+// `pub let name (x: int) : int = …` [D:pub-let]: the let the word
+// stands before; the checker reads the export off the statement's text
+let private pubLet (r: Resolver) : Parser<Stmt, unit> =
+    attempt (declKeyword "pub" .>> followedBy (keyword "let"))
+    >>. (topLet r
+         <|> failFatally
+                 "'pub let' exports a member with its implementation — write pub let name (x: <type>) : <type> = …; a signature line (let name : <type>) exports on its own, without 'pub'")
+
 // `let <keyword>` [D:anchor-before-read]: a keyword in the binder-name
 // slot is always an error — dominate at the word so its teaching is not
 // buried under the let-parsers' merged backtrack. Must fire outside any
@@ -6418,6 +6426,7 @@ let private stmtWith (r: Resolver) =
         foreignKeywordGuardS
         letKeywordGuard
         letSig
+        pubLet r
         topLet r
         cmdLine r .>> eof |>> SCmd
         envPrefixGuardS

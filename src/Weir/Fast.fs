@@ -4059,17 +4059,21 @@ let private attrLists (st: St) : AttrSpec list =
     if st.Ok then all else Unchecked.defaultof<_>
 
 // `pub type` [D:pub-types]: `pub` is a word everywhere else
-let private pubTypeAhead (st: St) =
+let private pubAhead (st: St) (word: string) =
     keywordAhead st "pub"
     && (let mutable j = st.I + 3
 
         while j < st.Text.Length && st.Text[j] = ' ' do
             j <- j + 1
 
+        let n = word.Length
+
         j > st.I + 3
-        && j + 4 <= st.Text.Length
-        && String.CompareOrdinal(st.Text, j, "type", 0, 4) = 0
-        && not (j + 4 < st.Text.Length && isIdentCont st.Text[j + 4]))
+        && j + n <= st.Text.Length
+        && String.CompareOrdinal(st.Text, j, word, 0, n) = 0
+        && not (j + n < st.Text.Length && isIdentCont st.Text[j + n]))
+
+let private pubTypeAhead (st: St) = pubAhead st "type"
 
 let private typeDecl (st: St) : Stmt =
     let p = here st
@@ -4391,6 +4395,10 @@ let private statement (st: St) : Stmt =
         typeDecl st
     elif keywordAhead st "let" then
         letStmt st
+    // `pub let` carries pins, which this parser leaves to the other
+    // [D:pub-let]
+    elif pubAhead st "let" then
+        refuse st
     elif guardedHead st then
         refuse st
     else

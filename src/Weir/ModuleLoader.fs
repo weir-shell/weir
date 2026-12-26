@@ -975,6 +975,16 @@ let rec loadModuleCachedWith
                                         | KLetPat _ when eagerHelper.IsSome ->
                                             at ll.Head 1 (helperAtImport "f" eagerHelper.Value)
                                         | KLet(name, _, te) ->
+                                            // a `pub let` signs itself [D:pub-let]
+                                            let sc =
+                                                match chk.Export with
+                                                | Some sd -> {
+                                                    sc with
+                                                        Signed = Set.add name sc.Signed
+                                                        SigLines = Map.add name sd.Line sc.SigLines
+                                                  }
+                                                | None -> sc
+
                                             let sc' = {
                                                 sc with
                                                     Pending = Map.remove name sc.Pending
@@ -982,7 +992,7 @@ let rec loadModuleCachedWith
                                             }
 
                                             let implLines' =
-                                                if Set.contains name sc.Signed then
+                                                if Set.contains name sc.Signed && chk.Export.IsNone then
                                                     (name, ll.Head) :: implLines
                                                 else
                                                     implLines
