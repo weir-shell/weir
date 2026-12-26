@@ -9226,6 +9226,45 @@ let moduleSignatureTests =
                     | d :: _ -> Expect.stringContains d.Message "module-private" "a vendored module keeps its privates"
                     | [] -> failtest "a vendored module's private member must refuse, test file or not")
         }
+        test
+            "a member only its test file reads: the test file loads the module, any other importer is refused [D:test-sees-private]" {
+            let m = [
+                "module M"
+                "let pure helper n = n * 2"
+                "let total : int -> int"
+                "let total n = n + 1"
+            ]
+
+            withDir
+                [
+                    "m.weir", m
+                    "m.test.weir", [ "import \"./m.weir\" as M"; "print $\"{M.helper 2} {M.total 1}\"" ]
+                    "use.weir", [ "import \"./m.weir\" as M"; "print $\"{M.total 1}\"" ]
+                    "mid.weir",
+                    [
+                        "module Mid"
+                        "import \"./m.weir\" as M"
+                        "let up : int -> int"
+                        "let up n = M.total n"
+                    ]
+                    "mid.test.weir", [ "import \"./mid.weir\" as Mid"; "print $\"{Mid.up 1}\"" ]
+                ]
+                (fun td ->
+                    Expect.isEmpty (diagsOf td "m.test.weir") "the module's test file reads the helper"
+
+                    let refusedBy (name: string) =
+                        let msgs = diagsOf td name |> List.map (fun d -> d.Message)
+
+                        Expect.exists
+                            msgs
+                            (fun m -> m.Contains "'helper' is not used in this module")
+                            $"{name}: the module is refused at the unread member"
+
+                    refusedBy "use.weir"
+                    refusedBy "m.weir"
+                    // only a test file's direct import goes through
+                    refusedBy "mid.test.weir")
+        }
         test "the private-member suggestion spells a writable signature: vars normalized, no row type" {
             withDir
                 [

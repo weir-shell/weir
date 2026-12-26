@@ -161,6 +161,10 @@ and LoadedModule = {
     MayRebind: bool
     // what the export split withheld [D:test-sees-private]
     Internals: ModuleInternals
+    // an unsigned member nothing in the module reads: every importer but
+    // the module's own test file refuses the module at it
+    // [D:test-sees-private]
+    DeadPrivate: (int * int * string) option
 }
 
 // a module's unexported part [D:test-sees-private]: its unsigned members
@@ -2220,7 +2224,8 @@ type UnusedFinding = {
     // the rebinding site of the shadow variant [D:diagnostic-tags]
     URelated: (int * int * string) list
     // a module's unsigned member nothing in the module reads: its test
-    // file may be what reads it, so it is advice [D:test-sees-private]
+    // file may be what reads it, so a test file's import does not refuse
+    // the module at it [D:test-sees-private]
     UPrivateMember: bool
 }
 

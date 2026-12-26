@@ -78,6 +78,14 @@
 
 ### Changed
 
+- **An unused private member fails its module again.** v0.0.116 made
+  an unsigned member that nothing in the module reads a warning, so a
+  helper kept only for a test could stay for good. It is an
+  `unused-binding` error again in the module's own check, and any file
+  that imports the module is refused at it. The one exception is the
+  module's `*.test.weir` file, which still loads the module and runs:
+  a helper can be tested before anything calls it, and the module's
+  check fails until something does.
 - **`from json` and `from jsonl` name the line and the field path.**
   They now read through the same binder as `from yaml`, `from toml` and
   `from node`. A value that does not fit is refused as
