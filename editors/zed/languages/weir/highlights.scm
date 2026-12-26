@@ -81,6 +81,13 @@
 ((constructor) @property . (punctuation) @_c (#eq? @_c ":"))
 ((identifier) @property . (punctuation) @_c (#eq? @_c ":"))
 
+; a pinned parameter, `(x: int)` or `(a: int, b: string)`: a name between
+; `(` or `,` and `:` is the parameter, not a field. Record fields are
+; separated by `;` or a line, never `,`. MUST follow the field-name query
+; it overrides.
+((punctuation) @_o . (identifier) @variable.parameter . (punctuation) @_c
+  (#any-of? @_o "(" ",") (#eq? @_c ":"))
+
 ; record CONSTRUCTION field names: a constructor immediately before '=' is a
 ; field being assigned (`{ BicepPath = ... }`), not a type. Only the
 ; constructor (uppercase) form — the casing law is what mis-paints those as
