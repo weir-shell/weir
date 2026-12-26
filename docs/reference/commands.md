@@ -179,6 +179,11 @@ past about 2 GiB. Stream bigger output instead: iterate its lines, or
 `File.write` them and read back what you need. `| succeeds` keeps no
 output, so it has no limit.
 
+A captured command writes to a pipe, so a tool that colours only at a
+terminal goes plain. Ask it through its own convention, in the
+capture's environment: `let c = Env.ofPairs [("FORCE_COLOR", "1")]`,
+then `$c(tool | complete)`.
+
 ### Environment
 
 Variables for one command go before it, as in bash: `EDITOR=nano git

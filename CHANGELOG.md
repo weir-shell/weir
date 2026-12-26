@@ -67,6 +67,23 @@
   words `rec`, `mutable`, `while` and `return` say what to write
   instead. Hovering a keyword in the editor stays silent.
 
+### Changed
+
+- **The skill file is 43% smaller and sends member questions to
+  `weir doc`.** `skills/weir/SKILL.md` went from 160 KB to 91 KB: it
+  keeps the rules a script needs to check, every form once, and the
+  name of every member, and leaves a member's signature, edge cases
+  and example to `weir doc Module.member`. How a form behaves at its
+  edges is in the reference pages it points at. Its size limit is now
+  100,000 bytes.
+
+### Fixed
+
+- **`weir doc type` described a validated type's block wrongly.** It
+  showed `validate v = <bool>`; the block returns unit and refuses by
+  raising, as the checker requires. `weir doc Str.splitOnce` now says
+  that an empty separator is refused.
+
 ## v0.0.116
 
 ### Added

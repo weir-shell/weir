@@ -2170,7 +2170,7 @@
         {
           "name": "splitOnce",
           "signature": "Str.splitOnce (sep: string) (s: string) : string * string",
-          "summary": "Split at the first occurrence of the separator into (before, after); the after part is kept whole, including any later separators. Raises when the separator is missing; trySplitOnce returns an Option instead.",
+          "summary": "Split at the first occurrence of the separator into (before, after); the after part is kept whole, including any later separators. Raises when the separator is missing; trySplitOnce returns an Option instead. An empty separator is refused by both.",
           "example": "Str.splitOnce \u0022=\u0022 \u0022key=a=b\u0022 |\u003E snd |\u003E print",
           "pointer": null
         },
@@ -2913,7 +2913,7 @@
     {
       "name": "type",
       "signature": null,
-      "summary": "Declare a type. A record: \u0060type Port = { name: string; port: int }\u0060. A union: \u0060type Shape = | Circle of float | Square\u0060. An alias: \u0060type Ports = seq\u003CPort\u003E\u0060. A single case with an indented \u0060validate v = \u003Cbool\u003E\u0060 block is a validated type, built only through its \u0060create\u0060. In a module, \u0060pub type\u0060 exports it.",
+      "summary": "Declare a type. A record: \u0060type Port = { name: string; port: int }\u0060. A union: \u0060type Shape = | Circle of float | Square\u0060. An alias: \u0060type Ports = seq\u003CPort\u003E\u0060. A single case with an indented \u0060validate v = if \u2026 then fail \u0022\u2026\u0022\u0060 block is a validated type, built only through its \u0060create\u0060; the block returns unit and refuses by raising. In a module, \u0060pub type\u0060 exports it.",
       "example": null,
       "pointer": "Field attributes such as \u0060[\u003CWire \u0022type\u0022\u003E]\u0060 and \u0060[\u003CDefault v\u003E]\u0060 go before the field. \u0060#help from json\u0060 shows how a type reads data."
     },

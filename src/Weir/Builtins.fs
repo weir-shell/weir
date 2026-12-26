@@ -8664,7 +8664,7 @@ let builtinDocs: Lazy<Map<string, BuiltinDoc>> =
                 (Some "For results in order use `Seq.pmap`; `Seq.piterWith n` caps how many run at once.")
             "type",
             bd
-                "Declare a type. A record: `type Port = { name: string; port: int }`. A union: `type Shape = | Circle of float | Square`. An alias: `type Ports = seq<Port>`. A single case with an indented `validate v = <bool>` block is a validated type, built only through its `create`. In a module, `pub type` exports it."
+                "Declare a type. A record: `type Port = { name: string; port: int }`. A union: `type Shape = | Circle of float | Square`. An alias: `type Ports = seq<Port>`. A single case with an indented `validate v = if … then fail \"…\"` block is a validated type, built only through its `create`; the block returns unit and refuses by raising. In a module, `pub type` exports it."
                 None
                 (Some
                     "Field attributes such as `[<Wire \"type\">]` and `[<Default v>]` go before the field. `#help from json` shows how a type reads data.")
@@ -9592,7 +9592,7 @@ let builtinDocs: Lazy<Map<string, BuiltinDoc>> =
              |> named [ "s" ])
             "Str.splitOnce",
             (bd
-                "Split at the first occurrence of the separator into (before, after); the after part is kept whole, including any later separators. Raises when the separator is missing; trySplitOnce returns an Option instead."
+                "Split at the first occurrence of the separator into (before, after); the after part is kept whole, including any later separators. Raises when the separator is missing; trySplitOnce returns an Option instead. An empty separator is refused by both."
                 (Some "Str.splitOnce \"=\" \"key=a=b\" |> snd |> print")
                 None
              |> named [ "sep"; "s" ])
