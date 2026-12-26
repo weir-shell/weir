@@ -503,26 +503,26 @@ let inferRules =
                 Expect.equal (runFile script) 0 "the yaml draft reads the sample end-to-end"
         }
 
-        test "a 'yaml' field dodges the prelude type: RootYaml drafted, and the draft checks + reads [D:repl-infer]" {
+        test "a 'size' field dodges the prelude type: RootSize drafted, and the draft checks + reads [D:repl-infer]" {
             // without the rename guard this dies at injection — checkDecl
-            // refuses a registered builtin name ('Yaml' is a built-in
+            // refuses a registered builtin name ('Size' is a built-in
             // type), so #infer would error instead of drafting
-            match Infer.infer Parser.keywords takenBase Infer.Json "Root" [ "{\"yaml\": {\"a\": 1}}" ] with
+            match Infer.infer Parser.keywords takenBase Infer.Json "Root" [ "{\"size\": {\"a\": 1}}" ] with
             | Error e -> failtestf "infer failed: %s" e
             | Ok(decls, notes) ->
                 let out = String.concat "\n" decls
-                Expect.stringContains out "type RootYaml = {" "parent-prefixed off the top name"
-                Expect.stringContains out "yaml: RootYaml" "the field types as the renamed decl"
+                Expect.stringContains out "type RootSize = {" "parent-prefixed off the top name"
+                Expect.stringContains out "size: RootSize" "the field types as the renamed decl"
 
                 Expect.isTrue
                     (notes
-                     |> List.exists (fun n -> n.Contains "'yaml' would shadow the existing type 'Yaml'"))
+                     |> List.exists (fun n -> n.Contains "'size' would shadow the existing type 'Size'"))
                     "the note fires"
 
                 match
                     checksAfterInject
                         decls
-                        "[\"{\\\"yaml\\\": {\\\"a\\\": 1}}\"] |> from json Root |> _.yaml |> _.a |> print"
+                        "[\"{\\\"size\\\": {\\\"a\\\": 1}}\"] |> from json Root |> _.size |> _.a |> print"
                 with
                 | Ok() -> ()
                 | Error m -> failtestf "the renamed draft must check and read: %s" m

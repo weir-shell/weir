@@ -58,7 +58,7 @@ assert json.loads('{"k": "abc"}')["k"] == "abc"
 # payload also goes out as a mapping KEY, and back through weir's own
 # reader (value and key)
 script = ["type T = { A: string }", "type K = { M: seq<string * int> }",
-          "let isStr y p = match y with | YStr s -> s == p | _ -> false"]
+          "let isStr y p = match y with | DStr s -> s == p | _ -> false"]
 for p in payloads:
     b64 = base64.b64encode(p.encode()).decode()
     script.append(f'print (Str.toBase64 (Str.join "\\n" ({{ A = Str.fromBase64 "{b64}" }} |> to yaml)))')
@@ -66,7 +66,7 @@ for p in payloads:
     script.append(f'print (Str.toBase64 (Str.join "\\n" ([(Str.fromBase64 "{b64}", 1)] |> to yaml)))')
     script.append(f'let p{len(script)} = Str.fromBase64 "{b64}"')
     n = len(script) - 1
-    script.append(f'print (if ({{ A = p{n} }} |> to yaml |> from yaml T).A == p{n} && isStr ({{ A = p{n} }} |> to yaml |> from yaml {{| A: Yaml |}}).A p{n} && (({{ M = [(p{n}, 1)] }} |> to yaml |> from yaml K).M |> Seq.map fst |> Seq.head) == p{n} then "c2VsZg==" else "")')
+    script.append(f'print (if ({{ A = p{n} }} |> to yaml |> from yaml T).A == p{n} && isStr ({{ A = p{n} }} |> to yaml |> from yaml {{| A: DNode |}}).A p{n} && (({{ M = [(p{n}, 1)] }} |> to yaml |> from yaml K).M |> Seq.map fst |> Seq.head) == p{n} then "c2VsZg==" else "")')
 
 # the resolvers a plain scalar must miss to be a string to every reader:
 # YAML 1.1 (spec tag regexes, PyYAML's included), 1.2 core and json, and

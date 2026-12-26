@@ -262,10 +262,6 @@ print $"{p.name} {p.port}"
   `from node: ports[0].port: a DStr is a string; this field expects int`.
 - One node gives one value. For many, map it:
   `nodes |> Seq.map (from node Port)`.
-- `DNode` was named `Yaml` before v0.0.115, with cases `YStr`, `YInt`,
-  `YFloat`, `YBool`, `YNull`, `YSeq` and `YMap`. Those names still
-  check and run, in types, constructors and patterns; `show` and error
-  messages use the `D` names.
 
 ## TOML
 

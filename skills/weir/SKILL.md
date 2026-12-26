@@ -1239,7 +1239,6 @@ doc |> Yaml.merge p |> to yaml |> Seq.iter print
   `Yaml.parse`) into a record or tagged union by the YAML field law;
   errors name the field path. Many: `nodes |> Seq.map (from node T)`.
   A `DStr` never fits `int`/`bool`; `Yaml.plain "80"` is untyped text.
-  The older names still read: type `Yaml`, cases `YStr` … `YMap`.
 - TOML is a READ-ONLY typed boundary: `from toml T` reads one
   document into a record or tagged union by the YAML field law;
   arrays of tables (`[[bin]]`) are `seq<record>`; a `string` field

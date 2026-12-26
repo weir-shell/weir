@@ -3505,8 +3505,6 @@ let semanticTokenTests =
                     match d with
                     | Weir.Types.Union u -> u.Cases |> List.map fst
                     | _ -> [])
-                // a `Y` spelling of a node case is that case [D:dnode]
-                |> List.append (Weir.Check.nodeCaseAliases |> List.map fst)
                 |> Set.ofList
 
             let bare =

@@ -115,6 +115,15 @@
   edges is in the reference pages it points at. Its size limit is now
   100,000 bytes.
 
+### Removed
+
+- **The `Yaml` type name and the `Y*` cases are gone.** v0.0.115
+  renamed the node union to `DNode` with cases `DStr`, `DInt`,
+  `DFloat`, `DBool`, `DNull`, `DSeq` and `DMap`, and kept the old names
+  reading. They no longer do: `Yaml` is an unknown type and `YStr` an
+  unknown name. Rename them to the `D` spellings. The `Yaml` module
+  (`Yaml.parse`, `Yaml.merge`, `Yaml.plain`) is unchanged.
+
 ### Fixed
 
 - **`weir doc plan` lists what a plan refuses.** It said every

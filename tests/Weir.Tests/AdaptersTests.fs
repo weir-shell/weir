@@ -10552,35 +10552,28 @@ let fromNodeTests =
                 ]
                 "withheld"
         }
-        test "the first names still read: Yaml is DNode, a Y case is its D case [D:dnode]" {
+        test "the node union has one set of names: Yaml and the Y cases are gone [D:dnode]" {
+            Expect.isTrue
+                (errorMsgsIn "y.weir" [ "type P = { extra: Yaml }" ]
+                 |> List.exists (fun m -> m.Contains "unknown type 'Yaml'"))
+                "Yaml is not a type"
+
+            Expect.isNonEmpty
+                (errorMsgsIn "y.weir" [ "match DStr \"a\" with"; "| YStr s -> print s"; "| _ -> print \"other\"" ])
+                "YStr is not a case"
+
+            // the names are a script's own to declare
             runs
                 [
-                    "type P = { name: string; port: int; extra: Yaml }"
-                    "let old = YMap [(\"name\", YStr \"http\"); (\"port\", YInt 80); (\"extra\", YSeq [YNull; YBool true; YFloat 1.5])]"
-                    "let p = old |> from node P"
-                    "if show p.extra <> \"DSeq ([DNull; DBool true; DFloat (1.5)])\" then fail (show p.extra)"
-                    "let word n ="
-                    "    match n with"
-                    "    | YStr s -> s"
-                    "    | DInt i -> show i"
-                    "    | YSeq [YNull; _; _] -> \"seq\""
-                    "    | YMap _ -> \"map\""
-                    "    | _ -> \"other\""
-                    "if Str.join \" \" [word (DStr \"a\"); word (YInt 2); word p.extra; word old] <> \"a 2 seq map\" then fail \"patterns\""
-                    // a script's own case of the name keeps shadowing
+                    "type Yaml = { a: int }"
                     "type Mine = YStr of int | Rest"
                     "let m = YStr 3"
                     "match m with"
                     "| YStr k -> if k <> 3 then fail \"mine\""
                     "| Rest -> fail \"rest\""
-                    "if show m <> \"YStr 3\" then fail (show m)"
+                    "if show { a = 1 } <> \"{ a = 1 }\" then fail (show { a = 1 })"
                 ]
-                "first names"
-
-            Expect.isTrue
-                (errorMsgsIn "y.weir" [ "type Yaml = { a: int }" ]
-                 |> List.exists (fun m -> m.Contains "'Yaml' is a built-in type"))
-                "Yaml stays a built-in name"
+                "a script's own"
         }
         test "the input is a node, and one node is one value" {
             let lines = types @ [ "let s = [\"name: x\"] |> from node Port"; "print (show s)" ]
