@@ -2724,7 +2724,7 @@
     {
       "name": "module",
       "signature": null,
-      "summary": "A file whose first line is \u0060module\u0060 or \u0060module Name\u0060 is a module: it holds only \u0060type\u0060 and \u0060let\u0060 declarations, is imported, and is never run. A signature line, \u0060let helper : int -\u003E int\u0060 with no \u0060=\u0060, exports a member and states its type; a member without one is private. \u0060pub type\u0060 exports a type.",
+      "summary": "A file whose first line is \u0060module\u0060 or \u0060module Name\u0060 is a module: it holds only \u0060type\u0060 and \u0060let\u0060 declarations, is imported, and is never run. A signature line, \u0060let helper : int -\u003E int\u0060 with no \u0060=\u0060, exports a member and states its type; a member without one is private. A definition that pins every parameter and its result exports itself: \u0060pub let helper (n: int) : int = \u2026\u0060. \u0060pub type\u0060 exports a type.",
       "example": null,
       "pointer": "A file named \u0060*.test.weir\u0060 sees the private members of a module it imports by path."
     },

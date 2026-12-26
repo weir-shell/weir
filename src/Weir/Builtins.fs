@@ -8680,7 +8680,7 @@ let builtinDocs: Lazy<Map<string, BuiltinDoc>> =
                     "Field attributes such as `[<Wire \"type\">]` and `[<Default v>]` go before the field. `#help from json` shows how a type reads data.")
             "module",
             bd
-                "A file whose first line is `module` or `module Name` is a module: it holds only `type` and `let` declarations, is imported, and is never run. A signature line, `let helper : int -> int` with no `=`, exports a member and states its type; a member without one is private. `pub type` exports a type."
+                "A file whose first line is `module` or `module Name` is a module: it holds only `type` and `let` declarations, is imported, and is never run. A signature line, `let helper : int -> int` with no `=`, exports a member and states its type; a member without one is private. A definition that pins every parameter and its result exports itself: `pub let helper (n: int) : int = …`. `pub type` exports a type."
                 None
                 (Some "A file named `*.test.weir` sees the private members of a module it imports by path.")
             "import",

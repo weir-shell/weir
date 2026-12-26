@@ -3888,7 +3888,13 @@ let hoverAt (path: string) (lines: string list) (line: int) (col: int) : string 
         let ownBinderSig =
             let s = wordStartOf ll.Text jcol
 
-            if s <= ll.Text.Length && ll.Text.Substring(0, s).Trim() = "let" then
+            let head =
+                if s <= ll.Text.Length then
+                    ll.Text.Substring(0, s).Trim()
+                else
+                    ""
+
+            if head = "let" || head = "pub let" then
                 topLetSig ()
             else
                 None
@@ -4419,7 +4425,10 @@ let documentSymbolsFor (path: string) (lines: string list) : DocSymbol list =
         |> List.filter (fun ll -> not (Set.contains ll.Head checkedHeads))
         |> List.choose (fun ll ->
             let m =
-                Text.RegularExpressions.Regex.Match(ll.Text, @"^\s*(let|type)\s+(?:pure\s+)?([A-Za-z_][A-Za-z0-9_']*)")
+                Text.RegularExpressions.Regex.Match(
+                    ll.Text,
+                    @"^\s*(?:pub\s+)?(let|type)\s+(?:pure\s+)?([A-Za-z_][A-Za-z0-9_']*)"
+                )
 
             if m.Success then
                 let name = m.Groups[2].Value

@@ -109,6 +109,61 @@ let hunt5Tests =
                 "a pure binder of that name, and the builtins unshadowed, stay pure"
         }
 
+        test "a pub let is one site: references and rename reach it and its importers [D:pub-let]" {
+            withTempDir "weir-lsppub" (fun td ->
+                let write (name: string) (lines: string list) =
+                    let p = Path.Combine(td, name)
+                    File.WriteAllLines(p, lines)
+                    p, lines
+
+                let lib, libLines =
+                    write "lib.weir" [
+                        "module Lib"
+                        ""
+                        "/// doubles"
+                        "pub let double (n: int) : int = n + n"
+                        ""
+                        "pub let quad (n: int) : int = double (double n)"
+                    ]
+
+                let main, mainLines =
+                    write "main.weir" [ "import \"./lib.weir\""; "print (show (Lib.double 4 + Lib.quad 1))" ]
+
+                Weir.Lsp.setWorkspaceRoots [ td ]
+
+                try
+                    let name (f: string) =
+                        Path.GetRelativePath(td, f).Replace('\\', '/')
+
+                    let sites = [
+                        "lib.weir", 4, 9, 6
+                        "lib.weir", 6, 31, 6
+                        "lib.weir", 6, 39, 6
+                        "main.weir", 2, 18, 6
+                    ]
+
+                    let refs (file: string) (lines: string list) (l: int) (c: int) =
+                        Weir.Lsp.workspaceOccurrencesFor file lines l c
+                        |> Option.defaultValue []
+                        |> List.map (fun (f, l, c, len, _) -> name f, l, c, len)
+
+                    Expect.equal (refs lib libLines 4 9) sites "asked of the pub let"
+                    Expect.equal (refs main mainLines 2 18) sites "and of a use in an importer"
+
+                    Expect.equal
+                        (Weir.Lsp.workspaceRenameFor main mainLines 2 18 "twice"
+                         |> Result.map (List.map (fun (f, edits) -> name f, edits)))
+                        (Ok [ "lib.weir", [ 4, 9, 6; 6, 31, 6; 6, 39, 6 ]; "main.weir", [ 2, 18, 6 ] ])
+                        "a rename edits the one definition and every use"
+
+                    Expect.equal
+                        (Weir.Lsp.hoverAt lib libLines 4 9 |> Option.defaultValue "")
+                        "double (n: int) : int  (pure)\n\ndoubles"
+                        "the hover says its signature and its doc"
+                finally
+                    Weir.Lsp.setWorkspaceRoots [])
+        }
+
         test "references and rename follow a module's names into the files that import it [D:lsp-workspace]" {
             withTempDir "weir-lspws" (fun td ->
                 let write (name: string) (lines: string list) =

@@ -718,7 +718,17 @@ let private analyzeLinesBare
                                  SigLines = Map.add name sd.Line sc.SigLines
                          }
                  | Some sc, KLet(name, _, _) ->
-                     if Set.contains name sc.Signed then
+                     // a `pub let` signs itself [D:pub-let]
+                     let sc =
+                         match chk.Export with
+                         | Some sd -> {
+                             sc with
+                                 Signed = Set.add name sc.Signed
+                                 SigLines = Map.add name sd.Line sc.SigLines
+                           }
+                         | None -> sc
+
+                     if Set.contains name sc.Signed && chk.Export.IsNone then
                          sigImplLines.Add(name, ll.Head)
 
                      sigState <-
@@ -866,6 +876,7 @@ let private analyzeLinesBare
                                  Kind = kind
                                  Env = tenv
                                  Warnings = []
+                                 Export = None
                              }
                          ))
 
@@ -880,7 +891,10 @@ let private analyzeLinesBare
                      // `let NAME` at the statement's start only (never argv),
                      // so its later uses don't echo as "unbound"
                      let m =
-                         System.Text.RegularExpressions.Regex.Match(ll.Text, @"^\s*let\s+([A-Za-z_][A-Za-z0-9_']*)")
+                         System.Text.RegularExpressions.Regex.Match(
+                             ll.Text,
+                             @"^\s*(?:pub\s+)?let\s+([A-Za-z_][A-Za-z0-9_']*)"
+                         )
 
                      if m.Success && not (Parser.keywords.Contains m.Groups[1].Value) then
                          tenv <- bindValue m.Groups[1].Value holeScheme tenv)

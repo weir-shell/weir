@@ -9762,6 +9762,155 @@ let moduleSignatureTests =
         }
     ]
 
+// `pub let` [D:pub-let]: a let that is its own signature
+let pubLetTests =
+    let withDir (files: (string * string list) list) (f: string -> unit) =
+        withTempDir "weir-publet" (fun td ->
+            for name, lines in files do
+                System.IO.File.WriteAllLines(System.IO.Path.Combine(td, name), lines)
+
+            f td)
+
+    let diagsOf (td: string) (entry: string) =
+        let path = System.IO.Path.Combine(td, entry)
+
+        diagsIn path (List.ofArray (System.IO.File.ReadAllLines path))
+        |> List.filter (fun d -> d.Severity = "error")
+
+    let lib = [
+        "module Lib"
+        "pub type Verdict = Good of int | Bad"
+        ""
+        "let raw n = n + 1"
+        ""
+        "/// grade a score"
+        "pub let grade (n: int) : Verdict = if raw n > 61 then Good n else Bad"
+        ""
+        "pub let version : string = \"1.0\""
+        ""
+        "pub let add (a: int, b: int) (scale: float) : float ="
+        "    let s = a + b"
+        "    Float.ofInt s * scale"
+        ""
+        "pub let pure twice (x: int) : int = x * 2"
+        ""
+        "pub let id (x: 'a) : 'a = x"
+        ""
+        "let old : int -> int"
+        "let old n = n - 1"
+    ]
+
+    // one module line under `module M` / `type Hidden = H`, and its first error
+    let refusal (line: string) =
+        let mutable msg = ""
+
+        withDir [ "m.weir", [ "module M"; "type Hidden = H"; "let _h = H"; line ] ] (fun td ->
+            match diagsOf td "m.weir" with
+            | d :: _ -> msg <- d.Message
+            | [] -> failtest $"'{line}' must refuse")
+
+        msg
+
+    testList "pub let [D:pub-let]" [
+        test "a pub let exports with the type its pins spell; signature lines and private members stand beside it" {
+            withDir
+                [
+                    "lib.weir", lib
+                    "use.weir",
+                    [
+                        "import \"./lib.weir\" as L"
+                        "match L.grade 90 with"
+                        "| Good n -> if n <> 90 then fail \"grade\""
+                        "| Bad -> fail \"bad\""
+                        "if L.version <> \"1.0\" then fail L.version"
+                        "if show (L.add (1, 2) 1.5) <> \"4.5\" then fail \"add\""
+                        "if L.twice 4 <> 8 then fail \"twice\""
+                        "if L.id \"s\" <> \"s\" || L.id 3 <> 3 then fail \"id stays generic\""
+                        "if L.old 4 <> 3 then fail \"old\""
+                    ]
+                    "priv.weir", [ "import \"./lib.weir\" as L"; "print (show (L.raw 1))" ]
+                ]
+                (fun td ->
+                    Expect.isEmpty (diagsOf td "lib.weir") "the module checks, its /// doc on the pub let"
+                    Expect.isEmpty (diagsOf td "use.weir") "every exported member resolves"
+                    Expect.equal (Weir.Script.run (System.IO.Path.Combine(td, "use.weir")) []) 0 "and runs"
+
+                    match diagsOf td "priv.weir" with
+                    | d :: _ ->
+                        Expect.stringContains d.Message "'L.raw' is module-private" "an unmarked let stays private"
+                    | [] -> failtest "the private member must refuse")
+        }
+        test "a missing pin is named, with the type the checker infers" {
+            Expect.equal
+                (refusal "pub let f x : int = x")
+                "'pub let f' spells its whole signature, and the parameter 'x' has no type — write (x: <type>) (the checker infers int -> int)"
+                "a parameter"
+
+            Expect.equal
+                (refusal "pub let f (x: int) = x")
+                "'pub let f' spells its whole signature, and the result has no type — write ': <type>' before the '=' (the checker infers int -> int)"
+                "the result"
+
+            Expect.equal
+                (refusal "pub let v = 1")
+                "'pub let v' spells its whole signature, and the value has no type — write 'pub let name : <type> = …' (the checker infers int)"
+                "a value"
+        }
+        test "one export per member, no private type in it, a module's word only" {
+            Expect.equal
+                (refusal "pub let raw2 (n: int) : Hidden = H")
+                "the signature of 'raw2' names the private type 'Hidden' — write 'pub type Hidden' to export it, or keep it out of the signature"
+                "a private type"
+
+            Expect.stringContains
+                (refusal "pub let bad (x: 'a) : 'a = x + 1")
+                "the implementation of 'bad' is less general than its signature"
+                "a pin promises its variable"
+
+            withDir
+                [
+                    "both.weir", [ "module M"; "let f : int -> int"; "pub let f (x: int) : int = x" ]
+                    "twice.weir", [ "module M"; "pub let f (x: int) : int = x"; "let f y = y" ]
+                    "script.weir", [ "pub let f (x: int) : int = x"; "print (show (f 1))" ]
+                    "sig.weir", [ "module M"; "pub let f : int -> int" ]
+                ]
+                (fun td ->
+                    let first (file: string) =
+                        match diagsOf td file with
+                        | d :: _ -> d.Message
+                        | [] -> failtest $"{file} must refuse"
+
+                    Expect.equal
+                        (first "both.weir")
+                        "'f' has a signature line, which already exports it — drop 'pub', or drop the signature line"
+                        "a signature line and pub"
+
+                    Expect.equal
+                        (first "twice.weir")
+                        "'f' already implements its signature — one implementation per signed member"
+                        "a second definition"
+
+                    Expect.equal
+                        (first "script.weir")
+                        "'pub' exports a module's member, and this is not a module — write 'let f …'"
+                        "a script"
+
+                    Expect.stringContains
+                        (first "sig.weir")
+                        "'pub let' exports a member with its implementation"
+                        "pub on a signature line")
+        }
+        test "the word changes no parse: the let behind it is the same statement" {
+            let plain = Weir.Parser.parseLine cmdResolver "let f (x: int) : int = x + 1"
+            let marked = Weir.Parser.parseLine cmdResolver "pub let f (x: int) : int = x + 1"
+
+            match plain, marked with
+            | Ok a, Ok b -> Expect.equal (Weir.Ast.sexprStmt b) (Weir.Ast.sexprStmt a) "one statement"
+            | other -> failtest $"both parse: {other}"
+        }
+    ]
+
+
 let cmdChainTests =
     testList "command chaining [D:cmd-chaining]" [
         test "| and / | or take a builtin operand inside any block, as at column 0" {

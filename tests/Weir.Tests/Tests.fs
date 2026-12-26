@@ -221,6 +221,7 @@ let allTests =
         semverTagTests
         refListingTests
         moduleSignatureTests
+        pubLetTests
         qualifiedTypeNameTests
         qualifiedCasePatternTests
         selfFactTests

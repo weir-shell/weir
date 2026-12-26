@@ -2715,6 +2715,9 @@ only members with a signature can be used by importers.
   supplies them.
 - Put `///` docs on the signature line, so the API is documented in
   one place.
+- A definition that states all its types can export itself instead:
+  `pub let hello (name: string) : string = …`, with no signature
+  line. Use whichever reads better; a member takes one form.
 - `type` declarations are already explicit, so they're exported as
   they are.
 - Signatures are only allowed in modules: in a script, types are
