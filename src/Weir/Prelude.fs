@@ -166,17 +166,7 @@ let private extendTypesClean (typeEnv: TypeEnv) : TypeEnv =
     for name in "Map" :: Check.deflessBuiltinNominals do
         Check.builtinTypeNames.TryAdd(name, 0uy) |> ignore
 
-    // the node union's first names still read [D:dnode]: `Yaml` stays a
-    // built-in type name, and each `Y` case constructs its `D` case
-    Check.builtinTypeNames.TryAdd(Check.nodeTypeAlias, 0uy) |> ignore
-
-    Check.nodeCaseAliases
-    |> List.fold
-        (fun (te: TypeEnv) (alias, case) ->
-            match Map.tryFind case te.Values with
-            | Some scheme -> Types.bindValue alias scheme te
-            | None -> te)
-        te
+    te
 
 let private extendValuesClean (valueEnv: Eval.Env) : Eval.Env =
     decls.Value
@@ -186,14 +176,6 @@ let private extendValuesClean (valueEnv: Eval.Env) : Eval.Env =
             | DUnion cases -> Eval.constructorValues cases |> List.fold (fun m (n, v) -> Map.add n v m) ve
             | DRecord _ -> ve)
         valueEnv
-    |> fun ve ->
-        Check.nodeCaseAliases
-        |> List.fold
-            (fun ve (alias, case) ->
-                match Map.tryFind case ve with
-                | Some v -> Map.add alias v ve
-                | None -> ve)
-            ve
 
 let private extendedTypes =
     System.Runtime.CompilerServices.ConditionalWeakTable<TypeEnv, TypeEnv>()

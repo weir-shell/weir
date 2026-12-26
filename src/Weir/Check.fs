@@ -380,23 +380,7 @@ let private typeSpellings (env: TypeEnv) (name: string) : (string * string) list
     |> Map.toList
     |> List.choose (fun (alias, owned) -> Map.tryFind name owned |> Option.map (fun key -> alias + "." + name, key))
 
-// the node union under its first names [D:dnode]: `Yaml` reads as
-// `DNode` and each `Y` case as its `D` case, so a script written
-// before the rename checks and runs unchanged
-let nodeTypeAlias = "Yaml"
-
-let nodeCaseAliases = [
-    "YStr", "DStr"
-    "YInt", "DInt"
-    "YFloat", "DFloat"
-    "YBool", "DBool"
-    "YNull", "DNull"
-    "YSeq", "DSeq"
-    "YMap", "DMap"
-]
-
 let resolveTypeName (env: TypeEnv) (written: string) : TypeNameRes =
-    let written = if written = nodeTypeAlias then "DNode" else written
     let dot = written.IndexOf '.'
 
     if dot > 0 then
@@ -3635,29 +3619,6 @@ let rec private resolveRegexGroups (env: TypeEnv) (p: Pattern) : Pattern =
         | PSeqList ps -> PSeqList(List.map go ps)
         | PRecord fs -> PRecord(fs |> List.map (fun (f, sub) -> f, go sub))
         | PCase(c, Some arg, q) -> PCase(c, Some(go arg), q)
-        | PCons(h, t) -> PCons(go h, go t)
-        | k -> k
-
-    { p with PKind = kind }
-
-// a `Y` case in a pattern is its `D` case [D:dnode], unless a union in
-// scope declares a case of that name
-let rec private nodeCasePattern (env: TypeEnv) (p: Pattern) : Pattern =
-    let go = nodeCasePattern env
-
-    let kind =
-        match p.PKind with
-        | PCase(c, arg, None) ->
-            let c =
-                match nodeCaseAliases |> List.tryFind (fun (alias, _) -> alias = c) with
-                | Some(_, case) when (ctorOwnersAll env c).IsEmpty -> case
-                | _ -> c
-
-            PCase(c, Option.map go arg, None)
-        | PCase(c, arg, q) -> PCase(c, Option.map go arg, q)
-        | PTuple ps -> PTuple(List.map go ps)
-        | PSeqList ps -> PSeqList(List.map go ps)
-        | PRecord fs -> PRecord(fs |> List.map (fun (f, sub) -> f, go sub))
         | PCons(h, t) -> PCons(go h, go t)
         | k -> k
 
@@ -7915,8 +7876,6 @@ let rec private infer (ctx: Ctx) (env: TypeEnv) (expr: Expr) : Result<TypedExpr,
                 }
         }
     | EMatch(scrutinee, arms) ->
-        let arms = arms |> List.map (fun (p, g, b) -> nodeCasePattern env p, g, b)
-
         result {
             let! tscrutinee = infer ctx env scrutinee
 
