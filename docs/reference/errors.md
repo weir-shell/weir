@@ -29,9 +29,12 @@ site belongs to the error, and `fix` when weir knows the repair
 
 ### At check time
 
-A statement with several mistakes reports one error: the one at the
-furthest point the parser reached. Each broken statement reports its
-own, so a mistake in one statement can't hide a mistake in another.
+A line with several mistakes reports one error. For text that does
+not parse, it is the one at the furthest point the parser reached; for
+a type error, the first one the checker meets. That holds for
+statements joined by `;` too: the first broken one is reported. Each
+line that starts a statement reports its own, so a mistake on one
+can't hide a mistake on another.
 
 The position is always a real spot in your file. A hint may replace
 the message but never moves the position. `check`, `check --json`

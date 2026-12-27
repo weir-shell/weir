@@ -213,7 +213,7 @@ One limit: `try result` evaluates all of what is on its left, so keep
 an endless sequence out from under it. Decide first, then build the
 stream.
 
-See [Raise inside, decide at the edge](reference/errors.md#raise-inside-decide-at-the-edge).
+See [Where a failure becomes a value](reference/errors.md#where-a-failure-becomes-a-value).
 
 ## Names: scripts and the prompt
 

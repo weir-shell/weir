@@ -11,7 +11,7 @@ type Module = { name: string; members: seq<Member> }
 type Reference = { modules: seq<Module> }
 
 // names the pages mention to say they do not exist, or that are retired
-let absent = ["Log.error"; "Seq.filter"; "Seq.toList"; "Seq.flatMap"]
+let absent = ["Log.error"]
 
 // forms that read as a member and are documented as forms
 let forms = ["Args.load"; "Env.load"]

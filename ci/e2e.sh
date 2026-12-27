@@ -11253,7 +11253,8 @@ diff -u "$hdir/headless.txt" "$hdir/prompted.txt" >/dev/null \
     || fail "--repl-doc must print the exact #help bytes: $(diff "$hdir/headless.txt" "$hdir/prompted.txt" | head -5)"
 # the directive reference table [D:help-find]: docs/reference/lexical.md
 # names every dispatched directive across its three contexts (the
-# gen-lexical spirit — a new directive without a table row fails here)
+# gen-lexical spirit — each directive listed here needs its table row;
+# a new one is added to this list with its row)
 for d in help find echo types infer keys save history alias quit init session sig weir; do
     grep -q "^| \`#$d\` |" "$(dirname "$0")/../docs/reference/lexical.md" \
         || fail "docs/reference/lexical.md directive table is missing #$d"

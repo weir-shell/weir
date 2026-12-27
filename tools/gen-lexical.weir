@@ -77,7 +77,7 @@ let block = [
     "  that holds a function) counts as an effect. `pure` also marks a"
     "  function: `let pure f x = …`."
     "- `readonly`: the code may read (files, the environment, the clock,"
-    "  requests with the methods GET, HEAD, OPTIONS and QUERY) and must"
+    "  requests with the methods GET, HEAD, OPTIONS, QUERY and TRACE) and must"
     "  change nothing outside the program: no file write, command, `cd`,"
     "  console output or other request."
     "- `plan`: the block runs its reads and records its file and HTTP"

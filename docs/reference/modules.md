@@ -5,8 +5,8 @@
 A file that starts with `module` (alone, or `module Name`) is a
 module. You import it; you can't run it.
 
-It holds only declarations: `type` and `let`. No commands, no bare
-expressions.
+It holds only declarations: `type`, `let` and `import`. No commands,
+no bare expressions.
 
 A `let` can't run a command at import time. That rules out a reifier
 (`| line` and the others), `|> Seq.freeze`, and passing the command to

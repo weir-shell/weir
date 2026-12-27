@@ -212,6 +212,8 @@ jobs:
         run: ~/.local/bin/weir ci/decision-keys.weir
       - name: the reference names only members that exist
         run: PATH="$HOME/.local/bin:$PATH" weir ci/doc-members.weir
+      - name: every relative link in the docs lands
+        run: ~/.local/bin/weir ci/doc-links.weir
 
       - name: release-published check
         run: ~/.local/bin/weir ci/release-published.weir

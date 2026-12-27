@@ -3262,7 +3262,7 @@ Together they give the usual shape for steps that should stop at the
 first failure: raise inside (`|> orFail` on anything that hands you a
 `Result` or an `Option`), and put `|> try result` on the one call
 whose caller decides what a failure means. See
-[Raise inside, decide at the edge](reference/errors.md#raise-inside-decide-at-the-edge).
+[Where a failure becomes a value](reference/errors.md#where-a-failure-becomes-a-value).
 
 `Log.info $"starting {n}"` (and `trace`, `debug`, `warn`) writes log
 messages with a level to stderr. `WEIR_LOG=debug weir script.weir`

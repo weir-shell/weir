@@ -1,0 +1,67 @@
+#!/usr/bin/env weir
+// Every relative link in the docs lands: the file exists, and a `#fragment`
+// names a heading of that file. A heading renamed with its inbound links
+// left behind is a dead link nothing else notices.
+//
+//   weir ci/doc-links.weir        (from the repo root)
+
+let pages =
+    [Path.glob "docs/*.md"; Path.glob "docs/reference/*.md"; ["README.md"]]
+    |> Seq.collect (fun xs -> xs)
+    |> Seq.freeze
+
+// the lines of a page outside its fenced blocks, with their numbers
+let prose path =
+    let step (inFence, kept) (n, line) =
+        if Str.startsWith "```" (Str.trim line) then (not inFence, kept)
+        elif inFence then (inFence, kept)
+        else (inFence, Seq.append kept [(n, line)] |> Seq.freeze)
+    let (_, kept) = File.read path |> Seq.indexed |> Seq.fold step (false, [])
+    kept
+
+// a heading's anchor as GitHub and the site derive it: lower case, the
+// punctuation gone, each space a hyphen
+let slug heading =
+    heading
+    |> Str.toLower
+    |> Str.rreplace @"[^\p{L}\p{N} _-]" ""
+    |> Str.replace " " "-"
+
+let anchorsOf path =
+    prose path
+    |> Seq.choose (fun (_, line) ->
+        match line with
+        | Regex @"^#{1,6} +(.+?) *$" title -> Some(slug title)
+        | _ -> None)
+    |> Seq.freeze
+
+let anchors = pages |> Seq.map (fun p -> (Path.normalize p, anchorsOf p)) |> Map.ofPairs
+
+let targets line = Str.rmatchAll @"\]\(([^)\s]+)\)" line |> Seq.map Seq.head
+
+let problem page target =
+    if Str.contains "://" target || Str.startsWith "mailto:" target then None
+    else
+        let (file, fragment) =
+            match Str.trySplitOnce "#" target with
+            | Some (f, frag) -> (f, Some frag)
+            | None -> (target, None)
+        let path = if file == "" then Path.normalize page else Path.combine (Path.dir page) file |> Path.normalize
+        if not (File.exists path) && not (Dir.exists path) then Some $"no file {path}"
+        else
+            match fragment, Map.tryGet path anchors with
+            | Some frag, Some known -> if Seq.contains frag known then None else Some $"no heading #{frag} in {path}"
+            | _ -> None
+
+let dead =
+    pages
+    |> Seq.collect (fun page ->
+        prose page
+        |> Seq.collect (fun (n, line) ->
+            targets line
+            |> Seq.choose (fun target -> problem page target |> Option.map (fun why -> $"{page}:{n + 1}: {target}: {why}"))))
+    |> Seq.freeze
+
+dead |> Seq.iter printerr
+if not (Seq.isEmpty dead) then fail $"{Seq.length dead} link(s) in the docs go nowhere"
+print $"ok: every relative link in {Seq.length pages} pages lands"
