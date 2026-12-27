@@ -136,10 +136,10 @@ print $"branches: {branches}"
   SWALLOWED FAILURE. The escape is a `_`-prefixed NAME (`let _r = …` —
   deliberately unused, still readable); a BARE `_` binder refuses.
   Rebinding a name whose earlier binding went unread errors AT the
-  earlier binder, and a module's UNSIGNED member unread at home is
-  dead private code — an error naming the signature repair. EXEMPT:
-  function params, match-arm binders, `for`/`pfor`/`until`/`within`
-  binders, and SIGNED module members.
+  earlier binder, and a module's member without `pub`, unread at
+  home, is dead private code — an error naming the `pub let` repair.
+  EXEMPT: function params, match-arm binders,
+  `for`/`pfor`/`until`/`within` binders, and `pub let` members.
 
 ```weir-error
 // the swallow: bound, never read — the exit code vanished silently
@@ -1349,17 +1349,15 @@ conf |> Seq.iter print
   literal path, relative to the importing file) or `import
   "./lib/x.weir" as X`; the alias defaults to the module's declared
   name. Access is ALWAYS qualified: `X.helper`, `X.Ctx`. THE EXPORT
-  RULE: a SIGNATURE line — `let helper : int -> int` with NO `=` —
-  declares a member's type AND exports it; the implementation follows
-  as its own plain `let helper n = …`. An unsigned member is
-  module-PRIVATE (importing one errors with the signature to add).
-  `///` docs live on the signature line. OR a definition that pins
-  every parameter and its result exports itself: `pub let helper
-  (n: int) : int = …` (a value: `pub let v : string = …`; its `///`
-  sits above it; one form per member). A type exports with `pub
-  type T = …`; a plain `type` is private. A file named `*.test.weir`
-  sees ALL of a module it imports by path. SCRIPTS refuse the
-  signature form. An imported type is `X.Ty` in ANY type position —
+  RULE: `pub let` exports a member, and it pins EVERY parameter and
+  its result: `pub let helper (n: int) : int = …` (a value: `pub let
+  v : string = …`; a missing pin is an error naming it; its `///`
+  sits directly above it). A member without `pub` is module-PRIVATE
+  (importing one errors, naming the `pub let` to write). There is NO
+  signature line: `let helper : int -> int` with no `=` is an error.
+  A type exports with `pub type T = …`; a plain `type` is private. A
+  file named `*.test.weir` sees ALL of a module it imports by path.
+  SCRIPTS refuse `pub`. An imported type is `X.Ty` in ANY type position —
   the adapter slot (`from json X.Cfg`), `Args.load`, the literal
   `X.Cfg { … }` — and its bare name works while ONE import declares
   it. Imported union cases match bare or qualified (`| X.Case v ->`).
@@ -1368,7 +1366,7 @@ conf |> Seq.iter print
   docs/reference/modules.md.
 
 ```weir
-// a module: the signed member exports, the unsigned one is private
+// a module: the pub let exports, the plain let is private
 [
     "module Msig"
     "pub type Verdict = Good of int | Bad"
@@ -1376,9 +1374,7 @@ conf |> Seq.iter print
     "let raw n = n + 1"
     ""
     "/// grade a score"
-    "let grade : int -> Verdict"
-    ""
-    "let grade n = if raw n > 61 then Good n else Bad"
+    "pub let grade (n: int) : Verdict = if raw n > 61 then Good n else Bad"
 ] |> File.write "msig-lib.weir"
 ```
 
@@ -1391,7 +1387,7 @@ match M.grade 90 with
 ```
 
 ```weir-error
-// unsigned = module-private; the error names the signature to add
+// no pub = module-private; the error names the pub let to write
 import "./msig-lib.weir" as M
 print (show (M.raw 1))
 ```

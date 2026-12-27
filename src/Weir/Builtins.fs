@@ -8640,7 +8640,7 @@ let builtinDocs: Lazy<Map<string, BuiltinDoc>> =
                 "Bind a name: `let x = 1` a value, `let f a b = a + b` a function, `let (a, b) = pair` and `let { name = n } = r` by pattern. A binding does not change; a later `let` of the same name is a new binding that hides the old one. The body may be an indented block, whose last expression is the value. A lowercase type annotation is a pin: `let n: int = …`."
                 (Some "let double n = n * 2\ndouble 21")
                 (Some
-                    "There is no `let rec` and no `let mutable`: iterate with `Seq.fold`, a `for`, or the `Tree` and `Graph` walks. In a module, a signature line `let f : int -> int` with no `=` exports the member.")
+                    "There is no `let rec` and no `let mutable`: iterate with `Seq.fold`, a `for`, or the `Tree` and `Graph` walks.")
             "fun",
             bd
                 "A function written in place: `fun x -> x + 1`, `fun a b -> a + b`, `fun (k, v) -> k`. Used where a function is an argument."
@@ -8680,7 +8680,7 @@ let builtinDocs: Lazy<Map<string, BuiltinDoc>> =
                     "Field attributes such as `[<Wire \"type\">]` and `[<Default v>]` go before the field. `#help from json` shows how a type reads data.")
             "module",
             bd
-                "A file whose first line is `module` or `module Name` is a module: it holds only `type` and `let` declarations, is imported, and is never run. A signature line, `let helper : int -> int` with no `=`, exports a member and states its type; a member without one is private. A definition that pins every parameter and its result exports itself: `pub let helper (n: int) : int = …`. `pub type` exports a type."
+                "A file whose first line is `module` or `module Name` is a module: it holds only `type` and `let` declarations, is imported, and is never run. `pub let` exports a member, and it pins every parameter and its result: `pub let helper (n: int) : int = …`; a member without `pub` is private. `pub type` exports a type."
                 None
                 (Some "A file named `*.test.weir` sees the private members of a module it imports by path.")
             "import",

@@ -6309,7 +6309,7 @@ let private pubLet (r: Resolver) : Parser<Stmt, unit> =
     attempt (declKeyword "pub" .>> followedBy (keyword "let"))
     >>. (topLet r
          <|> failFatally
-                 "'pub let' exports a member with its implementation — write pub let name (x: <type>) : <type> = …; a signature line (let name : <type>) exports on its own, without 'pub'")
+                 "'pub let' exports a member with its implementation — write pub let name (x: <type>) : <type> = …")
 
 // `let <keyword>` [D:anchor-before-read]: a keyword in the binder-name
 // slot is always an error — dominate at the word so its teaching is not
@@ -6355,11 +6355,8 @@ let private letKeywordGuard: Parser<Stmt, unit> =
     )
     >>= fun (at, w) -> failFatallyAt at (keywordMsg w)
 
-// `let name : <ty>` with no `=` [D:module-signatures] — a signature
-// declaration. The headless form was a parse error before, so committing
-// after the `:` claims unowned ground; the module-vs-script law is the
-// checker's (scripts refuse with a teaching), so the parse succeeds
-// everywhere and the error can carry the file kind.
+// `let name : <ty>` with no `=` — the parse succeeds so the checker can
+// refuse it with the `pub let` it becomes [D:pub-let]
 let private letSig: Parser<Stmt, unit> =
     attempt (keyword "let" >>. identSpanned .>> str_ws ":")
     >>= fun (name, nameSpan) ->
@@ -6762,7 +6759,7 @@ let private dumpTeach (r: Resolver) (input: string) (idx: int) (msg: string) : s
         Some "an empty '()' is not a command argument — quote literal text: \"()\""
     elif rest.StartsWith ":" && not (rest.StartsWith "::") && parenDepth > 0 then
         Some
-            "weir has no type annotation inside an expression — it infers the type, so drop the `: <type>`; in a module, a signature line states one: `let y : <type>`"
+            "weir has no type annotation inside an expression — it infers the type, so drop the `: <type>`; a `let` pins its parameters and result: `let f (y: <type>) : <type> = …`"
     elif
         (rest.StartsWith "/" || rest.StartsWith "./" || rest.StartsWith "~/")
         && lastIdent.IsSome

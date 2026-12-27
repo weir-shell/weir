@@ -2690,9 +2690,7 @@ let greetSrc = <<<
     module Greet
 
     /// the shared helper
-    let hello : string -> string
-
-    let hello name = $"hi {name}"
+    pub let hello (name: string) : string = $"hi {name}"
 
 let useSrc = <<<
     import "./greet.weir" as G
@@ -2704,24 +2702,18 @@ useSrc |> File.write "use-greet.weir"
 weir use-greet.weir
 ```
 
-The line `let hello : string -> string`, a `let` with a type and no
-`=`, is a *signature*. Signatures decide what the module exports:
-only members with a signature can be used by importers.
+`pub let` decides what the module exports: only a member marked `pub`
+can be used by importers, and it states all its types.
 
-- A `let` without one is private to the module, and its type is
-  inferred as usual. Importing a private member is an error that
-  tells you the exact signature to add, including the inferred type.
-- The implementation needs no type annotations; the signature
-  supplies them.
-- Put `///` docs on the signature line, so the API is documented in
-  one place.
-- A definition that states all its types can export itself instead:
-  `pub let hello (name: string) : string = …`, with no signature
-  line. Use whichever reads better; a member takes one form.
-- `type` declarations are already explicit, so they're exported as
-  they are.
-- Signatures are only allowed in modules: in a script, types are
-  inferred, and only a module's API is declared.
+- A plain `let` is private to the module, and its type is inferred as
+  usual. Importing a private member is an error that tells you to
+  write `pub let`, and shows the inferred type.
+- A `pub let` pins every parameter and its result
+  (`pub let version : string = "1.0"` for a value). A missing pin is
+  an error that names it and shows the type the checker infers.
+- Put `///` docs directly above the `pub let`.
+- `pub type` exports a type; a plain `type` is private to the module.
+- `pub` is only for modules: a script refuses it.
 
 (Note the plain `<<<`, not `$<<<`. The module body contains
 `$"hi {name}"`, and `$<<<` would fill in `{name}` when the file is

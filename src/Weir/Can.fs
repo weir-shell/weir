@@ -810,8 +810,7 @@ let ofChecked (pairs: (LogicalLine * CheckedStatement) list) : (LogicalLine * Ch
         | KCmd te -> Some(ll, CCmd te)
         | KImport lm -> Some(ll, CImport lm)
         | KType(d, v) -> Some(ll, CType(d, v))
-        | KModule _
-        | KSig _ -> None)
+        | KModule _ -> None)
 
 /// `weir check --can` — implies the check (decision 4): reporting on a
 /// script that does not typecheck would report on something that cannot

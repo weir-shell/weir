@@ -2642,8 +2642,7 @@ let completionTypeNameTests =
                             "pub type Cfg = { a: int }"
                             "pub type Mail = Email of string"
                             "    validate s = if not (Str.contains \"@\" s) then fail \"no @\""
-                            "let mk : int -> Cfg"
-                            "let mk n = { a = n }"
+                            "pub let mk (n: int) : Cfg = { a = n }"
                         ]
                     )
 

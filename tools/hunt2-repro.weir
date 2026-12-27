@@ -372,14 +372,12 @@ let h2 d =
 
 let h3U = <<<
     module U
-    let uid : Uuid
-    let uid = Uuid.v4 ()
+    pub let uid : Uuid = Uuid.v4 ()
 
 let h3V = <<<
     module V
     import "./u.weir" as U
-    let id2 : Uuid
-    let id2 = U.uid
+    pub let id2 : Uuid = U.uid
 
 let h3Main = <<<
     import "./u.weir" as U
@@ -406,9 +404,9 @@ let h3 d =
     Dir.create w
     [0..15]
     |> Seq.iter (fun k ->
-        [ $"module M{k}"; $"import \"./m{k + 1}.weir\" as A"; $"import \"./m{k + 1}.weir\" as B"; "let v : int"; "let v = A.v + B.v" ]
+        [ $"module M{k}"; $"import \"./m{k + 1}.weir\" as A"; $"import \"./m{k + 1}.weir\" as B"; "pub let v : int = A.v + B.v" ]
         |> File.write $"{w}/m{k}.weir")
-    ["module M16"; "let v : int"; "let v = 1"] |> File.write $"{w}/m16.weir"
+    ["module M16"; "pub let v : int = 1"] |> File.write $"{w}/m16.weir"
     let rD = runAt w "8" (put w "main.weir" ["import \"./m0.weir\" as M"; "print $\"{M.v}\""])
 
     failing [
@@ -466,8 +464,7 @@ let h6Doc = <<<
     pub type Node =
         | Text of string
         | Para of string
-    let id : int -> int
-    let id n = n + 100
+    pub let id (n: int) : int = n + 100
 
 let h6 d =
     let _doc = put d "doc.weir" h6Doc
@@ -751,7 +748,7 @@ let h20 d =
 
 let h21 d =
     let _a = put d "a.weir" ["module A"; "pub type Color ="; "    | Red"; "    | Green"]
-    let _b = put d "b.weir" ["module B"; "import \"./a.weir\" as A"; "let pick : unit -> Color"; "let pick () = A.Red"]
+    let _b = put d "b.weir" ["module B"; "import \"./a.weir\" as A"; "pub let pick () : Color = A.Red"]
     let r = runAt d "30" (put d "m.weir" ["import \"./b.weir\" as B"; "type Light ="; "    | Red"; "    | Off"; "let x = Red"; "print $\"{x} {B.pick ()}\""])
     failing [ ("a local Red beside B's transitive Color", prints "Red Red" r) ]
 
@@ -1123,12 +1120,12 @@ let h55 d = withRawServer d (h55Body d)
 // ---- H56: contracts small inconsistencies -------------------------------------------
 
 let h56 d =
-    let _m = put d "m.weir" ["module M"; "let v : int"; "let v = 1"]
+    let _m = put d "m.weir" ["module M"; "pub let v : int = 1"]
     let rSome = checkW (put d "a.weir" ["import \"./m.weir\" as Some"; "print $\"{Some.v}\""])
     Dir.create $"{d}/.weir/modules"
     Dir.create $"{d}/.weir/types"
-    let _x1 = put $"{d}/.weir/modules" "x.weir" ["module X"; "let v : int"; "let v = 1"]
-    let _x2 = put $"{d}/.weir/types" "x.weir" ["module X"; "let w : int"; "let w = 2"]
+    let _x1 = put $"{d}/.weir/modules" "x.weir" ["module X"; "pub let v : int = 1"]
+    let _x2 = put $"{d}/.weir/types" "x.weir" ["module X"; "pub let w : int = 2"]
     let rShadow = checkW (put d "b.weir" ["import \"weir:x\" as X"; "print $\"{X.v}\""])
 
     let w = $"{d}/p"
@@ -1195,7 +1192,7 @@ let ctlModuleMember d =
     prints "Para \"x\"" (runAt d "30" (put d "c.weir" ["import \"./doc.weir\" as Doc"; "let n = Doc.Para \"x\""; "print $\"{n}\""]))
 
 let ctlModuleSigned d =
-    let _m = put d "m.weir" ["module M"; "let helper : unit -> int"; "let helper () = touch mark | exitCode"]
+    let _m = put d "m.weir" ["module M"; "pub let helper () : int = touch mark | exitCode"]
     let r = runAt d "30" (put d "main.weir" ["import \"./m.weir\" as M"; "print $\"{M.helper ()}\""])
     prints "0" r && File.exists $"{d}/mark"
 
@@ -1312,7 +1309,7 @@ let controls =
 // ---- H58: a lazy command let in a module or init file -------------------------
 
 let h58 d =
-    let _m = put d "m.weir" [ "module M"; "let gl : seq<string>"; "let gl = sh -c \"touch mark; echo hi\"" ]
+    let _m = put d "m.weir" [ "module M"; "pub let gl : seq<string> = sh -c \"touch mark; echo hi\"" ]
     let main =
         put d "main.weir" [
             "import \"./m.weir\" as M"
@@ -1321,7 +1318,7 @@ let h58 d =
             "print (show (File.exists \"mark\"))"
         ]
     let r = runAt d "30" main
-    let _e = put d "e.weir" [ "module E"; "let v : string"; "let v = sh -c \"echo x\" | line" ]
+    let _e = put d "e.weir" [ "module E"; "pub let v : string = sh -c \"echo x\" | line" ]
     let rE = checkW (put d "emain.weir" [ "import \"./e.weir\" as E"; "print E.v" ])
     failing [
         ("a lazy module let loads without spawning, runs on use", prints "false\n[\"hi\"]\ntrue" r)

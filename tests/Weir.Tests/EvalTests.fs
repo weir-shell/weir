@@ -1750,8 +1750,8 @@ let moduleErrorOnceTests =
                 let w (n: string) (ls: string list) =
                     System.IO.File.WriteAllLines(System.IO.Path.Combine(dir, n), ls)
 
-                w "shared.weir" [ "module Shared"; "let v : int"; "let v = \"x\"" ]
-                w "left.weir" [ "module Left"; "import \"./shared.weir\" as S"; "let s : int"; "let s = 1" ]
+                w "shared.weir" [ "module Shared"; "pub let v : int = \"x\"" ]
+                w "left.weir" [ "module Left"; "import \"./shared.weir\" as S"; "pub let s : int = 1" ]
 
                 System.IO.File.CreateSymbolicLink(System.IO.Path.Combine(dir, "link.weir"), "shared.weir")
                 |> ignore
@@ -1772,7 +1772,7 @@ let moduleErrorOnceTests =
 
                 Expect.equal
                     (errs |> List.map (fun d -> System.IO.Path.GetFileName d.File, d.Line))
-                    [ "shared.weir", 3 ]
+                    [ "shared.weir", 2 ]
                     "one error, at the real file"
 
                 Expect.equal (ds |> List.filter (fun d -> d.Code = "imported-here") |> List.length) 1 "one note")
@@ -6260,14 +6260,10 @@ let selfFactTests =
                 write "facts.weir" [
                     "module Facts"
                     ""
-                    "let count : int"
-                    "let count = Self.args |> Seq.length"
-                    "let own : string"
-                    "let own = Self.scriptPath"
-                    "let invoked : string"
-                    "let invoked = Self.entryPath"
-                    "let live : bool"
-                    "let live = Self.pid > 0"
+                    "pub let count : int = Self.args |> Seq.length"
+                    "pub let own : string = Self.scriptPath"
+                    "pub let invoked : string = Self.entryPath"
+                    "pub let live : bool = Self.pid > 0"
                 ]
 
                 let checks = [
@@ -6446,17 +6442,12 @@ let unusedBindingTests =
             | [ d ] -> Expect.stringContains d.Message "expected string, got int" "only the real error"
             | other -> failtest $"expected exactly the type error, got {other |> List.map (fun d -> d.Message)}"
         }
-        test "module: an unsigned member unread at home is an error there; signed is exempt [D:test-sees-private]" {
-            let lines = [
-                "module M"
-                "let grade : int -> int"
-                "let dead n = n * 2"
-                "let grade n = n + 1"
-            ]
+        test "module: an unexported member unread at home is an error there; exported is exempt [D:test-sees-private]" {
+            let lines = [ "module M"; "let dead n = n * 2"; "pub let grade (n: int) : int = n + 1" ]
 
             match diagsIn "ub.weir" lines |> List.filter (fun d -> d.Severity = "error") with
             | [ d ] ->
-                Expect.equal (d.Line, d.Code) (3, "unused-binding") "at the member, under the lint's own code"
+                Expect.equal (d.Line, d.Code) (2, "unused-binding") "at the member, under the lint's own code"
                 Expect.stringContains d.Message "'dead' is not used in this module" "the module voice"
                 Expect.stringContains d.Message "its test file" "who else may read it"
             | other -> failtest $"expected one error, got {other |> List.map (fun d -> d.Message)}"
@@ -6465,8 +6456,7 @@ let unusedBindingTests =
             match
                 errsOf [
                     "module M"
-                    "let grade : int -> int"
-                    "let grade n ="
+                    "pub let grade (n: int) : int ="
                     "    let spare = 1"
                     "    n + 1"
                 ]
@@ -6474,18 +6464,17 @@ let unusedBindingTests =
             | [ d ] -> Expect.stringContains d.Message "'spare' is bound but never used" "block-local"
             | other -> failtest $"expected one error, got {other |> List.map (fun d -> d.Message)}"
 
-            // the signature is the use — a signed member unread at home is
+            // the export is the use — an exported member unread at home is
             // the export case, pinned
-            clean [ "module M"; "let grade : int -> int"; "let grade n = n + 1" ] "signed member exempt"
+            clean [ "module M"; "pub let grade (n: int) : int = n + 1" ] "exported member exempt"
 
-            // an unsigned member the module reads is the private-helper
+            // an unexported member the module reads is the private-helper
             // case, clean
             clean
                 [
                     "module M"
                     "let helper n = n * 2"
-                    "let grade : int -> int"
-                    "let grade n = helper n + 1"
+                    "pub let grade (n: int) : int = helper n + 1"
                 ]
                 "used private member"
         }
@@ -6766,8 +6755,7 @@ let reenumWarningTests =
             match
                 diagsOf [
                     "module"
-                    "let go : unit -> unit"
-                    "let go () ="
+                    "pub let go () : unit ="
                     "    within tmp d"
                     "        print d"
                     "        let log = git log --oneline"
@@ -6778,7 +6766,7 @@ let reenumWarningTests =
                 ]
             with
             | [ d ] ->
-                Expect.equal (d.Line, d.Col) (9, 18) "located at the second pull"
+                Expect.equal (d.Line, d.Col) (8, 18) "located at the second pull"
                 Expect.equal d.Severity "warning" "advisory, never a gate"
             | ds -> failtestf "expected exactly one warning, got %A" ds
         }
@@ -6787,10 +6775,8 @@ let reenumWarningTests =
                 [
                     "module"
                     "let log = git log --oneline"
-                    "let count : unit -> int"
-                    "let count () = log |> Seq.length"
-                    "let first : unit -> string"
-                    "let first () = log |> Seq.head"
+                    "pub let count () : int = log |> Seq.length"
+                    "pub let first () : string = log |> Seq.head"
                 ]
                 "one pull per call is the lazy let's point"
         }
@@ -7278,8 +7264,7 @@ let tryTests =
                     Path.Combine(dir, "asserts.weir"),
                     [
                         "module Asserts"
-                        "let equal : int -> int -> unit"
-                        "let equal want got ="
+                        "pub let equal (want: int) (got: int) : unit ="
                         "    if want <> got then fail $\"expected {want}, got {got}\""
                     ]
                 )
@@ -7297,7 +7282,7 @@ let tryTests =
                         "| Error e ->"
                         "    let first = e.callers |> Seq.head"
                         "    let where = $\"{e.message}|{e.at.file |> Path.fileName}:{e.at.line}|{first.file |> Path.fileName}:{first.line}:{first.col}|{e.at.file == Path.combine (Self.scriptPath |> Path.dir) \"asserts.weir\"}\""
-                        "    if where <> \"expected 1, got 2|asserts.weir:4|t.weir:3:5|true\" then fail where"
+                        "    if where <> \"expected 1, got 2|asserts.weir:3|t.weir:3:5|true\" then fail where"
                     ]
                 )
 
@@ -8597,10 +8582,8 @@ let replImportTests =
         let modText (v: string) = [
             "module M"
             "/// the greeting"
-            "let greet : string -> string"
-            "let greet n = $\"hi {n}\""
-            "let v : int"
-            $"let v = {v}"
+            "pub let greet (n: string) : string = $\"hi {n}\""
+            $"pub let v : int = {v}"
         ]
 
         let write (path: string) (lines: string list) = File.WriteAllLines(path, lines)
@@ -8638,17 +8621,16 @@ let replImportTests =
             withTempDir "weir-replimp" (fun dir ->
                 inCwd dir (fun () ->
                     write (Path.Combine(dir, "plain.weir")) [ "let x = 1" ]
-                    write (Path.Combine(dir, "cmd.weir")) [ "module C"; "let x : string"; "let x = echo hi | line" ]
+                    write (Path.Combine(dir, "cmd.weir")) [ "module C"; "pub let x : string = echo hi | line" ]
 
                     write (Path.Combine(dir, "late.weir")) [
                         "module W"
                         "let helper () = sh -c \"echo val\""
                         "let _h = helper"
-                        "let v : int"
-                        "let v = (fun () -> helper ()) () |> Seq.length"
+                        "pub let v : int = (fun () -> helper ()) () |> Seq.length"
                     ]
 
-                    write (Path.Combine(dir, "bad.weir")) [ "module B"; "let x : int"; "let x = \"s\"" ]
+                    write (Path.Combine(dir, "bad.weir")) [ "module B"; "pub let x : int = \"s\"" ]
                     let run, env = Weir.Repl.sessionForTest ()
                     Expect.stringContains (run "import \"./plain.weir\" as P") "is not a module" "non-module"
 
@@ -8663,8 +8645,8 @@ let replImportTests =
                         "run-time guard"
 
                     let bad = run "import \"./bad.weir\""
-                    Expect.stringContains bad "bad.weir:3:" "a module error names the module's own site"
-                    Expect.stringContains bad "does not match its signature" "full typecheck"
+                    Expect.stringContains bad "bad.weir:2:" "a module error names the module's own site"
+                    Expect.stringContains bad "this is pinned as int, but it is string" "full typecheck"
 
                     for alias in [ "P"; "C"; "W"; "B" ] do
                         Expect.isFalse (Map.containsKey alias (env ()).Modules) $"{alias} bound nothing"
@@ -8680,7 +8662,7 @@ let replImportTests =
                     let run, env = Weir.Repl.sessionForTest ()
                     Expect.stringContains (run "import \"./m.weir\"") "module M imported" "first import"
                     Expect.stringContains (run "M.v") "1 : int" "first value"
-                    write m ((modText "42") @ [ "let w : string"; "let w = \"new\"" ])
+                    write m ((modText "42") @ [ "pub let w : string = \"new\"" ])
 
                     Expect.stringContains
                         (run "import \"./m.weir\"")
@@ -8694,14 +8676,13 @@ let replImportTests =
                     Expect.stringContains (run "N.v") "7 : int" "the new alias reads the edit"
                     Expect.stringContains (run "M.w") "\"new\"" "the old alias stays"
                     // a re-import whose module changed a type's shape replaces it
-                    write m [ "module M"; "pub type R = { a: int }"; "let r : R"; "let r = { a = 1 }" ]
+                    write m [ "module M"; "pub type R = { a: int }"; "pub let r : R = { a = 1 }" ]
                     run "import \"./m.weir\"" |> ignore
 
                     write m [
                         "module M"
                         "pub type R = { a: int; b: string }"
-                        "let r : R"
-                        "let r = { a = 2; b = \"x\" }"
+                        "pub let r : R = { a = 2; b = \"x\" }"
                     ]
 
                     Expect.stringContains (run "import \"./m.weir\"") "module M reloaded" "the type changed"
@@ -8715,13 +8696,12 @@ let replImportTests =
             withTempDir "weir-replimp" (fun dir ->
                 inCwd dir (fun () ->
                     let m = Path.Combine(dir, "m.weir")
-                    write m [ "module M"; "pub type R = { a: int }"; "let r : R"; "let r = { a = 1 }" ]
+                    write m [ "module M"; "pub type R = { a: int }"; "pub let r : R = { a = 1 }" ]
 
                     write (Path.Combine(dir, "o.weir")) [
                         "module O"
                         "pub type R = { c: bool }"
-                        "let r : R"
-                        "let r = { c = true }"
+                        "pub let r : R = { c = true }"
                     ]
 
                     let run, env = Weir.Repl.sessionForTest ()
@@ -8731,8 +8711,7 @@ let replImportTests =
                     write m [
                         "module M"
                         "pub type R = { a: int; b: string }"
-                        "let r : R"
-                        "let r = { a = 2; b = \"x\" }"
+                        "pub let r : R = { a = 2; b = \"x\" }"
                     ]
 
                     Expect.stringContains (run "import \"./m.weir\"") "module M reloaded" "reload"
@@ -8785,11 +8764,10 @@ let parallelImportTests =
             |> List.map (fun d -> d.File, d.Line, d.Col, d.Message)
 
         let twoFailing (dir: string) =
-            let a =
-                write dir "a.weir" [ "module A"; "let bad : int -> int"; "let bad n = show n" ]
+            let a = write dir "a.weir" [ "module A"; "pub let bad (n: int) : int = show n" ]
 
             let b =
-                write dir "b.weir" [ "module B"; "let worse : int -> int"; "let worse n = n + \"x\"" ]
+                write dir "b.weir" [ "module B"; "pub let worse (n: int) : int = n + \"x\"" ]
 
             let entry =
                 write dir "two.weir" [
@@ -8807,9 +8785,9 @@ let parallelImportTests =
                 let first = errorsOf entry
                 Expect.equal (List.length first) 2 "both modules' errors surface (the fold recovers)"
                 let (fa, la, _, ma), (fb, lb, _, mb) = first[0], first[1]
-                Expect.equal (fa, la) (a, 3) "a's error first, at its site"
-                Expect.stringContains ma "does not match its signature" "a's message"
-                Expect.equal (fb, lb) (b, 3) "b's error second"
+                Expect.equal (fa, la) (a, 2) "a's error first, at its site"
+                Expect.stringContains ma "this is pinned as int, but it is string" "a's message"
+                Expect.equal (fb, lb) (b, 2) "b's error second"
                 Expect.equal mb "expected int, got string" "b's message"
 
                 for i in 2..50 do
@@ -8821,13 +8799,13 @@ let parallelImportTests =
                 let slowLines =
                     [ "module Slow" ]
                     @ ([ 1..200 ]
-                       |> List.collect (fun i -> [ $"let f{i} : int -> int"; $"let f{i} n = n + {i}" ]))
-                    @ [ "let tail : int -> int"; "let tail n = show n" ]
+                       |> List.collect (fun i -> [ $"pub let f{i} (n: int) : int = n + {i}"; "" ]))
+                    @ [ "pub let tail (n: int) : int = show n" ]
 
                 let slow = write dir "slow.weir" slowLines
 
                 let fast =
-                    write dir "fast.weir" [ "module Fast"; "let worse : int -> int"; "let worse n = n + \"x\"" ]
+                    write dir "fast.weir" [ "module Fast"; "pub let worse (n: int) : int = n + \"x\"" ]
 
                 let entry =
                     write dir "sf.weir" [
@@ -8863,11 +8841,11 @@ let parallelImportTests =
 
         test "a cycle and a missing file keep the loader's messages" {
             withTempDir "weir-par-cycle" (fun dir ->
-                write dir "ca.weir" [ "module Ca"; "import \"./cb.weir\" as Cb"; "let x : int"; "let x = Cb.y" ]
+                write dir "ca.weir" [ "module Ca"; "import \"./cb.weir\" as Cb"; "pub let x : int = Cb.y" ]
                 |> ignore
 
                 let cb =
-                    write dir "cb.weir" [ "module Cb"; "import \"./ca.weir\" as Ca"; "let y : int"; "let y = Ca.x" ]
+                    write dir "cb.weir" [ "module Cb"; "import \"./ca.weir\" as Ca"; "pub let y : int = Ca.x" ]
 
                 let cyc = write dir "cyc.weir" [ "import \"./ca.weir\" as Ca"; "print (show Ca.x)" ]
 
@@ -8892,10 +8870,8 @@ let parallelImportTests =
                 let hook = [
                     "module Webhook"
                     "pub type Hook = { url: string }"
-                    "let hook : string -> Hook"
-                    "let hook url = { url = url }"
-                    "let describe : Hook -> string"
-                    "let describe h = h.url"
+                    "pub let hook (url: string) : Hook = { url = url }"
+                    "pub let describe (h: Hook) : string = h.url"
                 ]
 
                 let mods = Path.Combine(dir, ".weir", "modules")
@@ -8906,8 +8882,7 @@ let parallelImportTests =
                 write (Path.Combine(mods, "slack")) "slack.weir" [
                     "module Slack"
                     "import \"./webhook.weir\" as Webhook"
-                    "let hook : string -> Webhook.Hook"
-                    "let hook team = Webhook.hook team"
+                    "pub let hook (team: string) : Webhook.Hook = Webhook.hook team"
                 ]
                 |> ignore
 
@@ -8927,8 +8902,7 @@ let parallelImportTests =
                 Expect.isEmpty (check ()) "the two copies are one module, so the Hook is one type"
 
                 // a copy that differs is its own module again
-                write mods "webhook.weir" (hook @ [ "let extra : int"; "let extra = 1" ])
-                |> ignore
+                write mods "webhook.weir" (hook @ [ "pub let extra : int = 1" ]) |> ignore
 
                 Expect.exists
                     (check ())
@@ -8953,8 +8927,7 @@ let parallelImportTests =
 
                     write (Path.Combine(mods, home)) "util.weir" [
                         "module Util"
-                        "let word : string"
-                        $"let word = \"{word}\""
+                        $"pub let word : string = \"{word}\""
                     ]
                     |> ignore
 
@@ -8962,10 +8935,10 @@ let parallelImportTests =
                         "module Top"
                         "import \"./util.weir\" as Util"
                         "pub type T = T of string"
-                        "let make : unit -> T"
-                        "let make () = T Util.word"
-                        "let read : T -> string"
-                        "let read (T s) = s"
+                        "pub let make () : T = T Util.word"
+                        "pub let read (t: T) : string ="
+                        "    let (T s) = t"
+                        "    s"
                     ]
                     |> ignore
 
@@ -8984,13 +8957,12 @@ let parallelImportTests =
 
         test "a diamond checks once: both importers share one module body" {
             withTempDir "weir-par-diamond" (fun dir ->
-                write dir "core.weir" [ "module Core"; "let one : int"; "let one = 1" ]
+                write dir "core.weir" [ "module Core"; "pub let one : int = 1" ] |> ignore
+
+                write dir "l.weir" [ "module L"; "import \"./core.weir\" as C"; "pub let a : int = C.one" ]
                 |> ignore
 
-                write dir "l.weir" [ "module L"; "import \"./core.weir\" as C"; "let a : int"; "let a = C.one" ]
-                |> ignore
-
-                write dir "r.weir" [ "module R"; "import \"./core.weir\" as C"; "let b : int"; "let b = C.one" ]
+                write dir "r.weir" [ "module R"; "import \"./core.weir\" as C"; "pub let b : int = C.one" ]
                 |> ignore
 
                 let entry =

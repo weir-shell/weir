@@ -22,7 +22,7 @@ type StatementBinds =
     /// a command or an expression: nothing is bound, and its value is the
     /// front end's to stream, echo or drop
     | Runs of te: Check.TypedExpr * command: bool
-    /// a module line or a signature: nothing to run
+    /// a module line: nothing to run
     | Declares
 
 /// a checked statement as a run and a module body hold it
@@ -34,8 +34,7 @@ let checkedOf (kind: CheckedKind) : CheckedStmt =
     | KCmd te -> CCmd te
     | KExpr te -> CExpr te
     | KImport lm -> CImport lm
-    | KModule _
-    | KSig _ -> CNoop
+    | KModule _ -> CNoop
 
 let bindChecked (venv: Eval.Env) (stmt: CheckedStmt) : StatementBinds =
     match stmt with

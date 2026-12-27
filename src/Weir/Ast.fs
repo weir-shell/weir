@@ -1018,9 +1018,8 @@ type Stmt =
     | SExpr of Expr
     | SCmd of Expr
     | SType of Decl
-    // `let name : <ty>` with no `=` [D:module-signatures] — a signature
-    // declaration; the signature acts as the export (unsigned module
-    // members are private; scripts refuse the form)
+    // `let name : <ty>` with no `=` — parsed so the checker can refuse it
+    // with the `pub let` it becomes [D:pub-let]
     | SSig of name: string * ty: Ty * nameSpan: Span
     // the module marker [D:modules-v1] — `module` (name from filename) or
     // `module Name`; kwSpan aims the running-a-module and ordering errors

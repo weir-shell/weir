@@ -159,7 +159,7 @@ carries context, see
 A function returns the value of its last line, and a command there is
 a `seq<string>` of its output. End the body with `()` to return
 `unit`; the commands above it still run in order and print as usual.
-In a module, sign it `let status : unit -> unit`.
+In a module, export it as `pub let status () : unit = …`.
 
 ```weir
 let status () =
@@ -291,19 +291,16 @@ See [Validated types](reference/types.md#validated-types).
 Yes. Both are lazy: importing runs nothing, and each use runs them
 again in the current directory. What a module can't do is run a
 command at import, such as `git branch |> Seq.length`; make that a
-function. As with any member, a signature line exports it.
+function. As with any member, `pub let` exports it.
 
 ```text
 module
 
-let z : seq<FileRow>
-let z = ls
+pub let z : seq<FileRow> = ls
 
-let v : seq<string>
-let v = git --version
+pub let v : seq<string> = git --version
 
-let branches : unit -> int
-let branches () = git branch |> Seq.length
+pub let branches () : int = git branch |> Seq.length
 ```
 
 See [What a module is](reference/modules.md#what-a-module-is).

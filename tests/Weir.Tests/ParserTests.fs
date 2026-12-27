@@ -1469,10 +1469,7 @@ let pureRegionTests =
             try
                 let lib = System.IO.Path.Combine(dir, "lib.weir")
 
-                System.IO.File.WriteAllLines(
-                    lib,
-                    [ "module Lib"; "let triple : int -> int"; "let pure triple n = n * 3" ]
-                )
+                System.IO.File.WriteAllLines(lib, [ "module Lib"; "pub let pure triple (n: int) : int = n * 3" ])
 
                 let main = System.IO.Path.Combine(dir, "main.weir")
                 System.IO.File.WriteAllLines(main, [ "import \"./lib.weir\""; "print $\"{Lib.triple 5}\"" ])
@@ -1483,10 +1480,7 @@ let pureRegionTests =
 
                 let bad = System.IO.Path.Combine(dir, "bad.weir")
 
-                System.IO.File.WriteAllLines(
-                    bad,
-                    [ "module Bad"; "let leak : unit -> unit"; "let pure leak () = print \"leak\"" ]
-                )
+                System.IO.File.WriteAllLines(bad, [ "module Bad"; "pub let pure leak () : unit = print \"leak\"" ])
 
                 let entry = System.IO.Path.Combine(dir, "entry.weir")
                 System.IO.File.WriteAllLines(entry, [ "import \"./bad.weir\""; "print \"ok\"" ])
@@ -6171,9 +6165,8 @@ let agentFindingsTests =
                     ""
                     "let combine3 a b c = a * 2 + b * 3 + c * 5"
                     ""
-                    "let total : seq<string> -> int"
                     ""
-                    "let total xs ="
+                    "pub let total (xs: seq<string>) : int ="
                     "    combine3"
                     "        (xs |> Seq.length)"
                     "        10"
@@ -7769,8 +7762,7 @@ let walkCohortTests =
                 [|
                     "module"
                     "pub type T = { id: string }"
-                    "let a : unit -> T"
-                    "let a () = { id = \"x\" }"
+                    "pub let a () : T = { id = \"x\" }"
                     "pub type T = { id: string; v: int }"
                 |]
             )
@@ -7798,12 +7790,7 @@ let walkCohortTests =
             for f in [ "a.weir"; "a2.weir" ] do
                 System.IO.File.WriteAllLines(
                     System.IO.Path.Combine(td, f),
-                    [|
-                        "module"
-                        ""
-                        "let shape : int -> {| k: int |}"
-                        "let shape n = {| k = n |}"
-                    |]
+                    [| "module"; ""; "pub let shape (n: int) : {| k: int |} = {| k = n |}" |]
                 )
 
             try
@@ -7822,10 +7809,7 @@ let walkCohortTests =
         test "an import alias spelled like a union case in scope is refused (H56)" {
             let td = tempDir "weir-h56a"
 
-            System.IO.File.WriteAllLines(
-                System.IO.Path.Combine(td, "m.weir"),
-                [| "module M"; "let x : int"; "let x = 1" |]
-            )
+            System.IO.File.WriteAllLines(System.IO.Path.Combine(td, "m.weir"), [| "module M"; "pub let x : int = 1" |])
 
             try
                 for alias in [ "Some"; "Ok" ] do
@@ -7866,7 +7850,7 @@ let walkCohortTests =
 
             System.IO.File.WriteAllLines(
                 System.IO.Path.Combine(wd, "modules", "x.weir"),
-                [| "module X"; "let a : int"; "let a = 1" |]
+                [| "module X"; "pub let a : int = 1" |]
             )
 
             System.IO.File.WriteAllLines(
@@ -8064,7 +8048,7 @@ let dumpTeachTests =
                     [ "let e = 1"; "let y = (e : int)" ],
                     2,
                     12,
-                    "weir has no type annotation inside an expression — it infers the type, so drop the `: <type>`; in a module, a signature line states one: `let y : <type>`"
+                    "weir has no type annotation inside an expression — it infers the type, so drop the `: <type>`; a `let` pins its parameters and result: `let f (y: <type>) : <type> = …`"
                 ] do
                 let d = one lines
                 Expect.equal (d.Message.Replace("\r\n", " ").Replace("\n", " ")) msg $"{lines}"
@@ -9122,13 +9106,11 @@ let moduleSignatureTests =
         "let helper n = n + 1"
         ""
         "/// doubles"
-        "let double : int -> int"
-        ""
-        "let double n = helper n + n - 1"
+        "pub let double (n: int) : int = helper n + n - 1"
     ]
 
     testList "module signatures [D:module-signatures]" [
-        test "the headless let parses as a signature (sexpr pin)" {
+        test "the headless let still parses, for the checker to refuse (sexpr pin)" {
             match Weir.Parser.parseLine cmdResolver "let f : int -> seq<string>" with
             | Ok(SSig("f", ty, _)) -> Expect.equal (Weir.Types.formatTy ty) "int -> seq<string>" "the type"
             | other -> failtest $"expected SSig, got {other}"
@@ -9146,7 +9128,7 @@ let moduleSignatureTests =
                       })) -> ()
             | other -> failtest $"expected a pinned let, got {other}"
         }
-        test "a signature exports; an unsigned member is private and teaches the migration" {
+        test "a pub let exports; a member without it is private and teaches the export" {
             withDir
                 [
                     "lib.weir", lib
@@ -9154,14 +9136,14 @@ let moduleSignatureTests =
                     "bad.weir", [ "import \"./lib.weir\""; "print (show (Lib.helper 3))" ]
                 ]
                 (fun td ->
-                    Expect.isEmpty (diagsOf td "ok.weir") "the signed member resolves"
+                    Expect.isEmpty (diagsOf td "ok.weir") "the exported member resolves"
 
                     match diagsOf td "bad.weir" with
                     | d :: _ ->
                         Expect.stringContains
                             d.Message
-                            "'Lib.helper' is module-private (no signature) — add `let helper : int -> int` in the module to export it"
-                            "the migration teaching, inferred type included"
+                            "'Lib.helper' is module-private — write 'pub let helper …' in the module to export it, its pins spelling int -> int"
+                            "the export teaching, inferred type included"
                     | [] -> failtest "the private member must refuse")
         }
         test "a test file sees a module's private members and types; any other file does not [D:test-sees-private]" {
@@ -9174,8 +9156,7 @@ let moduleSignatureTests =
                 "    | Dot -> 0"
                 "    | Box n -> n * n"
                 "let pure px p = p.x + area Dot"
-                "let total : int -> int"
-                "let total n = area (Box n) + px { x = 0 }"
+                "pub let total (n: int) : int = area (Box n) + px { x = 0 }"
             ]
 
             let body = [
@@ -9203,12 +9184,7 @@ let moduleSignatureTests =
 
                     System.IO.File.WriteAllLines(
                         System.IO.Path.Combine(vendored, "v.weir"),
-                        [
-                            "module V"
-                            "let pure hid n = n + 1"
-                            "let shown : int -> int"
-                            "let shown n = hid n"
-                        ]
+                        [ "module V"; "let pure hid n = n + 1"; "pub let shown (n: int) : int = hid n" ]
                     )
 
                     Expect.isEmpty (diagsOf td "m.test.weir") "the test file reaches the internals"
@@ -9231,8 +9207,7 @@ let moduleSignatureTests =
             let m = [
                 "module M"
                 "let pure helper n = n * 2"
-                "let total : int -> int"
-                "let total n = n + 1"
+                "pub let total (n: int) : int = n + 1"
             ]
 
             withDir
@@ -9244,8 +9219,7 @@ let moduleSignatureTests =
                     [
                         "module Mid"
                         "import \"./m.weir\" as M"
-                        "let up : int -> int"
-                        "let up n = M.total n"
+                        "pub let up (n: int) : int = M.total n"
                     ]
                     "mid.test.weir", [ "import \"./mid.weir\" as Mid"; "print $\"{Mid.up 1}\"" ]
                 ]
@@ -9265,7 +9239,7 @@ let moduleSignatureTests =
                     // only a test file's direct import goes through
                     refusedBy "mid.test.weir")
         }
-        test "the private-member suggestion spells a writable signature: vars normalized, no row type" {
+        test "the private-member suggestion spells a writable type: vars normalized, no row type" {
             withDir
                 [
                     "m.weir",
@@ -9273,8 +9247,7 @@ let moduleSignatureTests =
                         "module M"
                         "let _id x = x"
                         "let _get r = r.id"
-                        "let pub : int -> int"
-                        "let pub n = _id (_get {| id = n |})"
+                        "pub let pub (n: int) : int = _id (_get {| id = n |})"
                     ]
                     "a.weir", [ "import \"./m.weir\""; "print (show (M._id 3))" ]
                     "b.weir", [ "import \"./m.weir\""; "print (show (M._get 3))" ]
@@ -9284,7 +9257,7 @@ let moduleSignatureTests =
                     | d :: _ ->
                         Expect.equal
                             d.Message
-                            "'M._id' is module-private (no signature) — add `let _id : 'a -> 'a` in the module to export it"
+                            "'M._id' is module-private — write 'pub let _id …' in the module to export it, its pins spelling 'a -> 'a"
                             "normalized vars"
                     | [] -> failtest "the private member must refuse"
 
@@ -9292,8 +9265,8 @@ let moduleSignatureTests =
                     | d :: _ ->
                         Expect.equal
                             d.Message
-                            "'M._get' is module-private (no signature) — to export it, declare the record it reads as a type and add `let _get : …` naming it in the module (its inferred type reads fields of any record, which a signature cannot spell)"
-                            "a row type has no signature spelling"
+                            "'M._get' is module-private — to export it, declare the record it reads as a type and write 'pub let _get …' in the module, its pins naming that type (its inferred type reads fields of any record, which a pin cannot spell)"
+                            "a row type has no pin spelling"
                     | [] -> failtest "the private member must refuse")
         }
         test "a type a module imports crosses with the signatures that mention it (B23)" {
@@ -9304,15 +9277,13 @@ let moduleSignatureTests =
                         "module A"
                         "pub type Verdict = Good of int | Bad"
                         "pub type Pt = { x: int; v: Verdict }"
-                        "let origin : unit -> Pt"
-                        "let origin () = { x = 0; v = Bad }"
+                        "pub let origin () : Pt = { x = 0; v = Bad }"
                     ]
                     "b.weir",
                     [
                         "module B"
                         "import \"./a.weir\""
-                        "let make : int -> seq<Pt>"
-                        "let make n = [ A.origin () ]"
+                        "pub let make (n: int) : seq<Pt> = [ A.origin () ]"
                     ]
                     "s.weir",
                     [
@@ -9331,19 +9302,9 @@ let moduleSignatureTests =
                     Expect.isNonEmpty (diagsOf td "q.weir") "B does not re-export Pt as its own")
         }
         test "a transitive type yields its name to a local declaration and keeps its values [D:transitive-types]" {
-            let a = [
-                "module A"
-                "pub type Pt = { x: int }"
-                "let origin : unit -> Pt"
-                "let origin () = { x = 0 }"
-            ]
+            let a = [ "module A"; "pub type Pt = { x: int }"; "pub let origin () : Pt = { x = 0 }" ]
 
-            let b = [
-                "module B"
-                "import \"./a.weir\""
-                "let make : int -> Pt"
-                "let make n = { x = n }"
-            ]
+            let b = [ "module B"; "import \"./a.weir\""; "pub let make (n: int) : Pt = { x = n }" ]
 
             withDir
                 [
@@ -9398,13 +9359,7 @@ let moduleSignatureTests =
             withDir
                 [
                     "a.weir", [ "module A"; "pub type Color ="; "    | Red"; "    | Green" ]
-                    "b.weir",
-                    [
-                        "module B"
-                        "import \"./a.weir\" as A"
-                        "let pick : unit -> Color"
-                        "let pick () = A.Red"
-                    ]
+                    "b.weir", [ "module B"; "import \"./a.weir\" as A"; "pub let pick () : Color = A.Red" ]
                     "m.weir",
                     [
                         "import \"./b.weir\" as B"
@@ -9441,74 +9396,69 @@ let moduleSignatureTests =
                     | d :: _ -> Expect.stringContains d.Message "missing: Square" "exhaustiveness names the case"
                     | [] -> failtest "a missing case must refuse")
         }
-        test "did-you-mean at the private refusal ranges over SIGNED members only" {
+        test "did-you-mean at the private refusal ranges over EXPORTED members only" {
             withDir
                 [
                     "lib.weir",
                     [
                         "module Lib"
                         "let doublez n = n"
-                        "let doubles : int -> int"
-                        "let doubles n = doublez (n * 2)"
+                        "pub let doubles (n: int) : int = doublez (n * 2)"
                     ]
                     "m.weir", [ "import \"./lib.weir\""; "print (show (Lib.doublez 3))" ]
                 ]
                 (fun td ->
                     match diagsOf td "m.weir" with
                     | d :: _ ->
-                        Expect.stringContains d.Message "module-private" "the exact unsigned name is the private hit"
+                        Expect.stringContains d.Message "module-private" "the exact private name is the private hit"
 
                         Expect.stringContains
                             d.Message
                             "Did you mean 'doubles'?"
-                            "did-you-mean stays over the SIGNED members"
+                            "did-you-mean stays over the exported members"
                     | [] -> failtest "expected the refusal")
         }
-        test "sig without impl = check error at the sig (orphan)" {
-            withDir [ "o.weir", [ "module O"; "let f : int -> int" ] ] (fun td ->
-                match diagsOf td "o.weir" with
-                | [ d ] ->
-                    Expect.equal (d.Line, d.Col) (2, 5) "at the sig"
-                    Expect.stringContains d.Message "signature without implementation" ""
-                | ds -> failtest $"expected exactly the orphan, got {ds |> List.map (fun d -> d.Message)}")
-        }
-        test "sig/impl mismatch names BOTH sites and both types" {
-            withDir [ "m.weir", [ "module M"; "let f : int -> int"; "let f x = \"s\"" ] ] (fun td ->
-                match diagsOf td "m.weir" with
-                | d :: _ ->
-                    Expect.equal d.Line 3 "located at the implementation"
-
-                    Expect.stringContains
-                        d.Message
-                        "the signature (line 2) declares int -> int, but the implementation is int -> string"
-                        "both sites, both types"
-                | [] -> failtest "expected the mismatch")
-        }
-        test "scripts refuse the form with the teaching" {
-            withDir [ "s.weir", [ "let f : int -> int"; "let f x = x"; "print (show (f 1))" ] ] (fun td ->
-                match diagsOf td "s.weir" with
-                | d :: _ -> Expect.stringContains d.Message "signatures belong to module APIs — scripts infer" ""
-                | [] -> failtest "a script signature must refuse")
-        }
-        test "a /// doc on a signed member's impl teaches the one home; on the sig it reads on hover" {
+        test "a signature line is refused, naming the pub let it becomes" {
             withDir
                 [
-                    "d.weir", [ "module D"; "let f : int -> int"; ""; "/// wrong home"; "let f x = x" ]
+                    "o.weir",
+                    [
+                        "module O"
+                        "let f : int -> (int -> int) -> unit -> int"
+                        "let f a g () = g a"
+                    ]
+                    "s.weir", [ "let f : int -> int"; "print \"x\"" ]
                 ]
                 (fun td ->
-                    match diagsOf td "d.weir" with
-                    | d :: _ ->
-                        Expect.equal d.Line 4 "at the doc"
-                        Expect.stringContains d.Message "doc belongs on the signature" ""
-                    | [] -> failtest "expected the doc-home teaching")
+                    (match diagsOf td "o.weir" with
+                     | [ d ] ->
+                         Expect.equal (d.Line, d.Col) (2, 5) "at the line's name"
 
-            // doc on the sig line: hover reads sig + doc there
+                         Expect.stringContains
+                             d.Message
+                             "'let f : …' exports nothing — a member exports with 'pub let', its pins spelling the type: write 'pub let f (a1: int) (a2: (int -> int)) () : int = …' where 'f' is defined"
+                             ""
+                     | ds -> failtest $"expected exactly the refusal, got {ds |> List.map (fun d -> d.Message)}")
+
+                    match diagsOf td "s.weir" with
+                    | d :: _ ->
+                        Expect.stringContains
+                            d.Message
+                            "'let f : …' binds nothing — a script infers its types: drop the line, or pin the binding itself (let f (a1: int) : int = …)"
+                            ""
+                    | [] -> failtest "a script's signature line must refuse")
+        }
+        test "a /// doc on an exported member reads on hover" {
             withDir [ "lib.weir", lib ] (fun td ->
                 let libPath = System.IO.Path.Combine(td, "lib.weir")
                 let lines = List.ofArray (System.IO.File.ReadAllLines libPath)
-                Expect.equal (Weir.Lsp.hoverAt libPath lines 6 6) (Some "double : int -> int\n\ndoubles") "sig hover")
+
+                Expect.equal
+                    (Weir.Lsp.hoverAt libPath lines 6 10)
+                    (Some "double (n: int) : int  (pure)\n\ndoubles")
+                    "hover")
         }
-        test "a loaded module carries each signed member's /// doc from its signature (the #help source)" {
+        test "a loaded module carries each exported member's /// doc (the #help source)" {
             withDir [ "lib.weir", lib; "main.weir", [ "import \"./lib.weir\"" ] ] (fun td ->
                 let main = System.IO.Path.Combine(td, "main.weir")
 
@@ -9523,7 +9473,8 @@ let moduleSignatureTests =
                         }
                         None
                 with
-                | Ok lm -> Expect.equal lm.MemberDocs (Map.ofList [ "double", [ "doubles" ] ]) "signed member doc only"
+                | Ok lm ->
+                    Expect.equal lm.MemberDocs (Map.ofList [ "double", [ "doubles" ] ]) "exported member doc only"
                 | Error e -> failtest e.Message)
         }
         test "check-against-sig retires the KSL shapes: ctor pattern on an own param; a sig-pinned to yaml" {
@@ -9533,9 +9484,8 @@ let moduleSignatureTests =
                     [
                         "module K"
                         "pub type Sh = Circle of int | Sq of int"
-                        "let area : Sh -> int"
                         ""
-                        "let area s ="
+                        "pub let area (s: Sh) : int ="
                         "    match s with"
                         "    | Circle r -> r * r * 3"
                         "    | Sq a -> a * a"
@@ -9544,42 +9494,33 @@ let moduleSignatureTests =
                     [
                         "module Y"
                         "pub type Doc = { name: string }"
-                        "let render : Doc -> seq<string>"
                         ""
-                        "let render d = d |> to yaml"
+                        "pub let render (d: Doc) : seq<string> = d |> to yaml"
                     ]
                 ]
                 (fun td ->
                     Expect.isEmpty (diagsOf td "k.weir") "the sig types the scrutinee"
                     Expect.isEmpty (diagsOf td "y.weir") "the sig pins the adapter's record")
         }
-        test "a unit signature over a body ending in a command teaches `()` [D:module-signatures]" {
+        test "a unit result over a body ending in a command teaches `()` [D:pub-let]" {
             withDir
                 [
-                    "c.weir", [ "module C"; "let tag : string -> unit"; "let tag v ="; "    git tag $v" ]
+                    "c.weir", [ "module C"; "pub let tag (v: string) : unit ="; "    git tag $v" ]
                     "p.weir",
                     [
                         "module P"
-                        "let up : unit -> unit"
-                        "let up () ="
+                        "pub let up () : unit ="
                         "    let d = \"x\""
                         "    git log | head -1"
                     ]
-                    "n.weir", [ "module N"; "let names : unit -> unit"; "let names () = [\"a\"]" ]
-                    "ok.weir",
-                    [
-                        "module Ok"
-                        "let tag : string -> unit"
-                        "let tag v ="
-                        "    git tag $v"
-                        "    ()"
-                    ]
+                    "n.weir", [ "module N"; "pub let names () : unit = [\"a\"]" ]
+                    "ok.weir", [ "module Ok"; "pub let tag (v: string) : unit ="; "    git tag $v"; "    ()" ]
                 ]
                 (fun td ->
                     for f in [ "c.weir"; "p.weir" ] do
                         match diagsOf td f with
                         | d :: _ ->
-                            Expect.stringContains d.Message "does not match its signature" f
+                            Expect.stringContains d.Message "this is pinned as unit" f
                             Expect.stringContains d.Message "its last line is a command" f
                             Expect.stringContains d.Message "end the body with `()`" f
                         | [] -> failtest $"{f}: the mismatch must refuse"
@@ -9594,9 +9535,9 @@ let moduleSignatureTests =
         test "generic sigs: general impls pass; pinned and merged type vars refuse as less-general" {
             withDir
                 [
-                    "g.weir", [ "module G"; "let pick : 'a -> 'a -> 'a"; "let pick a b = a" ]
-                    "p.weir", [ "module P"; "let idf : 'a -> 'a"; "let idf x = x + 1" ]
-                    "m.weir", [ "module Mg"; "let f : 'a -> 'b -> 'a"; "let f x y = y" ]
+                    "g.weir", [ "module G"; "pub let pick (a: 'a) (b: 'a) : 'a = a" ]
+                    "p.weir", [ "module P"; "pub let idf (x: 'a) : 'a = x + 1" ]
+                    "m.weir", [ "module Mg"; "pub let f (x: 'a) (y: 'b) : 'a = y" ]
                 ]
                 (fun td ->
                     Expect.isEmpty (diagsOf td "g.weir") "still general"
@@ -9613,30 +9554,19 @@ let moduleSignatureTests =
                     | d :: _ -> Expect.stringContains d.Message "'a and 'b (line 2) are forced to one type" ""
                     | [] -> failtest "merged must refuse")
         }
-        test "ordering and pairing guards: sig-after-impl, duplicate sig, second impl, destructuring impl" {
+        test "an exported member is defined once: a second let and a destructuring let refuse" {
             withDir
                 [
-                    "a.weir", [ "module A"; "let f x = x"; "let f : int -> int" ]
-                    "b.weir", [ "module B"; "let f : int -> int"; "let f : int -> int"; "let f x = x" ]
-                    "c.weir", [ "module C"; "let f : int -> int"; "let f x = x"; "let f x = x + 1" ]
-                    "e.weir", [ "module E"; "let f : int -> int"; "let (f, g) = (1, 2)" ]
+                    "c.weir", [ "module C"; "pub let f (x: int) : int = x"; "let f x = x + 1" ]
+                    "e.weir", [ "module E"; "pub let f (x: int) : int = x"; "let (f, g) = (1, 2)" ]
                 ]
                 (fun td ->
-                    (match diagsOf td "a.weir" with
-                     | d :: _ -> Expect.stringContains d.Message "comes after its implementation" ""
-                     | [] -> failtest "sig-after-impl must refuse")
-
-                    (match diagsOf td "b.weir" with
-                     | d :: _ -> Expect.stringContains d.Message "duplicate signature for 'f'" ""
-                     | [] -> failtest "duplicate sig must refuse")
-
-                    (match diagsOf td "c.weir" with
-                     | d :: _ -> Expect.stringContains d.Message "already implements its signature" ""
-                     | [] -> failtest "a second impl must refuse")
-
-                    match diagsOf td "e.weir" with
-                    | d :: _ -> Expect.stringContains d.Message "a signature pairs with a plain implementation" ""
-                    | [] -> failtest "a destructuring impl must refuse")
+                    for name in [ "c.weir"; "e.weir" ] do
+                        match diagsOf td name with
+                        | d :: _ ->
+                            Expect.equal d.Line 3 name
+                            Expect.stringContains d.Message "'f' is already exported above" name
+                        | [] -> failtest $"{name}: a second definition must refuse")
         }
         test "types stay auto-exported: a union crosses, its ctors resolve qualified, sig types validate" {
             withDir
@@ -9645,19 +9575,18 @@ let moduleSignatureTests =
                     [
                         "module T"
                         "pub type Verdict = Good | Bad of int"
-                        "let judge : int -> Verdict"
                         ""
-                        "let judge n = if n > 0 then Good else Bad n"
+                        "pub let judge (n: int) : Verdict = if n > 0 then Good else Bad n"
                     ]
                     "u.weir", [ "import \"./t.weir\""; "let _v = T.judge 3"; "print (show 1)" ]
-                    "bad.weir", [ "module Z"; "let f : Nope -> int"; "let f x = 1" ]
+                    "bad.weir", [ "module Z"; "pub let f (x: Nope) : int = 1" ]
                 ]
                 (fun td ->
-                    Expect.isEmpty (diagsOf td "u.weir") "type + signed member cross"
+                    Expect.isEmpty (diagsOf td "u.weir") "type + exported member cross"
 
                     match diagsOf td "bad.weir" with
-                    | d :: _ -> Expect.stringContains d.Message "unknown type 'Nope'" "the sig type validates"
-                    | [] -> failtest "an unknown sig type must refuse")
+                    | d :: _ -> Expect.stringContains d.Message "unknown type 'Nope'" "the pinned type validates"
+                    | [] -> failtest "an unknown pinned type must refuse")
         }
         test
             "def-less builtin nominals are nameable in signatures [D:yaml-nodes]: YamlPatch exports a patch builder; Proc and the declared builtins pin" {
@@ -9667,9 +9596,8 @@ let moduleSignatureTests =
                     [
                         "module M"
                         ""
-                        "let mk : string -> YamlPatch"
                         ""
-                        "let mk tier = yaml patch"
+                        "pub let mk (tier: string) : YamlPatch = yaml patch"
                         "    labels:"
                         "        tier: $tier"
                     ]
@@ -9682,25 +9610,20 @@ let moduleSignatureTests =
                     // Proc is semantically exportable: a module helper
                     // over a handle (handles are data and escape scopes
                     // [D:scoped-procs])
-                    "p.weir", [ "module P"; "let pid : Proc -> int"; "let pid p = Proc.pid p" ]
+                    "p.weir", [ "module P"; "pub let pid (p: Proc) : int = Proc.pid p" ]
                     // the declared prelude nominals + Map already crossed —
                     // pinned so it stays true
                     "b.weir",
                     [
                         "module B"
-                        "let a : DNode -> DNode"
-                        "let a y = y"
-                        "let b : Retry -> int"
-                        "let b r = r.attempts"
-                        "let e : Poll -> Duration"
-                        "let e p = p.timeout"
-                        "let c : HttpRequest -> string"
-                        "let c r = r.url"
-                        "let d : Map<string, int> -> Map<string, int>"
-                        "let d m = m"
+                        "pub let a (y: DNode) : DNode = y"
+                        "pub let b (r: Retry) : int = r.attempts"
+                        "pub let e (p: Poll) : Duration = p.timeout"
+                        "pub let c (r: HttpRequest) : string = r.url"
+                        "pub let d (m: Map<string, int>) : Map<string, int> = m"
                     ]
                     // a def-less nominal takes no type arguments
-                    "e.weir", [ "module E"; "let f : YamlPatch<int> -> int"; "let f x = 1" ]
+                    "e.weir", [ "module E"; "pub let f (x: YamlPatch<int>) : int = 1" ]
                 ]
                 (fun td ->
                     Expect.isEmpty (diagsOf td "m.weir") "the module exports a patch builder"
@@ -9739,7 +9662,7 @@ let moduleSignatureTests =
                     Expect.isEmpty (diagsOf td "t.weir") "the by= marker checks")
         }
         test
-            "the privacy suggestion round-trips [D:module-signatures]: the suggested signature parses, validates, and exports" {
+            "the privacy teaching's type exports [D:pub-let]: the member pinned with it checks, and the import resolves" {
             withDir
                 [
                     "lib.weir",
@@ -9750,8 +9673,7 @@ let moduleSignatureTests =
                         "    labels:"
                         "        app: $name"
                         ""
-                        "let mk2 : string -> YamlPatch"
-                        "let mk2 n = mkp n"
+                        "pub let mk2 (n: string) : YamlPatch = mkp n"
                     ]
                     "use.weir",
                     [
@@ -9760,27 +9682,28 @@ let moduleSignatureTests =
                     ]
                 ]
                 (fun td ->
-                    let sugg =
-                        match diagsOf td "use.weir" with
-                        | d :: _ ->
-                            Expect.stringContains
-                                d.Message
-                                "-> YamlPatch` in the module to export it"
-                                "the teaching names a YamlPatch signature"
+                    (match diagsOf td "use.weir" with
+                     | d :: _ ->
+                         Expect.stringContains
+                             d.Message
+                             "its pins spelling 'a -> YamlPatch"
+                             "the teaching names a YamlPatch result"
+                     | [] -> failtest "the private member must refuse")
 
-                            let m = System.Text.RegularExpressions.Regex.Match(d.Message, "add `(let [^`]+)`")
-                            Expect.isTrue m.Success "the teaching carries the signature to paste"
-                            m.Groups[1].Value
-                        | [] -> failtest "the private member must refuse"
-
-                    // paste the suggested line verbatim above the impl —
-                    // the module checks and the import resolves
-                    // (error text -> paste -> green)
+                    // the member exported with that result: the module
+                    // checks and the import resolves
                     let libPath = System.IO.Path.Combine(td, "lib.weir")
-                    let lines = System.IO.File.ReadAllLines libPath |> List.ofArray
-                    let patched = List.item 0 lines :: "" :: sugg :: List.skip 1 lines
+
+                    let patched =
+                        System.IO.File.ReadAllLines libPath
+                        |> Array.map (fun l ->
+                            if l = "let mkp name = yaml patch" then
+                                "pub let mkp (name: string) : YamlPatch = yaml patch"
+                            else
+                                l)
+
                     System.IO.File.WriteAllLines(libPath, patched)
-                    Expect.isEmpty (diagsOf td "lib.weir") "the pasted signature checks in the module"
+                    Expect.isEmpty (diagsOf td "lib.weir") "the exported member checks in the module"
                     Expect.isEmpty (diagsOf td "use.weir") "the member now exports")
         }
         test "a qualified type name parses in every type position [D:qualified-type-names]" {
@@ -9835,8 +9758,7 @@ let pubLetTests =
         ""
         "pub let id (x: 'a) : 'a = x"
         ""
-        "let old : int -> int"
-        "let old n = n - 1"
+        "pub let old (n: int) : int = n - 1"
     ]
 
     // one module line under `module M` / `type Hidden = H`, and its first error
@@ -9851,7 +9773,7 @@ let pubLetTests =
         msg
 
     testList "pub let [D:pub-let]" [
-        test "a pub let exports with the type its pins spell; signature lines and private members stand beside it" {
+        test "a pub let exports with the type its pins spell; private members stand beside it" {
             withDir
                 [
                     "lib.weir", lib
@@ -9908,8 +9830,7 @@ let pubLetTests =
 
             withDir
                 [
-                    "both.weir", [ "module M"; "let f : int -> int"; "pub let f (x: int) : int = x" ]
-                    "twice.weir", [ "module M"; "pub let f (x: int) : int = x"; "let f y = y" ]
+                    "twice.weir", [ "module M"; "pub let f (x: int) : int = x"; "pub let f (y: int) : int = y" ]
                     "script.weir", [ "pub let f (x: int) : int = x"; "print (show (f 1))" ]
                     "sig.weir", [ "module M"; "pub let f : int -> int" ]
                 ]
@@ -9920,13 +9841,8 @@ let pubLetTests =
                         | [] -> failtest $"{file} must refuse"
 
                     Expect.equal
-                        (first "both.weir")
-                        "'f' has a signature line, which already exports it — drop 'pub', or drop the signature line"
-                        "a signature line and pub"
-
-                    Expect.equal
                         (first "twice.weir")
-                        "'f' already implements its signature — one implementation per signed member"
+                        "'f' is already defined above — an exported member is defined once"
                         "a second definition"
 
                     Expect.equal
@@ -11094,11 +11010,7 @@ let runsCommandReifierTests =
                 Expect.exists msgs (fun m -> m.Contains "cannot run a command at import") rhs
 
             let ok =
-                diagsIn "w.weir" [
-                    "module W"
-                    "let head : unit -> string"
-                    "let head () = git rev-parse HEAD | line"
-                ]
+                diagsIn "w.weir" [ "module W"; "pub let head () : string = git rev-parse HEAD | line" ]
 
             Expect.isEmpty ok "a function defers the command"
         }
@@ -11112,21 +11024,14 @@ let runsCommandReifierTests =
                         "module W"
                         helper
                         "let via () = helper \"x\" \"y\""
-                        "let v : string"
-                        $"let v = {rhs}"
+                        $"pub let v : string = {rhs}"
                     ]
                     |> List.map (fun d -> d.Message)
 
                 Expect.exists msgs (fun m -> m.Contains "cannot run a command at import") rhs
 
             let ok =
-                diagsIn "w.weir" [
-                    "module W"
-                    "let helper : string -> string -> string"
-                    helper
-                    "let part : string -> string"
-                    "let part = helper \"a\""
-                ]
+                diagsIn "w.weir" [ "module W"; helper; "pub let part : string -> string = helper \"a\"" ]
 
             Expect.isEmpty ok "a partial application runs nothing"
         }
@@ -11143,10 +11048,8 @@ let runsCommandReifierTests =
                 let ds =
                     diagsIn "w.weir" [
                         "module W"
-                        "let other : seq<string>"
-                        "let other = git status"
-                        "let gl : seq<string>"
-                        $"let gl = {rhs}"
+                        "pub let other : seq<string> = git status"
+                        $"pub let gl : seq<string> = {rhs}"
                     ]
 
                 Expect.isEmpty (ds |> List.filter (fun d -> d.Severity = "error")) rhs
@@ -11168,17 +11071,14 @@ let runsCommandReifierTests =
             refused [ "let _h = git status | or echo x" ] "`| and`/`| or` runs the commands now"
             // forcing a lazy binding runs its command just the same
             refused
-                [ "let gl : seq<string>"; "let gl = git log"; "let _n = gl |> Seq.length" ]
+                [ "pub let gl : seq<string> = git log"; "let _n = gl |> Seq.length" ]
                 "'gl' is a lazy command passed to `Seq.length`"
 
-            refused
-                [ "let gl : seq<string>"; "let gl = git log"; "let _m = echo $@gl" ]
-                "'gl' is a lazy command read here"
+            refused [ "pub let gl : seq<string> = git log"; "let _m = echo $@gl" ] "'gl' is a lazy command read here"
 
             refused
                 [
-                    "let gl : seq<string>"
-                    "let gl = git log"
+                    "pub let gl : seq<string> = git log"
                     "let f () = gl |> Seq.length"
                     "let _v = f ()"
                 ]
@@ -11196,8 +11096,7 @@ let runsCommandReifierTests =
                         modP,
                         [
                             "module W"
-                            "let gl : seq<string>"
-                            $"let gl = sh -c \"echo run >> '{mark}'; echo out\""
+                            $"pub let gl : seq<string> = sh -c \"echo run >> '{mark}'; echo out\""
                         ]
                     )
 

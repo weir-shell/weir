@@ -6744,10 +6744,9 @@ let rec private infer (ctx: Ctx) (env: TypeEnv) (expr: Expr) : Result<TypedExpr,
 
                     return! err fieldSpan $"{m}.load takes ONE record{union} type name, e.g. {m}.load Config"
                 | None ->
-                    // an unsigned member exists but does not export
-                    // [D:module-signatures] — teach the migration (the
-                    // signature to add, its inferred type included);
-                    // did-you-mean stays scoped to the signed members
+                    // an unexported member exists but does not cross
+                    // [D:pub-let] — teach the export (its inferred type
+                    // included); did-you-mean stays scoped to the exports
                     match env.ModulePrivate |> Map.tryFind m |> Option.bind (Map.tryFind field) with
                     | _ when env.ModulePrivateTypes |> Map.tryFind m |> Option.exists (Map.containsKey field) ->
                         let owner = env.ModulePrivateTypes[m][field]
@@ -6771,20 +6770,20 @@ let rec private infer (ctx: Ctx) (env: TypeEnv) (expr: Expr) : Result<TypedExpr,
                             | TNamed(_, args) -> List.exists hasRow args
                             | _ -> false
 
-                        // a row type has no signature spelling: suggesting
+                        // a row type has no pin spelling: suggesting
                         // one would hand over a line that does not parse
                         if hasRow priv.Ty then
                             return!
                                 err
                                     fieldSpan
-                                    ($"'{m}.{field}' is module-private (no signature) — to export it, declare the record it reads as a type and add `let {field} : …` naming it in the module "
-                                     + $"(its inferred type reads fields of any record, which a signature cannot spell){hint}")
+                                    ($"'{m}.{field}' is module-private — to export it, declare the record it reads as a type and write 'pub let {field} …' in the module, its pins naming that type "
+                                     + $"(its inferred type reads fields of any record, which a pin cannot spell){hint}")
                         else
                             return!
                                 err
                                     fieldSpan
-                                    ($"'{m}.{field}' is module-private (no signature) — add `let {field} : {formatEchoTy priv.Ty}` "
-                                     + $"in the module to export it{hint}")
+                                    ($"'{m}.{field}' is module-private — write 'pub let {field} …' in the module to export it, "
+                                     + $"its pins spelling {formatEchoTy priv.Ty}{hint}")
                     | None ->
                         let hint = didYouMean field (Map.keys members)
                         return! err fieldSpan $"module {m} has no member '{field}'{hint}"
@@ -8121,10 +8120,31 @@ and private pinned
         match bind ctx env at ty tsubject.Ty with
         | Ok() -> return env, tsubject
         | Error _ ->
-            return!
-                err
-                    at
-                    $"this is pinned as {formatTy (resolve ctx ty)}, but it is {formatTy (resolve ctx tsubject.Ty)} — change the pin or the value"
+            // a body ending in a command returns its output where the
+            // pin says unit [D:pub-let]
+            let rec endsInCommand (x: Expr) =
+                match x.Kind with
+                | ELet(_, _, _, b)
+                | ELetPat(_, _, b)
+                | ESeq(_, b) -> endsInCommand b
+                | ECmd _ -> true
+                | EPipe(_, stage) ->
+                    (match stage.Kind with
+                     | ECmd _ -> true
+                     | _ -> false)
+                | _ -> false
+
+            match resolve ctx ty, resolve ctx tsubject.Ty with
+            | TUnit, TSeq TStr when endsInCommand subject ->
+                return!
+                    err
+                        at
+                        "this is pinned as unit, but its last line is a command, so it returns the command's output (seq<string>) — end the body with `()`"
+            | pinned, actual ->
+                return!
+                    err
+                        at
+                        $"this is pinned as {formatTy pinned}, but it is {formatTy actual} — change the pin or the value"
     }
 
 and private inferPlanBody (ctx: Ctx) (env: TypeEnv) (body: Expr) : Result<TypedExpr, TypeError> =

@@ -759,7 +759,6 @@ let schemaDiagnostics (path: string) (pairs: (LogicalLine * CheckedStatement) li
             | KCmd te
             | KExpr te -> [ te ]
             | KType _
-            | KSig _
             | KModule _
             | KImport _ -> []
 

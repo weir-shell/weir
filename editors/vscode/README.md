@@ -16,7 +16,7 @@ This extension gives you:
   expression, colored from the parse: command heads as callables,
   argv as inert words, splice islands as code
 - **Outline and folding** — types with their fields and cases,
-  functions with their nested functions, imports and signatures;
+  functions with their nested functions, and imports;
   folds for statements, blocks, match arms, comment and import runs
 - **Inlay hints** — the inferred type after each binder and
   parameter, the return type before a function's `=`; each class is

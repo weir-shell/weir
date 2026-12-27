@@ -1518,8 +1518,6 @@ let casingTests =
                 ],
                 "regex-binder-count"
                 [ "let _x = 1"; "  let y = 2" ], "layout"
-                [ "module M"; "let f : int -> int" ], "missing-implementation"
-                [ "module M"; "let f : int -> int"; "/// doc"; "let f n = n" ], "doc-on-implementation"
                 [ "module M"; "echo hi" ], "module-declares-only"
             ]
 
@@ -4634,8 +4632,7 @@ let argsHelpTests =
                 (warns [
                     "module"
                     "type Cli = { n: Option<int> }"
-                    "let f : unit -> unit"
-                    "let f () = Dir.create \"x\""
+                    "pub let f () : unit = Dir.create \"x\""
                 ])
                 []
                 "a module never judges"

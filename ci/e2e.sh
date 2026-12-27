@@ -6281,7 +6281,7 @@ if true then
 '
 rp_frames nested "  called from nested.weir:8:5
   called from nested.weir:11:5"
-printf 'module Lib\n\nlet run : unit -> unit\n\nlet run () =\n    print "in lib"\n    sh -c "exit 9"\n    print "unreached"\n' > "$rpdir/lib.weir"
+printf 'module Lib\n\n\n\npub let run () : unit =\n    print "in lib"\n    sh -c "exit 9"\n    print "unreached"\n' > "$rpdir/lib.weir"
 rp_case module "lib.weir:7:5: error: command failed with exit code 9" 'import "./lib.weir"
 
 print "start"
@@ -6950,8 +6950,8 @@ echo "e2e ok: an own-line attribute above a multi-line record body assembles —
 cat > "$oddir/verlib.weir" <<'WEOF'
 module
 pub type Ver = { [<Ord 1>] major: int; [<Ord 2>] minor: int }
-let mk : int -> int -> Ver
-let mk a b = { major = a; minor = b }
+
+pub let mk (a: int) (b: int) : Ver = { major = a; minor = b }
 WEOF
 cat > "$oddir/usever.weir" <<'WEOF'
 import "./verlib.weir" as V
@@ -8077,17 +8077,17 @@ mdir=$(mkweirtmp)
 cat > "$mdir/pmod.weir" <<'WEOF'
 module Pmod
 
-let addRes : string -> DNode -> DNode
 
-let addRes resPath doc =
+
+pub let addRes (resPath: string) (doc: DNode) : DNode =
     let p = yaml patch
         resources:
             - $resPath
     doc |> Yaml.merge p
 
-let mk : string -> YamlPatch
 
-let mk resPath = yaml patch
+
+pub let mk (resPath: string) : YamlPatch = yaml patch
     resources:
         - $resPath
 WEOF
@@ -9465,8 +9465,8 @@ echo "e2e ok: union-only case-scoped help"
 # and the warning goes once the load moves up; `mode` names `args.mode`
 jdir=$(mkweirtmp)
 printf 'module Contract\npub type Journal = { name: string }\n' > "$jdir/contract.weir"
-printf 'module\nimport "contract.weir"\nlet pub : Journal -> string -> unit\nlet pub j msg = [msg] |> File.append j.name\n' > "$jdir/pub.weir"
-printf 'module\nimport "contract.weir"\nlet sub : Journal -> (string -> unit) -> unit\nlet sub j f = File.read j.name |> Seq.iter f\n' > "$jdir/sub.weir"
+printf 'module\nimport "contract.weir"\n\npub let pub (j: Journal) (msg: string) : unit = [msg] |> File.append j.name\n' > "$jdir/pub.weir"
+printf 'module\nimport "contract.weir"\n\npub let sub (j: Journal) (f: (string -> unit)) : unit = File.read j.name |> Seq.iter f\n' > "$jdir/sub.weir"
 cat > "$jdir/j3.weir" <<'WEOF'
 import "pub.weir" as Publish
 import "sub.weir" as Subscribe
@@ -10352,10 +10352,10 @@ mdir=$(mkweirtmp)
 cat > "$mdir/paths.weir" <<'WEOF'
 module Paths
 pub type Ctx = { root: string; name: string }
-let make : string -> string -> Ctx
-let make r n = { root = r; name = n }
-let describe : Ctx -> string
-let describe c = c.root
+
+pub let make (r: string) (n: string) : Ctx = { root = r; name = n }
+
+pub let describe (c: Ctx) : string = c.root
 WEOF
 
 # happy path: import, qualified member use, a record type crossing
@@ -10440,7 +10440,7 @@ expect "a module is declaration-only (direct check enforces it)" "a module decla
 
 # weak purity: a module 'let' cannot run a command at import; a lazy
 # command let is a value — binding it spawns nothing [D:lazy-command-lets]
-printf 'module W\nlet head : seq<string>\nlet head = git rev-parse HEAD\n' > "$mdir/weak.weir"
+printf 'module W\n\npub let head : seq<string> = git rev-parse HEAD\n' > "$mdir/weak.weir"
 out=$($BIN check "$mdir/weak.weir" 2>&1) || fail "a lazy command let must check clean in a module: $out"
 printf 'module W\nlet head = git rev-parse HEAD |> Seq.freeze\n' > "$mdir/weak.weir"
 out=$($BIN check "$mdir/weak.weir" 2>&1 || true)
@@ -10457,7 +10457,7 @@ done
 # ...and through the module's own helper: an eager call runs its command
 # at import exactly as the command would — refused at check AND at import,
 # before any side effect
-printf 'module W\nlet v : string\nlet helper () = sh -c "echo SIDE-EFFECT-AT-IMPORT >&2; echo val" |> Seq.exactlyOne\nlet v = helper ()\n' > "$mdir/weakh.weir"
+printf 'module W\n\nlet helper () = sh -c "echo SIDE-EFFECT-AT-IMPORT >&2; echo val" |> Seq.exactlyOne\npub let v : string = helper ()\n' > "$mdir/weakh.weir"
 out=$($BIN check "$mdir/weakh.weir" 2>&1 || true)
 expect "weak purity through a helper (check)" "'helper' runs one, and this calls it now" "$out"
 printf 'import "./weakh.weir"\nprint W.v\n' > "$mdir/weakh_main.weir"
@@ -10472,7 +10472,7 @@ for form in '[()] |> Seq.map helper |> Seq.map Seq.length |> Seq.sum' \
             '(helper >> Seq.length) ()' \
             '[()] |> Seq.collect helper |> Seq.freeze |> Seq.length' \
             '[1; 2] |> Seq.pmap (fun _ -> helper () |> Seq.length) |> Seq.sum'; do
-    printf 'module W\nlet helper () = sh -c "echo SIDE-EFFECT-AT-IMPORT >&2; echo val"\nlet _h = helper\nlet v : int\nlet v = %s\n' "$form" > "$mdir/weakv.weir"
+    printf 'module W\nlet helper () = sh -c "echo SIDE-EFFECT-AT-IMPORT >&2; echo val"\nlet _h = helper\n\npub let v : int = %s\n' "$form" > "$mdir/weakv.weir"
     printf 'import "./weakv.weir"\nprint $"{W.v}"\n' > "$mdir/weakv_main.weir"
     rc=0; out=$($BIN "$mdir/weakv_main.weir" 2>&1) || rc=$?
     [ "$rc" -eq 1 ] || fail "a command at import must fail the run ($form): rc=$rc $out"
@@ -10483,16 +10483,16 @@ done
 
 # the graph [D:modules-v1]: transitive imports resolve and evaluate; a
 # module can import and use another module's members
-printf 'module D\nlet base : int\nlet base = 10\n' > "$mdir/deep.weir"
-printf 'module M\nimport "./deep.weir"\nlet doubled : int\nlet doubled = D.base * 2\n' > "$mdir/mid.weir"
+printf 'module D\n\npub let base : int = 10\n' > "$mdir/deep.weir"
+printf 'module M\nimport "./deep.weir"\n\npub let doubled : int = D.base * 2\n' > "$mdir/mid.weir"
 printf 'import "./mid.weir"\nprint (show M.doubled)\n' > "$mdir/transitive.weir"
 out=$($BIN "$mdir/transitive.weir" 2>&1)
 expect "transitive imports resolve and evaluate (top -> mid -> deep)" "20" "$out"
 
 # a diamond's shared module is checked once and evaluates; both sides see it
-printf 'module S\nlet v : int\nlet v = 5\n' > "$mdir/shared.weir"
-printf 'module L\nimport "./shared.weir"\nlet x : int\nlet x = S.v + 1\n' > "$mdir/left.weir"
-printf 'module R\nimport "./shared.weir"\nlet y : int\nlet y = S.v + 2\n' > "$mdir/right.weir"
+printf 'module S\n\npub let v : int = 5\n' > "$mdir/shared.weir"
+printf 'module L\nimport "./shared.weir"\n\npub let x : int = S.v + 1\n' > "$mdir/left.weir"
+printf 'module R\nimport "./shared.weir"\n\npub let y : int = S.v + 2\n' > "$mdir/right.weir"
 printf 'import "./left.weir"\nimport "./right.weir"\nprint (show (L.x + R.y))\n' > "$mdir/diamond.weir"
 out=$($BIN "$mdir/diamond.weir" 2>&1)
 expect "a diamond shares one module across both paths" "13" "$out"
@@ -10500,8 +10500,8 @@ expect "a diamond shares one module across both paths" "13" "$out"
 # a module's body runs once per program, identity = its real path
 # [D:module-once]: a diamond, a re-alias and a symlinked import share one
 # Uuid.v4; an 18-level double diamond (2^17 import paths) stays instant
-printf 'module U\nlet uid : Uuid\nlet uid = Uuid.v4 ()\n' > "$mdir/once.weir"
-printf 'module V\nimport "./once.weir"\nlet id2 : Uuid\nlet id2 = U.uid\n' > "$mdir/oncev.weir"
+printf 'module U\n\npub let uid : Uuid = Uuid.v4 ()\n' > "$mdir/once.weir"
+printf 'module V\nimport "./once.weir"\n\npub let id2 : Uuid = U.uid\n' > "$mdir/oncev.weir"
 ln -s once.weir "$mdir/oncelink.weir" 2>/dev/null || cp "$mdir/once.weir" "$mdir/oncelink.weir"
 printf 'import "./once.weir"\nimport "./oncev.weir"\nimport "./once.weir" as U2\nimport "./oncelink.weir" as U3\nprint $"{U.uid == V.id2} {U.uid == U2.uid} {U.uid == U3.uid}"\n' > "$mdir/once-main.weir"
 out=$($BIN "$mdir/once-main.weir" 2>&1)
@@ -10512,9 +10512,9 @@ else
 fi
 for i in $(seq 0 17); do
     if [ "$i" = 0 ]; then
-        printf 'module M0\nlet x : int\nlet x = 1\n' > "$mdir/dd0.weir"
+        printf 'module M0\n\npub let x : int = 1\n' > "$mdir/dd0.weir"
     else
-        printf 'module M%s\nimport "./dd%s.weir" as A\nimport "./dd%s.weir" as B\nlet x : int\nlet x = A.x + B.x\n' "$i" "$((i-1))" "$((i-1))" > "$mdir/dd$i.weir"
+        printf 'module M%s\nimport "./dd%s.weir" as A\nimport "./dd%s.weir" as B\n\npub let x : int = A.x + B.x\n' "$i" "$((i-1))" "$((i-1))" > "$mdir/dd$i.weir"
     fi
 done
 printf 'import "./dd17.weir" as T\nprint (show T.x)\n' > "$mdir/dd-main.weir"
@@ -10523,7 +10523,7 @@ expect "an 18-level double diamond evaluates each module once" "131072" "$out"
 
 # a member named like a builtin is exported, reachable qualified; the bare
 # name stays the builtin [D:module-builtin-names]
-printf 'module Doc\npub type Doc = Text of string | Empty\nlet id : int -> int\nlet id n = n + 100\nlet render : Doc -> string\nlet render d =\n    match d with\n    | Text s -> s\n    | Empty -> ""\n' > "$mdir/bdoc.weir"
+printf 'module Doc\npub type Doc = Text of string | Empty\n\npub let id (n: int) : int = n + 100\n\npub let render (d: Doc) : string =\n    match d with\n    | Text s -> s\n    | Empty -> ""\n' > "$mdir/bdoc.weir"
 printf 'import "./bdoc.weir"\nprint $"{Doc.render (Doc.Text "hi")} {Doc.id 1} {id 1} {Text "b"}"\n' > "$mdir/bdoc-main.weir"
 out=$($BIN "$mdir/bdoc-main.weir" 2>&1)
 expect "builtin-named members export; the bare name stays the builtin" 'hi 101 1 Text "b"' "$out"
@@ -10531,8 +10531,8 @@ expect "builtin-named members export; the bare name stays the builtin" 'hi 101 1
 # qualified type names [D:qualified-type-names]: two imports declaring one
 # type name each stay reachable qualified; a bare name two imports declare
 # refuses naming both spellings; identity follows the declaring module
-printf 'module\npub type LangDefaults = { symbol: string }\nlet make : string -> LangDefaults\nlet make s = { symbol = s }\n' > "$mdir/qa.weir"
-printf 'module\npub type LangDefaults = { symbol: string; style: string }\nlet make : string -> LangDefaults\nlet make s = { symbol = s; style = "bold" }\n' > "$mdir/qb.weir"
+printf 'module\npub type LangDefaults = { symbol: string }\n\npub let make (s: string) : LangDefaults = { symbol = s }\n' > "$mdir/qa.weir"
+printf 'module\npub type LangDefaults = { symbol: string; style: string }\n\npub let make (s: string) : LangDefaults = { symbol = s; style = "bold" }\n' > "$mdir/qb.weir"
 printf 'import "./qa.weir" as A\nimport "./qb.weir" as B\nlet x = A.make "a"\nlet y = B.LangDefaults { symbol = "b"; style = "s" }\nlet r = ["{\\"symbol\\": \\"a\\"}"] |> from json A.LangDefaults\nprint $"{x.symbol} {y.style} {x == r}"\ny |> to json |> Seq.iter print\n' > "$mdir/qmain.weir"
 out=$($BIN "$mdir/qmain.weir" 2>&1)
 expect "two imports' same-named types, each reached qualified" 'a s true' "$out"
@@ -10669,7 +10669,7 @@ expect "import is a reserved word" "'import' is a keyword" "$out"
 
 # Self.scriptPath is the file's own path; Self.entryPath is the invoked
 # script's (a process fact) [D:modules-v1] (decision 12)
-printf 'module Sp\nlet where : unit -> string\nlet where () = Self.scriptPath\nlet entry : unit -> string\nlet entry () = Self.entryPath\n' > "$mdir/sp.weir"
+printf 'module Sp\n\npub let where () : string = Self.scriptPath\n\npub let entry () : string = Self.entryPath\n' > "$mdir/sp.weir"
 printf 'import "./sp.weir"\nprint (Sp.where ())\nprint (Sp.entry ())\n' > "$mdir/spmain.weir"
 out=$($BIN "$mdir/spmain.weir" 2>&1)
 # leaf pins (weir prints the platform's path spelling): the property is
@@ -10689,26 +10689,24 @@ module Sigmod
 let hidden n = n + 1
 
 /// double it
-let twice : int -> int
-
-let twice n = hidden n + n - 1
+pub let twice (n: int) : int = hidden n + n - 1
 WEOF
 printf 'import "./sigmod.weir"\nprint (show (Sigmod.twice 21))\n' > "$mdir/sig_ok.weir"
 out=$($BIN "$mdir/sig_ok.weir")
 expect "a signed member exports and runs" "42" "$out"
 printf 'import "./sigmod.weir"\nprint (show (Sigmod.hidden 1))\n' > "$mdir/sig_priv.weir"
 out=$($BIN check "$mdir/sig_priv.weir" 2>&1 || true)
-expect "an unsigned member is module-private; the teaching names the signature to add" "'Sigmod.hidden' is module-private (no signature) — add \`let hidden : int -> int\` in the module to export it" "$out"
+expect "an unexported member is module-private; the teaching names the pub let and its type" "'Sigmod.hidden' is module-private — write 'pub let hidden …' in the module to export it, its pins spelling int -> int" "$out"
 printf 'let f : int -> int\nlet f x = x\nprint (show (f 1))\n' > "$mdir/sig_script.weir"
 out=$($BIN check "$mdir/sig_script.weir" 2>&1 || true)
-expect "a script refuses the signature form" "signatures belong to module APIs — scripts infer" "$out"
-printf 'module Orph\nlet f : int -> int\n' > "$mdir/sig_orph.weir"
+expect "a script refuses a signature line" "sig_script.weir:1:5: error [check]: 'let f : …' binds nothing — a script infers its types: drop the line, or pin the binding itself (let f (a1: int) : int = …)" "$out"
+printf 'module Orph\nlet f : int -> int\nlet f x = x\n' > "$mdir/sig_orph.weir"
 out=$($BIN check "$mdir/sig_orph.weir" 2>&1 || true)
-expect "a signature without implementation errors at the sig" "sig_orph.weir:2:5: error [missing-implementation]: signature without implementation" "$out"
-printf 'module Mm\nlet f : int -> int\nlet f x = "s"\n' > "$mdir/sig_mis.weir"
+expect "a module refuses a signature line, naming the pub let it becomes" "sig_orph.weir:2:5: error [check]: 'let f : …' exports nothing — a member exports with 'pub let', its pins spelling the type: write 'pub let f (a1: int) : int = …' where 'f' is defined" "$out"
+printf 'module Mm\npub let f (x: int) : int = "s"\n' > "$mdir/sig_mis.weir"
 out=$($BIN check "$mdir/sig_mis.weir" 2>&1 || true)
-expect "a sig/impl mismatch names both sites and both types" "the signature (line 2) declares int -> int, but the implementation is int -> string" "$out"
-echo "e2e ok: module signatures (export, private teaching, script refusal, orphan, mismatch)"
+expect "a body off its pinned result names both types" "sig_mis.weir:2:22: error [check]: this is pinned as int, but it is string" "$out"
+echo "e2e ok: module exports (pub let, private teaching, signature line refused in a script and a module, mismatch)"
 
 rm -rf "$mdir"
 
@@ -10867,7 +10865,7 @@ fi
 if [ "$IS_WINDOWS" != "1" ]; then
     icfg=$(mkweirtmp)
     mkdir -p "$icfg/weir" "$icfg/dot" "$icfg/bin"
-    printf 'module Greet\n\n/// greets-from-the-module-doc\nlet hi : unit -> string\n\nlet hi () = "hi-from-module"\n' > "$icfg/dot/greet.weir"
+    printf 'module Greet\n\n\n\n/// greets-from-the-module-doc\npub let hi () : string = "hi-from-module"\n' > "$icfg/dot/greet.weir"
     printf '#init\n\nimport "./greet.weir"\n\nlet shout () = Greet.hi ()\n' > "$icfg/dot/init.weir"
     ln -s "$icfg/dot/init.weir" "$icfg/weir/init.weir"
     out=$(printf 'print (shout ())\nprint (Greet.hi ())\n#quit\n' | XDG_CONFIG_HOME="$icfg" $BIN 2>&1)
@@ -10891,9 +10889,9 @@ fi
 # #save carries the import, re-spelled absolute
 rdir=$(mkweirtmp)
 mkdir -p "$rdir/sub"
-printf 'module M\n\n/// doubles-from-the-module-doc\nlet twice : int -> int\nlet twice n = n * 2\nlet v : int\nlet v = 1\n' > "$rdir/m.weir"
-printf 'module M\n\n/// doubles-from-the-module-doc\nlet twice : int -> int\nlet twice n = n * 2\nlet v : int\nlet v = 42\n' > "$rdir/next.weir"
-printf 'module S\nlet w : string\nlet w = "from-sub"\n' > "$rdir/sub/s.weir"
+printf 'module M\n\n\n/// doubles-from-the-module-doc\npub let twice (n: int) : int = n * 2\n\npub let v : int = 1\n' > "$rdir/m.weir"
+printf 'module M\n\n\n/// doubles-from-the-module-doc\npub let twice (n: int) : int = n * 2\n\npub let v : int = 42\n' > "$rdir/next.weir"
+printf 'module S\n\npub let w : string = "from-sub"\n' > "$rdir/sub/s.weir"
 out=$(cd "$rdir" && printf '%s\n' 'import "./m.weir"' 'print $"v={M.v}"' 'let y = M.twice 5' 'cp next.weir m.weir' 'import "./m.weir"' 'print $"v={M.v}"' '#help M.twice' 'cd sub' 'import "./s.weir"' 'print S.w' "#save $rdir/saved.weir" '#quit' | $BIN 2>&1)
 expect "prompt import binds the members" "module M imported (2 members: twice, v)" "$out"
 expect "prompt import: the value" "v=1" "$out"
@@ -10912,7 +10910,7 @@ fi
 ckout=$($BIN check "$rdir/saved.weir" 2>&1) || fail "the saved session must check: $ckout"
 # the module rules hold at the prompt: a non-module and a command at import refuse
 printf 'let x = 1\n' > "$rdir/plain.weir"
-printf 'module C\nlet x : string\nlet x = echo hi | line\n' > "$rdir/cmd.weir"
+printf 'module C\n\npub let x : string = echo hi | line\n' > "$rdir/cmd.weir"
 out=$(cd "$rdir" && printf '%s\n' 'import "./plain.weir" as P' 'import "./cmd.weir"' '#quit' | $BIN 2>&1)
 expect "prompt import of a non-module refuses" "is not a module" "$out"
 expect "prompt import refuses a command at import" "cannot run a command at import" "$out"
@@ -11903,7 +11901,7 @@ fi
 if command -v python3 >/dev/null 2>&1; then
     da5a=$((23800 + RANDOM % 100))
     da5b=$((23900 + RANDOM % 100))
-    printf 'module M\nlet greet : string\nlet greet = "hi"\n' > "$ctdir/da5mod.weir"
+    printf 'module M\n\npub let greet : string = "hi"\n' > "$ctdir/da5mod.weir"
     cat > "$ctdir/da5redir.py" <<DA5EOF
 import http.server, sys
 PB = $da5b
@@ -12255,7 +12253,7 @@ echo "e2e ok: a multi-MB invalid parse input yields a bounded error; a short one
 # a crash (mode 000; exit 1, not 134) [D:lockfile-confinement]
 if [ "$IS_WINDOWS" = "0" ]; then
     f2dir=$(mkweirtmp)
-    printf 'module M\nlet f : int -> int\nlet f x = x + 1\n' > "$f2dir/mod.weir"
+    printf 'module M\n\npub let f (x: int) : int = x + 1\n' > "$f2dir/mod.weir"
     printf 'import "./mod.weir" as M\nprint (show (M.f 1))\n' > "$f2dir/main.weir"
     chmod 000 "$f2dir/mod.weir"
     f2rc=0
@@ -12360,10 +12358,10 @@ for mode in "" "check" "fmt"; do
     expect "invalid UTF-8 is located ($mode)" "bad.weir:2:12: invalid UTF-8" "$out"
 done
 printf 'print "ok"\nprint "\303\251t\303\251 \377 x"\n' | cmp -s - "$u8dir/bad.weir" || fail "fmt rewrote a file with invalid UTF-8"
-printf 'module M\nlet x : int\nlet x = 1 // \376\n' > "$u8dir/m.weir"
+printf 'module M\n\npub let x : int = 1 // \376\n' > "$u8dir/m.weir"
 printf 'import "./m.weir"\nprint (show M.x)\n' > "$u8dir/main.weir"
 out=$($BIN "$u8dir/main.weir" 2>&1) || true
-expect "invalid UTF-8 in a module is located in the module" "m.weir:3:14: error: invalid UTF-8" "$out"
+expect "invalid UTF-8 in a module is located in the module" "m.weir:3:24: error: invalid UTF-8" "$out"
 printf '\357\273\277print "bom"\r\nprint "crlf"\r\n' > "$u8dir/bom.weir"
 out=$($BIN "$u8dir/bom.weir" 2>&1)
 [ "$out" = "bom
@@ -13026,8 +13024,8 @@ echo "e2e ok: weir check argv — usage errors exit 2, flags in any order"
 candir=$(mkweirtmp)
 cat > "$candir/lib.weir" <<'WEOF'
 module Lib
-let fetchTags : unit -> seq<string>
-let fetchTags () = git tag
+
+pub let fetchTags () : seq<string> = git tag
 WEOF
 cat > "$candir/cap.weir" <<'WEOF'
 import "./lib.weir"
@@ -15593,17 +15591,17 @@ mkdir -p "$amdir/serve" "$amdir/proj/sub"
 cat > "$amdir/serve/greet.weir" <<'WEOF'
 module Greet
 
-/// the greeting the pins expect
-let hello : string -> string
 
-let hello name = $"hi {name}"
+
+/// the greeting the pins expect
+pub let hello (name: string) : string = $"hi {name}"
+
+
 
 /// writes an audit line
-let log : string -> unit
-
-let log msg = [msg] |> File.write "audit.log"
+pub let log (msg: string) : unit = [msg] |> File.write "audit.log"
 WEOF
-printf 'module NeedsDep\n\nimport "./x.weir" as X\n\nlet f : int -> int\nlet f x = x\n' > "$amdir/serve/needsdep.weir"
+printf 'module NeedsDep\n\nimport "./x.weir" as X\n\n\npub let f (x: int) : int = x\n' > "$amdir/serve/needsdep.weir"
 amport=$((21000 + RANDOM % 2000))
 python3 -m http.server $amport --bind 127.0.0.1 --directory "$amdir/serve" >/dev/null 2>&1 &
 amsrv=$!
@@ -15625,7 +15623,7 @@ sed -i.bak 's/hi/hacked/' "$amdir/proj/.weir/modules/greet.weir" && rm -f "$amdi
 ( cd "$amdir/proj" && $BIN lock verify || true ) | grep -q "module greet: MODIFIED" || fail "verify must flag the tampered module"
 ( cd "$amdir/proj" && $BIN lock restore ) | grep -q "module greet: repaired" || fail "restore must repair a modified vendored file"
 ( cd "$amdir/proj" && $BIN lock verify ) | grep -q "module greet: ok" || fail "post-repair verify"
-printf '\n/// third\nlet bye : string -> string\nlet bye n = $"bye {n}"\n' >> "$amdir/serve/greet.weir"
+printf '\n\n/// third\npub let bye (n: string) : string = $"bye {n}"\n' >> "$amdir/serve/greet.weir"
 ( cd "$amdir/proj" && $BIN module add "http://127.0.0.1:$amport/greet.weir" --as greet ) | grep -q "updated module greet: " || fail "re-add must print old → new sha"
 ( cd "$amdir/proj" && $BIN module add "http://127.0.0.1:$amport/needsdep.weir" --as dep 2>&1 || true ) | grep -q "a single raw URL has no repo root" || fail "import refusal teach"
 ( cd "$amdir/proj" && $BIN module add "github.com/acme/lib/x.weir@v1" --as x 2>&1 || true ) | grep -q "needs the // repo/path separator" || fail "// teach"
@@ -15657,7 +15655,7 @@ echo "$libout" | grep -qF "weir module add <name>[@<tag>] [--as <name>]" || fail
 printf 'import "weir:../evil" as E\nprint "x"\n' > "$amdir/proj/evil.weir"
 ( cd "$amdir/proj" && $BIN evil.weir 2>&1 || true ) | grep -q "names a vendored module, never a path" || fail "weir: path-shape refusal"
 # R1's negative pins: both pre-existing bare spellings stay file-relative
-printf 'module Sib\nlet s : unit -> string\nlet s () = "sibling"\n' > "$amdir/proj/sib.weir"
+printf 'module Sib\n\npub let s () : string = "sibling"\n' > "$amdir/proj/sib.weir"
 cp "$amdir/proj/sib.weir" "$amdir/proj/sibnoext"
 printf 'import "sib.weir" as A\nprint (A.s ())\n' > "$amdir/proj/r1a.weir"
 printf 'import "sibnoext" as B\nprint (B.s ())\n' > "$amdir/proj/r1b.weir"
@@ -15708,21 +15706,21 @@ module Entry
 import "./lib/a.weir" as A
 import "./lib/sub/b.weir" as B
 
-/// greets through both libs
-let greet : string -> string
 
-let greet n = B.wrap (A.hello n)
+
+/// greets through both libs
+pub let greet (n: string) : string = B.wrap (A.hello n)
 WEOF
-printf 'module A\n\n/// the base greeting\nlet hello : string -> string\n\nlet hello n = $"hi {n}"\n' > "$cldir/serve/r1/lib/a.weir"
-printf 'module B\n\nimport "../a.weir" as A\n\n/// wraps\nlet wrap : string -> string\n\nlet wrap s = $"[{s}] {A.hello \"b\"}"\n' > "$cldir/serve/r1/lib/sub/b.weir"
+printf 'module A\n\n\n\n/// the base greeting\npub let hello (n: string) : string = $"hi {n}"\n' > "$cldir/serve/r1/lib/a.weir"
+printf 'module B\n\nimport "../a.weir" as A\n\n\n\n/// wraps\npub let wrap (s: string) : string = $"[{s}] {A.hello \"b\"}"\n' > "$cldir/serve/r1/lib/sub/b.weir"
 # the "next commit": entry no longer reaches lib/sub/b.weir
-printf 'module Entry\n\nimport "./lib/a.weir" as A\n\n/// greets\nlet greet : string -> string\n\nlet greet n = A.hello n\n' > "$cldir/serve/r2/entry.weir"
+printf 'module Entry\n\nimport "./lib/a.weir" as A\n\n\n\n/// greets\npub let greet (n: string) : string = A.hello n\n' > "$cldir/serve/r2/entry.weir"
 cp "$cldir/serve/r1/lib/a.weir" "$cldir/serve/r2/lib/a.weir"
-printf 'module W\n\nimport "weir:other" as O\n\n/// x\nlet f : int -> int\n\nlet f x = x\n' > "$cldir/serve/bad/weirin.weir"
-printf 'module E\n\nimport "../../outside.weir" as O\n\n/// x\nlet f : int -> int\n\nlet f x = x\n' > "$cldir/serve/bad/esc.weir"
-printf 'module Ab\n\nimport "/etc/abs.weir" as O\n\n/// x\nlet f : int -> int\n\nlet f x = x\n' > "$cldir/serve/bad/abs.weir"
-printf 'module Cyc\n\nimport "./cyc2.weir" as C\n\n/// x\nlet f : int -> int\n\nlet f x = C.g x\n' > "$cldir/serve/bad/cyc.weir"
-printf 'module Cyc2\n\nimport "./cyc.weir" as C\n\n/// x\nlet g : int -> int\n\nlet g x = C.f x\n' > "$cldir/serve/bad/cyc2.weir"
+printf 'module W\n\nimport "weir:other" as O\n\n\n\n/// x\npub let f (x: int) : int = x\n' > "$cldir/serve/bad/weirin.weir"
+printf 'module E\n\nimport "../../outside.weir" as O\n\n\n\n/// x\npub let f (x: int) : int = x\n' > "$cldir/serve/bad/esc.weir"
+printf 'module Ab\n\nimport "/etc/abs.weir" as O\n\n\n\n/// x\npub let f (x: int) : int = x\n' > "$cldir/serve/bad/abs.weir"
+printf 'module Cyc\n\nimport "./cyc2.weir" as C\n\n\n\n/// x\npub let f (x: int) : int = C.g x\n' > "$cldir/serve/bad/cyc.weir"
+printf 'module Cyc2\n\nimport "./cyc.weir" as C\n\n\n\n/// x\npub let g (x: int) : int = C.f x\n' > "$cldir/serve/bad/cyc2.weir"
 clport=$((23000 + RANDOM % 2000))
 python3 -m http.server $clport --bind 127.0.0.1 --directory "$cldir/serve" >/dev/null 2>&1 &
 clsrv=$!
@@ -15830,9 +15828,9 @@ pub type Case = { name: string; n: int }
 type Hidden = { x: int }
 type Mode = Fast | Slow
 
-let make : string -> Case
 
-let make name =
+
+pub let make (name: string) : Case =
     let h = { x = 3 }
     let _m = Fast
     { name = name; n = h.x }
@@ -15847,9 +15845,9 @@ echo "$pout" | grep -qF "ran" && fail "the refusal is a check error — nothing 
 printf '%s\n' 'import "./m.weir" as M' 'let x = M.Fast' 'print "ran"' > "$pubdir/case.weir"
 pout=$($BIN check "$pubdir/case.weir" 2>&1) && fail "a private union's case must not cross: $pout"
 echo "$pout" | grep -qF "is a case of the private type 'Mode'" || fail "a private case must name its type: $pout"
-printf '%s\n' 'module L' 'type Hidden = { x: int }' 'let make : int -> Hidden' 'let make n = { x = n }' > "$pubdir/leak.weir"
+printf '%s\n' 'module L' 'type Hidden = { x: int }' '' 'pub let make (n: int) : Hidden = { x = n }' > "$pubdir/leak.weir"
 pout=$($BIN check "$pubdir/leak.weir" 2>&1) && fail "a signature naming a private type must refuse: $pout"
-echo "$pout" | grep -qF "leak.weir:3:5" || fail "the leak is located at the signature: $pout"
+echo "$pout" | grep -qF "leak.weir:4:9" || fail "the leak is located at the signature: $pout"
 echo "$pout" | grep -qF "names the private type 'Hidden'" || fail "the leak names the type: $pout"
 printf '%s\n' 'pub type T = { x: int }' 'print "ran"' > "$pubdir/script.weir"
 pout=$($BIN "$pubdir/script.weir" 2>&1) && fail "pub outside a module must refuse: $pout"
@@ -15871,8 +15869,8 @@ let pure area s =
 
 let pure px p = p.x + area Dot
 
-let total : int -> int
-let total n = area (Box n) + px { x = 0 }
+
+pub let total (n: int) : int = area (Box n) + px { x = 0 }
 WEOF
 cat > "$tpdir/m.test.weir" <<'WEOF'
 import "./m.weir" as M
@@ -15890,16 +15888,16 @@ dot" ] || fail "the private members run under the test file: $tpout"
 tpout=$(cd "$tpdir" && $BIN test 2>&1) || fail "weir test runs the file that reads internals: $tpout"
 tprc=0; tpout=$($BIN check "$tpdir/use.weir" 2>&1) || tprc=$?
 [ "$tprc" -ne 0 ] || fail "the same text under another name must refuse: $tpout"
-expect "outside a test file a private member still teaches the signature" "'M.area' is module-private (no signature)" "$tpout"
+expect "outside a test file a private member still teaches the export" "'M.area' is module-private — write 'pub let area …'" "$tpout"
 mkdir -p "$tpdir/.weir/modules" "$tpdir/.git"
-printf '%s\n' 'module V' 'let pure hid n = n + 1' 'let shown : int -> int' 'let shown n = hid n' > "$tpdir/.weir/modules/v.weir"
+printf '%s\n' 'module V' 'let pure hid n = n + 1' '' 'pub let shown (n: int) : int = hid n' > "$tpdir/.weir/modules/v.weir"
 printf '%s\n' 'import "weir:v" as V' 'print $"{V.hid 1}"' > "$tpdir/v.test.weir"
 tprc=0; tpout=$($BIN check "$tpdir/v.test.weir" 2>&1) || tprc=$?
 [ "$tprc" -ne 0 ] || fail "a vendored module keeps its privates from a test file: $tpout"
 expect "a vendored module's private member refuses in a test file too" "'V.hid' is module-private" "$tpout"
 # a member only the test file reads: the test runs, the module's own check
 # and any other importer refuse it
-printf '%s\n' 'module H' 'let pure helper n = n * 2' 'let total : int -> int' 'let total n = n + 1' > "$tpdir/h.weir"
+printf '%s\n' 'module H' 'let pure helper n = n * 2' '' 'pub let total (n: int) : int = n + 1' > "$tpdir/h.weir"
 printf '%s\n' 'import "./h.weir" as H' 'print $"{H.helper 2} {H.total 1}"' > "$tpdir/h.test.weir"
 printf '%s\n' 'import "./h.weir" as H' 'print $"{H.total 1}"' > "$tpdir/huse.weir"
 tpout=$($BIN "$tpdir/h.test.weir" 2>&1) || fail "a test file runs a module whose helper only it reads: $tpout"
@@ -16309,9 +16307,9 @@ module Mlm
 
 let combine3 a b c = a * 2 + b * 3 + c * 5
 
-let total : seq<string> -> int
 
-let total xs =
+
+pub let total (xs: seq<string>) : int =
     combine3
         (xs |> Seq.length)
         10
@@ -18831,8 +18829,8 @@ rm -rf "$w2dir"
 pfdir=$(mkweirtmp)
 # an importer checks a module as the module checks alone
 # [D:assume-resolver]; a reified head warns like a plain one
-printf 'module\n\nlet ver : unit -> seq<string>\nlet ver () =\n    let r = $(weirnosuchtoolzz -Vv | complete)\n    r.stdout\n' > "$pfdir/modmiss.weir"
-printf 'module\n\nlet ver : unit -> seq<string>\nlet ver () = weirnosuchtoolzz -Vv\n' > "$pfdir/modmiss2.weir"
+printf 'module\n\n\npub let ver () : seq<string> =\n    let r = $(weirnosuchtoolzz -Vv | complete)\n    r.stdout\n' > "$pfdir/modmiss.weir"
+printf 'module\n\n\npub let ver () : seq<string> = weirnosuchtoolzz -Vv\n' > "$pfdir/modmiss2.weir"
 printf 'import "modmiss.weir" as M\nM.ver () |> Seq.iter print\n' > "$pfdir/root.weir"
 printf 'import "modmiss2.weir" as M\nM.ver () |> Seq.iter print\n' > "$pfdir/root2.weir"
 out=$(cd "$pfdir" && $BIN check modmiss.weir 2>&1) || fail "port: the lone module checks: $out"

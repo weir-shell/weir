@@ -48,9 +48,7 @@ let modSrc = <<<
     module RefMod
 
     /// doubles
-    let twice : int -> int
-
-    let twice n = n * 2
+    pub let twice (n: int) : int = n * 2
 
 let useSrc = <<<
     import "./refmod.weir" as M
@@ -62,42 +60,37 @@ useSrc |> File.write "use-refmod.weir"
 weir use-refmod.weir
 ```
 
-## The signature is the export
+## `pub let` is the export
 
-A signature line exports a member: `let twice : int -> int`, no `=`,
-above the implementation.
+`pub let` exports a member, and it spells the member's types:
+`pub let twice (n: int) : int = n + n` exports `twice` as
+`int -> int`.
 
-- **No signature, no export.** Unsigned members are private: inferred
-  inside the module, invisible to importers. Using one from outside is
-  a check error that shows the signature to add, inferred type
+- **No `pub`, no export.** A plain `let` is private: inferred inside
+  the module, invisible to importers. Using one from outside is a
+  check error that names the `pub let` to write, inferred type
   included.
-- **The implementation needs no annotations.** It's checked against
-  the signature, so a parameter can pattern-match on its declared
-  union, and a generic signature (`'a -> 'a`) is enforced: a less
-  general implementation is an error.
-- **Order.** The signature comes first. A signature with no
-  implementation is an error.
-- **`pub let`.** A definition that spells its own types is its own
-  signature: `pub let twice (n: int) : int = n + n` exports `twice`
-  as `int -> int`, with no line above it. Every parameter and the
-  result take a type (`pub let version : string = "1.0"` for a
-  value); a missing one is an error that names it and shows the type
-  the checker infers. Its `///` docs go directly above it. A member
-  takes one form or the other, never both, and a script refuses
-  `pub let`.
-- **Docs.** `///` goes on the signature line. `///` lines directly
-  above the `module` line document the module itself: `#help modules`
-  shows the first line, `#help Name` and the editor's hover show all
-  of it.
+- **Every type is written.** Every parameter and the result take a
+  type (`pub let version : string = "1.0"` for a value); a missing one
+  is an error that names it and shows the type the checker infers.
+- **The body is checked against the pins**, so a parameter can
+  pattern-match on its declared union, and a generic member
+  (`(x: 'a) : 'a`) is enforced: a less general body is an error.
+- **Defined once.** A later `let` of an exported name is an error.
+- **Docs.** `///` goes directly above the `pub let`. `///` lines
+  directly above the `module` line document the module itself:
+  `#help modules` shows the first line, `#help Name` and the editor's
+  hover show all of it.
 - **Types.** `pub type T = …` exports a type; a plain `type` is
   private to the module. An importer can't name a private type, build
   it, match on its cases or use it as an adapter shape, and it doesn't
   show in `#help` or completion. Two rules keep a private type from
-  leaking: a signature that names one is an error, and so is a `pub
+  leaking: a `pub let` that names one is an error, and so is a `pub
   type` with a field or case payload of one. `pub` is only for a
   module's types; a script refuses it. Command signature files are
   not imports, so their types need no `pub`.
-- **Scripts** can't use signatures; types there are always inferred.
+- **Scripts** refuse `pub`; a script's `let` may pin its types, and
+  exports nothing.
 - **Tests.** A file named `*.test.weir` sees a module's private
   members and types too, when it imports the module by path. See
   [`weir test`](../tooling.md).
@@ -123,8 +116,7 @@ usePub |> File.write "use-pubmod.weir"
 weir use-pubmod.weir
 ```
 
-(prints `42 1.0`; `base` has no `pub` and no signature line, so it is
-private.)
+(prints `42 1.0`; `base` has no `pub`, so it is private.)
 
 ## Qualified access, and what never leaks
 
@@ -136,7 +128,7 @@ takes precedence over an imported name.
 
 An imported type is `X.Ctx`, in every place a type is written:
 
-- a record field, a union case's payload, a signature
+- a record field, a union case's payload, a pin
 - the `from json` slot: `from json X.Ctx`, `seq<X.Ctx>`,
   `Map<string, X.Ctx>`
 - `Env.load` / `Args.load`
@@ -188,9 +180,7 @@ let langA = <<<
 
     pub type LangDefaults = { symbol: string }
 
-    let make : string -> LangDefaults
-
-    let make s = { symbol = s }
+    pub let make (s: string) : LangDefaults = { symbol = s }
 
 let langB = <<<
     module

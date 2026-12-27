@@ -920,12 +920,11 @@ let rec loadModuleCachedWith
                                 (tenv: TypeEnv)
                                 (sc: SigContext)
                                 (helpers: Map<string, int>)
-                                (implLines: (string * int) list)
                                 (accBody: (LogicalLine * CheckedStmt) list)
                                 (stmts: LogicalLine list)
                                 =
                                 match stmts with
-                                | [] -> Ok(tenv, sc, List.rev implLines, List.rev accBody)
+                                | [] -> Ok(tenv, sc, List.rev accBody)
                                 | (ll: LogicalLine) :: tail ->
                                     match checkStatement true (Some sc) mkR childLoader tenv ll with
                                     | Error d ->
@@ -962,30 +961,13 @@ let rec loadModuleCachedWith
                                         | KType(decl, validator) ->
                                             declaredTypes[decl.Name] <- (ll.Head, false)
 
-                                            go
-                                                chk.Env
-                                                sc
-                                                helpers
-                                                implLines
-                                                ((ll, CType(decl, validator)) :: accBody)
-                                                tail
+                                            go chk.Env sc helpers ((ll, CType(decl, validator)) :: accBody) tail
                                         | KImport lm ->
                                             for tn in lm.TypeNames do
                                                 if not (declaredTypes.ContainsKey tn) then
                                                     declaredTypes[tn] <- (ll.Head, true)
 
-                                            go chk.Env sc helpers implLines ((ll, CImport lm) :: accBody) tail
-                                        | KSig(name, sd) ->
-                                            // the sig binds nothing yet [D:module-signatures];
-                                            // the paired implementation is the value
-                                            let sc' = {
-                                                sc with
-                                                    Pending = Map.add name sd sc.Pending
-                                                    Signed = Set.add name sc.Signed
-                                                    SigLines = Map.add name sd.Line sc.SigLines
-                                            }
-
-                                            go chk.Env sc' helpers implLines accBody tail
+                                            go chk.Env sc helpers ((ll, CImport lm) :: accBody) tail
                                         | KLet _
                                         | KLetPat _ when runsNow.IsSome -> at ll.Head 1 (commandAtImport runsNow.Value)
                                         | KLet(name, _, _) when eagerHelper.IsSome ->
@@ -1005,15 +987,8 @@ let rec loadModuleCachedWith
 
                                             let sc' = {
                                                 sc with
-                                                    Pending = Map.remove name sc.Pending
                                                     Implemented = Set.add name sc.Implemented
                                             }
-
-                                            let implLines' =
-                                                if Set.contains name sc.Signed && chk.Export.IsNone then
-                                                    (name, ll.Head) :: implLines
-                                                else
-                                                    implLines
 
                                             moduleUnused.Feed ll chk
 
@@ -1021,7 +996,6 @@ let rec loadModuleCachedWith
                                                 chk.Env
                                                 sc'
                                                 (Check.recordCommandBinding helpers name te)
-                                                implLines'
                                                 ((ll, CLet(name, te)) :: accBody)
                                                 tail
                                         | KLetPat(pat, schemes, te) ->
@@ -1033,7 +1007,7 @@ let rec loadModuleCachedWith
                                             }
 
                                             moduleUnused.Feed ll chk
-                                            go chk.Env sc' helpers implLines ((ll, CLetPat(pat, te)) :: accBody) tail
+                                            go chk.Env sc' helpers ((ll, CLetPat(pat, te)) :: accBody) tail
                                         | KModule _ ->
                                             at ll.Head 1 "a file has at most one 'module' marker, and it comes first"
                                         | KCmd _
@@ -1043,59 +1017,28 @@ let rec loadModuleCachedWith
                                                 1
                                                 "a module declares only — 'type' and 'let', no commands or bare expressions"
 
-                            match go baseTenv SigContext.empty Map.empty [] [] rest with
+                            match go baseTenv SigContext.empty Map.empty [] rest with
                             | Error e -> Error e
-                            | Ok(finalTenv, sc, implLines, moduleBody) ->
-                                // sig without impl = check error at the sig
-                                // [D:module-signatures]; impl without sig = private
-                                let orphan =
-                                    sc.Pending |> Map.toList |> List.sortBy (fun (_, sd) -> sd.Line) |> List.tryHead
-
-                                // a signed member's /// doc belongs on the signature
-                                // (one home) [D:module-signatures]
-                                let docOnImpl =
-                                    lazy
-                                        (docAttachments rawLines
-                                         |> List.tryPick (fun d ->
-                                             implLines
-                                             |> List.tryFind (fun (_, implLine) -> d.Line = implLine)
-                                             |> Option.map (fun (n, _) -> n, d)))
-
+                            | Ok(finalTenv, sc, moduleBody) ->
                                 let mutable deadPrivate = None
 
                                 let lawError =
-                                    match orphan with
-                                    | Some(name, sd) ->
-                                        Some(
-                                            sd.Line,
-                                            sd.Col,
-                                            $"signature without implementation — no 'let {name} … = …' follows in this module"
-                                        )
-                                    | None ->
-                                        match docOnImpl.Value with
-                                        | Some(name, d) ->
-                                            Some(
-                                                max 1 (d.Line - List.length d.Doc),
-                                                1,
-                                                $"'{name}' is signed, and its /// doc belongs on the signature — move it above 'let {name} : …' (one doc home)"
-                                            )
-                                        | None when not sigContract ->
-                                            // a binder a member's body never reads refuses the
-                                            // module [D:unused-bindings]; an unsigned member the
-                                            // module never reads refuses it at the importer —
-                                            // its test file may be what reads it, and that
-                                            // import alone goes through [D:test-sees-private]
-                                            let dead, rest =
-                                                moduleUnused.Flush sc.Signed true
-                                                |> List.partition (fun f -> f.UPrivateMember)
+                                    if not sigContract then
+                                        // a binder a member's body never reads refuses the
+                                        // module [D:unused-bindings]; an unexported member the
+                                        // module never reads refuses it at the importer —
+                                        // its test file may be what reads it, and that
+                                        // import alone goes through [D:test-sees-private]
+                                        let dead, rest =
+                                            moduleUnused.Flush sc.Signed true
+                                            |> List.partition (fun f -> f.UPrivateMember)
 
-                                            deadPrivate <-
-                                                dead
-                                                |> List.tryHead
-                                                |> Option.map (fun f -> f.ULine, f.UCol, f.UMessage)
+                                        deadPrivate <-
+                                            dead |> List.tryHead |> Option.map (fun f -> f.ULine, f.UCol, f.UMessage)
 
-                                            rest |> List.tryHead |> Option.map (fun f -> f.ULine, f.UCol, f.UMessage)
-                                        | None -> None
+                                        rest |> List.tryHead |> Option.map (fun f -> f.ULine, f.UCol, f.UMessage)
+                                    else
+                                        None
 
                                 match lawError with
                                 | Some(l, c, msg) -> at l c msg
@@ -1113,9 +1056,9 @@ let rec loadModuleCachedWith
                                                 |> Option.map (fun d -> decl.Name, d)
                                             | _ -> None)
 
-                                    // the export split [D:module-signatures]: the signature
-                                    // is the export — signed members and declared types'
-                                    // constructors cross; unsigned members stay private
+                                    // the export split [D:pub-let]: `pub let` is the
+                                    // export — exported members and declared types'
+                                    // constructors cross; the other members stay private
                                     // (carried for the import-of-private error only)
                                     // only a `pub` type crosses [D:pub-types]: its
                                     // name, its definition and its cases
