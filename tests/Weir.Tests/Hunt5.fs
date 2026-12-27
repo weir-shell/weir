@@ -311,7 +311,7 @@ let hunt5Tests =
                     Expect.equal
                         (rename lib libLines 7 10 "Carton" |> Result.map (List.map fst))
                         (Ok [ "lib.weir"; "main.weir"; "sub/other.weir" ])
-                        "a type: its pins, its signature and an importer's declaration"
+                        "a type: its annotations, its signature and an importer's declaration"
 
                     match rename lib libLines 7 10 "Crate" with
                     | Error m ->

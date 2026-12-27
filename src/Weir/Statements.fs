@@ -140,7 +140,7 @@ and LoadedModule = {
     Members: (string * Scheme) list
     // unexported members [D:pub-let]: never resolvable from an
     // importer — carried so the import-of-private error can name
-    // the type the 'pub let' pins
+    // the type the 'pub let' annotations
     PrivateMembers: (string * Scheme) list
     // a private type's name, or a private union's case -> its type
     // [D:pub-types]
@@ -504,9 +504,9 @@ let discardError (ty: Ty) : string option =
 // physical spans computed inside. Every consumer (runner, REPL, -e,
 // check/LSP, the oracle mirror) calls this and only renders.
 
-// an exported member's signature [D:pub-let] — what its `pub let` pins
+// an exported member's signature [D:pub-let] — what its `pub let` annotations
 // spell. Line/Col are the member's own physical site; Scheme is the
-// pinned type generalized (the body's check refines its Cs).
+// annotated type generalized (the body's check refines its Cs).
 type MemberSig = {
     Ty: Ty
     Scheme: Scheme
@@ -1143,7 +1143,7 @@ let withInternals (lm: LoadedModule) : LoadedModule = {
 }
 
 // the file's private types a type reaches [D:pub-types]
-// the type a `pub let`'s pins spell [D:pub-let]: every parameter and
+// the type a `pub let`'s annotations spell [D:pub-let]: every parameter and
 // the result carry one. Error names what is missing, at its span when
 // it has one
 let private pubLetSig (value: Expr) : Result<Ty, Span option * string> =
@@ -1159,13 +1159,13 @@ let private pubLetSig (value: Expr) : Result<Ty, Span option * string> =
         | ELambdaPat(pat, body) -> lambdas body (Choice2Of2 pat :: acc)
         | _ -> List.rev acc, e
 
-    let rec pins (e: Expr) (acc: Map<string, Ty>) =
+    let rec annotations (e: Expr) (acc: Map<string, Ty>) =
         match e.Kind with
-        | EPin({ Kind = EVar n }, ty, _, Some rest) -> pins rest (Map.add n ty acc)
+        | EAnnot({ Kind = EVar n }, ty, _, Some rest) -> annotations rest (Map.add n ty acc)
         | _ -> acc, e
 
     let ps, body = lambdas value []
-    let pinned, inner = pins body Map.empty
+    let annotated, inner = annotations body Map.empty
 
     let needs (n: string) =
         $"the parameter '{n}' has no type — write ({n}: <type>)"
@@ -1174,7 +1174,7 @@ let private pubLetSig (value: Expr) : Result<Ty, Span option * string> =
         match p with
         | Choice1Of2("()", _) -> Ok TUnit
         | Choice1Of2(n, span) ->
-            match Map.tryFind n pinned with
+            match Map.tryFind n annotated with
             | Some ty -> Ok ty
             | None -> Error(Some span, needs n)
         | Choice2Of2 { PKind = PTuple parts; PSpan = span } ->
@@ -1184,15 +1184,18 @@ let private pubLetSig (value: Expr) : Result<Ty, Span option * string> =
                     match acc, part.PKind with
                     | Error e, _ -> Error e
                     | Ok tys, PVar n ->
-                        match Map.tryFind n pinned with
+                        match Map.tryFind n annotated with
                         | Some ty -> Ok(ty :: tys)
                         | None -> Error(Some part.PSpan, needs n)
                     | Ok _, _ ->
-                        Error(Some span, "a parameter that is a pattern has no type — name it and pin it: (x: <type>)"))
+                        Error(
+                            Some span,
+                            "a parameter that is a pattern has no type — name it and annotate it: (x: <type>)"
+                        ))
                 (Ok [])
             |> Result.map (List.rev >> TTuple)
         | Choice2Of2 pat ->
-            Error(Some pat.PSpan, "a parameter that is a pattern has no type — name it and pin it: (x: <type>)")
+            Error(Some pat.PSpan, "a parameter that is a pattern has no type — name it and annotate it: (x: <type>)")
 
     let tys = ps |> List.map paramTy
 
@@ -1205,7 +1208,7 @@ let private pubLetSig (value: Expr) : Result<Ty, Span option * string> =
 
     match firstMissing, inner.Kind with
     | Some e, _ -> Error e
-    | None, EPin(_, result, _, None) ->
+    | None, EAnnot(_, result, _, None) ->
         Ok(
             List.foldBack
                 (fun t rest ->
@@ -1525,22 +1528,22 @@ let rec private checkStatementCore
 
             let ps, res = split ty
 
-            let pin (t: Ty) =
+            let annotation (t: Ty) =
                 match t with
                 | TFun _ -> $"({formatTy t})"
                 | t -> formatTy t
 
             let head =
                 ps
-                |> List.mapi (fun i t -> if t = TUnit then " ()" else $" (a{i + 1}: {pin t})")
+                |> List.mapi (fun i t -> if t = TUnit then " ()" else $" (a{i + 1}: {annotation t})")
                 |> String.concat ""
 
             let msg =
                 match sigCtx with
                 | Some _ ->
-                    $"'let {name} : …' exports nothing — a member exports with 'pub let', its pins spelling the type: write 'pub let {name}{head} : {formatTy res} = …' where '{name}' is defined"
+                    $"'let {name} : …' exports nothing — a member exports with 'pub let', which annotates its types: write 'pub let {name}{head} : {formatTy res} = …' where '{name}' is defined"
                 | None ->
-                    $"'let {name} : …' binds nothing — a script infers its types: drop the line, or pin the binding itself (let {name}{head} : {formatTy res} = …)"
+                    $"'let {name} : …' binds nothing — a script infers its types: drop the line, or annotate the binding itself (let {name}{head} : {formatTy res} = …)"
 
             Error(typedAt StmtTag.Let nameSpan msg)
         | Ok(SLetPat({ PKind = PWildcard } as pat, _)) when gateExprs ->
@@ -1600,7 +1603,7 @@ let rec private checkStatementCore
 
             let tenv = Check.withAnonDefs tenv e
 
-            // `pub let` [D:pub-let]: the pins spell the signature, and the
+            // `pub let` [D:pub-let]: the annotations spell the signature, and the
             // statement is its own export
             let pubSig: Result<(MemberSig * TypeEnv) option, StmtDiag> =
                 if not (Text.RegularExpressions.Regex.IsMatch(ll.Text, @"^\s*pub\s+let\s")) then
@@ -1662,9 +1665,9 @@ let rec private checkStatementCore
 
                 match export with
                 | Some sd ->
-                    // check-against-sig [D:pub-let]: the pinned types flow
+                    // check-against-sig [D:pub-let]: the annotated types flow
                     // into the body's checking; the exported scheme is the
-                    // pins' (plus the body's constraint residue)
+                    // annotations' (plus the body's constraint residue)
                     let sigErrAt (span: Span) msg =
                         Error {
                             typedAt StmtTag.Let span msg with
@@ -1690,8 +1693,8 @@ let rec private checkStatementCore
                                 | ELambdaPat(_, b)
                                 | ELet(_, _, _, b)
                                 | ELetPat(_, _, b)
-                                | EPin(_, _, _, Some b)
-                                | EPin(b, _, _, None)
+                                | EAnnot(_, _, _, Some b)
+                                | EAnnot(b, _, _, None)
                                 | ESeq(_, b) -> endsInCommand b
                                 | ECmd _ -> true
                                 | EPipe(_, stage) ->

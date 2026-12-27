@@ -26,7 +26,7 @@ Dogfooding resumes after Session 1 and continues throughout.
   migration to Option written down now** — the seq idiom must not accrete
   into case law.
 - **String argument order: data-last, curried.** Needle/pattern first,
-  subject last: `contains : string -> string -> bool`. Rationale (pin in the
+  subject last: `contains : string -> string -> bool`. Rationale (annot in the
   doc): partial application yields point-free pipeline predicates —
   `where (contains "error")`, `where (startsWith "fix:")` — no lambda. This
   is the decision that compounds; do not ship any string builtin data-first.

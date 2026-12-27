@@ -2234,23 +2234,23 @@ let private memberOccurrences
                         if not (dotted || isFieldWord text jc t.Length || isCaseWord text jc) then
                             add t (MemberKey(t, None)) false (Some jc)
 
-        // a pin's type [D:type-pins] leaves no typed node: the statement is
-        // read again for where its pins stand, and each is a type's text
-        let pinRefs () =
+        // an annotation's type [D:type-annotations] leaves no typed node: the statement is
+        // read again for where its annotations stand, and each is a type's text
+        let annotRefs () =
             if text.Contains ':' && declared.Count > 0 then
                 match Parser.parseLine (Statements.assumeResolver chk.Env) text with
                 | Ok stmt ->
-                    let rec pins (e: Ast.Expr) =
+                    let rec annotations (e: Ast.Expr) =
                         (match e.Kind with
-                         | Ast.EPin(_, _, at, _) -> typeRefs (at.Start.Col - 1) (at.End.Col - 1) []
+                         | Ast.EAnnot(_, _, at, _) -> typeRefs (at.Start.Col - 1) (at.End.Col - 1) []
                          | _ -> ())
 
-                        Ast.exprChildren e |> List.iter pins
+                        Ast.exprChildren e |> List.iter annotations
 
                     match stmt with
                     | Ast.SLet(_, e)
                     | Ast.SLetPat(_, e)
-                    | Ast.SExpr e -> pins e
+                    | Ast.SExpr e -> annotations e
                     | _ -> ()
                 | Error _ -> ()
 
@@ -2304,10 +2304,10 @@ let private memberOccurrences
         | Statements.KLetPat(pat, _, te) ->
             walkPat (Some te.Ty) pat
             walk te
-            pinRefs ()
+            annotRefs ()
         | _ ->
             teOf chk |> Option.iter walk
-            pinRefs ()
+            annotRefs ()
 
     List.ofSeq found, List.ofSeq rows
 
@@ -2937,7 +2937,7 @@ let private importerSites (imp: Importer) (sym: ModuleSymbol) : (int * int * int
                 None)
 
     // a type is named behind the alias wherever a type is written — a
-    // declaration's field, a signature, a pin: every `Alias.Type` in the
+    // declaration's field, a signature, an annotation: every `Alias.Type` in the
     // file's code that is not the value of that name (a case spelled
     // like its type)
     let typed =
@@ -4125,8 +4125,8 @@ let rec private lastParam (te: Check.TypedExpr) : (Span * Ty) option =
 /// inlay hints for the physical lines [fromLine, toLine] (1-based)
 /// [D:inlay-hints]: a binder's type after the binder, a parameter's
 /// after the parameter (Kind 2), a function's return type before its
-/// `=`, each the type hover shows there — never where a pin already
-/// writes the type [D:type-pins], never on `()`,
+/// `=`, each the type hover shows there — never where an annotation already
+/// writes the type [D:type-annotations], never on `()`,
 /// `_` or a pattern binder, never off a sentinel type, and only where
 /// the word sits verbatim at its physical home (verbatimAt). A failed
 /// statement hints nothing; its neighbours still do.
@@ -4168,13 +4168,13 @@ let inlayHintsFor
                 PaddingRight = padRight
             }
 
-    // a pin written at the logical column [D:type-pins]: the type is
+    // an annotation written at the logical column [D:type-annotations]: the type is
     // already there, so a hint would say it twice
-    let pinnedAt (ll: Assemble.LogicalLine) (jcol: int) (word: string) (kind: int) =
+    let annotatedAt (ll: Assemble.LogicalLine) (jcol: int) (word: string) (kind: int) =
         let rest =
             ll.Text.Substring(min ll.Text.Length (max 0 (jcol - 1 + word.Length))).TrimStart()
 
-        // a parameter's pin sits inside its parentheses; a `:` after a
+        // a parameter's annotation sits inside its parentheses; a `:` after a
         // bare parameter is the result's
         let opened = ll.Text.Substring(0, max 0 (jcol - 1)).TrimEnd().EndsWith "("
 
@@ -4182,7 +4182,7 @@ let inlayHintsFor
 
     // after the word at the logical column, when it is verbatim there
     let afterWord (ll: Assemble.LogicalLine) (jcol: int) (word: string) (ty: Ty) (kind: int) =
-        if word <> "()" && word <> "_" && not (pinnedAt ll jcol word kind) then
+        if word <> "()" && word <> "_" && not (annotatedAt ll jcol word kind) then
             verbatimAt raw ll jcol word.Length
             |> Option.iter (fun (l, c) -> place l (c + word.Length) ty kind false false)
 
@@ -4195,12 +4195,12 @@ let inlayHintsFor
             | Some(pspan, ret) ->
                 let eq = ll.Text.IndexOf('=', pspan.End.Col - 1)
 
-                // a pinned result sits between the last parameter and the `=`
-                let pinned =
+                // an annotated result sits between the last parameter and the `=`
+                let annotated =
                     eq >= 0
                     && ll.Text.Substring(pspan.End.Col - 1, eq - (pspan.End.Col - 1)).Contains ':'
 
-                if eq >= 0 && eq + 1 < bodyStart && not pinned then
+                if eq >= 0 && eq + 1 < bodyStart && not annotated then
                     verbatimAt raw ll (eq + 1) 1
                     |> Option.iter (fun (l, c) -> place l c ret 1 false true)
             | None -> ()

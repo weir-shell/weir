@@ -4395,7 +4395,7 @@ let private statement (st: St) : Stmt =
         typeDecl st
     elif keywordAhead st "let" then
         letStmt st
-    // `pub let` carries pins, which this parser leaves to the other
+    // `pub let` carries annotations, which this parser leaves to the other
     // [D:pub-let]
     elif pubAhead st "let" then
         refuse st

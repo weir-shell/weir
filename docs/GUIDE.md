@@ -481,7 +481,7 @@ print (apply (fun n -> n + 1) 1)
 
 There's one case where inference gives up: `+` between two values of
 unknown type, since it could be int, float or string addition. Say
-which with a type pin:
+which with a type annotation:
 
 ```weir
 let add (a: int) b = a + b
@@ -489,10 +489,10 @@ let join a b : string = a + b
 print $"{add 1 2} {join "x" "y"}"
 ```
 
-A pin goes on a parameter's name, `(a: int)`, before a binding's `=`,
+An annotation goes on a parameter's name, `(a: int)`, before a binding's `=`,
 `let n: int = …`, or after the parameters for the result,
 `let f x : int = …`. It is a hint to inference and a check: a value
-that disagrees is an error at the pin. Most code needs none.
+that disagrees is an error at the annotation. Most code needs none.
 
 A `()` parameter makes a function that takes no input:
 `let cleanup () = ...` runs when you call `cleanup ()`, and
@@ -2708,8 +2708,8 @@ can be used by importers, and it states all its types.
 - A plain `let` is private to the module, and its type is inferred as
   usual. Importing a private member is an error that tells you to
   write `pub let`, and shows the inferred type.
-- A `pub let` pins every parameter and its result
-  (`pub let version : string = "1.0"` for a value). A missing pin is
+- A `pub let` annotates every parameter and its result
+  (`pub let version : string = "1.0"` for a value). A missing annotation is
   an error that names it and shows the type the checker infers.
 - Put `///` docs directly above the `pub let`.
 - `pub type` exports a type; a plain `type` is private to the module.

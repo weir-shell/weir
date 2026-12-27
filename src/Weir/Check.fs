@@ -684,14 +684,14 @@ type private Ctx = {
     // block continues; None = the failure propagates, as every
     // reporting consumer needs
     mutable Recovered: (TypeError * Span) list option
-    // a pin's type variables [D:type-pins]: one unification variable per
+    // an annotation's type variables [D:type-annotations]: one unification variable per
     // name for the statement, so `(a: 'x) (b: 'x)` are one type
-    PinVars: System.Collections.Generic.Dictionary<string, Ty>
+    AnnotVars: System.Collections.Generic.Dictionary<string, Ty>
 }
 
-// a pin's type, names resolved and checked: validateSigTy's, set where
-// that is defined [D:type-pins]
-let private pinTy: (TypeEnv -> Span -> Ty -> Result<TypeEnv * Ty, TypeError>) ref =
+// an annotation's type, names resolved and checked: validateSigTy's, set where
+// that is defined [D:type-annotations]
+let private annotTy: (TypeEnv -> Span -> Ty -> Result<TypeEnv * Ty, TypeError>) ref =
     ref (fun env _ ty -> Ok(env, ty))
 
 // exhaustion carries whether type size is actually in evidence — the
@@ -722,7 +722,7 @@ let private newCtx () = {
     AddsOpen = Map.empty
     SumsOpen = Map.empty
     Recovered = None
-    PinVars = System.Collections.Generic.Dictionary()
+    AnnotVars = System.Collections.Generic.Dictionary()
 }
 
 let private freshName (ctx: Ctx) (prefix: string) : string =
@@ -1822,8 +1822,8 @@ let rec divergesTo (x: Expr) : bool =
     | ESeq(_, b)
     | ELet(_, _, _, b)
     | ELetPat(_, _, b)
-    | EPin(_, _, _, Some b)
-    | EPin(b, _, _, None)
+    | EAnnot(_, _, _, Some b)
+    | EAnnot(b, _, _, None)
     | EWithin(_, _, _, _, b)
     | EAlways(b, _)
     | EHold b
@@ -5161,9 +5161,9 @@ let rec private infer (ctx: Ctx) (env: TypeEnv) (expr: Expr) : Result<TypedExpr,
                 Span = expr.Span
             }
         }
-    | EPin(subject, ty, at, rest) ->
+    | EAnnot(subject, ty, at, rest) ->
         result {
-            let! env, tsubject = pinned ctx env subject ty at
+            let! env, tsubject = annotated ctx env subject ty at
 
             match rest with
             | None -> return tsubject
@@ -6777,20 +6777,20 @@ let rec private infer (ctx: Ctx) (env: TypeEnv) (expr: Expr) : Result<TypedExpr,
                             | TNamed(_, args) -> List.exists hasRow args
                             | _ -> false
 
-                        // a row type has no pin spelling: suggesting
+                        // a row type has no annotation spelling: suggesting
                         // one would hand over a line that does not parse
                         if hasRow priv.Ty then
                             return!
                                 err
                                     fieldSpan
-                                    ($"'{m}.{field}' is module-private — to export it, declare the record it reads as a type and write 'pub let {field} …' in the module, its pins naming that type "
-                                     + $"(its inferred type reads fields of any record, which a pin cannot spell){hint}")
+                                    ($"'{m}.{field}' is module-private — to export it, declare the record it reads as a type and write 'pub let {field} …' in the module, naming that type in its annotations "
+                                     + $"(its inferred type reads fields of any record, which an annotation cannot spell){hint}")
                         else
                             return!
                                 err
                                     fieldSpan
                                     ($"'{m}.{field}' is module-private — write 'pub let {field} …' in the module to export it, "
-                                     + $"its pins spelling {formatEchoTy priv.Ty}{hint}")
+                                     + $"annotated as {formatEchoTy priv.Ty}{hint}")
                     | None ->
                         let hint = didYouMean field (Map.keys members)
                         return! err fieldSpan $"module {m} has no member '{field}'{hint}"
@@ -8095,9 +8095,9 @@ and private jsonPayload (ctx: Ctx) (env: TypeEnv) (arg: Expr) : Result<TypedExpr
         }
     }
 
-// a pin [D:type-pins]: the subject is inferred, then held to the pinned
-// type; a disagreement is reported at the pin, in the pin's words
-and private pinned
+// an annotation [D:type-annotations]: the subject is inferred, then held to the annotated
+// type; a disagreement is reported at the annotation, in the annotation's words
+and private annotated
     (ctx: Ctx)
     (env: TypeEnv)
     (subject: Expr)
@@ -8107,11 +8107,11 @@ and private pinned
     let rec inst (t: Ty) : Ty =
         match t with
         | TVar v ->
-            match ctx.PinVars.TryGetValue v with
+            match ctx.AnnotVars.TryGetValue v with
             | true, fresh -> fresh
             | _ ->
                 let fresh = TVar(freshName ctx "p")
-                ctx.PinVars[v] <- fresh
+                ctx.AnnotVars[v] <- fresh
                 fresh
         | TFun(a, b) -> TFun(inst a, inst b)
         | TSeq t -> TSeq(inst t)
@@ -8120,7 +8120,7 @@ and private pinned
         | t -> t
 
     result {
-        let! env, ty = pinTy.Value env at ty
+        let! env, ty = annotTy.Value env at ty
         let ty = inst ty
         let! tsubject = infer ctx env subject
 
@@ -8128,7 +8128,7 @@ and private pinned
         | Ok() -> return env, tsubject
         | Error _ ->
             // a body ending in a command returns its output where the
-            // pin says unit [D:pub-let]
+            // annotation says unit [D:pub-let]
             let rec endsInCommand (x: Expr) =
                 match x.Kind with
                 | ELet(_, _, _, b)
@@ -8147,11 +8147,11 @@ and private pinned
                     err
                         at
                         "the type written here is unit, but the last line is a command, so the value is its output (seq<string>) — end the body with `()`"
-            | pinned, actual ->
+            | annotated, actual ->
                 return!
                     err
                         at
-                        $"the type written here is {formatTy pinned}, but the value is {formatTy actual} — change one of them"
+                        $"the type written here is {formatTy annotated}, but the value is {formatTy actual} — change one of them"
     }
 
 and private inferPlanBody (ctx: Ctx) (env: TypeEnv) (body: Expr) : Result<TypedExpr, TypeError> =
@@ -8540,8 +8540,8 @@ and armTail (e: Expr) : Expr =
             Kind = ELet(n, ns, v, armTail b)
             Span = e.Span
           }
-        | EPin(s, ty, at, Some b) -> {
-            Kind = EPin(s, ty, at, Some(armTail b))
+        | EAnnot(s, ty, at, Some b) -> {
+            Kind = EAnnot(s, ty, at, Some(armTail b))
             Span = e.Span
           }
         // a statement-position match arms each arm's tail
@@ -8572,7 +8572,7 @@ and private tailArms (e: Expr) : bool =
         | EAlways(b, _)
         | EHold b
         | ELet(_, _, _, b)
-        | EPin(_, _, _, Some b) -> tailArms b
+        | EAnnot(_, _, _, Some b) -> tailArms b
         | EMatch(_, arms) -> arms |> List.exists (fun (_, _, b) -> tailArms b)
         | EIf(_, t, Some els) -> tailArms t || tailArms els
         | _ -> false)
@@ -8879,10 +8879,10 @@ and private check (ctx: Ctx) (env: TypeEnv) (expr: Expr) (expected: Ty) : Result
         }
     | ELambda _, (TInt | TStr | TBool | TSeq _ | TNamed _ as t) ->
         err expr.Span $"expected {formatTy t}, got a function"
-    // a parameter's pin stands before the body, which keeps the demand
-    | EPin(subject, ty, at, Some rest), _ ->
+    // a parameter's annotation stands before the body, which keeps the demand
+    | EAnnot(subject, ty, at, Some rest), _ ->
         result {
-            let! env, _ = pinned ctx env subject ty at
+            let! env, _ = annotated ctx env subject ty at
             return! check ctx env rest expected
         }
     | ELet(name, nameSpan, value, body), _ ->
@@ -9074,7 +9074,7 @@ let private resolvePendingSplices (ctx: Ctx) (env: TypeEnv) (generic: Set<string
         | Some(_, (span, _)) ->
             err
                 span
-                "cannot infer the operand types of '+': it adds ints, floats and strings, and nothing here says which — pin a type: on a parameter, `(x: int)`, or on the result, `let f a b : int = …`"
+                "cannot infer the operand types of '+': it adds ints, floats and strings, and nothing here says which — annotate one: a parameter, `(x: int)`, or the result, `let f a b : int = …`"
         | None -> resolvePendingSplicesCore ctx env generic)
 
 // List.map that hands back `xs` itself when `f` changed no element
@@ -10654,7 +10654,7 @@ let validateSigTy (env: TypeEnv) (span: Span) (ty: Ty) : Result<TypeEnv * Ty, Ty
         let env = withDefList env (pendingAnonRecords ())
         validateTy env "" 0 (tyVars ty) span ty |> Result.map (fun () -> env, ty))
 
-pinTy.Value <- validateSigTy
+annotTy.Value <- validateSigTy
 
 // registered attribute names [D:attributes]: unknown names are check
 // errors; registered-but-unconsumed is legal-and-inert. Validation

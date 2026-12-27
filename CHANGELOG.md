@@ -20,11 +20,11 @@
   `pub let tag (v: string) : unit =` over a last line `git tag $v` is
   refused with "its last line is a command, so it returns the
   command's output (seq<string>) — end the body with `()`", on any
-  pinned `let`, in a script too. Before, a `pub let` only said the pin
-  and the value disagree.
+  `let` with a result type, in a script too. Before, a `pub let` only
+  said the type and the value disagree.
 - **Importing a private member names `pub let`.** The error was "add
   `let helper : int -> int`"; it is now "write 'pub let helper …' in
-  the module to export it, its pins spelling int -> int".
+  the module to export it, annotated as int -> int".
 - **A failed run names the diagnostic's code.** The first line of a
   check failure at `weir script.weir` now carries the code `weir check`
   prints: `g.weir:2:8: type error [check]:`, `parse error [parse]:`,
@@ -36,7 +36,9 @@
 - **A type that disagrees with its value reads plainly.** "this is
   pinned as int, but it is string — change the pin or the value" is
   now "the type written here is int, but the value is string — change
-  one of them".
+  one of them". The word "pin" is gone from every message and from
+  the docs: a type written on a parameter, a binding or a result is a
+  type annotation, as in other languages.
 - **No inlay hint where the type is already written.** A parameter
   written `(n: int)`, a binding `let n: int = …` and a result
   `: int =` no longer get a hint repeating the type, so a `pub let`
