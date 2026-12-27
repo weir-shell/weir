@@ -3,24 +3,24 @@ name: weir
 description: Write, check and run weir (.weir) scripts. weir is its own typed shell language, not F#, bash or Nushell. Use for any .weir file, for `weir check`, `weir -e`, `weir test`, and for shell-style automation written in weir.
 ---
 
-# Writing weir scripts (weir is NOT F#, NOT bash, NOT Nushell)
+# Writing weir scripts (weir is not F#, not bash, not Nushell)
 
 Every fenced `weir` block below is executed against the AOT binary in CI
-(`ci/skill-doc.sh`); `weir-error` blocks must FAIL. A line here that
+(`ci/skill-doc.sh`); `weir-error` blocks must fail. A line here that
 stops being true fails the build.
 
 ## Files and running
 
 - Shebang `#!/usr/bin/env weir`; extension `.weir`; run `weir file.weir [args]`.
-- `weir -e '<program>'` evaluates a PROGRAM (newlines are statement
-  boundaries, exactly as in a file) and echoes its LAST statement's
+- `weir -e '<program>'` evaluates a program (newlines are statement
+  boundaries, exactly as in a file) and echoes its last statement's
   value — so declarations may precede the expression, but a lone
   declaration is refused. `-e --raw` prints
   the result as `print` would, for shell capture: a string, int,
   float, bool or Uuid bare (`weir -e --raw '1 + 1'` is `2`), a
   seq<string> one per line. A session piped into `weir` exits 1 if
   any line failed.
-- `weir doc <name>` is the MEMBER MANUAL: the signature, edge cases
+- `weir doc <name>` is the member manual: the signature, edge cases
   and an example for a member (`weir doc Seq.fold`), a module's list
   (`weir doc Str`), a type or a form (`weir doc within`), an operator
   (`weir doc '&&'`, `weir doc operators`), an attribute (`weir doc
@@ -35,14 +35,14 @@ stops being true fails the build.
   when nothing changed. `weir lsp` is the language server (stdio), `weir
   dap` the debug adapter an editor's debugger starts.
 - `weir test [paths]` runs every file named `*.test.weir` (a named
-  file whatever its name), each as its OWN process (exit 0 = pass; output
+  file whatever its name), each as its own process (exit 0 = pass; output
   shown on failure; `--timeout`, `--jobs`, `--json`). Exit 1 = a failure,
   3 = no test files; the last line counts files and cases apart. A file may append
   one JSON line per case (`name`, `ok`, optional `message`/`file`/
   `line`/`col`/`ms`) to the file `WEIR_TEST_REPORT` names.
   See docs/tooling.md.
 - `#weir 0.0.106` in a file's head (with the `#sig` lines) names the
-  OLDEST weir release the file runs on; an older weir refuses it at
+  oldest weir release the file runs on; an older weir refuses it at
   that line — check, run and import alike.
 - Command signatures: `weir sig add <tool>` writes
   `.weir/sigs/<tool>.weir`; a `#sig <tool>` line at a script's top
@@ -52,20 +52,20 @@ stops being true fails the build.
   semver`), then `import "weir:<name>" as M`; `weir lock restore` /
   `weir lock verify`; `module`/`sig`/`schema` each have `list`,
   `update`, `remove`. See docs/tooling.md.
-- The whole file typechecks before ANY line runs. A check error = zero
+- The whole file typechecks before any line runs. A check error = zero
   side effects. Iterate until it checks.
-- Comments are `//`, full-line or TRAILING (`let x = 5 // note`) — a
+- Comments are `//`, full-line or trailing (`let x = 5 // note`) — a
   comment needs line start or preceding whitespace, so glued `//` in
   argv (`http://a`) stays data; a bare `//` argv word is a comment
-  (quote it). `//` inside a string is data. A `///` line is a DOC
+  (quote it). `//` inside a string is data. A `///` line is a doc
   comment on the declaration immediately below (let, `type`, field,
   case); on an `Args.load` field its first line is the `--help` text.
   Statements end at the next col-0 line — blank and comment lines are
   transparent inside a statement.
-- Scripts and `-e` are STRICT: every module member is qualified —
+- Scripts and `-e` are strict: every module member is qualified —
   `Seq.map`, `Str.trim`, `Option.defaultValue`, `File.read` — including in
   command pipelines (`|> Seq.map Str.trim`). Bare names (`map`,
-  `where`, `sortBy`) exist in the REPL session ONLY.
+  `where`, `sortBy`) exist in the REPL session only.
   A bare name in a file errors naming the
   qualified spelling, and the LSP offers the rewrite as a code action.
 
@@ -80,7 +80,7 @@ print (show 1)
 ```
 - `Self` holds the script's own facts (script-only — absent in the
   REPL and `-e`): `Self.args : seq<string>`, `Self.stdin :
-  seq<string>` (the whole input, ONE enumeration), `Self.pid`,
+  seq<string>` (the whole input, one enumeration), `Self.pid`,
   `Self.scriptPath` (this file's absolute path; an imported module
   sees its own — `Self.scriptPath |> Path.dir` is dirname-$0),
   `Self.entryPath` (the invoked script's). `Self.prompt "msg?"` reads
@@ -89,16 +89,16 @@ print (show 1)
 ## The statement rule (most important)
 
 - Command lines (`git add -A`, `tar xf x.tgz | ...`) stream their output.
-- EVERY other statement must be unit: bind values (`let x = ...`) or
+- Every other statement must be unit: bind values (`let x = ...`) or
   print them (`expr |> print`). A discarded value is a check error.
 - Effect blocks: same-indent lines sequence (each but the last must be
   unit) — `if clean then` + indented `run`/`print`/`fail` lines works.
-  Explicit form: `e1 ; e2`. `;` binds INTO if/match bodies (block-
-  shaped): to sequence AFTER an if, parenthesize it.
-- `;` does NOT chain commands: in a command line it is a literal argv
+  Explicit form: `e1 ; e2`. `;` binds into if/match bodies (block-
+  shaped): to sequence after an if, parenthesize it.
+- `;` does not chain commands: in a command line it is a literal argv
   word (you get a warning). One command per line.
 - `print` takes string, int, float, bool, `Uuid`, or `seq<string>`. For
-  records, unions, options: AN INTERPOLATION HOLE renders any value
+  records, unions, options: an interpolation hole renders any value
   but a function — `print $"{row}"` (a string hole stays unquoted).
   `show x` is the same text as a string, for point-free positions
   (`Seq.map show`) and Secrets (`show` masks where a hole refuses); it
@@ -139,16 +139,16 @@ let branches = $(git branch) |> Seq.length
 print $"branches: {branches}"
 ```
 
-- An unread `let` binder is a HARD CHECK ERROR —
+- An unread `let` binder is a hard check error —
   scripts and module bodies, top-level and block-local, destructured
   names each judged. Binding is exactly how weir silences
   raise-on-nonzero, so `let r = cmd | complete` never read is a
-  SWALLOWED FAILURE. The escape is a `_`-prefixed NAME (`let _r = …` —
-  deliberately unused, still readable); a BARE `_` binder refuses.
-  Rebinding a name whose earlier binding went unread errors AT the
+  swallowed failure. The escape is a `_`-prefixed name (`let _r = …` —
+  deliberately unused, still readable); a bare `_` binder refuses.
+  Rebinding a name whose earlier binding went unread errors at the
   earlier binder, and a module's member without `pub`, unread at
   home, is dead private code — an error naming the `pub let` repair.
-  EXEMPT: function params, match-arm binders,
+  Exempt: function params, match-arm binders,
   `for`/`pfor`/`until`/`within` binders, and `pub let` members.
 
 ```weir-error
@@ -171,7 +171,7 @@ print (f 2)
 - Equality is `==` (never `=`); inequality is `<>` (never `!=`, which is
   a teaching error). `=` is for `let` and record fields only. Negation is
   the word `not` — `!x` is a teaching error. `&&` and `||` are the
-  boolean operators in an EXPRESSION (`if a && not b then …`); only a
+  boolean operators in an expression (`if a && not b then …`); only a
   command line has no `&&` (there: `cmd | and <rest>`).
 - A bare record literal needs a declared type with the exact field set
   (no width subtyping): `{ Host = h; Port = p }` needs
@@ -180,17 +180,17 @@ print (f 2)
   pair with no names, use a tuple instead. Copy-and-update derives:
   `{ r with F = v }` (multi-field `;`-separated; nested `I.X` sugar;
   the source may be an expression — bare match/if need parens).
-  Update never ADDS fields, and a row-typed updater
+  Update never adds fields, and a row-typed updater
   (`let bump r = { r with N = r.N + 1 }`) generalizes to any record
   with the field. A comma between fields is refused (F#
-  silently makes the field a TUPLE there; weir refuses the trap).
-- User GENERICS, F#'s spelling: `type Page<'a> = { items: seq<'a> }`,
+  silently makes the field a tuple there; weir refuses the trap).
+- User generics, F#'s spelling: `type Page<'a> = { items: seq<'a> }`,
   `type Either<'a, 'e> = Left of 'a | Right of 'e`. Use sites infer
-  the instance (`{ items = [1] }` is `Page<int>`); write it in a TYPE
+  the instance (`{ items = [1] }` is `Page<int>`); write it in a type
   position: fields, signatures, annotations and the adapter slot (`from json
-  Page<string>`, `seq<Page<int>>`). REFUSED: a bare generic name in
+  Page<string>`, `seq<Page<int>>`). Refused: a bare generic name in
   the slot (`from json Page`), `from toml`/`xml`/`table`,
-  `Env.load`/`Args.load`, a generic TAGGED union, and `to json` of a
+  `Env.load`/`Args.load`, a generic tagged union, and `to json` of a
   value whose instance is still open (write it at the call site).
 
 ```weir
@@ -212,16 +212,16 @@ q.items |> Seq.iter print
 - Record fields take attributes, F#'s syntax: `[<Short "c">]`,
   `[<NoShort>]`, `[<Default v>]`, `[<Wire "type">]` — `;`-separated
   lists, literal args only. They are check-time data: an attributed
-  record is the same type as a bare one. The name set is CLOSED (an
+  record is the same type as a bare one. The name set is closed (an
   unknown name is a check error with a did-you-mean); attributes
   attach to record fields, union cases and union declarations (a line
-  above `type`). `[<Wire "…">]` names a field's ADAPTER key (reserved
+  above `type`). `[<Wire "…">]` names a field's adapter key (reserved
   words such as `type` ride it): `from`/`to json`/`jsonl`/`yaml` and
-  `Env.load` honour it, `Args.load` REJECTS it. `[<Positional>]`
+  `Env.load` honour it, `Args.load` rejects it. `[<Positional>]`
   marks the one operand at `Args.load` (below). The table:
   docs/reference/lexical.md#attributes.
-- `[<Ord n>]` on a record FIELD or union CASE gives the type an
-  ORDER: it then sorts (`Seq.sort`, `sortBy` keys, `min`/`max`) and
+- `[<Ord n>]` on a record field or union case gives the type an
+  order: it then sorts (`Seq.sort`, `sortBy` keys, `min`/`max`) and
   compares with `<`/`>` by its numbered members in ascending `n` (a
   union by case position, then payload). Unnumbered record fields
   take no part; a union numbers every case or none; a numbered member
@@ -260,22 +260,22 @@ print args.Target
 ```
 
 - Union cases carry tuple payloads for multi-value: `Case of int * string`;
-  match with `| Case (n, s) ->`. A case name declared by TWO in-scope unions
-  is AMBIGUOUS at any bare use — a check error naming both types, never
-  last-wins; rename one. PATTERNS are unaffected: a
+  match with `| Case (n, s) ->`. A case name declared by two in-scope unions
+  is ambiguous at any bare use — a check error naming both types, never
+  last-wins; rename one. Patterns are unaffected: a
   case in a pattern resolves against the scrutinee's type. Imported unions
   never collide — their cases are not in scope bare. A pattern names an
-  imported case bare OR qualified —
+  imported case bare or qualified —
   `| X.Case v ->`, `let (X.W w) = …`, `fun (X.W w) -> …`, nested too; the
   qualifier is the import's name and must match the value's type.
-- A VALIDATED TYPE is a single-case union with an indented `validate
-  <binder> = <expr>` block: the body returns UNIT, checks only (`if …
-  then fail …`), refuses by RAISING and cannot change the value. The
-  case then NEVER constructs: the one way in is the derived `T.create
+- A validated type is a single-case union with an indented `validate
+  <binder> = <expr>` block: the body returns unit, checks only (`if …
+  then fail …`), refuses by raising and cannot change the value. The
+  case then never constructs: the one way in is the derived `T.create
   : payload -> T` (`Email.create "a@b"`, `Mail.Email.create` across a
   module), which raises validate's message — `|> try result` for a
   Result; no `tryCreate`. Patterns read it anywhere (`let (Email raw)
-  = e`). `validate` is PURE (`fail` is fine). Every boundary runs it:
+  = e`). `validate` is pure (`fail` is fine). Every boundary runs it:
   the `from` adapters (the error names the path), `Args.load`/
   `Env.load` (a usage error); the `to` adapters write the payload.
   See docs/reference/types.md#validated-types.
@@ -298,7 +298,7 @@ type Email = Email of string
     validate s = if not (Str.contains "@" s) then fail "no @"
 let e = Email "x" // 'Email' is validated — build it with Email.create (it raises when validate refuses; `|> try result` for a Result)
 ```
-- A FUNCTION TYPE is writable in any type position: a union payload
+- A function type is writable in any type position: a union payload
   (`Custom of (string -> bool)`), a record field (`{ matches: string
   -> bool }`), a generic arg. `->` is right-associative and looser
   than `*`; parenthesise a function domain. A function-bearing value
@@ -317,13 +317,13 @@ print $"{w}"
   refutable pattern is rejected ("use match"). Type annotations are
   optional, wherever a name is bound: `(x: int)`, `let n: int = …`,
   `let f x : int = …` — a hint to inference and a check. A param-ful
-  let TAKES a command RHS (`let revParse r = git rev-parse $r |>
+  let takes a command RHS (`let revParse r = git rev-parse $r |>
   Seq.exactlyOne`): params shadow PATH inside their own RHS (`^x`
   still forces the binary).
-- Splices are WHOLE argv entries, and argv pieces do not CONCATENATE:
+- Splices are whole argv entries, and argv pieces do not concatenate:
   `--file=$f`, `./dir/$f`, `$root/*`, `--flag="v"`, `"x"y` all
   refuse. Spell `--file $f`, an interp arg `$"--file={f}"`, or
-  `Path.under` for a path. ONE piece joins: a `'…'` literal ENDING a
+  `Path.under` for a path. One piece joins: a `'…'` literal ending a
   plain word — `--format='a b'` is the one argument `--format=a b`.
 
 ```weir-error
@@ -331,25 +331,25 @@ let f = "x"
 echo --file=$f // a splice cannot join a word under construction
 ```
 - `+` on two unknowns waits for the rest of the statement: an anchor
-  ANYWHERE decides it (an operand, the result's use, a later link).
+  anywhere decides it (an operand, the result's use, a later link).
   Nothing deciding it is a check error (int-or-string): annotate one —
   `(x: int)` on a parameter or `let f a b : int = …` on the result.
   The single-typing operators (`- * / % > <`) default to int;
   anchored by an operand, `<`/`>`/`<=`/`>=` also order strings
   (ordinal by code point), bools and `Option`s — whatever `Seq.sort`
   orders. `rec` and `mutable` are reserved words with no meaning. `%`
-  is integer remainder, TRUNCATED like F# (`-7 % 3` is `-1`); a zero
+  is integer remainder, truncated like F# (`-7 % 3` is `-1`); a zero
   divisor raises; floats are refused. `==`, `show` and `Seq.sortBy`
-  ARE generic: `let same x y = x == y` works at any equatable type
+  are generic: `let same x y = x == y` works at any equatable type
   (functions and seqs are rejected at the use site).
 - Literal patterns work (`| 0 ->`, `| "yes" ->`, `| () ->`, nested in
-  constructors) but int/string literals NEVER complete a match alone —
+  constructors) but int/string literals never complete a match alone —
   add a `_`/var arm or it is a hard error. Guards remain legal.
 - Ordinary and `$"…"` strings escape `\"` `\\` `\n` `\t`, `\e` (ESC)
   and `\u{1F600}`; any other backslash is a parse error.
-- Raw strings, both SINGLE-LINE: `@"..."` verbatim (`""` = one
+- Raw strings, both single-line: `@"..."` verbatim (`""` = one
   quote) and `"""..."""` (no escapes; bare `"` fine), plus the raw
-  INTERPOLATED `$"""…{hole}…"""` (no `$@"…"`). In a command line
+  interpolated `$"""…{hole}…"""` (no `$@"…"`). In a command line
   `@"…"` is refused (`@` is argv text there, curl's `@file`): quote
   the whole word or bind and splice.
 
@@ -359,54 +359,54 @@ print $"""say "{v}" with a \ backslash"""
 ```
 
 - The `Regex` pattern matches and extracts in one arm:
-  `| Regex @"(\w+)=(\d+)" (k, v) ->`. The literal is RAW-ONLY
-  (`@"..."` or `"""..."""`), compiled at CHECK time, and the binder
+  `| Regex @"(\w+)=(\d+)" (k, v) ->`. The literal is raw-only
+  (`@"..."` or `"""..."""`), compiled at check time, and the binder
   arity must equal the capture count — `()` for 0, one name for 1, a
-  tuple for n. NAMED groups `(?<x>...)` reject (the binder names
-  them). It is a SEARCH: anchor with `^…$` for a whole match. Groups
-  bind as STRINGS, or a binder carries a TYPE: `| Regex @"(\d+)
+  tuple for n. Named groups `(?<x>...)` reject (the binder names
+  them). It is a search: anchor with `^…$` for a whole match. Groups
+  bind as strings, or a binder carries a type: `| Regex @"(\d+)
   (\S+)" (n: int, wait: Duration) ->` (`string` `int` `float` `bool`
   `Duration` `Size` `Instant`, an enum, a validated type); text that
-  matched but cannot be read RAISES — write `Option<int>` for `None`.
+  matched but cannot be read raises — write `Option<int>` for `None`.
   Regex arms never complete a match. See docs/reference/patterns.md.
 - Regex on the expression side: `Str.isMatch pat s`, `Str.rmatch`
   (the first match's groups, an Option), `Str.rmatchAll` (every
-  match's GROUPS — a pattern with no group yields empty inner seqs),
-  `Str.rreplace` (`$1` groups; `Str.replace` is LITERAL text),
+  match's groups — a pattern with no group yields empty inner seqs),
+  `Str.rreplace` (`$1` groups; `Str.replace` is literal text),
   `Str.rsplit`. Each match has a 5s timeout that raises; on a huge
   input match line by line. The scrape idiom: `Str.rmatchAll pat
   text |> Seq.map Seq.head |> Seq.distinct`.
-- Splitting: `Str.fields s` splits on whitespace RUNS, never an empty
+- Splitting: `Str.fields s` splits on whitespace runs, never an empty
   piece (awk's columns: `l |> Str.fields |> Seq.item 1`);
   `Str.split` keeps empties; `Str.splitOnce sep s : (string,
-  string)` splits at the FIRST separator, tail intact — the
+  string)` splits at the first separator, tail intact — the
   KEY=VALUE / host:port spelling (`let (k, v) = Str.splitOnce "="
   line`; raises when absent, `Str.trySplitOnce` is the Option twin).
 - Hashing and encoding are members: `Str.sha256`, `Str.toBase64`/
   `fromBase64` (text only — binary is `Bytes.fromBase64`),
   `Str.urlEncode`/`urlDecode` (one path segment or query value).
-- `Bytes` is the non-text value, OPT-IN at both ends (commands still
+- `Bytes` is the non-text value, opt-in at both ends (commands still
   produce `seq<string>`, `File.read` still decodes). In:
   `File.readBytes`, `File.readBytesAt offset length path`, `cmd |
   bytes`, `Bytes.fromBase64`/`fromHex`, `Str.toUtf8`. Out:
   `File.writeBytes`, `Bytes.toBase64`/`toHex`, `Str.fromUtf8`.
   `Bytes.length` is a `Size`; `File.sha256 path` hashes a file
   without loading it. `==` is byte equality; `print`, `to json`, argv
-  splices and `Args.load`/`Env.load` REFUSE Bytes; a hole renders a
+  splices and `Args.load`/`Env.load` refuse Bytes; a hole renders a
   summary (`<1.4 MiB>`), never content.
-- Cardinality: `Seq.exactlyOne` asserts ONE element (raises on none
-  and on more) — THE spelling for command output expected to be one
+- Cardinality: `Seq.exactlyOne` asserts one element (raises on none
+  and on more) — the spelling for command output expected to be one
   line (`git rev-parse HEAD |> Seq.exactlyOne`, or `| line`);
-  `Seq.head` silently accepts more. `Seq.take n` TRUNCATES past the
-  end, `Seq.skip n` RAISES.
+  `Seq.head` silently accepts more. `Seq.take n` truncates past the
+  end, `Seq.skip n` raises.
 
-- Floats exist and are FINITE-only: `0.5`, `1e5`, `1.5e-3` (digits
+- Floats exist and are finite-only: `0.5`, `1e5`, `1.5e-3` (digits
   required on both sides of a point — `1.` and `.5` are errors).
-  A non-finite result RAISES (`1.0 / 0.0`, overflow). No implicit
+  A non-finite result raises (`1.0 / 0.0`, overflow). No implicit
   widening: `3 / 2` is int division `1`, `3 / 2.0` is a type error —
-  wrap with `Float.ofInt`. Floats do NOT join
+  wrap with `Float.ofInt`. Floats do not join
   `==`/`Seq.distinct`/`Seq.contains` (check error naming `Float.near
-  a b eps`); they DO sort, print, and interpolate. `show 1.0` =
+  a b eps`); they do sort, print, and interpolate. `show 1.0` =
   `"1.0"`; `Float.parse`/`tryParse` read what show writes. Module:
   `Float.ofInt/toInt/round/abs/near/parse/tryParse` (qualified only).
   `Duration.toSeconds` gives float seconds losslessly. Float fields
@@ -415,19 +415,19 @@ print $"""say "{v}" with a \ backslash"""
   number, quoted `"1.5"` the string; `.nan`/`.inf` reject), Args/Env
   (`--rate 0.5`, `[<Default 0.5>]`).
 - Bytes are `Size` (integer bytes inside): literals `512B`/`1KiB`/
-  `2MiB`/`1GiB`/`1TiB` — binary units ONLY (`1MB` is a teaching
+  `2MiB`/`1GiB`/`1TiB` — binary units only (`1MB` is a teaching
   error; `Size.parse "1MB"` reads it as 10^6 — parse reads foreign
   text). `show` = binary units, one truncated decimal (`1.5 MiB`) — a
-  glance, lossy: there is NO show/parse round trip, and `Size.toBytes`
+  glance, lossy: there is no show/parse round trip, and `Size.toBytes`
   is the exact exit. `+`/`-` between
   sizes, `*`/`/` by int; `Size / Size` errors naming both
   alternatives. `File.size p : Size` — compare directly (`File.size p
   > 10MiB`). Args/Env fields parse (`--max 1.5GiB`, `[<Default
-  10MiB>]`); json/yaml REJECT on their own — declare `[<ByteCount>]
+  10MiB>]`); json/yaml reject on their own — declare `[<ByteCount>]
   sz: Size`, or convert via `Size.toBytes`. No `print`
   (holes render: `$"{sz}"`).
 - Polling an append-only file is `File.readFrom offset path :
-  FileChunk` — the COMPLETE lines from byte `offset`, and `next`, the
+  FileChunk` — the complete lines from byte `offset`, and `next`, the
   offset to resume from (`c.lines |> Seq.map _.line`; start at `0B`).
   See docs/GUIDE.md, "Following a growing file".
 - Time is `Duration` (integer ms inside): literals `500ms`/`30s`/`2m`/
@@ -439,14 +439,14 @@ print $"""say "{v}" with a \ backslash"""
   command). `Args.load`/`Env.load` parse Duration fields and
   `[<Default 30s>]` works; a bare Duration field is refused at
   json/yaml — declare `[<Millis>]`/`[<Seconds>]`. Holes render
-  Durations; command arguments do NOT — pass `Duration.toMillis d` or
-  `show d`. TIMING: `Duration.measure (fun () -> …)` returns `(result,
+  Durations; command arguments do not — pass `Duration.toMillis d` or
+  `show d`. Timing: `Duration.measure (fun () -> …)` returns `(result,
   took)` (end a command inside with `| text`/`| complete` — a capture
   is lazy); `| complete` carries `elapsed`.
-- Absolute time is `Instant`, a POINT on the UTC timeline (no zones,
+- Absolute time is `Instant`, a point on the UTC timeline (no zones,
   no calendar arithmetic). `Instant.now ()`; `Instant.parse` reads
   ISO 8601 (to milliseconds), `Instant.parseWith` named formats (`%Y
-  %m %d %H %M %S` …). `instant - instant` IS a `Duration`; `instant ±
+  %m %d %H %M %S` …). `instant - instant` is a `Duration`; `instant ±
   duration` shifts. Instants sort and compare. `Args.load`/`Env.load`
   parse ISO; json/yaml need the field's encoding: `[<Iso8601>] at:
   Instant`, `[<EpochMs>]`/`[<EpochSec>]` (combine with a wire key as
@@ -457,10 +457,10 @@ print $"""say "{v}" with a \ backslash"""
   `tryParse`. Eq/Show/Ord admit (sort, min, max) but there is no `<`.
   JSON and YAML fields cross as the canonical string; `$id` splices
   into argv; `print` takes one.
-- Secrets are `Secret` (a RENDERING marker, not memory protection):
+- Secrets are `Secret` (a rendering marker, not memory protection):
   `show` renders `***`, and interpolation, `print`, `to json`/`to
-  yaml` REFUSE at check, each naming `Secret.reveal`, the one exit.
-  It DOES splice into argv in the clear (`curl -H $auth`; as an env
+  yaml` refuse at check, each naming `Secret.reveal`, the one exit.
+  It does splice into argv in the clear (`curl -H $auth`; as an env
   value too: `TOKEN=$s cmd`, `within env TOKEN=$s`) while weir's own
   messages mask the word. `==` compares; no ordering. Produced by
   `Env.load`/`Args.load` `Secret` fields, `File.readSecret p`, a
@@ -472,15 +472,15 @@ print $"""say "{v}" with a \ backslash"""
   one runner. Build the request with a constructor per method
   (`Http.get u`, `post`/`put`/`delete`/`patch`/`head`/`options`/
   `query`) and copy-and-update: `Http.send { Http.post u with auth =
-  Bearer tok; body = Json payload }`. Status is DATA (`if resp.status
-  >= 400 then fail …`); only TRANSPORT failure raises. `Http.expect :
+  Bearer tok; body = Json payload }`. Status is data (`if resp.status
+  >= 400 then fail …`); only transport failure raises. `Http.expect :
   HttpRequest -> seq<string>` is the raising read (`curl -sf`): body
   out, raises on non-2xx — `Http.get u |> Http.expect |> from json T`.
   The body is `NoBody`/`Text of string`/`Form of seq<string *
-  string>`/`RawJson of seq<string>`; `Json value` BUILDS a `RawJson`
+  string>`/`RawJson of seq<string>`; `Json value` builds a `RawJson`
   from any value `to json` admits (never `Json (x |> to json)`).
   `auth` is `NoAuth`/`Bearer of Secret`/`Basic of string * Secret`;
-  headers are PAIRS (`seq<string * string>`), read with `resp |>
+  headers are pairs (`seq<string * string>`), read with `resp |>
   Http.header "etag" : Option<string>`; `secretHeaders` for
   credential headers. `url |> Http.withQuery [(k, v)]` encodes a
   query string. `timeout` defaults to 30s; `{ req with insecure =
@@ -492,26 +492,26 @@ print $"""say "{v}" with a \ backslash"""
 - No async/task/await — processes and pipelines are the concurrency
   model. Fan-out: `xs |> Seq.pmap (fun x -> ...)` (parallel, ordered
   results), `Seq.piter` for effects (`pfor x in xs do` is its loop
-  spelling) — for I/O-BOUND arms. The default ceiling is 64 (8 inside
+  spelling) — for I/O-bound arms. The default ceiling is 64 (8 inside
   a worker); `Seq.pmapWith n`/`piterWith n`/`pfirstWith n` set it.
-  Every arm runs even if one fails; the first error BY INPUT ORDER
+  Every arm runs even if one fails; the first error by input order
   rethrows after the join (`exit n` in an arm stops the fan-out).
   Workers fork the session: a `cd` inside one is worker-local. The
-  RACE is `xs |> Seq.pfirst (fun x -> ...)`: the first arm to SUCCEED
+  race is `xs |> Seq.pfirst (fun x -> ...)`: the first arm to succeed
   wins and the losers are killed. See docs/reference/loops.md.
-- A SCOPED background process is `within proc srv = <command>` + an
-  indented block (starting on the NEXT line): the scope IS the
-  lifetime — at every exit the process TREE is killed and reaped.
+- A scoped background process is `within proc srv = <command>` + an
+  indented block (starting on the next line): the scope is the
+  lifetime — at every exit the process tree is killed and reaped.
   There is no `&`. Wait for readiness with `poll timeout=10s
   watch=srv` + `Net.portOpen <port>` as the body (`watch=` fails the
   poll if the child dies). The handle is data: `Proc.pid`/`running`/
   `tail` (its last output)/`wait` (let it finish; the exit code as
   data)/`stop`. The child's output spills to files, never the
-  parent's stdout, and its own exit is DATA — visible through
+  parent's stdout, and its own exit is data — visible through
   `watch=` or `Proc.wait` only. The command takes splices and env
   sigils; pipelines and reifiers refuse (compose inside `sh -c`). See
   docs/reference/scopes.md#proc.
-- A SCOPED HTTP LISTENER is `within serve srv port=8080 handler=route`
+- A scoped HTTP listener is `within serve srv port=8080 handler=route`
   + an indented block: served until the scope exits, the socket
   closed on every path. The `key=value` options are the fields of
   `Server.defaults` (a `ServerConfig`): `bind` (`Server.loopback`,
@@ -519,8 +519,8 @@ print $"""say "{v}" with a \ backslash"""
   (an `Option<int>`; `None` = a free port, read back with
   `Server.port srv`), `maxConcurrent`, `maxQueued`, `bodyTimeout`,
   `maxBody`, `handler`; `within serve srv = cfg` takes the record
-  whole. IN `key=value` OPTIONS A PLAIN VALUE FOR AN `Option` KEY
-  MEANS `Some` (`port=8080`; `retry timeout=2m` likewise) — never in
+  whole. In `key=value` options a plain value for an `Option` key
+  means `Some` (`port=8080`; `retry timeout=2m` likewise) — never in
   a record you write. With no block, `until stopped` directly under
   the head serves until the stop signal. The handler is a plain
   synchronous `HttpServerRequest -> HttpServerResponse` function that
@@ -559,34 +559,34 @@ within serve srv port=8080 handler=route
 until stopped
 ```
 - A bare `within` (no kind) + `always` is the exit discipline alone:
-  the body runs, then the `always` block runs on EVERY exit — normal,
+  the body runs, then the `always` block runs on every exit — normal,
   `fail`, `exit n`, a signal (not `kill -9`). `exit` inside `always`
-  is a check error. When already unwinding, the ORIGINAL error wins.
-  ANY kind takes a trailing `always` too (`within tmp d` + body +
+  is a check error. When already unwinding, the original error wins.
+  Any kind takes a trailing `always` too (`within tmp d` + body +
   `always` + cleanup): it runs inside the scope, the binder in scope.
-- `until stopped` after ANY `within`'s block (it replaces a bare
-  within's `always`) HOLDS the scope until the first INT/TERM/HUP,
+- `until stopped` after any `within`'s block (it replaces a bare
+  within's `always`) holds the scope until the first INT/TERM/HUP,
   then the scope closes by its normal path, the statements after it
   run, and the exit is 0. Order: block, `until stopped`, `always`.
   Refused in `plan` and `pure`. The server/sidecar spelling: `within
   serve srv handler=route` + body, then `until stopped` at the
   `within`'s column.
-- `within lock "path"` holds an ADVISORY file lock for the block
+- `within lock "path"` holds an advisory file lock for the block
   (created if missing, nothing bound); `timeout=30s` bounds the wait
   and exhaustion raises. It excludes across processes and `pmap`
   arms, works with `flock(1)`, and the kernel releases it on any
-  death. On Windows lock a SIDECAR file (`"state.json.lock"`).
-- SIGNALS: SIGINT/TERM/HUP/QUIT close every open scope like a raise
+  death. On Windows lock a sidecar file (`"state.json.lock"`).
+- Signals: SIGINT/TERM/HUP/QUIT close every open scope like a raise
   does (`always` runs, the tmp dir goes, scoped children are killed),
   then weir dies by the signal; a second signal hard-exits. A child
-  that must OUTLIVE the script is a daemon — weir declines nohup. See
+  that must outlive the script is a daemon — weir declines nohup. See
   docs/reference/scopes.md.
-- `pure` + an indented block is the PURITY ASSERTION:
-  the body must reach NO effect — filesystem,
+- `pure` + an indented block is the purity assertion:
+  the body must reach no effect — filesystem,
   commands, network, environment, console, clock, `Self.stdin`, any
   `within` resource — or check refuses, naming the offender at its
   site. `let pure f x = …` is the binding spelling (weir's one
-  post-let modifier; an impure body is a check error). Opt-in ONLY:
+  post-let modifier; an impure body is a check error). Opt-in only:
   nothing outside a `pure` region is ever gated. Conservative: an
   unknown callable (a function-typed param, an import's member)
   forfeits purity — it may refuse a truly-pure body, it never accepts
@@ -607,10 +607,10 @@ print title
 let pure leak p = File.write p ["x"]
 ```
 
-- `readonly` + an indented block is the READ-ONLY ASSERTION, one
-  tier up from `pure`: the body must reach no EXTERNAL MUTATION —
+- `readonly` + an indented block is the read-only assertion, one
+  tier up from `pure`: the body must reach no external mutation —
   file writes/deletes, a command, `cd`, console writes, the mutating
-  HTTP methods, any `within` resource — while AMBIENT READS are fine
+  HTTP methods, any `within` resource — while ambient reads are fine
   (files, `Env`/`Args`, `pwd`, the clock, the `Uuid` generators, GET/
   HEAD/OPTIONS/QUERY requests, `Self.stdin`). A reachable mutation is
   a located check error. Opt-in, its own head — never `within
@@ -625,15 +625,15 @@ let cfg =
 print cfg
 ```
 
-- `plan` + an indented block is the PLAN/APPLY CAPTURE — dry-run as
-  a primitive. The body runs, but its external MUTATIONS (`File`/
-  `Dir`/mutating `Http.send`) are CAPTURED as `Op` values instead of
+- `plan` + an indented block is the plan/apply capture — dry-run as
+  a primitive. The body runs, but its external mutations (`File`/
+  `Dir`/mutating `Http.send`) are captured as `Op` values instead of
   performed, while reads still run. The block yields a `Plan`:
   `Plan.preview` renders lines, `Plan.isEmpty`, `Plan.ops` the
   `seq<Op>`, `Plan.apply` performs in order (not transactional: it
   stops at the first failing op). Two plans compare with `==` — the
   mock-free test; one op: `(pl |> Plan.ops |> Seq.exactlyOne) ==
-  WriteFile(p, c)` (a recorded op holds the ABSOLUTE path). REFUSED
+  WriteFile(p, c)` (a recorded op holds the absolute path). Refused
   inside a plan: commands, `cd`, the parallel combinators and `pfor`,
   `within serve`, `repeat`, `until stopped`, `| into`,
   `File.append`/`appendText`, `Plan.apply`, and a read of a path
@@ -671,18 +671,18 @@ let p =
   (time) and `repeat` (until stopped). `retry attempts=5 delay=30s` +
   an indented body block (optional ceiling `timeout=2m`), then
   optionally `until r` + an indented predicate block binding the
-  body's value. A `bool` body IS the predicate (no `until`, yields
-  unit); a value body REQUIRES `until` and yields the value. `poll
+  body's value. A `bool` body is the predicate (no `until`, yields
+  unit); a value body requires `until` and yields the value. `poll
   timeout=5m interval=10s` is the time-bounded twin. The head is a
   record (`Retry` = `{ attempts; delay; timeout }`, `Poll` = `{
   timeout; interval }`): `retry { Retry.defaults with attempts = 5
-  }` is the same form. Exhaustion RAISES; a raise inside the body
+  }` is the same form. Exhaustion raises; a raise inside the body
   propagates (retry is on the predicate — use `| succeeds`/`|
   complete` to make failure data). Key values are atoms:
   parenthesize compounds (`delay=(d * 2)`).
-- The loop a STOP SIGNAL ends is `repeat interval=1s` + a block: run
-  the block, wait the interval, run it again. The FIRST
-  SIGINT/SIGTERM/SIGHUP is a REQUEST: the iteration in hand finishes,
+- The loop a stop signal ends is `repeat interval=1s` + a block: run
+  the block, wait the interval, run it again. The first
+  SIGINT/SIGTERM/SIGHUP is a request: the iteration in hand finishes,
   `repeat` returns, the code after runs, exit 0. `interval=` is
   required. The rest mirrors `poll`: a bool block ends it when true,
   `until r` returns the value that passed, `timeout=5m` raises.
@@ -699,14 +699,14 @@ repeat interval=10ms
     print $"got {n}"
     true
 ```
-- A loop CARRIES STATE with `from` — weir has no
+- A loop carries state with `from` — weir has no
   assignment, so what a loop remembers between iterations rides its
   head: `repeat interval=1s from offset = 0` names the state and its
   first value (an atom — parenthesize a compound), the block reads
-  `offset`, and the BLOCK'S VALUE is the next iteration's state (same
+  `offset`, and the block's value is the next iteration's state (same
   type). `until s` then binds the new state and the loop returns the
   one that passed; a `repeat` with no `until` runs until stopped and is
-  unit (a statement); a `retry`/`poll` carrying state REQUIRES `until`.
+  unit (a statement); a `retry`/`poll` carrying state requires `until`.
   A `bool` state is state, never the done-predicate. Several things
   ride as a tuple or a record (`from acc = (0, 0)`). `Seq.fold`/
   `Seq.scan` remain the way over a seq.
@@ -725,16 +725,16 @@ until s
     k == 4
 print $"{twice} after {steps}"
 ```
-- No `let rec`, no mutation. Pipelines TRANSFORM (`|> Seq.map/where/
-  fold`); `for x in xs do body` EFFECTS (it is `Seq.iter`: eager,
+- No `let rec`, no mutation. Pipelines transform (`|> Seq.map/where/
+  fold`); `for x in xs do body` effects (it is `Seq.iter`: eager,
   unit body; a bare command body streams and raises per iteration:
   `for f in files do git add $f`). `pfor x in xs do body` is the
-  PARALLEL `for`, exactly `Seq.piter` (arms finish in any order and
+  parallel `for`, exactly `Seq.piter` (arms finish in any order and
   their output interleaves; effects only — collect with `Seq.pmap`;
   refused inside `plan`). Comprehension: `[for x in xs -> e]` (eager,
   no guard clause — `Seq.where` upstream). `[1..10]` ranges are lazy;
   `[a; b; c]` lists are eager. Running totals are `xs |> Seq.fold
-  (fun state x -> ...) init` — STATE FIRST in the folder, strict;
+  (fun state x -> ...) init` — state first in the folder, strict;
   several accumulators fold over a record or a tuple.
 
 ```weir
@@ -748,9 +748,9 @@ pfor (name, ms) in [("a", 30); ("b", 10)] do
   builtin, bounded (a 100000-step budget turns a runaway into an
   error). `Graph.reach keyOf neighbors start` = every node reachable
   from start, each once, breadth-first (cycle-safe: the string key
-  dedups). `Tree.walk step root` walks for EFFECTS, parent-first (the
+  dedups). `Tree.walk step root` walks for effects, parent-first (the
   step returns the children). `Tree.fold children combine root` is
-  the VALUE twin, leaves-up: `combine node results` gets a node and
+  the value twin, leaves-up: `combine node results` gets a node and
   its children's results — what a recursive function over a tree
   would be. `Frontier.fold` is the fold both derive from. See
   docs/reference/loops.md, "Walking trees and graphs".
@@ -771,9 +771,9 @@ print (Tree.fold kids one (Element ("p", [Text "a"; Element ("b", [Text "c"])]))
 ```
 - Seq patterns, F#'s spelling on seqs: `[]`, `x :: rest` (right-assoc
   chains), `[a; b]` fixed arity; element positions nest full
-  patterns. `[]` + an irrefutable cons is a COMPLETE match; fixed
+  patterns. `[]` + an irrefutable cons is a complete match; fixed
   arity never completes alone (add `_`). The match probes a bounded
-  prefix ONCE (memoized): effects run once total, `rest` continues
+  prefix once (memoized): effects run once total, `rest` continues
   the same enumeration, infinite seqs are safe. Refutable → match
   only, never `let`. A bare parameter is a fine scrutinee — the
   pattern types it as a seq.
@@ -787,32 +787,32 @@ let first =
 print first
 ```
 - `Seq.last`, `Seq.rev`, `Seq.sort`/`sortDescending`, `Seq.countBy`
-  and `Seq.groupBy` FORCE the whole source. `Option.orElse fallback
+  and `Seq.groupBy` force the whole source. `Option.orElse fallback
   opt` stays in Option (`defaultValue` unwraps); `Option.bind f opt`
   chains an Option-returning step. `Path.newTempDir ()` creates a
   directory that is yours to remove — `within tmp d` is the scoped
   spelling.
-- Filesystem: `File.copy`/`move` take (src, dst) and REFUSE an
+- Filesystem: `File.copy`/`move` take (src, dst) and refuse an
   existing destination; `File.exists` is false for a directory
   (`Dir.exists`); `Dir.create` is idempotent and makes parents;
-  `Dir.delete` is empty-only, `Dir.deleteAll` RECURSIVE; `Dir.list`
+  `Dir.delete` is empty-only, `Dir.deleteAll` recursive; `Dir.list`
   gives full paths, sorted. `File.write p lines` writes lines (each
   newline-ended), `File.writeText p s` the exact string; `File.append`
   and `appendText` are the appending twins. Every failure names its
   path.
 - `Seq.freeze` materializes (consume to completion, eager in-memory;
-  STRICT — not for infinite seqs). When to force: REUSE (a
+  strict — not for infinite seqs). When to force: reuse (a
   command-backed seq re-runs its process per enumeration — force
-  once, consume twice; `weir check` WARNS on the second pull of an
+  once, consume twice; `weir check` warns on the second pull of an
   unforced command-backed binding, indirect pulls included;
   the REPL echo of such a `let` never runs it)
-  and TIMING (a lazy `ls`/`Path.glob`/command
+  and timing (a lazy `ls`/`Path.glob`/command
   re-runs on each read, so files created after the `let` show up;
   only an enclosing `within cd`/`within env` is captured where it was
-  WRITTEN — outside any `within` it runs in the cwd/env current at the
-  read; force pins the data NOW). The
-  non-customer: a SPLAT (`$@xs`) forces at spawn by necessity.
-- Concatenation is `Seq.append` (lazy; piped spelling puts the TAIL
+  written — outside any `within` it runs in the cwd/env current at the
+  read; force pins the data now). The
+  non-customer: a splat (`$@xs`) forces at spawn by necessity.
+- Concatenation is `Seq.append` (lazy; piped spelling puts the tail
   in the pipe: `tail |> Seq.append head`).
 - The wider Seq surface is in the inventory, lazy unless its doc
   says otherwise. Against priors: `collect` is flatMap, `where` is
@@ -820,11 +820,11 @@ print first
   `chunkBySize` batches, `splitWhen pred` cuts blocks at marker
   elements (blank-line-separated text), `except` takes the exclusions
   first, `initInfinite f` is the one infinite source. `Seq.groupBy`
-  and `countBy` yield `(key, items)`/`(key, count)` PAIRS that feed
+  and `countBy` yield `(key, items)`/`(key, count)` pairs that feed
   `Map.ofPairs`. `Seq.sum`/`Seq.average` take int, float, Duration or
   Size elements (no `Float.sum`); `max`/`min`/`maxBy`/`minBy` raise
   on empty.
-- An OPERATOR can be a value, UNAPPLIED only: `Seq.reduce (+)`,
+- An operator can be a value, unapplied only: `Seq.reduce (+)`,
   `Seq.fold (+) 0`. Admitted: `+ - * / % > < >= <= == <>`. Partial
   application refuses, except `(==)` and `(<>)`: `Seq.where ((<>)
   0)`.
@@ -839,10 +839,10 @@ refs
     |> Seq.iter print
 ```
 - Lambdas take multiple params: `fun acc x -> ...` (the `let f a b`
-  param set). A `(fun ... ->` dangling at line end opens a BODY BLOCK
+  param set). A `(fun ... ->` dangling at line end opens a body block
   closed by its own `)`: ordinary block rules inside, the `)` attached
   to the last body line or alone on its own line. Inside a record or
-  list literal a BARE `fun … ->` field dangling at line end takes a
+  list literal a bare `fun … ->` field dangling at line end takes a
   statement body on the deeper lines below.
 
 ```weir
@@ -866,12 +866,12 @@ refs
   guarded arms don't count as coverage — always include an unguarded
   catch-all or cover every case. The dual is also a hard error: an
   unguarded catch-all with arms below it (a lowercase name like
-  `| clean ->` BINDS — a typo'd constructor swallows the match).
-  A constructor pattern TYPES an unresolved scrutinee from its union:
+  `| clean ->` binds — a typo'd constructor swallows the match).
+  A constructor pattern types an unresolved scrutinee from its union:
   `let f x = match x with | Some n -> …
   | None -> …` checks with no annotation, nested payloads included;
   a case name two unions share stays a check error.
-  An arm body takes BARE COMMANDS — the
+  An arm body takes bare commands — the
   case-runner idiom, no sigil: `| "build" -> sh -c "make"`. In
   statement position each arm streams; a value-position match (a `let`
   RHS) captures the last arm's chain as `seq<string>`. The chain ends
@@ -887,7 +887,7 @@ refs
   There is no `<<` and no `<|`: both are teaching
   errors naming the forward spelling (`f << g` is `g >> f`; `f <| x` is
   `f (x)` or `x |> f`).
-  `|>` and `>>` SHARE precedence (F#'s rule): `xs |> f >> g` is
+  `|>` and `>>` share precedence (F#'s rule): `xs |> f >> g` is
   `(xs |> f) >> g` — parenthesize the composition, `xs |> (f >> g)`.
   A non-function left of `>>` is a type error with a File.append hint
   (bash-append muscle memory).
@@ -943,16 +943,16 @@ print (codeOf {| exitCode = 3 |})
 ## Commands and processes
 
 - Interactive TTY tools (fzf-class) work in command pipelines; a user
-  cancel (exit 130) RAISES like any nonzero exit.
-- A command→command pipe hop is a RAW BYTE PIPE (`gzip -c f | sh -c
-  "cat > out"` is byte-identical to bash). Only the chain's ENDS are
-  text: a VALUE head feeds stdin as UTF-8 lines, and the tail's
+  cancel (exit 130) raises like any nonzero exit.
+- A command→command pipe hop is a raw byte pipe (`gzip -c f | sh -c
+  "cat > out"` is byte-identical to bash). Only the chain's ends are
+  text: a value head feeds stdin as UTF-8 lines, and the tail's
   output becomes `seq<string>` when a value is made (`$()`, reifiers,
-  `|>`). A failing stage raises at the LEFTMOST fault.
-- A bare STATEMENT command at a tty INHERITS stdout (tools colour,
+  `|>`). A failing stage raises at the leftmost fault.
+- A bare statement command at a tty inherits stdout (tools colour,
   editors and pagers work — also in block bodies and at a statement
-  chain's tail: `git log | less`). Every VALUE form keeps the pipe:
-  `let x = vi f` CAPTURES, so an editor goes in statement position.
+  chain's tail: `git log | less`). Every value form keeps the pipe:
+  `let x = vi f` captures, so an editor goes in statement position.
 - Bareword heads run externals: `git status` works at a statement
   head. Builtins shadow PATH: `ls` is typed rows, `seq<FileRow>` —
   `name`, `kind` (`Regular | Directory | Symlink`), `target`, `bytes`
@@ -963,7 +963,7 @@ print (codeOf {| exitCode = 3 |})
   `File.isExecutable p`. `^ls` forces the external — use `^` only at
   a real conflict. The builtins with no qualified spelling (`cd`,
   `pwd`, `print`, `printerr`, `show`, `exit`, `fail`, `not`, `fst`,
-  `snd`) are RESERVED binder names, params included.
+  `snd`) are reserved binder names, params included.
 
 ```weir
 // range slicing: inclusive, clamping, on seqs and strings
@@ -974,46 +974,46 @@ print "abcdef"[1..3]
 
 - Discovery: `ls` gives the cwd's rows, `Dir.stat p` a named
   directory's rows, `Dir.list p` its paths (`seq<string>`), `File.stat
-  p` one path's row (a symlink ITSELF; `Path.glob ... |> Seq.map
+  p` one path's row (a symlink itself; `Path.glob ... |> Seq.map
   File.stat` filters a glob on any row field). `Path.glob
   "src/**/*.fs" : seq<string>` is the typed glob — nothing expands in
   argv, ever: `*` within a segment, `**` across (never through
   symlinked dirs), `?`, `[abc]`; `*` skips dotfiles; a trailing `/`
   matches directories only; sorted per level; no match is the empty
-  seq. The pattern is WRITTEN AT THE CALL — a literal or
+  seq. The pattern is written at the call — a literal or
   `$"{dir}/*.md"`, a hole's value matching as it is;
   `Path.globPattern p` takes a pattern that is data. Relative
-  patterns resolve against the cwd at ENUMERATION (`|> Seq.freeze`
+  patterns resolve against the cwd at enumeration (`|> Seq.freeze`
   pins the answer before a `cd`).
-- Splice values into commands: `$x` is ONE word — a record field
+- Splice values into commands: `$x` is one word — a record field
   path too (`$cli.tag`, `$cli.out.dir`, `$@cli.files`, `^$cli.bin`);
   only an identifier extends the path, and bash's
   `$f.bak` on a string is a check error naming `$"{f}.bak"`. `$@xs` (and
   `$@(expr)`) is N words — the argv splat, each `seq<string>` element
   one word, never re-split, never re-joined (no injection either
   way). `$@xs` is to `$x` what `yield!` is to `yield`. `$*xs` (and
-  `$*(expr)`) is ONE word: the `seq<string>` joined with `"\n"` (an
+  `$*(expr)`) is one word: the `seq<string>` joined with `"\n"` (an
   empty seq is one empty word) — `--body $*i.todo`; any other
   separator is `(xs |> Str.join ", ")`. An empty seq
-  contributes ZERO words (`git fetch $@qf origin` with `qf = []`
+  contributes zero words (`git fetch $@qf origin` with `qf = []`
   drops nothing) — the typed replacement for bash's conditional-flag
   idiom. `$@` demands `seq<string>` exactly (a scalar or `seq<int>`
   is a check error naming the fix); it cannot head a command
   (the head is one program — `^$name` is the dynamic spelling)
   or join a word mid-construction
   (`--flag=$@xs` — map the prefix on, or separate args).
-- No glob EXPANSION (`Path.glob` is the typed spelling — a
+- No glob expansion (`Path.glob` is the typed spelling — a
   function, not argv magic), no redirects, no `&&`. `$NAME` with an
-  UPPERCASE first letter is the environment variable —
+  uppercase first letter is the environment variable —
   `echo $HOME` is `echo (Env.need "HOME")`; lowercase is a weir
   splice, and no binder starts uppercase, so the two never meet — the other
   characters pass through as literal argv (`echo a && b` prints
   "a && b", warning with `| and`; `||` refuses, naming `| or`);
-  `>`/`>>` WARN with the File spelling
+  `>`/`>>` warn with the File spelling
   (redirection is the fenced block below / `File.append`).
   For bash semantics: `sh -c "the bash line"` (a command
   line; streams, completes, pipes like any command). Inside that
-  quoted line `$w` is SH's variable, not weir's binding — silently
+  quoted line `$w` is sh's variable, not weir's binding — silently
   empty, not an error; splice weir values by interpolating first
   (`sh -c $"echo got-{w}"`).
 
@@ -1044,44 +1044,44 @@ within tmp d
         always
             print "teardown, every path"
 ```
-- Nonzero exit RAISES when the stream is forced. A REIFIER is a
+- Nonzero exit raises when the stream is forced. A reifier is a
   final `|` stage that turns a command's run (or a whole chain's)
   into a value:
-  - `cmd | succeeds` — a BOOL, exitCode == 0 EXACTLY (grep's
+  - `cmd | succeeds` — a bool, exitCode == 0 exactly (grep's
     no-match is false); the output is discarded.
   - `cmd | complete` — a `Completed` record `{ ok; exitCode; stdout;
     stderr; elapsed }`, never raises: for tools whose nonzero codes
     and output are both data.
-  - `cmd | exitCode` — STREAMS and gives the code as int, never
+  - `cmd | exitCode` — streams and gives the code as int, never
     raises; bind it or match it.
-  - `cmd | orFail "msg"` — STREAMS and raises `msg (exit N)` on
+  - `cmd | orFail "msg"` — streams and raises `msg (exit N)` on
     nonzero: the assert idiom, a legal statement.
   - `cmd | line` — the single trimmed line of stdout as a `string`
     (`git rev-parse HEAD | line`); raises on nonzero or on 0 or 2+
-    lines. `cmd | text` — the whole stdout as ONE string.
+    lines. `cmd | text` — the whole stdout as one string.
   - `cmd | bytes` — stdout as `Bytes`, exactly as written.
-  - `cmd | into path` — the FILE SINK, a shell's `>`: bytes exactly as
+  - `cmd | into path` — the file sink, a shell's `>`: bytes exactly as
     produced, any size (`curl -s $url | into "a.bin"`); `| into append
     path` is `>>`. Unit; the path is one atom; refused in `plan`.
-  - `cmd | exec` — REPLACES the weir process (execve; the container
+  - `cmd | exec` — replaces the weir process (execve; the container
     entrypoint spelling); never returns; a check error inside any
     `within` scope.
 
   All compose with a value head's stdin and the env sigil (`$e(cmd |
-  line)`); a COMPUTED argv splats in (`git commit-tree $@argv |
-  complete`). An `if`/`elif` CONDITION takes the chain inline: `if
+  line)`); a computed argv splats in (`git commit-tree $@argv |
+  complete`). An `if`/`elif` condition takes the chain inline: `if
   test -f $p | succeeds then` (`then` ends the argv only there). A
-  weir VALUE goes to a file with `|> File.write` (lines),
-  `File.writeText` (exact string) or `File.writeBytes`. RECEIPTS ARE
-  READ-ONLY: `Completed`, `FileRow` and `HttpResponse` are minted by
+  weir value goes to a file with `|> File.write` (lines),
+  `File.writeText` (exact string) or `File.writeBytes`. Receipts are
+  read-only: `Completed`, `FileRow` and `HttpResponse` are minted by
   the runtime — a literal or `{ r with … }` is a check error; a
   function over their fields is row-typed, so a test passes an
   anonymous record (`{| exitCode = 3 |}`). `print ()` is silent. See
   docs/reference/commands.md.
 - Command chaining: `cmd | and <rest>` / `cmd | or <rest>` are bash's
-  `&&`/`||`. Both STREAM and yield unit; the RHS is a full command
+  `&&`/`||`. Both stream and yield unit; the RHS is a full command
   line, so they chain (`a | and b | and c`) and `cd` is a legal
-  operand (`mkdir d | and cd d`). MIXING `and` and `or` in one chain
+  operand (`mkdir d | and cd d`). Mixing `and` and `or` in one chain
   is an error — write `if a | succeeds then b else c`. Neither
   follows a reifier or a weir value.
 
@@ -1089,17 +1089,17 @@ within tmp d
 sh -c "exit 1" | or echo "fell back"
 echo built | and echo linked
 ```
-- Capture is IN MEMORY (`| complete`, `$()`, `Seq.freeze`): for
-  gigabyte or endless output STREAM it (`|> Seq.iter`, `| into`); a
+- Capture is in memory (`| complete`, `$()`, `Seq.freeze`): for
+  gigabyte or endless output stream it (`|> Seq.iter`, `| into`); a
   single capture past ~2 GiB is a located error, never a truncation.
 - Typed output: `... |> from json T` needs `type T = { field: ty; ...
-  }` declared first — OR the shape written inline: `from json {| ip:
+  }` declared first — or the shape written inline: `from json {| ip:
   string |}` (`seq<{| ... |}>` for a top-level array). Use the
-  anonymous form to read a FOREIGN shape once; declare a type for
-  your own data. The shape NESTS anywhere a type is written (`{| a:
-  {| b: int |} |}`). The LITERAL writes the same shape: `{| key = k;
-  n = 3 |}` (no punning `{| key |}`, no empty `{||}`). EXTENSION is
-  `{| r with f = v |}`: a NEW anonymous record holding every field of
+  anonymous form to read a foreign shape once; declare a type for
+  your own data. The shape nests anywhere a type is written (`{| a:
+  {| b: int |} |}`). The literal writes the same shape: `{| key = k;
+  n = 3 |}` (no punning `{| key |}`, no empty `{||}`). Extension is
+  `{| r with f = v |}`: a new anonymous record holding every field of
   `r` plus the named ones (`r`'s type must be known there — a typed
   lambda parameter is, an unpinned `let f r =` is not). The
   plain-brace `{ r with n = 4 }` never adds a field.
@@ -1126,17 +1126,17 @@ let b = ["{\"type\": \"user\"}"] |> from json Blob
 print b.kind
 b |> to json |> Seq.iter print
 ```
-- `from json T` reads ONE DOCUMENT -> `T` (any number of lines);
-  `from json seq<T>` a top-level ARRAY -> `seq<T>`; `from jsonl T` one
-  document per element -> `seq<T>` (NDJSON). The DECLARED type
+- `from json T` reads one document -> `T` (any number of lines);
+  `from json seq<T>` a top-level array -> `seq<T>`; `from jsonl T` one
+  document per element -> `seq<T>` (NDJSON). The declared type
   decides — nothing sniffs the input. Writing mirrors it: `value |>
-  to json` writes ONE minified document (a seq is an array); `xs |>
+  to json` writes one minified document (a seq is an array); `xs |>
   to jsonl` one per element, lazily.
-- A TAGGED UNION crosses the wire: `[<Tag "kind">]` on a union
+- A tagged union crosses the wire: `[<Tag "kind">]` on a union
   declaration names its string discriminator field. Reading peeks the
-  tag and picks the case (the tag sits AMONG the payload's fields);
-  each case carries a declared RECORD or nothing; `[<Wire "v">]` on a
-  case overrides its tag value; ONE `[<Other>]` case (`of string`
+  tag and picks the case (the tag sits among the payload's fields);
+  each case carries a declared record or nothing; `[<Wire "v">]` on a
+  case overrides its tag value; one `[<Other>]` case (`of string`
   receives the raw tag) makes the union open-world — without it an
   unmatched tag errors. Writers put the tag first. `from jsonl KDoc`
   dispatches mixed NDJSON, `from yaml stream KDoc` a k8s file. An
@@ -1162,24 +1162,24 @@ type KDoc =
 Deploy { replicas = 2 } |> to json |> Seq.iter print
 ```
 
-- The field law is RECURSIVE: a field is a scalar (`int`, `float`,
+- The field law is recursive: a field is a scalar (`int`, `float`,
   `string`, `bool`, `Uuid`), an `Option` of an admitted type, a
   record of admitted fields, a `seq` of one, a `seq<string * T>`
-  mapping (an object whose keys are DATA — k8s `labels`; pairs in
+  mapping (an object whose keys are data — k8s `labels`; pairs in
   document order), a `Map<string, T>`, or an opaque `DNode` (any
   subtree, read whole and written back). An `Option` field reads a
-  missing key OR `null` as `None`; a missing or `null` seq, mapping
-  or Map reads EMPTY; any other required field that is missing or
+  missing key or `null` as `None`; a missing or `null` seq, mapping
+  or Map reads empty; any other required field that is missing or
   `null` errors. A refusal names the line and the field path
-  (`from json: line 4: inner.n: …`). `to json` OMITS a `None`
+  (`from json: line 4: inner.n: …`). `to json` omits a `None`
   field. `Duration`/`Size`/`Instant` fields need their encoding
   attribute. A self-referential record is refused.
 - `Map<K, V>` takes any key with equality (not float, seq, function
-  or Map); at the WIRE keys are strings only (`from json Map<string,
+  or Map); at the wire keys are strings only (`from json Map<string,
   T>`; yaml takes no Map — use `seq<string * T>`). Surface:
   `Map.ofPairs` (last wins) / `pairs` / `keys` / `values`
   (key-sorted) / `get` (raises) / `tryGet` / `has` / `add` / `remove`
-  / `count` — the KEY comes first (`Map.get k m`); no `m[k]`
+  / `count` — the key comes first (`Map.get k m`); no `m[k]`
   indexing; `==` is not defined for maps. See
   docs/reference/types.md#map.
 
@@ -1190,46 +1190,46 @@ hits |> Map.pairs |> Seq.iter (fun (l, n) -> print $"{l}={n}")
 print $"{Map.ofPairs [((2, "b"), 1); ((1, "z"), 2)] |> Map.keys}"
 ```
 
-- YAML: `from yaml T` reads ONE document -> `T`; `from yaml seq<T>`
-  one top-level sequence; `from yaml stream T` a `---` STREAM, each
+- YAML: `from yaml T` reads one document -> `T`; `from yaml seq<T>`
+  one top-level sequence; `from yaml stream T` a `---` stream, each
   document as T -> `seq<T>`. The field law is JSON's, minus `Map`.
   `value |> to yaml` writes one document, `xs |> to yaml stream` one
   per element; record fields render in declaration order; a `DNode`
-  (`DMap [("k", DStr "v")]`) renders directly. THE SUBSET: bool is
+  (`DMap [("k", DStr "v")]`) renders directly. The subset: bool is
   exactly true/false; `null`/`~`/empty is `None`; a leading-zero
   number (`0644`) refuses into an `int`; indentation is spaces;
   literal block scalars `|`/`|-` read; anchors, populated flow
-  collections (`{a: 1}`, `[1, 2]`) and folded `>` scalars REJECT. See
+  collections (`{a: 1}`, `[1, 2]`) and folded `>` scalars reject. See
   docs/reference/adapters.md#yaml.
-- A `yaml` BLOCK is a checked template: `let d = yaml` + an indented
+- A `yaml` block is a checked template: `let d = yaml` + an indented
   YAML block (the marker on the binding line; `yaml` as a command
-  ARGUMENT stays argv — `kubectl get po -o yaml`). `$name`/`$(expr)`
-  splice VALUES (never text — no injection is possible); a QUOTED key
+  argument stays argv — `kubectl get po -o yaml`). `$name`/`$(expr)`
+  splice values (never text — no injection is possible); a quoted key
   or value is literal text (`"$x": …`, `v: '$x'` keep the `$`); a
   `None` splice omits its entry, and `for (k, v) in pairs` under a
   mapping yields dynamic keys (under a sequence, items). `yaml
   schema=<name>` on the marker line validates the block against
-  `.weir/schemas/<name>.json` at CHECK time (add one with `weir schema
+  `.weir/schemas/<name>.json` at check time (add one with `weir schema
   add <url> --as <name>`; structural errors like a misspelled field
-  are check errors with did-you-mean; splices check by TYPE). A `key:
-  |` block scalar's content is LITERAL — `$VAR` and `for` lines inside
+  are check errors with did-you-mean; splices check by type). A `key:
+  |` block scalar's content is literal — `$VAR` and `for` lines inside
   it are bytes; templated content interpolates upstream and splices
   as a whole value. Paste a manifest, replace values with `$`.
 - `yaml patch` edits YAML you did not fully declare: `Yaml.parse`
-  reads ONE document into a `DNode` (undeclared keys kept), and
-  `Yaml.merge` applies a `yaml patch` block whose STRUCTURE is the
+  reads one document into a `DNode` (undeclared keys kept), and
+  `Yaml.merge` applies a `yaml patch` block whose structure is the
   address: maps upsert recursively; a seq appends-if-absent, or
   upserts by the marker line's `by=<key>`; scalars replace; the `$-`
-  TOMBSTONE removes. The file round-trip: `File.read f |> Yaml.parse
+  tombstone removes. The file round-trip: `File.read f |> Yaml.parse
   |> Yaml.merge p |> to yaml |> File.write f`. See
   docs/reference/adapters.md, "Editing YAML".
 - Drafting types: `Json.inferShape`/`Yaml.inferShape`/
-  `Table.inferShape : seq<string> -> string` return declaration TEXT
+  `Table.inferShape : seq<string> -> string` return declaration text
   drafted from a sample (a draft you edit — check never infers from
   data). A published JSON Schema becomes types with `weir schema add
   <url> --as <name>` then `weir schema types <name>` (`import
   "weir:<name>" as X`); docs/tooling.md, "Types from a schema".
-- REPL-ONLY surface — never in a script or `-e`: bare member names,
+- Repl-only surface — never in a script or `-e`: bare member names,
   the directives `#infer`, `#save`, `#alias`, `#help`, `#find`,
   `#history`, `#keys`, `#echo`, `#types`, `#quit`, and `from … as
   <Name>`. See docs/repl.md.
@@ -1247,21 +1247,21 @@ let p = yaml patch
         tier: $-
 doc |> Yaml.merge p |> to yaml |> Seq.iter print
 ```
-- `node |> from node T` reads ONE `DNode` (built, or from
+- `node |> from node T` reads one `DNode` (built, or from
   `Yaml.parse`) into a record or tagged union by the YAML field law;
   errors name the field path. Many: `nodes |> Seq.map (from node T)`.
   A `DStr` never fits `int`/`bool`; `Yaml.plain "80"` is untyped text.
-- TOML is a READ-ONLY typed boundary: `from toml T` reads one
+- TOML is a read-only typed boundary: `from toml T` reads one
   document into a record or tagged union by the YAML field law;
   arrays of tables (`[[bin]]`) are `seq<record>`; a `string` field
   takes a TOML string only; a date/time reads as text or `[<Iso8601>]
   Instant`. No `to toml`.
-- XML is a READ-ONLY typed boundary: `from xml T` reads one document
+- XML is a read-only typed boundary: `from xml T` reads one document
   (a `.csproj`). The root element is the top record; a field matches
-  a CHILD ELEMENT by local name (a default `xmlns` is stripped);
-  `[<Attr>]`/`[<Attr "Include">]` reads an ATTRIBUTE; `[<Elem
-  "ProjectReference">]` names the REPEATED child a `seq< >` field
-  reads. Every leaf is TEXT — a field is `string`, `Option<string>`,
+  a child element by local name (a default `xmlns` is stripped);
+  `[<Attr>]`/`[<Attr "Include">]` reads an attribute; `[<Elem
+  "ProjectReference">]` names the repeated child a `seq< >` field
+  reads. Every leaf is text — a field is `string`, `Option<string>`,
   a record, or a `seq` of those; convert numbers yourself
   (`Str.toInt`). `File.readBytes p |> from xml T` decodes by BOM or
   the declared encoding. No `to xml`. See
@@ -1278,11 +1278,11 @@ refs |> Seq.iter (fun r -> print r.Include)
 ```
 - CSV is a typed boundary both ways: `File.read "orders.csv" |> from
   csv Order` reads RFC 4180 records into `seq<T>`; `rows |> to csv`
-  writes them back, lazily. COMMA only; the first record is the
-  HEADER, required. A field reads the column whose normalized name
+  writes them back, lazily. Comma only; the first record is the
+  header, required. A field reads the column whose normalized name
   matches (`orderId` reads `Order ID`); `[<Wire "HEADER">]` matches
   verbatim. Cells are `string`/`int`/`float`/`bool`/`Uuid`/`Secret`,
-  an `Option` of one (an EMPTY cell is None), or a validated type
+  an `Option` of one (an empty cell is None), or a validated type
   over one; `Instant`/`Duration`/`Size` need their wire attribute;
   records, seqs and unions are refused at check. A column no field
   names is ignored; a field with no column must be an Option. Nothing
@@ -1295,12 +1295,12 @@ let orders = ["Order ID,customer,qty,note"; "1,\"Smith, J.\",3,rush"; "2,Lee,10,
 orders |> Seq.iter (fun o -> print $"{o.orderId} {o.customer} {o.qty} {o.note}")
 orders |> Seq.where (fun o -> o.qty > 5) |> to csv |> Seq.iter print
 ```
-- ALIGNED TABLES are a read-only typed boundary: `kubectl get po |>
+- Aligned tables are a read-only typed boundary: `kubectl get po |>
   from table Pod` reads one header row and aligned data rows into
-  `seq<T>`. Columns slice at HEADER OFFSETS (a spaced value survives;
+  `seq<T>`. Columns slice at header offsets (a spaced value survives;
   a header boundary is 2+ spaces, so `CONTAINER ID` is one column); a
   row whose text runs across a column start (right-aligned `df`/`ps`)
-  is REFUSED. A field matches its header by normalized name
+  is refused. A field matches its header by normalized name
   (`podTemplateHash` reads `POD-TEMPLATE-HASH`), or `[<Wire
   "HEADER">]`. Cells are `string`/`int`/`float`/`bool`; an `Option`
   field reads an empty cell or `<none>` as None. No `to table` for
@@ -1317,16 +1317,16 @@ let pods =
 pods |> Seq.where (fun p -> p.restarts > 0) |> Seq.iter (fun p -> print p.name)
 print $"{pods |> Seq.head |> _.node}"
 ```
-- `<<<` heredoc blocks: a line-end `<<<` opens the PLAIN multiline
+- `<<<` heredoc blocks: a line-end `<<<` opens the plain multiline
   literal — every byte of the indented block below is content (`$`,
   `{` and `//` included; indentation relative to the first line,
-  SPACES only), and the value is `seq<string>`, one element per line.
+  spaces only), and the value is `seq<string>`, one element per line.
   `$<<<` is the interpolated twin (`{expr}` holes, `{{`/`}}` literal
-  braces, `$` still a byte). `$$<<<` is the SPLICE twin for
+  braces, `$` still a byte). `$$<<<` is the splice twin for
   brace-heavy text: `$name`/`${expr}` substitute, `$$` is a literal
   `$`, braces are literal. The marker ends the head line — `let x =
   <<<`, `then <<<`, `| pat -> <<<`. A block is never a trailing
-  ARGUMENT (`File.write p <<<` is an error): start with the block and
+  argument (`File.write p <<<` is an error): start with the block and
   pipe it on its closing line, `|> File.write p`, at or left of the
   head line's indent. The `yaml` block behaves the same.
 
@@ -1351,27 +1351,27 @@ conf |> Seq.iter print
 
 - Commands are ordinary statements inside any block (`if clean then`
   + indented `git checkout main` / `git pull` lines; a match arm
-  body too), ONE command per line — `;` is argv there. An
+  body too), one command per line — `;` is argv there. An
   `else`/`elif` ends a then-body's command (`if ok then git pull
   else git fetch`); quote `"else"` to pass the word.
 - Modules & imports: a file that starts with `module` (or `module
-  Name`) is a MODULE — importable, declaration-only (`type`/`let`),
-  not runnable; a `let` that RUNS a command at import is refused
+  Name`) is a module — importable, declaration-only (`type`/`let`),
+  not runnable; a `let` that runs a command at import is refused
   (wrap it in a function). Import with `import "./lib/x.weir"` (a
   literal path, relative to the importing file) or `import
   "./lib/x.weir" as X`; the alias defaults to the module's declared
-  name. Access is ALWAYS qualified: `X.helper`, `X.Ctx`. THE EXPORT
-  RULE: `pub let` exports a member, and it annotates EVERY parameter and
+  name. Access is always qualified: `X.helper`, `X.Ctx`. The export
+  rule: `pub let` exports a member, and it annotates every parameter and
   its result: `pub let helper (n: int) : int = …` (a value: `pub let
   v : string = …`; a missing annotation is an error naming it; its `///`
-  sits directly above it). A member without `pub` is module-PRIVATE
-  (importing one errors, naming the `pub let` to write). There is NO
+  sits directly above it). A member without `pub` is module-private
+  (importing one errors, naming the `pub let` to write). There is no
   signature line: `let helper : int -> int` with no `=` is an error.
   A type exports with `pub type T = …`; a plain `type` is private. A
-  file named `*.test.weir` sees ALL of a module it imports by path.
-  SCRIPTS refuse `pub`. An imported type is `X.Ty` in ANY type position —
+  file named `*.test.weir` sees all of a module it imports by path.
+  Scripts refuse `pub`. An imported type is `X.Ty` in any type position —
   the adapter slot (`from json X.Cfg`), `Args.load`, the literal
-  `X.Cfg { … }` — and its bare name works while ONE import declares
+  `X.Cfg { … }` — and its bare name works while one import declares
   it. Imported union cases match bare or qualified (`| X.Case v ->`).
   Imports are transitive; a shared module is checked once and its
   body runs once; resolution is check-time. See
@@ -1404,11 +1404,11 @@ import "./msig-lib.weir" as M
 print (show (M.raw 1))
 ```
 
-- The capture sigil works ANYWHERE in expressions: `$(git branch)`
+- The capture sigil works anywhere in expressions: `$(git branch)`
   is the output (`seq<string>`) where a bare command would not parse
   — paren interiors, arguments, a `for` source. Its interior is an
   ordinary command chain (splices, pipes, reifiers).
-- A `let` RHS takes a bare command line in every STATEMENT context
+- A `let` RHS takes a bare command line in every statement context
   (top level, function bodies, if/for/match/within/lambda blocks):
   `let files = git ls-files` binds `seq<string>`, `let r = git status
   | complete` the record. Externals only — a builtin stays a function
@@ -1417,16 +1417,16 @@ print (show (M.raw 1))
   an argv word.
 - Tuples: `(a, b)` literals, `int * string` types, `| (x, y) ->`
   patterns. Coverage composes per component (`(true, _)`/`(false,
-  _)` complete a match). Destructure ANYWHERE irrefutable: `let x, y
+  _)` complete a match). Destructure anywhere irrefutable: `let x, y
   = pair`, `fun (k, v) -> ...` (parens required on params). A
-  SINGLE-case union's constructor is irrefutable too (`let un (W x) =
-  x`). `fst`/`snd` project PAIRS only. `Seq.pairwise`, `Seq.zip`.
-- Irrefutable RECORD patterns destructure at every binding position
+  single-case union's constructor is irrefutable too (`let un (W x) =
+  x`). `fst`/`snd` project pairs only. `Seq.pairwise`, `Seq.zip`.
+- Irrefutable record patterns destructure at every binding position
   — `let { names = n } = c`, params (bare), lambdas, match arms,
-  `for` binders — with PARTIAL field mention. A param destructuring
-  types by ROW: it accepts ANY record carrying the fields. No
+  `for` binders — with partial field mention. A param destructuring
+  types by row: it accepts any record carrying the fields. No
   punning (`{ names }`), no `{| |}` pattern form (anonymous shapes
-  use the same braces). In a `match`, field patterns may be REFUTABLE
+  use the same braces). In a `match`, field patterns may be refutable
   (`{ state = "up" }`, `{ items = h :: t }`) — such an arm never
   completes the match. See docs/reference/patterns.md.
 
@@ -1442,34 +1442,34 @@ for { names = n } in [{ names = "a"; size = 1 }] do print n
 
 - Paths: `Path.extension` (keeps the dot), `Path.fileName`,
   `Path.stem`, `Path.dir`, `Path.combine dir name` — System.IO
-  semantics: an ABSOLUTE second arg WINS and `..` is not normalized.
+  semantics: an absolute second arg wins and `..` is not normalized.
   **`Path.under base name` is the confining join**: it normalizes,
-  then RAISES unless the result is inside `base` (textual — a symlink
+  then raises unless the result is inside `base` (textual — a symlink
   is not followed). **combine for paths you control, under for paths
   you do not.** `Path.normalize` collapses `..`/`.` lexically.
-  `Path.isName s` checks one file NAME valid on Linux, macOS and
+  `Path.isName s` checks one file name valid on Linux, macOS and
   Windows; `Path.toName s` makes one from any text.
 - Iterate with `weir check file.weir` (all errors, located, coded) or
   `weir check --json file.weir` (structured: file/line/col/code/
-  severity) BEFORE running — no evaluation happens, by construction.
-  check WARNS on commands missing from PATH (cmd-not-found, exit 0)
-  where run ERRORS — scripts for uninstalled tools stay editable. A head
+  severity) before running — no evaluation happens, by construction.
+  check warns on commands missing from PATH (cmd-not-found, exit 0)
+  where run errors — scripts for uninstalled tools stay editable. A head
   only a program can be named warns the same way whether or not it is
   installed (`python3.12 -V`, `g++ -c x.c`). A path
   head (`./gen.sh`) that does not exist yet warns the same way;
   to run a script the same run creates, bind the
   path (`let tool = "./gen.sh"` then `^$tool`).
   Stranded-script reports should cite the error codes.
-- Casing law: binding names start LOWERCASE (`let foo`, `fun x ->`);
+- Casing law: binding names start lowercase (`let foo`, `fun x ->`);
   uppercase is types/modules/constructors. Record fields keep their
   names: `let level = cfg.LOG_LEVEL`. No tuple ordering (a tuple sort
   key refuses) — a record with `[<Ord n>]`. Prefix minus follows F#'s
-  adjacency rule: `f -1` passes -1 as the ARGUMENT, `x - 1` and
+  adjacency rule: `f -1` passes -1 as the argument, `x - 1` and
   `x-1` subtract (with `x` bound), `-f x` is `-(f x)`.
 - Element access: `xs[0]` (raises out of range; = `Seq.item 0 xs`;
-  `f [0]` WITH a space applies a list) / `Seq.tryItem`; `_[0]` is
+  `f [0]` with a space applies a list) / `Seq.tryItem`; `_[0]` is
   `fun x -> x[0]`; `xs.[i]` is refused. Slicing `xs[a..b]` is
-  INCLUSIVE both ends and CLAMPING (never a raise), on strings, seqs
+  inclusive both ends and clamping (never a raise), on strings, seqs
   and Bytes, with open ends `xs[..b]`/`xs[a..]`. From the end is
   `^n`: `xs[^1]` the last element, `xs[..^2]` all but the last (a
   from-end seq slice forces the sequence). String positions and
@@ -1479,11 +1479,11 @@ for { names = n } in [{ names = "a"; size = 1 }] do print n
   Whole-seq comparison is `Seq.equal xs ys` — `==` is undefined for
   seqs. Dedupe is `Seq.distinct` (first occurrence wins).
 - Argv: `Args.load T` (script-only) — the typed front door. Three
-  shapes: a RECORD of flags (`bool` = presence; `string`/`int` and
+  shapes: a record of flags (`bool` = presence; `string`/`int` and
   the other scalars = required valued; `Option<T>` = optional valued;
-  `Option<Enum>` = a 0-arity case's name, any letter case); a UNION
+  `Option<Enum>` = a 0-arity case's name, any letter case); a union
   of record-payload cases = subcommands (the first token matches the
-  lowercased case name); or a record CONTAINING exactly one
+  lowercased case name); or a record containing exactly one
   union-typed field — its scalar siblings are global flags recognized
   anywhere on the line, the union field is the subcommand slot.
   Field names derive kebab flags (`dryRun` → `--dry-run`) and
@@ -1492,20 +1492,20 @@ for { names = n } in [{ names = "a"; size = 1 }] do print n
   bundles (`-vq`) all read. `[<Default v>]` (a literal) fills an
   absent flag and the field stays non-Option; `[<Default true>]` on a
   bool mints the `--no-x` twin; a computed default keeps Option +
-  code. STRICT: unknown flags (did-you-mean), unexpected arguments,
-  repeats and missing requireds are collected into ONE usage error
-  for the script's USER (exit 2, no weir location). `--help` prints
+  code. Strict: unknown flags (did-you-mean), unexpected arguments,
+  repeats and missing requireds are collected into one usage error
+  for the script's user (exit 2, no weir location). `--help` prints
   derived usage with each field's `///` first line (a case's `///` is
   its subcommand's description, the type's own the program's), exit
-  0; `tool <case> --help` scopes it. Load FIRST: an effect above the
+  0; `tool <case> --help` scopes it. Load first: an effect above the
   first `Args.load`/`Env.load` would run on `--help` too (a check
-  warning). ONE OPERAND: at most one field is `[<Positional>]`, and
-  its TYPE is its arity — `T` exactly one, `Option<T>` zero or one,
+  warning). One operand: at most one field is `[<Positional>]`, and
+  its type is its arity — `T` exactly one, `Option<T>` zero or one,
   `seq<T>` zero or more; `--` ends the flags; with subcommands it
   lives in a case's payload record. Two ordered operands (`cp src
   dst`) are flags (`--from`/`--to`). A small script may write the
-  record INLINE: `Args.load {| verbose: bool; out: Option<string>
-  |}` (an anonymous type takes NO attributes). The untyped floor:
+  record inline: `Args.load {| verbose: bool; out: Option<string>
+  |}` (an anonymous type takes no attributes). The untyped floor:
   `Args.flag "--clean" "-c"`, `Args.value "--out"`. See
   docs/reference/boundaries.md.
 
@@ -1528,18 +1528,18 @@ print $"{cli.files |> Seq.length} {cli.verbose}"
 
 - Environment: `Env.get "NAME"` (Option<string>), `Env.need "NAME"`
   (string — raises `Env.need: NAME is not set`), `Env.getOr "NAME"
-  "default"`; a set-but-EMPTY var is set. Typed config is `Env.load
+  "default"`; a set-but-empty var is set. Typed config is `Env.load
   Config` — `type Config = { PORT: int; DEBUG: bool; TOKEN:
-  Option<string> }`: field names are the variable names VERBATIM
+  Option<string> }`: field names are the variable names verbatim
   (unless `[<Wire "NAME">]`), fields are scalars, 0-arity enums
   (matched case-insensitively) and Options of these, bool is exactly
-  true/false, and every missing or bad field is reported in ONE
-  error. `[<Default v>]` fills an absent var. The type may be INLINE:
+  true/false, and every missing or bad field is reported in one
+  error. `[<Default v>]` fills an absent var. The type may be inline:
   `Env.load {| TOKEN: string; CI: Option<string> |}` (no attributes
   on an anonymous type). `Env.vars` lists everything.
-- `$NAME` — the name's FIRST LETTER UPPERCASE — is `Env.need "NAME"`,
+- `$NAME` — the name's first letter uppercase — is `Env.need "NAME"`,
   in argv (`echo $HOME`, `FOO=$HOME cmd`, `^$EDITOR f`) and as an
-  expression (`let h = $HOME`, `$"{$HOME}/bin"`): unset RAISES, never
+  expression (`let h = $HOME`, `$"{$HOME}/bin"`): unset raises, never
   an empty argument. One whole word like any splice (`$HOME/bin`
   refuses); no default form (`Env.getOr`); a lowercase-named variable
   is `Env.need "http_proxy"`. Inside a `$$<<<` or yaml block `$name`
@@ -1554,13 +1554,13 @@ let env = Env.load {| HOME: string; WEIR_SKILL_CI_ZZ: Option<string> |}
 print $"{home == env.HOME} {port} {env.WEIR_SKILL_CI_ZZ}"
 ```
 
-- Every command head is a LITERAL program name resolved at check
-  time, OR a `^$`-spliced VALUE head: `^$tool arg` (or `^$cli.bin
-  arg`) runs the program the string names, resolved at RUN; a missing
-  program is a located run error. The value is ONE program, never
+- Every command head is a literal program name resolved at check
+  time, or a `^$`-spliced value head: `^$tool arg` (or `^$cli.bin
+  arg`) runs the program the string names, resolved at run; a missing
+  program is a located run error. The value is one program, never
   re-lexed, and must be a string (`let tool = cmd | line`, then
   `^$tool`). It composes with pipes, `$()`, reifiers and env sigils
-  like a literal head. For a program in EXPRESSION position, capture
+  like a literal head. For a program in expression position, capture
   with `$(git status)` or a reifier. To swap between two known tools,
   branch the whole command line: `if hot then rg pat else grep pat`.
 
@@ -1572,62 +1572,62 @@ print $"exit={r.exitCode}"
 ```
 
 - `xs | prog args` pipes a weir `seq<string>` into an external
-  command's STDIN (stdout streams back as `seq<string>`): `snips |
-  sha256sum`. An EXTERNAL head after `|` is the pipe; a function on
+  command's stdin (stdout streams back as `seq<string>`): `snips |
+  sha256sum`. An external head after `|` is the pipe; a function on
   the right takes `|>`. Reifiers compose on the tail (`files | grep
   -c foo | complete`), and after a whole chain (`git log | head -1 |
-  line`): the code is the LEFTMOST failing stage's; a stage killed by
+  line`): the code is the leftmost failing stage's; a stage killed by
   SIGPIPE because its downstream stopped reading is not a failure.
 - One-command env, bash-style: `EDITOR=nano git commit` — `NAME=value`
-  words BEFORE the head (value = one word, quoted, `$x` or `$"…"`);
+  words before the head (value = one word, quoted, `$x` or `$"…"`);
   each pipeline stage takes its own. Unlike bash the prefix covers
-  its command's OWN WORDS: `FOO=1 echo $FOO` prints `1`. A lone
+  its command's own words: `FOO=1 echo $FOO` prints `1`. A lone
   `FOO=1` is an error (no shell variables — `let` binds). The same
-  words scope a BLOCK: `within env A=1 B=$x` + an indented body (or
+  words scope a block: `within env A=1 B=$x` + an indented body (or
   `within env e` for a bound `seq<EnvVar>`); inside it weir's own
   reads (`Env.get`, `Env.load`, a typed `~`) see the overlay and
   command heads resolve on its `PATH`.
-- The env capture sigil `$e(...)` (ident GLUED to the paren) injects
+- The env capture sigil `$e(...)` (ident glued to the paren) injects
   the env `e` into every spawn in the captured chain. `Env.fromFile
-  "x.env"` loads the dotenv SUBSET (KEY=VALUE, optional quotes, `#`
+  "x.env"` loads the dotenv subset (KEY=VALUE, optional quotes, `#`
   comments — no `export`, no `$VAR`); `Env.ofPairs [("K", "v")]`
   builds one. Bind once (`let e = Env.fromFile p`), then `within env
   e` around the commands, or `$e(az ...)` to capture.
 - Multi-line record literals separate fields by newline, F#-style
   (trailing `;` also fine); blank lines inside brackets are
-  transparent. Sibling fields/elements align EXACTLY with the first
+  transparent. Sibling fields/elements align exactly with the first
   one (`{ a = 1` then `  b = 2` under `a`); a copy-and-update aligns
-  under its first FIELD, not the source:
+  under its first field, not the source:
   `{ d with host = "x"` then `port = 2 }` under `host`. The closer's
   indentation is free.
-- Blocks are offside, F#-style: a line at an `if`/`match`'s OWN indent
+- Blocks are offside, F#-style: a line at an `if`/`match`'s own indent
   is a sibling (runs after, unconditionally); only deeper lines are
   the body. Guard lines before a block result work:
   `if x == "" then fail "usage"` then the result line at same indent.
-- `weir check --can script.weir` reports what a script CAN do before
+- `weir check --can script.weir` reports what a script can do before
   anything runs (capability, not behaviour): commands, filesystem
   reads/writes, network, environment, Secret loads, scoped processes.
-  `sh -c` and other interpreters are OPAQUE sites (`--strict` exits 2
+  `sh -c` and other interpreters are opaque sites (`--strict` exits 2
   on any); `--json` for machines. See docs/GUIDE.md, "What a script
   can do, before it runs".
-- A failure as a VALUE: `e |> try` is `Option<'T>` (None if
+- A failure as a value: `e |> try` is `Option<'T>` (None if
   evaluating `e` raised), `e |> try result` is `Result<'T, string>`
   (`Ok v` / `Error msg`), `e |> try located` is `Result<'T, Raised>`
-  (the message, `at`, `callers`). A FORM after `|>`, not a function:
-  it captures EVERYTHING to its left and forces the value inside
-  (lazy seqs included — keep what sits under it FINITE). `exit`
+  (the message, `at`, `callers`). A form after `|>`, not a function:
+  it captures everything to its left and forces the value inside
+  (lazy seqs included — keep what sits under it finite). `exit`
   passes through; earlier effects are not undone. Commands keep
   their own spelling: `cmd | complete`.
-- The inverse: `e |> orFail` turns a failed VALUE back into a raise
+- The inverse: `e |> orFail` turns a failed value back into a raise
   — `Result<'T, string> |> orFail : 'T`, `Option<'T> |> orFail : 'T`,
   with an optional message atom (`|> orFail "no port"`). After a
-  COMMAND it is the reifier `cmd | orFail "msg"` (single pipe).
-- THE ERROR STYLE — RAISE INSIDE, DECIDE AT THE EDGE: a function that
-  can fail RAISES (it does not return a `Result`); a call that hands
-  you a `Result`/`Option` is absorbed with `|> orFail`; the ONE
+  command it is the reifier `cmd | orFail "msg"` (single pipe).
+- The error style — raise inside, decide at the edge: a function that
+  can fail raises (it does not return a `Result`); a call that hands
+  you a `Result`/`Option` is absorbed with `|> orFail`; the one
   caller that handles the failure ends its call with `|> try
   result`. Do not thread steps through `Result.bind`/`Result.map` or
-  nested matches. A value in hand is for two cases: EVERY failure,
+  nested matches. A value in hand is for two cases: every failure,
   not the first (`xs |> Seq.map (fun x -> f x |> try result)`), and
   outcomes the caller tells apart (return a union, `Found |
   Missing`). See docs/reference/errors.md.
@@ -1642,8 +1642,8 @@ print $"{port} {host}"
 - `exit n` exits with code n silently (propagation:
   `if r.exitCode <> 0 then exit (r.exitCode)`); n outside 0..255
   raises (a literal is a check error); `fail "msg"` is
-  the message-carrying exit-1. No GENERAL try/finally — cleanup-always
-  is SCOPED: resource kinds release on every exit
+  the message-carrying exit-1. No general try/finally — cleanup-always
+  is scoped: resource kinds release on every exit
   (`within tmp/cd/env/proc/lock`, raise included), and a bare
   `within` + `always` carries the exit discipline with no resource
   (see the scopes section). For a fallible middle
@@ -1675,7 +1675,7 @@ git status --porcelain |> Seq.choose (function | Regex @"^.. (.*)$" path -> Some
 
 - `fail "reason"` raises: the script stops with a located error and
   exit 1. `if bad then fail $"broken: {n}"` is the checking-script
-  idiom. `fail` DIVERGES (`string -> 'a`), so a failing arm sits
+  idiom. `fail` diverges (`string -> 'a`), so a failing arm sits
   opposite a value arm and the whole takes the value's type; `exit n`
   types the same way.
 
@@ -1685,17 +1685,17 @@ print port
 ```
 - `printerr` is `print` to stderr (same argument rule) — diagnostics
   there, data on stdout, so `weir script | next` stays clean.
-- DEBUGGING: `weir --trace f.weir` (or `WEIR_TRACE=1`) shows each
+- Debugging: `weir --trace f.weir` (or `WEIR_TRACE=1`) shows each
   command on stderr before it starts. `x |> Debug.peek` shows the
   value on stderr with its `file:line` and hands it on unchanged.
   `Debug.break ()` stops there and opens a prompt over the names in
-  scope. `weir check` WARNS at each aid. See docs/GUIDE.md,
+  scope. `weir check` warns at each aid. See docs/GUIDE.md,
   "Debugging".
-- `Log.trace/debug/info/warn "msg"` — levelled diagnostics, ALWAYS to
+- `Log.trace/debug/info/warn "msg"` — levelled diagnostics, always to
   stderr. `WEIR_LOG=level` selects (`trace|debug|info|warn|off`;
   default `info`); `Log.setLevel Debug` sets it, `Log.level ()` reads
-  it. There is NO `Log.error`: unconditional messages are `printerr`,
-  stopping is `fail`. Arguments are EAGER — in hot loops use the
+  it. There is no `Log.error`: unconditional messages are `printerr`,
+  stopping is `fail`. Arguments are eager — in hot loops use the
   thunk twins, `Log.debugWith (fun () -> expensive)`.
 - Operators bind tighter than `|>`: `xs |> Seq.length == 2` is a
   targeted check error; write `(xs |> Seq.length) == 2`.
@@ -1718,7 +1718,7 @@ print "unreached"
 - If weir structurally cannot do the task (interactive tools, missing
   feature), write bash — and append one line to dev/NOTES-agent.md:
   date | task shape | the gap that forced bash.
-- NEVER invent weir syntax. If unsure a feature exists, check this
+- Never invent weir syntax. If unsure a feature exists, check this
   file and `weir doc <name>` / `weir doc --find <text>`; if absent
   from both, assume absent, fall back, log. The full
   rejected-vs-pending border with F# is tests/fidelity/divergences.md.
@@ -1727,7 +1727,7 @@ print "unreached"
 
 The complete member table, kept honest by `ci/skill-surface.sh`: a
 shipped member missing from this file fails CI, so "not in the skill
-file" MEANS "does not exist". This list is the completeness
+file" means "does not exist". This list is the completeness
 contract, not the teaching: a member's signature, edges and example
 are `weir doc Module.member`.
 
@@ -1754,7 +1754,7 @@ are `weir doc Module.member`.
 - `Reply`: `empty` `events` `header` `html` `json` `lines` `rawJson` `redirect` `text` — a handler's responses, each an `HttpServerResponse`: `Reply.text 200 "ok"`, `Reply.json 200 {| ok = true |}`, `Reply.redirect 302 "/login"`, `resp |> Reply.header "k" "v"`
 - `Result`: `bind` `defaultValue` `isOk` `map` `mapError` `toOption` — what `e |> try result` gives (`Ok v` / `Error msg`)
 - `Option`: `bind` `defaultValue` `defaultWith` `flatten` `isNone` `isSome` `iter` `map` `orElse` `orElseWith`
-- `Path`: `cacheHome` `combine` `configHome` `dir` `extension` `fileName` `glob` `globPattern` `home` `isName` `newTempDir` `normalize` `relativeTo` `stateHome` `stem` `tempRoot` `toName` `under` `which` — `which name : Option<string>` is the full path of the program a command head would run, found as the spawn finds it (a `within env` PATH overlay included); `home`/`configHome`/`stateHome`/`cacheHome` (each `unit -> string`) are home in an EXPRESSION (`File.read $"{Path.home ()}/.bashrc"`); in a COMMAND LINE an unquoted word-leading `~`/`~/…` expands to home at run time (`cat ~/.bashrc`, `~/bin/tool`) — quoted `"~/x"`, `$"…"` and spliced values stay literal, `~user` too. The working directory is `pwd`, a `string` read where it is used; `cd dir` returns the absolute directory it moved to (a bare `cd` statement in a script prints nothing, at top level and in every block — an if/for/function/lambda/`within` body or a match arm; inside a block write its argument as an expression: `cd "/tmp"`, `cd dir`)
+- `Path`: `cacheHome` `combine` `configHome` `dir` `extension` `fileName` `glob` `globPattern` `home` `isName` `newTempDir` `normalize` `relativeTo` `stateHome` `stem` `tempRoot` `toName` `under` `which` — `which name : Option<string>` is the full path of the program a command head would run, found as the spawn finds it (a `within env` PATH overlay included); `home`/`configHome`/`stateHome`/`cacheHome` (each `unit -> string`) are home in an expression (`File.read $"{Path.home ()}/.bashrc"`); in a command line an unquoted word-leading `~`/`~/…` expands to home at run time (`cat ~/.bashrc`, `~/bin/tool`) — quoted `"~/x"`, `$"…"` and spliced values stay literal, `~user` too. The working directory is `pwd`, a `string` read where it is used; `cd dir` returns the absolute directory it moved to (a bare `cd` statement in a script prints nothing, at top level and in every block — an if/for/function/lambda/`within` body or a match arm; inside a block write its argument as an expression: `cd "/tmp"`, `cd dir`)
 - `Poll`: `defaults`
 - `Plan`: `apply` `isEmpty` `ops` `preview`
 - `Proc`: `pid` `running` `stop` `tail` `wait`
