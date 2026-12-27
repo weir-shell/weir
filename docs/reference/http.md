@@ -142,9 +142,10 @@ within serve srv handler=app
   `int` here and would read as a `string` under another type.
 - `id` is the position to send as `Last-Event-ID` when reconnecting.
 
-Waiting on a line holds no thread, so a handler that relays an
-upstream stream, or a fan-out over many subscriptions, costs no thread
-per idle reader.
+An open stream runs no thread of its own. A reader waiting for the
+next line does hold the thread it is on, so a handler that relays an
+upstream stream, or a `Seq.pmap` over many subscriptions, keeps one
+thread per waiting reader.
 
 The server side of a stream, `Reply.lines` and `Reply.events`, is
 under [`serve`](scopes.md#serve).

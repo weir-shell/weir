@@ -148,7 +148,8 @@ Adds environment variables for every process started in the block.
 
 Inside the block weir's own reads see the overlay too, as `pwd` sees
 `within cd`: `Env.get`, `Env.vars`, `Env.load`, `Path.home`, the XDG
-helpers (`Path.configHome` and the rest) and a typed `~`. After the
+helpers (`Path.configHome` and the rest) and a `~` written in a
+command line. After the
 block they read the unchanged process environment.
 
 If the overlay sets `PATH`, commands in the block are looked up on it,
@@ -319,8 +320,10 @@ failure shows through `poll watch=` or `Proc.wait` and nowhere else.
   directory, never to weir's terminal or stdout, so a server that logs
   to stdout can't corrupt `weir script | next`. The files are bounded
   by disk, not memory.
-- `Proc.tail` reads the last 100 or so lines from the end of that
-  output, at most 1 MiB; a line cut by that window starts with `…`.
+- `Proc.tail` returns at most 100 lines: the last lines of stderr
+  first, then the last lines of stdout to fill what is left, never
+  interleaved. It reads the last 1 MiB of each file; a line cut by
+  that window starts with `…`.
 - `poll watch=h` fails at the next interval tick if the child has
   died, with its last output in the error, and reports the child's
   state on a timeout.
@@ -338,7 +341,7 @@ daemon and belongs under systemd; weir has no `nohup`.
 
 An HTTP server that lives as long as the block:
 
-```
+```weir-demo
 let route = fun rq ->
     match rq.method, rq.path with
     | Get, "/health" -> Reply.text 200 "ok"
@@ -357,17 +360,8 @@ connections from this machine only; `bind` changes that (see
 [Where it listens](#where-it-listens)).
 
 The head takes the server's name, then options as `key=value` pairs.
-Each pair replaces one field of `Server.defaults`:
-
-| Key | Type | Default |
-|---|---|---|
-| `port` | `Option<int>` | `None`: a free port, reported by `Server.port` |
-| `maxConcurrent` | `int` | the number of processors, at least 8 |
-| `bind` | `ServerBind` | `Server.loopback` |
-| `maxQueued` | `int` | 16 times the default `maxConcurrent` |
-| `bodyTimeout` | `Duration` | `30s` |
-| `maxBody` | `Size` | `16MiB` |
-| `handler` | `HttpServerRequest -> HttpServerResponse` | answers `GET /` with a page saying no handler is set, anything else with 404 |
+Each pair replaces one field of `Server.defaults`; [Config](#config)
+lists the fields and their defaults.
 
 A plain value for an `Option` key means `Some`: `port=8080` is
 `port=(Some 8080)`, and `port=None` still asks for a free port. This
@@ -384,15 +378,18 @@ within serve srv handler=route
 
 The options are the record `ServerConfig`, so the same server can be
 written with a record after `=`. These three heads are the same
-server:
+server (each is followed by its block, or by `until stopped`):
 
-```
+```weir-demo
 within serve srv port=8080 handler=route
+until stopped
 
 within serve srv = { Server.defaults with port = Some 8080; handler = route }
+until stopped
 
 let cfg = { Server.defaults with port = Some 8080; handler = route }
 within serve srv = cfg
+until stopped
 ```
 
 Exactly one record follows the `=`; the handler is its `handler`
@@ -403,7 +400,7 @@ defaults.
 With no block, `until stopped` comes directly under the head. weir
 then prints one line on stderr, `serving on http://localhost:<port> —
 Ctrl+C to stop` (the bind address in place of `localhost` when one is
-set), because nothing else would say where the server is.
+set).
 With a block it prints nothing: the block is where you announce it.
 
 ```weir-demo
@@ -426,14 +423,15 @@ server's threads, outside the capture.
 
 ### Config
 
-| field | type | default | |
+| field | type | default | meaning |
 |---|---|---|---|
 | `bind` | `ServerBind` | `Server.loopback` | where to listen: `Server.loopback`, `Server.any`, or `ServerBind.create` of an IP address |
-| `port` | `Option<int>` | `None` | `None` picks a free port |
+| `port` | `Option<int>` | `None` | `None` picks a free port, reported by `Server.port` |
 | `maxConcurrent` | `int` | the number of processors, at least 8 | handlers at once; the rest queue |
-| `maxQueued` | `int` | 16 × the default `maxConcurrent` | requests waiting for a handler; past it, 503 with `Retry-After: 1` |
-| `bodyTimeout` | `Duration` | 30s | slower uploads get 408 |
-| `maxBody` | `Size` | 16MiB | larger bodies get 413, unbuffered |
+| `maxQueued` | `int` | 16 times the default `maxConcurrent` | requests waiting for a handler; past it, 503 with `Retry-After: 1` |
+| `bodyTimeout` | `Duration` | `30s` | slower uploads get 408 |
+| `maxBody` | `Size` | `16MiB` | larger bodies get 413, unbuffered |
+| `handler` | `HttpServerRequest -> HttpServerResponse` | answers `GET /` with a page saying no handler is set, anything else with 404 | what answers each request |
 
 These are the defaults of `Server.defaults`, which `key=value` options
 and `{ Server.defaults with … }` start from. A record literal written
@@ -480,15 +478,16 @@ until stopped
 
 ### Request
 
-- `method`: an `HttpMethod`. `QUERY` is `Query`; other valid methods
-  are `Other of string`; a malformed one gets 400.
+- `method`: an `HttpMethod`: `Get`, `Post`, `Put`, `Delete`, `Patch`,
+  `Head`, `Options` or `Query`. Any other valid verb is `Other` with
+  its name (`Other "TRACE"`); a malformed one gets 400.
 - `path`: percent-decoded (`/caf%C3%A9` arrives as `/café`), except
   that a `%2F` stays, so a slash inside a segment never splits it; dot
   segments are normalised. A malformed escape (`%zz`, a lone `%`) gets
   400 before any handler, and so does a path that decodes to a control
-  character (`%0d%0a`). One limit: `%2F` and `%252F` both arrive as
-  the text `%2F`, so a handler can't tell an encoded slash from those
-  three literal characters.
+  character (`%0d%0a`). One limit: a request for `%2F` and one for
+  `%252F` both arrive as the text `%2F`, so a handler can't tell an
+  encoded slash from an encoded `%2F`.
 - `query`: the raw string, no leading `?`
 - `headers`: one pair per value, in arrival order. Repeated headers
   stay whole. Compare names case-insensitively.
@@ -517,11 +516,13 @@ JSONL, a log or a long download. The content type is `text/plain`
 unless the handler sets one. An element that holds a line break fails
 the stream, so a reader can rely on one line being one element:
 
-```weir-demo
+```weir
 let app = fun req ->
     Seq.initInfinite (fun i -> {| n = i |} |> to json |> Str.join "")
     |> Reply.lines 200
     |> Reply.header "Content-Type" "application/x-ndjson"
+
+let _server = { Server.defaults with handler = app }
 ```
 
 `Events` sends server-sent events, the format a browser's
@@ -542,12 +543,14 @@ of open streams isn't capped.
 An event carries an id
 (`type ServerEvent = { id: string; data: string }`):
 
-```weir-demo
+```weir
 let since n = Seq.initInfinite (fun i -> { id = $"{n + i + 1}"; data = $"message {n + i + 1}" })
 
 let app = fun req ->
     let last = req |> Http.header "last-event-id" |> Option.map Str.toInt |> Option.defaultValue 0
     since last |> Reply.events 200
+
+let _server = { Server.defaults with handler = app }
 ```
 
 A browser's `EventSource` remembers the last id it received and sends

@@ -5,8 +5,11 @@ function parameters. A parameter is one of:
 
 - a plain identifier
 - `()`
+- a name with its type, in parentheses: `let double (n: int) = …`
+  ([type annotations](types.md#type-annotations))
 - a tuple pattern in parentheses: `let dist (x, y) = …`
 - a record pattern, no parentheses: `let label { names = n } = n`
+- a single-case union's case, in parentheses: `let raw (Email s) = s`
 
 Outside `match`, a pattern must always succeed. One that can fail
 (`Some x`, a literal) is rejected; use `match` or `function`. A
@@ -81,7 +84,7 @@ print $"{host}:{port}"
 `fst` and `snd` work on pairs only; a longer tuple is a type error:
 
 ```weir-error
-print (show (fst (1, 2, 3))) // expected 'a2 * 'a3, got int * int * int
+print (show (fst (1, 2, 3))) // expected 'a * 'b, got int * int * int
 ```
 
 ## Constructors
@@ -206,7 +209,7 @@ Alternatives share one arm: `| "a" | "b" -> …`, `| Debug | Info -> …`.
 Each acts as its own arm with the same guard and body, so they count
 toward exhaustiveness.
 
-- Alternatives can't bind names yet: `| (n, 0) | (0, n) -> n` is an
+- Alternatives can't bind names: `| (n, 0) | (0, n) -> n` is an
   error. Write one arm each.
 - At most 64 per arm. For longer lists, use a guard:
   `| x when Seq.contains x values -> …`.
@@ -236,7 +239,7 @@ print tier
 ## The `Regex` pattern
 
 Matches a regex and binds its captures in one arm. The regex must be
-a raw string (`@"..."` or `"""..."""`). It is compiled at check time,
+a verbatim or triple-quoted string (`@"..."` or `"""..."""`). It is compiled at check time,
 so an invalid regex is a check error, and the tuple after it must
 have exactly as many names as the regex has capture groups. Groups
 are bound as strings:
@@ -263,7 +266,7 @@ match "retry=3 wait=1m30s" with
 A group can be read as `string`, `int`, `float`, `bool`, `Duration`,
 `Size`, `Instant`, an enum (a union whose cases carry nothing, matched
 by name in any letter case) or a validated type over one of those,
-which runs its `validate`. A name with no type is a string, as before.
+which runs its `validate`. A name with no type is a string.
 One typed group needs the parentheses: `(n: int)`.
 
 The regex decides whether the arm is taken; the type says what the

@@ -84,9 +84,11 @@ is a request, not a cut:
 - no new iteration starts
 - `repeat` returns, the code after it runs, and the program exits 0
 
-A second signal is the usual teardown: the iteration is cut, `always`
-blocks run, weir exits 130/143/129. So Ctrl+C twice still stops a
-stuck iteration.
+A second signal, sent while the iteration is still finishing, is the
+usual teardown: the iteration is cut, `always` blocks run, weir exits
+130/143/129. So Ctrl+C twice still stops a stuck iteration. (A signal
+that arrives during that cleanup exits at once:
+[scopes](scopes.md).)
 
 Details:
 
@@ -180,7 +182,8 @@ than matching CPU count, since the work is usually I/O-bound.
 error:
 
 ```weir-error
-[1] |> Seq.pmapWith 0 (fun x -> x) |> Seq.freeze // degree must be >= 1
+let xs = [1] |> Seq.pmapWith 0 (fun x -> x) |> Seq.freeze // parallel degree must be at least 1, got 0
+print $"{xs}"
 ```
 
 The default limit is per fan-out and shrinks with nesting: 64 at the
@@ -253,9 +256,8 @@ it in one go, or collect results with `Seq.pmap` and print at the end.
 pfor x in [1; 2] -> x * 2 // collects nothing: use Seq.pmap
 ```
 
-There is no async/await, and there won't be: concurrency comes from
-processes and pipelines. A task that really needs async belongs in
-full F#.
+There is no async/await. Concurrency comes from processes, pipelines
+and the parallel members above, which run their work on threads.
 
 ## Walking trees and graphs
 

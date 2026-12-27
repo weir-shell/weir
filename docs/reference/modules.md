@@ -23,8 +23,9 @@ anything reads it: `let cfg = File.read "app.conf"` reads the file at
 import, and a `File.write` there writes. Put work in a function, so it
 runs when it is called.
 
-Top-level `let` values are evaluated when the importing program runs.
-`weir check` never evaluates anything.
+So a module's top-level values are computed when a program that
+imports it runs, apart from the command values above, which run at
+each use. `weir check` never evaluates anything.
 
 ## Import forms
 
@@ -86,9 +87,8 @@ weir use-refmod.weir
   it, match on its cases or use it as an adapter shape, and it doesn't
   show in `#help` or completion. Two rules keep a private type from
   leaking: a `pub let` that names one is an error, and so is a `pub
-  type` with a field or case payload of one. `pub` is only for a
-  module's types; a script refuses it. Command signature files are
-  not imports, so their types need no `pub`.
+  type` with a field or case payload of one. Command signature files
+  are not imports, so their types need no `pub`.
 - **Scripts** refuse `pub`; a script's `let` may annotate its types, and
   exports nothing.
 - **Tests.** A file named `*.test.weir` sees a module's private
@@ -166,8 +166,8 @@ position: match arms, `let`, parameters, lambdas, nested patterns.
 
 ### Imported validated types
 
-A [validated type](types.md#validated-types) exports with its
-`create`, since types always export: `X.Email.create`, or bare
+A `pub` [validated type](types.md#validated-types) exports with its
+`create`: `X.Email.create`, or bare
 `Email.create` while only one import declares `Email` (with two, the
 error names both spellings).
 

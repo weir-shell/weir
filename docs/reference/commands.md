@@ -29,8 +29,8 @@ match Path.which "git" with
 
 ## Argv
 
-On a command line every word is passed as written: nothing expands,
-splits or concatenates. A spliced value becomes exactly one argv word.
+On a command line every word is passed as written: nothing splits or
+concatenates, and the only expansion is a leading `~` (below). A spliced value becomes exactly one argv word.
 Pieces written next to each other are an error rather than being
 glued together:
 
@@ -70,7 +70,7 @@ What command lines don't do:
 | `&&` | two statements, or [`\| and` / `\| or`](#chaining) |
 | `>` / `>>` redirects | passed as a literal argument, with a warning; a command's output goes to a file with [`\| into path` / `\| into append path`](#bytes-and-into), a weir value with `File.write` / `File.append` |
 
-The one expansion is `~`, typed directly. An unquoted word that is `~`
+The one expansion is `~`, written in the line itself. An unquoted word that is `~`
 or starts with `~/` is your home directory, resolved when the line
 runs: `cat ~/.bashrc`, `~/bin/tool`, `cd ~`. Quoted `"~/x"`,
 interpolations and spliced values stay literal (weir never re-reads
@@ -177,7 +177,7 @@ word. One command per line.
 A capture holds the whole output in memory and stops with an error
 past about 2 GiB. Stream bigger output instead: iterate its lines, or
 `File.write` them and read back what you need. `| succeeds` keeps no
-output, so it has no limit.
+output, so that limit does not apply to it.
 
 A captured command writes to a pipe, so a tool that colours only at a
 terminal goes plain. Ask it through its own convention, in the
@@ -300,8 +300,9 @@ let newest = sh -c "printf 'b\na\n'" | sort | head -1 | line
 print newest
 ```
 
-`exitCode` is an error where its result would be captured or thrown
-away, and the error explains what to do:
+`exitCode` bound with `let` is the exit code. Inside `$(…)`, or as a
+statement whose result nothing reads, it is an error that explains
+what to do:
 
 ```weir-error
 sh -c "exit 3" | exitCode // a bare statement discards the code — bind or match it

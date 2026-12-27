@@ -47,8 +47,14 @@ then the two NDJSON lines.)
 A field is one of:
 
 - a scalar (`int`, `float`, `string`, `bool`)
+- a `Uuid`, a `Secret`, or an `Instant`, `Duration` or `Size` with
+  its codec ([below](#which-types-serialize-automatically))
+- a [validated type](types.md#validated-types) over one of those
+- a record, declared or anonymous (`{| name: string |}`), whose fields
+  are all of these types
+- a tagged union ([below](#documents-in-several-shapes))
+- a `DNode`, which keeps that part of the document untyped
 - an `Option` of one of these types
-- a record whose fields are all of these types
 - a `seq` of one of these types
 - a `Map<string, T>`
 
@@ -434,7 +440,7 @@ pods |> Seq.iter (fun p -> print $"{p.name}: {p.status} ({show p.restarts} resta
   the column on either side, the row is an error naming the line, the
   column and the text; it is never cut in two. Text that ends at a
   column's start, values with spaces, and a last column of any width
-  are fine. Split such output on whitespace instead (`Str.words`).
+  are fine. Split such output on whitespace instead (`Str.fields`).
 - The result is already a seq of rows: no `seq`/`stream`/`Map` around
   the type. There is no `to table`.
 

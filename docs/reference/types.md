@@ -38,7 +38,8 @@ print $"{7.5 % 2.0}" // '%' is integer-only — Float.toInt one side
 ## The unit-bearing scalars
 
 `Duration`, `Size` and `Instant` carry their unit in the value.
-Durations and sizes have literals ([Lexical](lexical.md#duration-literals));
+Durations and sizes have literals ([durations](lexical.md#duration-literals),
+[sizes](lexical.md#size-literals));
 instants come from `Instant.now ()`, `Instant.parse` or
 `Instant.parseWith`.
 
@@ -50,8 +51,10 @@ reads the same way, so a microsecond timestamp read from JSON and
 written back comes out in milliseconds.
 
 Arithmetic works within a type where it makes sense. Across types it
-doesn't exist, and the errors name the conversion (`Duration.toMillis`,
-`Size.parse`, `Instant.epochMs`).
+doesn't exist: `1s + 2` is a type error (`expected Duration, got
+int`). Convert one side first. A number becomes a unit with
+`Duration.ms`, `Duration.s` or `Size.bytes`; a unit becomes a number
+with `Duration.toMillis`, `Size.toBytes` or `Instant.epochMs`.
 
 `Duration.measure f` runs `f ()` and returns `(result, Duration)`: the
 time on a monotonic clock, in whole milliseconds. `Instant.now () - t`
@@ -115,8 +118,9 @@ the read: `let top = ls`, then `cd "src"`, and `top` lists `src`.
 
 These run at once instead:
 
-- the reifiers: `| line`, `| text`, `| complete`, `| succeeds`,
-  `| exitCode`, `| orFail`, `| and`/`| or`
+- the reifiers: `| line`, `| text`, `| bytes`, `| complete`,
+  `| succeeds`, `| exitCode`, `| orFail`, `| into`, `| exec`
+- the chains `| and` and `| or`
 - `Seq.freeze`, and any function that reads the whole sequence
 - `$(…)` or `$@xs` in a command argument (argv is built immediately)
 
@@ -135,14 +139,21 @@ Items are separated by `;` or line breaks. A comma builds a tuple, so
 that shape and suggests `[1; 2]`, or `[(1, 2)]` if you meant the
 tuple. A list of pairs, `["a", 1; "b", 2]`, is fine.
 
+A range is a list literal of ints: `[1..5]` is 1 through 5, both ends
+included, and `[1..2..9]` steps by 2 (`[1; 3; 5; 7; 9]`). A negative
+step counts down (`[5..-1..1]`); a start past its end with no step is
+empty. A range yields its values as they are asked for.
+
 ### Indexing and slicing
 
 - `xs[i]` is `Seq.item i xs`; it raises when out of range. The bracket
   must touch the name: `f [0]` is a function call. There is no dotted
   `xs.[i]`.
-- `xs[a..b]` slices, **inclusive and clamped**: an out-of-range or
-  reversed range gives an empty result, not an error. Either end can
-  be open: `xs[..b]`, `xs[a..]`.
+- `xs[a..b]` slices, **inclusive and clamped**, never an error: an
+  end past the last element stops there (`[0; 1; 2][1..10]` is
+  `[1; 2]`), and a range wholly outside the sequence, or one whose
+  start is past its end, is empty. Either end can be open: `xs[..b]`,
+  `xs[a..]`.
 - A slice has the type of what you slice: `seq` gives `seq`, `string`
   gives `string` (`"weir"[1..2]` is `"ei"`, in code points), `Bytes`
   gives `Bytes`.
@@ -290,7 +301,7 @@ print $"{Email.create "nope" |> try result}"
   `create` raises with its message, located at the call — an ordinary
   raise, like `Uuid.parse`'s: `|> try result` turns it into
   `Error "not an email: nope"`, `|> try` into `None`
-  ([errors](errors.md)). There is no `tryCreate`.
+  ([errors](errors.md#try)). There is no `tryCreate`.
 - **The case does not construct**, anywhere — the declaring module
   included, so the check has exactly one gate:
 
@@ -318,7 +329,7 @@ let e = Email "x" // 'Email' is validated — build it with Email.create (it rai
 - **A validated payload is already valid.** `type Work = Work of Email`
   with its own `validate` takes an `Email`, so `Work.create` expects an
   `Email` value and never re-runs `Email`'s check.
-- **`validate` is pure** (the [`pure`](scopes.md) rules): no file,
+- **`validate` is pure** (the [`pure`](lexical.md#keywords) rules): no file,
   environment, command, network, clock or console touch. A type
   promises a fact about the value, and the block runs unseen wherever
   a value is built; whether a path exists is a question for the place
@@ -379,10 +390,9 @@ The same keys always give the same order:
 - union cases by case name (ordinal), then payload
 - `Bytes` and `Secret` by content
 
-Union keys order by case name, not declaration order as in F#: a union
-value carries only its case name, and name order needs no hidden
-state. So `Large` sorts before `Small` below, and `Error` before `Ok`
-in a `Map<Result<int, string>, V>`.
+Union keys order by case name, not by the order the cases were
+declared in. So `Large` sorts before `Small` below, and `Error` before
+`Ok` in a `Map<Result<int, string>, V>`.
 
 ```weir
 type Tier = Small | Medium | Large
@@ -470,7 +480,7 @@ held to the annotation; if they disagree, the error is at the annotation:
 let n: int = "three" // the type written here is int, but the value is string
 ```
 
-Pins work in scripts and modules alike. In a module, `pub let` exports
+Annotations work in scripts and modules alike. In a module, `pub let` exports
 a member with the type its annotations spell, so there every parameter and the
 result take one. An annotation goes on a name:
 a pattern such as `((a, b): int * int)` and an arbitrary expression
