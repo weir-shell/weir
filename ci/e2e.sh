@@ -1355,10 +1355,10 @@ pp=$($BIN "$pfordir/outp.weir" | sort | tr '\n' ',') || fail "piter output probe
 echo "e2e ok: pfor arms' prints and statement commands reach stdout, as piter's do"
 printf 'let p =\n    plan\n        pfor x in [1; 2] do\n            print $"{x}"\nprint (show (Plan.isEmpty p))\n' > "$pfordir/pl.weir"
 out=$(cd "$pfordir" && $BIN pl.weir 2>&1) && fail "pfor inside a plan must refuse: $out"
-echo "$out" | grep -qF "pl.weir:3:9: type error [check]:" || fail "the pfor plan refusal is a check error located at the pfor [D:plan-refuses-fanout]: $out"
+echo "$out" | grep -qF "pl.weir:3:9: type error [effect]:" || fail "the pfor plan refusal is a check error located at the pfor [D:plan-refuses-fanout]: $out"
 echo "$out" | grep -qF "'pfor' is refused inside 'plan'" || fail "the pfor plan refusal names pfor: $out"
 out=$(cd "$pfordir" && $BIN check pl.weir 2>&1) && fail "check must refuse pfor inside a plan: $out"
-echo "$out" | grep -qF "pl.weir:3:9: error [check]: 'pfor' is refused inside 'plan'" || fail "check and run agree on the pfor plan refusal: $out"
+echo "$out" | grep -qF "pl.weir:3:9: error [effect]: 'pfor' is refused inside 'plan'" || fail "check and run agree on the pfor plan refusal: $out"
 printf 'pfor x in [1; 2; 3] do\n    print "a"\n    if x == 2 then fail "arm boom"\n' > "$pfordir/arm.weir"
 out=$(cd "$pfordir" && $BIN arm.weir 2>&1) && fail "a failing pfor arm must fail the run: $out"
 echo "$out" | grep -qF "arm.weir:3:20: error: arm boom" || fail "a pfor arm's raise is located in the user's body: $out"
@@ -10705,7 +10705,7 @@ out=$($BIN check "$mdir/sig_orph.weir" 2>&1 || true)
 expect "a module refuses a signature line, naming the pub let it becomes" "sig_orph.weir:2:5: error [check]: 'let f : …' exports nothing — a member exports with 'pub let', its pins spelling the type: write 'pub let f (a1: int) : int = …' where 'f' is defined" "$out"
 printf 'module Mm\npub let f (x: int) : int = "s"\n' > "$mdir/sig_mis.weir"
 out=$($BIN check "$mdir/sig_mis.weir" 2>&1 || true)
-expect "a body off its pinned result names both types" "sig_mis.weir:2:22: error [check]: the type written here is int, but the value is string" "$out"
+expect "a body off its pinned result names both types" "sig_mis.weir:2:22: error [type-mismatch]: the type written here is int, but the value is string" "$out"
 echo "e2e ok: module exports (pub let, private teaching, signature line refused in a script and a module, mismatch)"
 
 rm -rf "$mdir"
@@ -13056,7 +13056,7 @@ echo "$out" | grep -qF "this report is incomplete: 1 opaque site" || fail "the l
 echo "$out" | grep -qF "sh (opaque)" || fail "opacity marks the runs line inline (F5): $out"
 echo "$out" | grep -qF "rg" || fail "an untaken branch still counts (capability, not behaviour): $out"
 echo "$out" | grep -qF "File.write out.txt" || fail "the literal path is named: $out"
-echo "$out" | grep -qF "Http.expect https://api.example.com/items" || fail "the literal url is named: $out"
+echo "$out" | grep -qF "Http.expect GET https://api.example.com/items" || fail "the literal url is named, with its method: $out"
 echo "$out" | grep -qF "a Secret reaches the argv of curl" || fail "the ps-visible line: $out"
 echo "$out" | grep -qF "git" || fail "an imported module's externals appear transitively: $out"
 echo "$out" | grep -qF "lib.weir" || fail "the module site carries the module's own file: $out"
@@ -13170,6 +13170,10 @@ python3 - "$candir/can.json" <<'PYCAN' || fail "the --can json shape"
 import json, sys
 d = json.load(open(sys.argv[1]))
 assert d["opaqueSites"] == 1, d["opaqueSites"]
+assert d["ok"] is True and isinstance(d["diagnostics"], list), d
+assert sum(1 for c in d["capabilities"] if c["opaque"]) == d["opaqueSites"], "opaque marks what opaqueSites counts"
+get = [c for c in d["capabilities"] if c["kind"] == "network"]
+assert get and get[0]["detail"].startswith("Http.expect GET ") and get[0]["class"] == "ambient", get
 kinds = {c["kind"] for c in d["capabilities"]}
 assert {"runs", "opaque", "write", "network", "secret-argv", "secret-load"} <= kinds, kinds
 assert all("file" in c and "line" in c and "col" in c for c in d["capabilities"])
@@ -13202,6 +13206,13 @@ out=$($BIN check --can "$candir/bad.weir" 2>&1) || badrc=$?
 [ "$badrc" = "1" ] || fail "--can on a failing check exits 1 (got $badrc)"
 echo "$out" | grep -qE "error" || fail "the check's own diagnostics print: $out"
 echo "$out" | grep -qF "capability" && fail "no report for a script that cannot run: $out" || true
+# and in --json it is the report's object, not a bare array
+badjson=$($BIN check --can --json "$candir/bad.weir" 2>&1) || true
+echo "$badjson" | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["ok"] is False and d["diagnostics"] and "capabilities" not in d, d' || fail "--can --json keeps one shape when the check fails: $badjson"
+[ "$($BIN skill | head -2 | tail -1)" = "name: weir" ] || fail "weir skill prints the skill with its front matter"
+$BIN skill | grep -qF "https://github.com/weir-shell/weir/blob/" || fail "weir skill prints a repo path as a URL"
+$BIN module --help | grep -qF "update [--check]" || fail "weir module --help prints the command's whole usage"
+$BIN fmt --help | grep -qF "exit 0" || fail "weir fmt --help states its exit codes"
 
 # F7 [D:desugar-namespace]: a `for` loop (the |seqIter desugar) must add
 # no phantom dynamic head — a for-only script reports zero opaque sites,

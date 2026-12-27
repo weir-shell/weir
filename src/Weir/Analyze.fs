@@ -1092,6 +1092,17 @@ let analyzeLines (path: string) (rawLines: string list) = analyzeLinesAs false p
 /// `parsedAny` is "did any statement parse" — the conservative half of the
 /// not-weir heuristic (rider D4). Without it a real script with a broken
 /// first line would be told it is not weir at all.
+/// `check --can --json` for a script that does not check: the report's
+/// object, with no capabilities to list
+let diagnosticsObject (script: string) (diags: Diagnostic list) : string =
+    jsonBuild (
+        Json.jobj {
+            "script", script
+            "ok", false
+            "diagnostics", [ for d in diags -> fun w -> writeDiag w d ]
+        }
+    )
+
 let printDiags (json: bool) (parsedAny: bool) (diags: Diagnostic list) : unit =
     if json then
         // the encoder is unchanged; a tty sink gets the safe rendering

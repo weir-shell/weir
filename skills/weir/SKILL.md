@@ -1,3 +1,8 @@
+---
+name: weir
+description: Write, check and run weir (.weir) scripts. weir is its own typed shell language, not F#, bash or Nushell. Use for any .weir file, for `weir check`, `weir -e`, `weir test`, and for shell-style automation written in weir.
+---
+
 # Writing weir scripts (weir is NOT F#, NOT bash, NOT Nushell)
 
 Every fenced `weir` block below is executed against the AOT binary in CI

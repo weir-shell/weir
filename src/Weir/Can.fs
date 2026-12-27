@@ -266,7 +266,13 @@ let rec private walkExpr
                 add (FsWrite(qual, None)) span
             elif networkMembers.Contains qual then
                 // an `Http.get "lit"`-shaped request names its url
-                add (Network(qual, pathArg |> Option.bind requestUrlLit)) span
+                // and a request whose method the text decides names it too
+                let sent =
+                    match pathArg |> Option.bind Purity.requestMethod with
+                    | Some m -> $"{qual} {m}"
+                    | None -> qual
+
+                add (Network(sent, pathArg |> Option.bind requestUrlLit)) span
             elif procMembers.Contains qual then
                 add (ProcCtl qual) span
             elif qual = "Plan.apply" then
@@ -598,9 +604,14 @@ let private factClass (f: Fact) : Weir.Effects.EffectClass =
     | EnvRead _
     | SecretLoad _ -> Weir.Effects.Ambient // loading a secret reads a channel
     | Network(m, _) ->
-        match Weir.Effects.effectClass m with
-        | Some c -> c
-        | None -> Weir.Effects.Mutation // Http.send — method not static here
+        // a send that names its method is classed by it, as `readonly`
+        // classes it [D:http-safe-verbs]; one that does not is a mutation
+        match m.Split ' ' with
+        | [| _; verb |] -> Weir.Effects.httpMethodClass verb
+        | _ ->
+            match Weir.Effects.effectClass m with
+            | Some c -> c
+            | None -> Weir.Effects.Mutation
     // everything else changes the world: commands, writes, cwd, env
     // overlays for children, scoped procs, proc control, termination,
     // an argv-visible secret (rides a spawn), an opaque interpreter arg
@@ -730,7 +741,7 @@ let renderHuman (script: string) (caps: Cap list) : string =
 
     sb.ToString().TrimEnd()
 
-let renderJson (script: string) (caps: Cap list) : string =
+let renderJson (script: string) (warnings: (System.Text.Json.Utf8JsonWriter -> unit) list) (caps: Cap list) : string =
     // the CLI's encoder [D:json-raw-user]
     let opts = rawJsonWriterOptions.Value
     use ms = new System.IO.MemoryStream()
@@ -745,6 +756,8 @@ let renderJson (script: string) (caps: Cap list) : string =
 
     (Json.jobj {
         "script", script
+        "ok", true
+        "diagnostics", warnings
         "model", "capability, not behaviour"
         "opaqueSites", opaqueCount caps
 
@@ -780,6 +793,9 @@ let renderJson (script: string) (caps: Cap list) : string =
 
                     "kind", kind
                     "detail", detail
+                    // an entry the report cannot see into: these, and only
+                    // these, are what `opaqueSites` counts and --strict refuses
+                    "opaque", opaqueCount [ c ] > 0
                     // the ambient/mutation class [D:pure-stage2] — machines get the
                     // partition too, so "what changes?" is a filter, not a heuristic
                     "class",
@@ -826,7 +842,16 @@ let run (json: bool) (strict: bool) (path: string) : int =
         let diags, pairs, _, _, _ = analyzeLines path rawLines
 
         if diags |> List.exists (fun d -> d.Severity = "error") then
-            printDiags json (not (List.isEmpty pairs)) diags
+            // one shape whatever the outcome: a script that does not check
+            // is the same object with `ok` false and its diagnostics
+            if json then
+                System.Console.WriteLine(
+                    diagnosticsObject path diags
+                    |> Eval.sanitizeIfTty System.Console.IsOutputRedirected
+                )
+            else
+                printDiags json (not (List.isEmpty pairs)) diags
+
             1
         else
             let caps = collect path (ofChecked pairs)
@@ -834,7 +859,12 @@ let run (json: bool) (strict: bool) (path: string) : int =
             // tty sink only; redirected stays byte-faithful [D:tty-bidi-sanitize]
             // — the human report is the audit a person reads, so a path or
             // argv from the script must display as its bytes
-            let report = if json then renderJson path caps else renderHuman path caps
+            let report =
+                if json then
+                    renderJson path [ for d in diags -> fun w -> writeDiag w d ] caps
+                else
+                    renderHuman path caps
+
             System.Console.WriteLine(report |> Eval.sanitizeIfTty System.Console.IsOutputRedirected)
 
             if strict && opaqueCount caps > 0 then 2 else 0

@@ -1518,6 +1518,12 @@ let casingTests =
                 ],
                 "regex-binder-count"
                 [ "let _x = 1"; "  let y = 2" ], "layout"
+                [ "let n: int = \"s\""; "print (show n)" ], "type-mismatch"
+                [ "print (show (Seq.lenght [ 1 ]))" ], "unknown-member"
+                [ "type C = { a: int }"; "let c = { a = 1 }"; "print (show c.b)" ], "unknown-field"
+                [ "type C = { a: Nope }"; "print \"x\"" ], "unknown-type"
+                [ "let xs = [ 1 ] |> Seq.filter (fun x -> x > 0)"; "print (show xs)" ], "retired"
+                [ "let _p ="; "    pure"; "        print \"x\"" ], "effect"
                 [ "module M"; "echo hi" ], "module-declares-only"
             ]
 

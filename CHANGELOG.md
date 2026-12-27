@@ -46,6 +46,34 @@
   `File.write`), and `method = Other "get"` in any casing (it was
   accepted only in capitals).
 
+- **`weir skill` prints the agent skill file.** The `SKILL.md` a
+  build was made with is inside the binary: `weir skill > SKILL.md`
+  gives an agent the rules for exactly the weir it will run. A path
+  into the repo (`docs/reference/types.md`) is printed as the URL of
+  that file at the build's tag, and the file now opens with the
+  `name` and `description` front matter that agent harnesses read.
+- **`weir <command> --help` prints the command's whole usage.** Every
+  flag, where the output goes and what each exit code means, for
+  `check`, `fmt`, `doc`, `module`, `sig`, `schema`, `lock`, `lsp` and
+  `dap`. It printed the command's lines from the top-level usage,
+  which left out `module update --check`, `schema types --out` and
+  the exit codes. A usage error prints the same text.
+- **A diagnostic's code says which rule fired.** Most check errors
+  carried the code `check`. A type mismatch is now `type-mismatch`, a
+  missing member, field or type `unknown-member`, `unknown-field`,
+  `unknown-type`, a retired name `retired`, an unexported member
+  `private`, and a `pure`/`readonly`/`plan`/`validate` refusal
+  `effect`. `docs/tooling.md` lists every code. A tool that matched
+  `"code": "check"` for one of these needs the new code.
+- **`weir check --can --json` prints one object, whatever the
+  outcome.** A script that does not check printed a bare array of
+  diagnostics; it is now the same object with `"ok": false` and the
+  array under `diagnostics`, which also carries the warnings of a
+  script that does check. Each capability has an `opaque` flag, true
+  on exactly the entries `opaqueSites` counts. A request names its
+  method where the text decides it (`Http.send GET https://…`), and a
+  GET is classed `ambient`, as `readonly` treats it; every send was a
+  `mutation`.
 - **`weir test` prints every failure last.** Passing lines print as
   each file finishes; the failing cases, with their messages and
   output, come together just above the summary, so a long run ends on
