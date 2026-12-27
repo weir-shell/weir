@@ -38,7 +38,7 @@ type Cli = {
     // pasted-indented-command teaches [D:continued-command]
     // the second batch: thirteen receipts, and the redirect and ignore cases
     // three annotation cases left the corpus: an annotation is weir now [D:type-annotations]
-    [<Default 44>]
+    [<Default 42>]
     baseline: int
 }
 
@@ -48,7 +48,6 @@ let cli = Args.load Cli
 // corpus never needs a quote nested three deep
 let corpus =
     [ ("bash-and", [ @"echo a && echo b" ])
-      ("bash-redirect", [ @"echo hi > out.txt" ])
       ("bash-semicolon", [ @"echo a ; echo b" ])
       ("bash-glob", [ @"ls *.txt" ])
       ("bash-var", [ @"echo ${HOME}" ])
@@ -82,7 +81,9 @@ let corpus =
       ("let-rec", [ @"let rec f x = x"; @"print (show (f 1))" ])
       ("cons-expression", [ @"let xs = 1 :: [2]"; @"print (show xs)" ])
       ("method-length", [ @"print (show (""abc"".Length))" ])
-      ("tuple-sort", [ @"print (show (Seq.sort [(2, ""b""); (1, ""a"")]))" ])
+      // bash-redirect and tuple-sort removed [D:redirect] [D:tuple-ord]:
+      // both spellings are valid now, and correct code has no bucket
+      // here; n is 49
       ("plus-undecided", [ @"let double x = x + x"; @"print $""{double 3}""" ])
       ("printfn", [ @"printfn ""%d"" 1" ])
       // iter-print-ints removed (PLAN-dx-review D7): the fix made the
@@ -145,13 +146,12 @@ let teachPhrases =
       "start the value with"
       "string functions are"
       // the second batch's
-      "| into"
+      "on its own line"
       "comes first"
       "Seq.equal"
       "print (show"
       "Seq.map show"
       "functions are in"
-      "sort by one part"
       "takes a sequence apart"
       "make one operand"
       "Tree.fold"

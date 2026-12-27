@@ -1164,9 +1164,9 @@ When the output isn't text, `| bytes` captures it as `Bytes`, exactly
 as written: `let key = openssl rand 32 | bytes`. It's held in memory,
 so it suits small results. A large or binary output belongs in a file:
 `cmd > path` writes the last program's stdout to the file byte for
-byte, with nothing decoded or split into lines (`curl -s $url | gunzip
-> "data.bin"`, `tar c src | gzip > "src.tgz"`), and
-`>> path` adds to it. It's a statement, not a value, and
+byte, with nothing decoded or split into lines
+(`curl -s $url | gunzip > data.bin`, `tar c src | gzip > src.tgz`),
+and `>> path` adds to it. It's a statement, not a value, and
 raises on a nonzero exit, with the file holding what was written:
 
 ```weir
