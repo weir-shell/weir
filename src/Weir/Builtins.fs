@@ -4639,6 +4639,14 @@ let private pathMembers: (string * Ty * Value) list = [
         match v with
         | VStr prog -> Extern.which (Proc.spawnPairs None []) prog |> Option.map VStr |> vOpt
         | v -> unreachable $"the checker rejects 'Path.which' on {formatValue v}")
+    // is the program there [D:path-has]: `Path.which` as a bool, and the
+    // test that lets a statement name a program the machine may lack
+    "has",
+    TFun(TStr, TBool),
+    VBuiltin(fun v ->
+        match v with
+        | VStr prog -> VBool((Extern.which (Proc.spawnPairs None []) prog).IsSome)
+        | v -> unreachable $"the checker rejects 'Path.has' on {formatValue v}")
     // home + XDG dirs [D:path-home] — the typed replacement for `~`/`$HOME`
     // (weir expands nothing in argv): `cat $"{Path.home ()}/.bashrc"`
     "home", TFun(TUnit, TStr), VBuiltin(fun _ -> VStr(homeDir ()))
@@ -9835,6 +9843,13 @@ let builtinDocs: Lazy<Map<string, BuiltinDoc>> =
                 "The full path of the program a command name would run, as Some path, or None when there is none. It looks the name up the way weir does when it runs a command: on the PATH the command would run with, including one set by `within env PATH=…`, and through PATHEXT on Windows. A name with a / in it is checked as a path."
                 (Some "Path.which \"sh\"")
                 None
+            |> named [ "name" ]
+            "Path.has",
+            bd
+                "True when a command name would run a program: `Path.which` as a bool. A statement that tests a literal name with it may run that program: `if Path.has \"apt\" then apt install -y jq` checks and runs on a machine with no apt, where a command weir cannot find otherwise stops the script before its first line."
+                (Some "Path.has \"sh\"")
+                (Some
+                    "The test and the command it guards are one statement: an `if`, a `match`, or a function body. A name held in a binding is not a test of it.")
             |> named [ "name" ]
             "Path.home",
             (bd

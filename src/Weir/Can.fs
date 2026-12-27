@@ -100,7 +100,7 @@ let private interpreters =
 // other is a read. The Path/Env members that touch the filesystem ride
 // the same question.
 let private fsPathReads =
-    Set [ "Path.glob"; "Path.globPattern"; "Path.which"; "Env.fromFile" ]
+    Set [ "Path.glob"; "Path.globPattern"; "Path.which"; "Path.has"; "Env.fromFile" ]
 
 /// Some true = a filesystem write, Some false = a read, None = neither
 let private fsSide (qual: string) : bool option =

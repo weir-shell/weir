@@ -1456,7 +1456,13 @@ for { names = n } in [{ names = "a"; size = 1 }] do print n
   `weir check --json file.weir` (structured: file/line/col/code/
   severity) before running — no evaluation happens, by construction.
   check warns on commands missing from PATH (cmd-not-found, exit 0)
-  where run errors — scripts for uninstalled tools stay editable. A head
+  where run errors — scripts for uninstalled tools stay editable. An
+  optional tool is tested for in the statement that runs it: `if
+  Path.has "apt-get" then` + an indented `apt-get …` line (or `match
+  Path.which "brew" with | Some _ -> brew …`) starts on a machine
+  without it — a command whose literal name its own statement passes
+  to `Path.has`/`Path.which` skips the preflight. A test kept in a
+  binding (`let ok = Path.has "x"`) excuses nothing. A head
   only a program can be named warns the same way whether or not it is
   installed (`python3.12 -V`, `g++ -c x.c`). A path
   head (`./gen.sh`) that does not exist yet warns the same way;
@@ -1757,7 +1763,7 @@ are `weir doc Module.member`.
 - `Reply`: `empty` `events` `header` `html` `json` `lines` `rawJson` `redirect` `text` — a handler's responses, each an `HttpServerResponse`: `Reply.text 200 "ok"`, `Reply.json 200 {| ok = true |}`, `Reply.redirect 302 "/login"`, `resp |> Reply.header "k" "v"`
 - `Result`: `bind` `defaultValue` `isOk` `map` `mapError` `toOption` — what `e |> try result` gives (`Ok v` / `Error msg`)
 - `Option`: `bind` `defaultValue` `defaultWith` `flatten` `isNone` `isSome` `iter` `map` `orElse` `orElseWith`
-- `Path`: `cacheHome` `combine` `configHome` `dir` `extension` `fileName` `glob` `globPattern` `home` `isName` `newTempDir` `normalize` `relativeTo` `stateHome` `stem` `tempRoot` `toName` `under` `which` — `which name : Option<string>` is the full path of the program a command head would run, found as the spawn finds it (a `within env` PATH overlay included); `home`/`configHome`/`stateHome`/`cacheHome` (each `unit -> string`) are home in an expression (`File.read $"{Path.home ()}/.bashrc"`); in a command line an unquoted word-leading `~`/`~/…` expands to home at run time (`cat ~/.bashrc`, `~/bin/tool`) — quoted `"~/x"`, `$"…"` and spliced values stay literal, `~user` too. The working directory is `pwd`, a `string` read where it is used; `cd dir` returns the absolute directory it moved to (a bare `cd` statement in a script prints nothing, at top level and in every block — an if/for/function/lambda/`within` body or a match arm; inside a block write its argument as an expression: `cd "/tmp"`, `cd dir`)
+- `Path`: `cacheHome` `combine` `configHome` `dir` `extension` `fileName` `glob` `globPattern` `has` `home` `isName` `newTempDir` `normalize` `relativeTo` `stateHome` `stem` `tempRoot` `toName` `under` `which` `which` — `which name : Option<string>` is the full path of the program a command head would run, found as the spawn finds it (a `within env` PATH overlay included); `home`/`configHome`/`stateHome`/`cacheHome` (each `unit -> string`) are home in an expression (`File.read $"{Path.home ()}/.bashrc"`); in a command line an unquoted word-leading `~`/`~/…` expands to home at run time (`cat ~/.bashrc`, `~/bin/tool`) — quoted `"~/x"`, `$"…"` and spliced values stay literal, `~user` too. The working directory is `pwd`, a `string` read where it is used; `cd dir` returns the absolute directory it moved to (a bare `cd` statement in a script prints nothing, at top level and in every block — an if/for/function/lambda/`within` body or a match arm; inside a block write its argument as an expression: `cd "/tmp"`, `cd dir`)
 - `Poll`: `defaults`
 - `Plan`: `apply` `isEmpty` `ops` `preview`
 - `Proc`: `pid` `running` `stop` `tail` `wait`

@@ -27,6 +27,26 @@ match Path.which "git" with
 | None -> print "git is not installed"
 ```
 
+`Path.has name` is the same lookup as a bool. A script that uses
+whichever tool the machine has tests for it in the statement that
+runs it: a command whose name that statement passes to `Path.has` or
+`Path.which` as a literal is not resolved before the run, so the
+script starts on a machine without it.
+
+```weir
+if Path.has "apt-get" then
+    apt-get --version
+else if Path.has "brew" then
+    brew --version
+else
+    print "no package manager found"
+```
+
+The test and the command have to be in one statement: a test kept in
+a binding (`let hasApt = Path.has "apt-get"`) excuses nothing, and
+neither does a name that is not a literal. Every other command is
+still resolved before anything runs.
+
 ## Argv
 
 On a command line every word is passed as written: nothing splits or

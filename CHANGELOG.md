@@ -13,6 +13,14 @@
   the program produced them. Nothing else redirects: `2>`, `&>` and
   `<` are still not weir. Before, `>` was passed to the program as an
   argument, with a warning.
+- **`Path.has name`, and a command a statement tests for is not
+  required up front.** `Path.has "apt-get"` is `true` when the name
+  would run, the bool of `Path.which`. A command whose name its own
+  statement passes to `Path.has` or `Path.which` as a literal is no
+  longer resolved before the run, so `if Path.has "apt-get" then` with
+  `apt-get install …` under it starts on a machine with no `apt-get`.
+  The test and the command must be one statement; every other command
+  is resolved before anything runs, as before.
 
 ### Removed
 

@@ -4748,6 +4748,53 @@ let portOverlayTests =
             // an ambient read: readonly admits it (pure refuses it, pinned with the home dirs)
             Expect.equal (Weir.Effects.effectClass "Path.which") (Some Weir.Effects.Ambient) "ambient"
         }
+        test "Path.has answers as a bool, and a command its statement tests for skips the PATH preflight [D:path-has]" {
+            skipOnWindows ()
+
+            Expect.equal
+                (runFile [
+                    "if not (Path.has \"sh\") then exit 3"
+                    "if Path.has \"weir-no-such-toolzz\" then exit 4"
+                    "if Path.has \"\" then exit 5"
+                ])
+                0
+                "true for a program on PATH, false otherwise"
+
+            Expect.equal
+                (runFile [
+                    "if Path.has \"weir-no-such-toolzz\" then"
+                    "    weir-no-such-toolzz --version"
+                    "match Path.which \"weir-no-such-brewzz\" with"
+                    "| Some _ -> weir-no-such-brewzz --version"
+                    "| None -> print \"none\""
+                ])
+                0
+                "the guarded head is not resolved before the run"
+
+            Expect.equal
+                (runFile [ "if Path.has \"sh\" then"; "    weir-no-such-toolzz --version" ])
+                1
+                "a test for another program guards nothing"
+
+            Expect.equal
+                (runFile [
+                    "let ok = Path.has \"weir-no-such-toolzz\""
+                    "if ok then"
+                    "    weir-no-such-toolzz --version"
+                ])
+                1
+                "the test and the command are one statement"
+
+            Expect.equal
+                (runFile [
+                    "if not (Path.has \"weir-no-such-toolzz\") then"
+                    "    weir-no-such-toolzz --version"
+                ])
+                1
+                "a guarded command that is missing when its branch runs fails at the spawn"
+
+            Expect.equal (Weir.Effects.effectClass "Path.has") (Some Weir.Effects.Ambient) "ambient"
+        }
     ]
 
 // the list-free child walk agrees with childExprs — same children, same
