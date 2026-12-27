@@ -4222,7 +4222,7 @@ let blockRecoveryTests =
 
             Expect.equal
                 (diags |> List.map (fun d -> d.Line, d.Col, d.Code, d.Message))
-                [ 3, 23, "check", "expected int, got string" ]
+                [ 3, 23, "type-mismatch", "expected int, got string" ]
                 "exactly the first pass's one error"
 
             Expect.equal (stmts |> List.map (fun (ll, _) -> ll.Head)) [ 9; 10 ] "the errored statement is no stmt"
@@ -4445,7 +4445,10 @@ let quickFixTests =
             Expect.equal f.Family None "no family"
 
             let f =
-                fixes "q.weir" [ "type C = { Host: string }"; "let c = { Host = \"h\" }"; "print c.Hots" ] "check"
+                fixes
+                    "q.weir"
+                    [ "type C = { Host: string }"; "let c = { Host = \"h\" }"; "print c.Hots" ]
+                    "unknown-field"
 
             Expect.equal (f.Title, f.Edits) ("Replace with 'Host'", [ edit 3 9 3 13 "Host" ]) "the field"
 
@@ -4458,7 +4461,7 @@ let quickFixTests =
                         "let d = { c with Hots = \"x\" }"
                         "print d.Host"
                     ]
-                    "check"
+                    "unknown-field"
 
             Expect.equal (f.Title, f.Edits) ("Replace with 'Host'", [ edit 3 18 3 22 "Host" ]) "the record update"
 
@@ -4673,13 +4676,13 @@ let quickFixTests =
 
             // a parenthesised span takes the pipe inside
             let f =
-                fixes "q.weir" [ "let n = Str.length (Seq.tryHead [\"a\"])"; "print $\"{n}\"" ] "check"
+                fixes "q.weir" [ "let n = Str.length (Seq.tryHead [\"a\"])"; "print $\"{n}\"" ] "type-mismatch"
 
             Expect.equal (f.Title, f.Edits) ("Unwrap with |> orFail", [ edit 1 38 1 38 " |> orFail" ]) ""
 
             // mid-expression: parenthesised so the pipe binds to the value
             let f =
-                fixes "q.weir" [ "let x = 1"; "let n = x + Seq.tryHead [1]"; "print $\"{n}\"" ] "check"
+                fixes "q.weir" [ "let x = 1"; "let n = x + Seq.tryHead [1]"; "print $\"{n}\"" ] "type-mismatch"
 
             Expect.equal f.Edits [ edit 2 13 2 13 "("; edit 2 28 2 28 " |> orFail)" ] ""
 
@@ -4692,7 +4695,7 @@ let quickFixTests =
                         "let n = if true then s else Seq.tryHead [s]"
                         "print $\"{n}\""
                     ]
-                    "check"
+                    "type-mismatch"
 
             Expect.equal f.Edits [ edit 2 44 2 44 " |> orFail" ] ""
         }

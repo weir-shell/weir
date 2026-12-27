@@ -371,6 +371,11 @@ let rec private httpSendMethod (arg: TypedExpr) : string option =
         |> Option.bind methodOf
     | _ -> None
 
+/// a request's method where the text decides it (GET, POST, an `Other`
+/// verb as written) — what the capability report names beside the send
+let requestMethod (arg: TypedExpr) : string option =
+    httpSendMethod arg |> Option.map (fun m -> m.ToUpperInvariant())
+
 // the external-mutation class of an Http.send call given its request
 // argument [D:pure-stage2]: a determinable idempotent method is
 // Ambient (allowed); anything else — a mutating verb or an unresolved

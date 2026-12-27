@@ -26,6 +26,7 @@ usage: weir                                    the REPL
        weir doc [<name>]                       the docs for a module, member, type or form; alone, the modules
        weir doc --find <text>                  search names and summaries
        weir doc --json <name>                  one name's docs as JSON
+       weir skill                              the agent skill file (SKILL.md) this build was made with
 
        weir lsp                                language server (stdio)
        weir dap                                debug adapter (stdio), for an editor's debugger
@@ -99,14 +100,74 @@ agents:
   the `edits` that apply it, the same edits the editor's quick fix
   applies. Each edit has `line`, `col`, `endLine`, `endCol` (1-based,
   end-exclusive, all against the unedited file) and `newText`.
+- Every diagnostic has `file` (absolute), `line`, `col`, `severity`
+  (`error` or `warning`), `code` and `message`. `endLine` and `endCol`
+  are there when the span is known; a parse error has only its start.
+- **Columns count UTF-16 code units**, 1-based, as an editor counts
+  them. `Str.length` and `Str.sub` count code points, so a character
+  outside the basic plane (an emoji) before the span shifts one against
+  the other.
+- A `message` may hold line breaks; it is one JSON string.
+
+**Codes.** The `code` names the rule, and it is what a tool should
+match on: the wording of a message changes between releases, a code
+does not.
+
+| Code | What it marks |
+|---|---|
+| `parse` | the text is not weir |
+| `type-mismatch` | a value of one type where another is expected, a written type included |
+| `unbound` | a name nothing binds |
+| `unknown-member`, `unknown-field`, `unknown-type` | a module member, a record field or a type that does not exist |
+| `retired` | a name weir used to have; the message names its replacement |
+| `private` | a module's member or type that is not exported |
+| `effect` | an effect a `pure`, `readonly`, `plan` or `validate` region forbids |
+| `discard`, `non-unit-statement` | a value computed and dropped |
+| `unused-binding` | a `let` nothing reads |
+| `non-exhaustive`, `unreachable-arm`, `refutable-binder` | a `match` or a pattern that misses or repeats a case |
+| `lowercase-binding` | a binder that starts with a capital |
+| `cmd-not-found` | a command that is not on PATH (a warning) |
+| `sig`, `schema`, `directive`, `layout` | a command signature, a schema, a `#` line, the file's indentation |
+| `re-enumeration`, `temp-dir-cleanup`, `continued-command` | advisory warnings |
+| `check` | any other check error |
+
+**Where output goes.** `weir check` writes its diagnostics to stdout,
+in text and in `--json`. A failed run (`weir script.weir`), `weir -e`
+and `weir fmt` write theirs to stderr, and a script's own stdout stays
+clean. `weir test` writes its report to stdout.
 
 **`weir check --can script.weir`** lists what the script can run,
 read, write and connect to, with a `file:line` for each item. That's
 what the script *could* do, not what it will do, so a branch that
 never runs still counts. `--strict` exits 2 if the script contains
 anything weir can't look inside (`sh -c` and other interpreters), so
-CI can reject scripts that can't be analysed. `--json` gives
-machine-readable output.
+CI can reject scripts that can't be analysed.
+
+`--can --json` prints one object, whatever the outcome:
+
+- `script`, the path as given; `ok`, false when the script does not
+  check; `diagnostics`, in `check --json`'s shape (the errors when
+  `ok` is false, the warnings otherwise).
+- `model` is the reminder that the report lists capability, not
+  behaviour; `opaqueSites` is how many entries weir cannot see into.
+- `capabilities` is the list. Each entry has `kind`, `detail`,
+  `class`, `opaque`, and its `file`, `line`, `col`.
+  - `kind` is one of `runs`, `runs-dynamic`, `opaque`, `read`,
+    `write`, `cwd`, `network`, `env-read`, `env-write`, `secret-load`,
+    `secret-argv`, `proc-scope`, `serve-scope`, `proc-ctl`,
+    `plan-apply`, `terminates`.
+  - `class` is `ambient` (it reads) or `mutation` (it changes
+    something). A request whose method the text decides carries it in
+    `detail` (`Http.send GET https://…`) and is classed by it, as
+    `readonly` classes it; any other send is a `mutation`.
+  - `opaque` is true on exactly the entries `opaqueSites` counts and
+    `--strict` refuses: an interpreter's argument, a computed command
+    name, an applied plan. `sh -c "…"` is two entries, a `runs` and an
+    `opaque`; count sites by `opaque`, not by `kind`.
+
+The exit code is 0, 1 when the script does not check, and 2 for
+`--strict` with an opaque site or for a usage error (which prints
+nothing on stdout).
 
 **`weir fmt script.weir`** formats the script in place, and several
 scripts when given several. It names each file it changed and says

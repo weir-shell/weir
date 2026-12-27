@@ -277,6 +277,33 @@ let internal codeOf (parse: bool) (msg: string) : string =
         "unbound"
     elif msg.Contains "nothing determines" then
         "undetermined-type"
+    elif
+        msg.StartsWith "the type written here is"
+        || (msg.StartsWith "expected " && msg.Contains ", got ")
+    then
+        "type-mismatch"
+    elif msg.Contains " has no member '" then
+        "unknown-member"
+    elif msg.Contains " has no field '" then
+        "unknown-field"
+    elif msg.StartsWith "unknown type '" then
+        "unknown-type"
+    elif msg.Contains "' is retired: " then
+        "retired"
+    elif
+        msg.Contains " is module-private"
+        || msg.Contains " is private to its module"
+        || msg.Contains " of the private type "
+    then
+        "private"
+    elif
+        msg.Contains " forbids effects, but "
+        || msg.Contains " forbids external mutation, but "
+        || msg.Contains " is refused inside 'plan'"
+        || msg.Contains " cannot run inside 'plan'"
+        || msg.StartsWith "'validate' must be pure"
+    then
+        "effect"
     else
         "check"
 
@@ -484,7 +511,7 @@ let fixOf
         | Some t, Some el, Some ec when Text.RegularExpressions.Regex.IsMatch(t, @"^[A-Za-z_][\w.']*$") ->
             one $"Call it: {t} ()" [ insertAt el ec " ()" ]
         | _ -> None
-    | "check" when msg.EndsWith Check.orFailTail ->
+    | ("check" | "type-mismatch") when msg.EndsWith Check.orFailTail ->
         match endLine, endCol with
         | Some el, Some ec ->
             let before = beforeSpan ()

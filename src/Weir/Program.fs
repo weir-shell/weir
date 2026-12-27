@@ -858,6 +858,7 @@ let main argv =
         + "       weir doc [<name>]                       the docs for a module, member, type or form; alone, the modules\n"
         + "       weir doc --find <text>                  search names and summaries\n"
         + "       weir doc --json <name>                  one name's docs as JSON\n"
+        + "       weir skill                              the agent skill file (SKILL.md) this build was made with\n"
         + "\n"
         + "       weir lsp                                language server (stdio)\n"
         + "       weir dap                                debug adapter (stdio), for an editor's debugger\n"
@@ -882,6 +883,7 @@ let main argv =
         "fmt"
         "test"
         "doc"
+        "skill"
         "lsp"
         "dap"
         "module"
@@ -890,12 +892,56 @@ let main argv =
         "lock"
     ]
 
-    // a command's own lines of the usage, so the two cannot drift
+    // a command's whole usage: its forms, its flags, where it writes and
+    // what it exits with — the one text `weir <command> --help` and the
+    // command's own usage error both print
+    let commandHelp: Map<string, string> =
+        Map.ofList [
+            "check",
+            "usage: weir check [--json] <script>...\n"
+            + "       weir check --can [--strict] [--json] <script>\n"
+            + "       typechecks each script and resolves its commands; nothing runs.\n"
+            + "       --json     the diagnostics as one JSON array (file, line, col, endLine, endCol, severity, code, message, fix, related)\n"
+            + "       --can      what the script can do: the files, commands, network and environment it reaches (one script)\n"
+            + "       --strict   with --can: exit 2 when a site cannot be seen into (sh -c, a computed command)\n"
+            + "       diagnostics go to stdout. A command that is not on PATH is a warning here; a run refuses to start without it.\n"
+            + "       exit 0 no error (warnings allowed), 1 an error, 2 a usage error or an unreadable file (and --strict's opaque sites)"
+            "fmt",
+            "usage: weir fmt [--check] <script>...\n"
+            + "       rewrites each script in the canonical layout (4 spaces a block); a file with a type error still formats.\n"
+            + "       --check    change nothing; say which files would change\n"
+            + "       every message goes to stderr, a 'formatted <file>' notice included.\n"
+            + "       exit 0 nothing to do or formatted, 1 --check found a file to reformat, 2 an unreadable file, 3 a file that does not parse"
+            "doc",
+            "usage: weir doc                    the modules, the forms and the keywords\n"
+            + "       weir doc <name>             a module, a member (Seq.map), a type, a form (within, from json), an operator ('&&'), an attribute\n"
+            + "       weir doc operators          the operators and their precedence\n"
+            + "       weir doc --find <text>      search every name and summary; a name that matches comes first\n"
+            + "       weir doc --json <name>      one name as a JSON object (name, kind, signature, summary, example, pointer)\n"
+            + "       the answer goes to stdout. exit 0 found, 1 no such name (stderr says what is close), 2 a usage error"
+            "skill", "usage: weir skill — print the agent skill file (SKILL.md) this build was made with, to stdout"
+            "dap",
+            "usage: weir dap — the debug adapter, DAP over stdio. An editor's debugger starts it: see docs/editors.md"
+            "lsp",
+            "usage: weir lsp — the language server, JSON-RPC over stdio (conventional client argv like --stdio is tolerated).\nWire your editor to run this command: see docs/editors.md"
+            "sig",
+            "usage: weir sig add [--global] <tool>   generate a signature from the installed binary (--global: into the user dir, for the REPL's Tab everywhere)\n       weir sig list                      the signatures in the lock\n       weir sig update [<tool>...]        generate them again from the installed tools\n       weir sig remove <tool>             drop a signature and its lock entry"
+            "module",
+            "usage: weir module add <host>/<org>/<repo>//<file>@<ref> --as <name>   vendor a remote module, lock it\n       weir module add <raw url> --as <name>                           one file, fetched verbatim\n       weir module add <raw root url> --path <file> --as <name>        the entry <file> under the root, with its imports\n       weir module add <name>[@<tag>] [--as <name>]                    an official library module (github.com/weir-shell/lib); no tag = the latest release\n       (an explicit @ref is required on the shorthand)\n       weir module list                   the modules in the lock, and what each was added as\n       weir module available [<name>]     the library's modules, or one module's releases\n       weir module update [--check] [<name>...]   move each to what it was added as: a branch's head, the latest release (--check: say what would move, exit 1 if anything would)\n       weir module remove <name>          drop a module, its files and its lock entry"
+            "schema",
+            "usage: weir schema add <url> --as <name>   fetch a JSON schema into .weir/schemas/, lock it\n       weir schema list                   the schemas in the lock\n       weir schema update [<name>...]     fetch them again\n       weir schema remove <name>          drop a schema and its lock entry\n       weir schema types <name> [--as <TypeName>] [--out <path>|-]   generate weir types from a locked schema"
+            "lock",
+            "usage: weir lock list                    everything the lock holds\n       weir lock verify [--probe-paths]   vendored files against the lock\n       weir lock restore                 re-create vendored files from the lock"
+        ]
+
     let commandUsage (cmd: string) =
-        usage.Split '\n'
-        |> Array.filter (fun l -> l.Contains $"weir {cmd} " || l.Contains $"weir {cmd}\t")
-        |> Array.mapi (fun i l -> (if i = 0 then "usage: " else "       ") + l.Substring 7)
-        |> String.concat "\n"
+        commandHelp
+        |> Map.tryFind cmd
+        |> Option.defaultWith (fun () ->
+            usage.Split '\n'
+            |> Array.filter (fun l -> l.Contains $"weir {cmd} " || l.Contains $"weir {cmd}\t")
+            |> Array.mapi (fun i l -> (if i = 0 then "usage: " else "       ") + l.Substring 7)
+            |> String.concat "\n")
 
     // a word that is no file and reads as a command misspelt
     let misspeltCommand (word: string) =
@@ -938,6 +984,29 @@ let main argv =
         // the reference dump [D:reference] — machine surface for the site's
         // generated pages; the e2e currency gate diffs it against the
         // committed site/src/data/reference.json
+        // the skill an agent reads, as this build shipped it [D:skill-shipped]:
+        // a path into the repo becomes the URL of that file at this
+        // build's tag, so the text stands alone wherever it is copied
+        | [ "skill" ] ->
+            use stream =
+                Reflection.Assembly.GetExecutingAssembly().GetManifestResourceStream "SKILL.md"
+
+            use reader = new IO.StreamReader(stream, Text.Encoding.UTF8)
+
+            let tag =
+                match Weir.Version.current.Split '+' with
+                | [| tag; _ |] when tag.StartsWith "v" -> tag
+                | _ -> "main"
+
+            let text =
+                Text.RegularExpressions.Regex.Replace(
+                    reader.ReadToEnd(),
+                    @"(?<![\w/.])((?:docs|tests)/[A-Za-z0-9_./-]+\.md)",
+                    $"https://github.com/weir-shell/weir/blob/{tag}/$1"
+                )
+
+            Console.Out.Write text
+            0
         | [ "docs-json" ] ->
             // Write + "\n", never WriteLine: the trailing newline must be LF
             // on Windows too — the dump is diffed against a committed file
@@ -997,8 +1066,7 @@ let main argv =
             ->
             Lsp.run (List.contains "--debug" rest)
         | "lsp" :: _ ->
-            Console.Error.WriteLine
-                "usage: weir lsp — the language server, JSON-RPC over stdio (conventional client argv like --stdio is tolerated).\nWire your editor to run this command: see docs/editors.md"
+            Console.Error.WriteLine(commandUsage "lsp")
 
             2
         // check's flags in any order [D:can-report]: --can
@@ -1134,8 +1202,7 @@ let main argv =
                  Console.Error.WriteLine $"weir sig add: {lockText e}"
                  1)
         | "sig" :: _ ->
-            Console.Error.WriteLine
-                "usage: weir sig add [--global] <tool>   generate a signature from the installed binary (--global: into the user dir, for the REPL's Tab everywhere)\n       weir sig list                      the signatures in the lock\n       weir sig update [<tool>...]        generate them again from the installed tools\n       weir sig remove <tool>             drop a signature and its lock entry"
+            Console.Error.WriteLine(commandUsage "sig")
 
             2
         | "module" :: "add" :: spec :: flags when
@@ -1151,8 +1218,7 @@ let main argv =
             ->
             moduleAdd spec flags
         | "module" :: _ ->
-            Console.Error.WriteLine
-                "usage: weir module add <host>/<org>/<repo>//<file>@<ref> --as <name>   vendor a remote module, lock it\n       weir module add <raw url> --as <name>                           one file, fetched verbatim\n       weir module add <raw root url> --path <file> --as <name>        the entry <file> under the root, with its imports\n       weir module add <name>[@<tag>] [--as <name>]                    an official library module (github.com/weir-shell/lib); no tag = the latest release\n       (an explicit @ref is required on the shorthand)\n       weir module list                   the modules in the lock, and what each was added as\n       weir module available [<name>]     the library's modules, or one module's releases\n       weir module update [--check] [<name>...]   move each to what it was added as: a branch's head, the latest release (--check: say what would move, exit 1 if anything would)\n       weir module remove <name>          drop a module, its files and its lock entry"
+            Console.Error.WriteLine(commandUsage "module")
 
             2
         | [ "lock"; "restore" ] ->
@@ -1406,13 +1472,11 @@ let main argv =
 
                                                                  0)
         | "schema" :: _ ->
-            Console.Error.WriteLine
-                "usage: weir schema add <url> --as <name>   fetch a JSON schema into .weir/schemas/, lock it\n       weir schema list                   the schemas in the lock\n       weir schema update [<name>...]     fetch them again\n       weir schema remove <name>          drop a schema and its lock entry\n       weir schema types <name> [--as <TypeName>] [--out <path>|-]   generate weir types from a locked schema"
+            Console.Error.WriteLine(commandUsage "schema")
 
             2
         | "lock" :: _ ->
-            Console.Error.WriteLine
-                "usage: weir lock list                    everything the lock holds\n       weir lock verify [--probe-paths]   vendored files against the lock\n       weir lock restore                 re-create vendored files from the lock"
+            Console.Error.WriteLine(commandUsage "lock")
 
             2
         // the commands this grouping replaced [D:cli-groups]: each names

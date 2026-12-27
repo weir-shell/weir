@@ -2920,6 +2920,8 @@ run. It lists them, with the location of each one:
 deploy.weir can (capability, not behaviour — an untaken branch still counts):
   ⚠ this report is incomplete: 1 opaque site(s) — an interpreter's argument, a dynamic head or an applied plan cannot be analyzed statically
   ambient reads (inform, change nothing):
+    network:
+      Http.expect GET https://api.example.com/items  deploy.weir:8:13
     environment:
       reads token (Env.load Cfg)  deploy.weir:2:11
     secrets:
@@ -2931,8 +2933,6 @@ deploy.weir can (capability, not behaviour — an untaken branch still counts):
       curl  deploy.weir:9:1
     writes:
       File.write out.txt  deploy.weir:7:11
-    network:
-      Http.expect https://api.example.com/items  deploy.weir:8:13
     secrets:
       a Secret reaches the argv of curl (visible in ps — weir does not hide argv)  deploy.weir:9:9
 ```
@@ -2975,7 +2975,7 @@ effect inside is an error that points at the line and names what
 does it:
 
 ```text
-deploy.weir:4:9: error [check]: this 'pure' block forbids effects, but 'File.write' writes the filesystem
+deploy.weir:4:9: error [effect]: this 'pure' block forbids effects, but 'File.write' writes the filesystem
 ```
 
 This check is the same one behind the `(pure)` label you see on
@@ -3026,7 +3026,7 @@ Anything inside that changes the world is an error that points at
 the line and says what kind of change it makes:
 
 ```text
-deploy.weir:3:9: error [check]: this 'readonly' block forbids external mutation, but 'File.write' writes the filesystem — reads are allowed
+deploy.weir:3:9: error [effect]: this 'readonly' block forbids external mutation, but 'File.write' writes the filesystem — reads are allowed
 ```
 
 So anything allowed in `pure` is also allowed in `readonly`. Like

@@ -185,6 +185,8 @@
     <Compile Include="Repl.fs" />
     <Compile Include="TestRunner.fs" />
     <Compile Include="Program.fs" />
+    <!-- `weir skill` prints the skill this build was made with [D:skill-shipped] -->
+    <EmbeddedResource Include="../../skills/weir/SKILL.md" LogicalName="SKILL.md" />
   </ItemGroup>
 
 </Project>

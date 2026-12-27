@@ -4,11 +4,11 @@
     {
       "kind": "module",
       "name": "ci",
-      "url": "https://raw.githubusercontent.com/weir-shell/lib/98c79b94e5581da38c6672866025fbc20493a824/modules/",
+      "url": "https://raw.githubusercontent.com/weir-shell/lib/fcd26533ae630d3e4a782434b32b32bf690c8987/modules/",
       "sha256": "7c4c266dd0c86aaf3fe82c62011d61b5af49f81da94e1128a605baa9aeaf9cca",
       "path": "modules/ci",
-      "source": "github.com/weir-shell/lib//modules/ci.weir@98c79b94e5581da38c6672866025fbc20493a824",
-      "commit": "98c79b94e5581da38c6672866025fbc20493a824",
+      "source": "github.com/weir-shell/lib//modules/ci.weir@fcd26533ae630d3e4a782434b32b32bf690c8987",
+      "commit": "fcd26533ae630d3e4a782434b32b32bf690c8987",
       "entry": "ci.weir",
       "files": [
         {

@@ -7931,7 +7931,7 @@ let walkCohortTests =
             let diags =
                 diagsIn "eol.weir" [ "let xs = [ 1"; "          2 + \"a\""; "]"; "print (show xs)" ]
 
-            match diags |> List.filter (fun d -> d.Code = "check") with
+            match diags |> List.filter (fun d -> d.Code = "type-mismatch") with
             | [ d ] -> Expect.equal (d.Line, d.Col) (2, 15) "the string operand"
             | other -> failtest $"one check error expected: {other |> List.map (fun d -> d.Line, d.Col, d.Message)}"
 
@@ -7944,7 +7944,7 @@ let walkCohortTests =
                     "print (show x)"
                 ]
 
-            match staged |> List.filter (fun d -> d.Code = "check") with
+            match staged |> List.filter (fun d -> d.Code = "type-mismatch") with
             | [ d ] -> Expect.equal (d.Line, d.Col) (3, 36) "the string operand"
             | other -> failtest $"one check error expected: {other |> List.map (fun d -> d.Line, d.Col, d.Message)}"
         }
