@@ -327,9 +327,9 @@ let pins = [ // --- block lets (the incident cluster: drift risk concentrated he
         "let _b = (1, \"a\") = (1, \"a\")\n"
         Same
     pin
-        "tuple ordering: weir rejects, F# compares lexicographically"
-        "let r = [(2, 1); (1, 2)] |> Seq.sortBy (fun x -> x)\n"
-        (Diverges "no-tuple-ord")
+        "tuple ordering: both compilers compare lexicographically"
+        "let _r = [(2, 1); (1, 2)] |> Seq.sortBy (fun x -> x)\n"
+        Same
     pin
         "bool-component tuple arms: both compilers check per component"
         "let _v =\n    match (true, 1) with\n    | (true, _) -> 1\n    | (false, _) -> 2\n"
@@ -565,11 +565,7 @@ let pins = [ // --- block lets (the incident cluster: drift risk concentrated he
     // --- floats, finite-only [D:floats] ---
     pin "float literal and arithmetic" "let _f = 0.5 + 0.5\n" Same
     pin "mixed int/float arithmetic: both reject (no tower on either side)" "let f = 3 / 2.0\n" Same
-    pinT
-        "float equality: weir excludes Eq, F# compares floats"
-        "let b = 0.1 == 0.2\n"
-        "let b = 0.1 = 0.2\n"
-        (Diverges "floats-finite-only")
+    pinT "float equality: both compilers compare floats" "let _b = 0.1 == 0.2\n" "let _b = 0.1 = 0.2\n" Same
     pinT
         "seq equality: weir refuses at check; F# compiles (and the ANSWER depends on the runtime type)"
         "let b = [1; 2] == [1; 2]\n"

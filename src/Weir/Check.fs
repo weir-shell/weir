@@ -598,40 +598,6 @@ type private Pending = {
     Describe: TypeEnv -> Ty -> string
 }
 
-// == on floats compares representations, which weir does not vouch
-// for [D:floats]; the Eq exclusion's message names the idiom
-let rec private tyHasFloat (ty: Ty) : bool =
-    match ty with
-    | TFloat -> true
-    | TSeq t -> tyHasFloat t
-    | TFun(a, b) -> tyHasFloat a || tyHasFloat b
-    | TTuple ts -> ts |> List.exists tyHasFloat
-    | TNamed(_, targs) -> targs |> List.exists tyHasFloat
-    | _ -> false
-
-let private floatEqTeaching =
-    "floats do not join '==' (0.1 + 0.2 is not 0.3); use Float.near a b eps, or compare after Float.round"
-
-// a float reached through a declared record/union [D:floats]: the type
-// names no float itself, so the teaching names the field it holds
-let private floatInsideNamed (env: TypeEnv) (ty: Ty) : bool =
-    let rec go (seen: Set<string>) (t: Ty) =
-        tyHasFloat t
-        || (match t with
-            | TSeq t -> go seen t
-            | TTuple ts -> ts |> List.exists (go seen)
-            | TNamed(n, targs) when not (seen.Contains n) ->
-                let seen = seen.Add n
-
-                targs |> List.exists (go seen)
-                || (match typeDefFor env n with
-                    | Some(Record d) -> d.Fields |> List.exists (snd >> go seen)
-                    | Some(Union u) -> u.Cases |> List.exists (snd >> Option.exists (go seen))
-                    | _ -> false)
-            | _ -> false)
-
-    go Set.empty ty
-
 type private Ctx = {
     mutable Fresh: int
     // grow-only, read by key, never snapshotted: dictionaries, so a
@@ -1040,6 +1006,7 @@ let rec private ordOffender (env: TypeEnv) (seen: Set<string>) (ty: Ty) : Ty opt
     | TUuid
     | TVar _ -> None
     | TNamed("Option", [ t ]) -> ordOffender env seen t
+    | TTuple ts -> ts |> List.tryPick (ordOffender env seen)
     | TNamed(n, targs) ->
         let key = formatTy ty
 
@@ -1079,13 +1046,11 @@ let private ordTail (env: TypeEnv) (atUse: bool) (offender: Ty) : string =
             $"number its {(authorDeclared env n).Value} with [<Ord n>] to order it"
         else
             $"number its {(authorDeclared env n).Value} with [<Ord n>] to order it too"
-    | TTuple _ ->
-        "tuples have no order; sort by one part with `Seq.sortBy (fun (a, _) -> a)`, or name the parts in a record and number them with [<Ord n>]"
     | _ ->
         if atUse then
-            "keys are int, float, string, bool, Duration, Size, Instant, Uuid, an Option of those, or a record or union numbered with [<Ord n>]"
+            "keys are int, float, string, bool, Duration, Size, Instant, Uuid, an Option or a tuple of those, or a record or union numbered with [<Ord n>]"
         else
-            "only int, float, string, bool, Duration, Size, Instant, Uuid, an Option of those, and records or unions numbered with [<Ord n>] order"
+            "only int, float, string, bool, Duration, Size, Instant, Uuid, an Option or a tuple of those, and records or unions numbered with [<Ord n>] order"
 
 // the comparison operators' refusal [D:uuid-unordered-generic]: one text
 // for the operator site and a Cmp constraint met at instantiation (`op`
@@ -1095,6 +1060,7 @@ let private cmpDescribe (op: string option) (env: TypeEnv) (t: Ty) : string =
         match t with
         | TUuid -> true
         | TNamed("Option", [ inner ]) -> holdsUuid inner
+        | TTuple parts -> parts |> List.exists holdsUuid
         | _ -> false
 
     let subject =
@@ -1197,11 +1163,7 @@ let private instantiate (ctx: Ctx) (span: Span) (sch: Scheme) : Ty =
                             match cls with
                             | Cls.Eq ->
                                 fun env t ->
-                                    if tyHasFloat t then
-                                        floatEqTeaching
-                                    elif floatInsideNamed env t then
-                                        $"this use requires equatable values, got {formatTy t} — it holds a float, and floats cannot be compared with '==' (0.1 + 0.2 is not 0.3)"
-                                    elif (opaqueNominal t).IsSome then
+                                    if (opaqueNominal t).IsSome then
                                         $"this use requires equatable values, got {formatTy t} — an opaque value cannot be compared with '=='"
                                     else
                                         (match t with
@@ -1298,6 +1260,7 @@ let private demand (ctx: Ctx) (env: TypeEnv) (p0: Pending) (ty0: Ty) : Result<un
         // one (the declaration orders, not the Uuid)
         | TUuid when p.Cls = Cls.Cmp -> false
         | TNamed("Option", [ inner ]) when p.Cls = Cls.Cmp -> okAs p seen inner
+        | TTuple parts when p.Cls = Cls.Cmp -> parts |> List.forall (okAs p seen)
         | t when p.Cls = Cls.Cmp -> okAs { p with Cls = Cls.Ord } seen t
         | t ->
             let decompose (n: string) (targs: Ty list) =
@@ -1320,11 +1283,10 @@ let private demand (ctx: Ctx) (env: TypeEnv) (p0: Pending) (ty0: Ty) : Result<un
             // Secret admits Eq [D:secret] (did the token change?) but
             // not Ord — sorting secrets is meaningless; constant-time is
             // not claimed (weir is not a crypto library)
-            | Cls.Eq, (TInt | TStr | TBool | TUnit | TDur | TSize | TInstant | TUuid | TBytes | TSecret) -> true
-            // floats are excluded from Eq [D:floats] — finite-only kept
-            // equality reflexive; representation (0.1 + 0.2) is the trap
-            // that remains, and weir does not vouch for it
-            | Cls.Eq, TFloat -> false
+            // a float is always finite and -0.0 is normalised, so its
+            // equality is reflexive like any scalar's [D:floats]
+            | Cls.Eq, (TInt | TFloat | TStr | TBool | TUnit | TDur | TSize | TInstant | TUuid | TBytes | TSecret) ->
+                true
             | Cls.Eq, (TFun _ | TSeq _) -> false
             | Cls.Eq, TTuple ts -> ts |> List.forall (ok seen)
             // plan/apply's Op and Plan are Eq-admitted by design
@@ -1365,6 +1327,8 @@ let private demand (ctx: Ctx) (env: TypeEnv) (p0: Pending) (ty0: Ty) : Result<un
             // record or union only through its `[<Ord n>]` key — the
             // numbered members, never the declaration [D:derived-ord]
             | Cls.Ord, TNamed("Option", [ t ]) -> ok seen t
+            // a tuple orders part by part when every part does [D:tuple-ord]
+            | Cls.Ord, TTuple ts -> ts |> List.forall (ok seen)
             | Cls.Ord, TNamed(n, targs) when ordDeclared env n ->
                 let key = formatTy t
 
@@ -2084,11 +2048,7 @@ let rec private typeBinOp
                 Span = opSpan
                 Describe =
                     fun _ t ->
-                        if tyHasFloat t then
-                            floatEqTeaching
-                        elif floatInsideNamed env t then
-                            $"'{op}' is not defined for {formatTy t}: it holds a float, and floats cannot be compared with '==' (0.1 + 0.2 is not 0.3) — compare the float fields with Float.near a b eps, or after Float.round"
-                        elif (opaqueNominal t).IsSome then
+                        if (opaqueNominal t).IsSome then
                             $"'{op}' is not defined for {formatTy t}; an opaque value cannot be compared"
                         else
                             match t with
@@ -2240,6 +2200,14 @@ let rec private typeBinOp
         |> Result.bind (fun () -> cmpDemand a)
         |> Result.map (fun () -> TBool)
     | (">" | "<" | ">=" | "<="), (TNamed(n, _) as a), b when ordDeclared env n -> mismatch r.Span a b
+    // a tuple compares with a tuple of its shape, part by part
+    // [D:tuple-ord]; an unknown other side is one
+    | (">" | "<" | ">=" | "<="), (TTuple _ as a), TVar _ -> retryAfter (bind ctx env r.Span a r.Ty)
+    | (">" | "<" | ">=" | "<="), TVar _, (TTuple _ as b) -> retryAfter (bind ctx env l.Span b l.Ty)
+    | (">" | "<" | ">=" | "<="), (TTuple _ as a), (TTuple _ as b) ->
+        bind ctx env r.Span a b
+        |> Result.bind (fun () -> cmpDemand a)
+        |> Result.map (fun () -> TBool)
     // the author's own record or union without a key names the
     // repair; the prelude's (Option) and anonymous shapes keep the bare
     // refusal
@@ -2418,9 +2386,8 @@ let private wireMono (ctx: Ctx) (env: TypeEnv) (ty: Ty) : Ty * TypeEnv =
 let private mapKeyTeach (k: Ty) =
     $"JSON object keys are strings — a Map<{formatTy k}, …> can't cross; convert with Map.pairs |> Seq.map (fun (k, v) -> (show k, v)) |> Map.ofPairs"
 
-// a written Map key needs equality [D:map-keys] — the class `==` asks,
-// so a float key (or a record holding one) refuses as `==` would; a
-// type variable passes here and meets the class at the use site
+// a written Map key needs equality [D:map-keys] — the class `==` asks;
+// a type variable passes here and meets the class at the use site
 let private mapKeyEq (env: TypeEnv) (span: Span) (k: Ty) : Result<unit, TypeError> =
     demand
         (newCtx ())
@@ -2431,11 +2398,7 @@ let private mapKeyEq (env: TypeEnv) (span: Span) (k: Ty) : Result<unit, TypeErro
             Describe =
                 fun env t ->
                     let why =
-                        if t = TFloat then
-                            "floats cannot be compared with '==' (0.1 + 0.2 is not 0.3)"
-                        elif tyHasFloat t || floatInsideNamed env t then
-                            "it holds a float, and floats cannot be compared with '==' (0.1 + 0.2 is not 0.3)"
-                        elif (opaqueNominal t).IsSome then
+                        if (opaqueNominal t).IsSome then
                             "an opaque value cannot be compared"
                         else
                             "sequences, functions and Maps cannot be compared"

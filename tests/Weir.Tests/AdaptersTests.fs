@@ -6300,33 +6300,41 @@ let mapKeysTests =
                 "Map.get: no key \"zz\""
                 "string keeps quotes"
         }
-        test "a float key refuses — floats have no equality [D:floats]" {
-            Expect.stringContains (errIn tiers "Map.ofPairs [(1.5, 1)]").Message "floats do not join '=='" "use site"
+        test "a float is a Map key, at the use and the declaration [D:floats]" {
+            Expect.equal (showOf tiers "Map.ofPairs [(1.5, 1); (0.5, 2)]") "map [(0.5, 2); (1.5, 1)]" "use site"
+            Expect.equal (runIn tiers "Map.ofPairs [(1.5, 1); (0.5, 2)] |> Map.get 1.5") (VInt 1L) "lookup"
 
-            Expect.stringContains
-                (declErr "type MkBad = { m: Map<float, int> }" env).Message
-                "a Map key needs equality, and float has none"
-                "declaration"
+            let scope = within [ "type MkFloatIdx = { m: Map<float, int> }" ]
+            Expect.equal (runIn scope "{ m = Map.ofPairs [(1.5, 7)] }.m |> Map.get 1.5") (VInt 7L) "declaration"
         }
-        test "a record holding a float refuses as a key, at the use and the declaration" {
-            Expect.stringContains
-                (errIn tiers "Map.ofPairs [({ mf = 1.0 }, 1)]").Message
-                "got MkFl — it holds a float"
+        test "a record holding a float is a Map key, at the use and the declaration" {
+            Expect.equal
+                (showOf tiers "Map.ofPairs [({ mf = 2.0 }, 1); ({ mf = 1.0 }, 2)]")
+                "map [({ mf = 1.0 }, 2); ({ mf = 2.0 }, 1)]"
                 "use site"
 
-            Expect.stringContains
-                (declErr "type MkBad = { m: Map<MkFl, int> }" (fst tiers)).Message
-                "a Map key needs equality, and MkFl has none — it holds a float"
+            let scope =
+                within [ "type MkFl = { mf: float }"; "type MkFlIdx = { m: Map<MkFl, int> }" ]
+
+            Expect.equal
+                (runIn scope "{ m = Map.ofPairs [({ mf = 1.0 }, 7)] }.m |> Map.get { mf = 1.0 }")
+                (VInt 7L)
                 "declaration"
         }
         test "seq, function and Map keys refuse; a generic key meets the class at the call" {
             Expect.stringContains (errIn tiers "Map.ofPairs [([1], 1)]").Message "equatable" "seq"
             Expect.stringContains (errIn tiers "Map.ofPairs [(Map.ofPairs [(1, 1)], 1)]").Message "equatable" "Map"
+            Expect.stringContains (errIn tiers "Map.ofPairs [((fun x -> x + 1), 1)]").Message "equatable" "function"
 
             Expect.stringContains
-                (errIn tiers "let idx xs = xs |> Seq.map (fun x -> (x, 1)) |> Map.ofPairs in idx [1.5]").Message
-                "floats do not join '=='"
+                (errIn tiers "let idx xs = xs |> Seq.map (fun x -> (x, 1)) |> Map.ofPairs in idx [[1]]").Message
+                "requires equatable values, got seq<int>"
                 "generic helper"
+
+            Expect.equal
+                (showOf tiers "let idx xs = xs |> Seq.map (fun x -> (x, 1)) |> Map.ofPairs in idx [1.5]")
+                "map [(1.5, 1)]"
+                "the same helper admits a float key"
         }
         test "a declared Map field takes a non-string key inside the program" {
             let scope = within [ "type MkIdx = { byId: Map<int, string> }" ]

@@ -25,13 +25,10 @@ let derivedOrdTests =
     let cmp = Weir.Eval.orderCompare "sort"
 
     let onlyTail =
-        "only int, float, string, bool, Duration, Size, Instant, Uuid, an Option of those, and records or unions numbered with [<Ord n>] order"
+        "only int, float, string, bool, Duration, Size, Instant, Uuid, an Option or a tuple of those, and records or unions numbered with [<Ord n>] order"
 
     let keysTail =
-        "keys are int, float, string, bool, Duration, Size, Instant, Uuid, an Option of those, or a record or union numbered with [<Ord n>]"
-
-    let tupleTail =
-        "tuples have no order; sort by one part with `Seq.sortBy (fun (a, _) -> a)`, or name the parts in a record and number them with [<Ord n>]"
+        "keys are int, float, string, bool, Duration, Size, Instant, Uuid, an Option or a tuple of those, or a record or union numbered with [<Ord n>]"
 
     testList "Derived Ord [D:derived-ord]" [ // ---- the declaration law ----
         test "[<Ord n>] members form the def's key by ascending n; declaration order means nothing" {
@@ -78,9 +75,9 @@ let derivedOrdTests =
             Expect.equal (ordDeclMsg "type R = { [<Ord 1>] u: unit }") (field 1 "u" "unit" onlyTail) "unit"
 
             Expect.equal
-                (ordDeclMsg "type R = { [<Ord 3>] t: int * string }")
-                (field 3 "t" "int * string" tupleTail)
-                "tuple"
+                (ordDeclMsg "type R = { [<Ord 3>] t: int * seq<int> }")
+                (field 3 "t" "int * seq<int>" onlyTail)
+                "a tuple with a part that does not order"
 
             Expect.equal
                 (ordDeclMsg "type R = { [<Ord 1>] p: Plain }")
@@ -98,9 +95,24 @@ let derivedOrdTests =
                 "the innermost offender decides the tail"
 
             Expect.equal
-                (ordDeclMsg "type R = [<Ord 1>] C of int * string | [<Ord 2>] D")
-                $"[<Ord 1>] on 'R': case 'C' carries int * string, which cannot be ordered — {tupleTail}"
-                "a tuple payload"
+                (ordDeclMsg "type R = [<Ord 1>] C of int * seq<int> | [<Ord 2>] D")
+                $"[<Ord 1>] on 'R': case 'C' carries int * seq<int>, which cannot be ordered — {onlyTail}"
+                "a tuple payload with a part that does not order"
+        }
+        test "a tuple whose parts order is a legal [<Ord n>] member, on a field and on a payload" {
+            let scope =
+                ordEnv
+                |> declare "type OrdTupF = { [<Ord 3>] t: int * string }"
+                |> declare "type OrdTupC = [<Ord 1>] TC of int * string | [<Ord 2>] TD"
+
+            let ty input =
+                match typecheck scope (parse input) with
+                | Ok te -> formatTy te.Ty
+                | Error terr -> failtest (formatError terr)
+
+            Expect.equal (ty "{ t = (1, \"a\") } < { t = (1, \"b\") }") "bool" "a tuple field"
+            Expect.equal (ty "TC (1, \"a\") < TD") "bool" "a tuple payload"
+            Expect.equal (ty "[TD; TC (1, \"a\")] |> Seq.sort") "seq<OrdTupC>" "the sort admits it"
         }
         test "the key laws: one member per position, every case or none, a positive int" {
             Expect.equal
@@ -317,7 +329,7 @@ let derivedOrdTests =
 
             Expect.equal (runOrd $"Pre {bmp} < Pre {astral}") (VBool true) "an ordered union's string payload"
         }
-        test "string and bool compare by the sort's order; Uuid and tuples stay refused [D:ord-scalar-operators]" {
+        test "string, bool and tuples compare by the sort's order; Uuid stays refused [D:ord-scalar-operators]" {
             expectValue "\"a\" < \"b\"" (VBool true)
             expectValue "\"B\" < \"a\"" (VBool true) // ordinal, as Seq.sort
             expectValue "\"ab\" >= \"ab\"" (VBool true)
@@ -327,7 +339,19 @@ let derivedOrdTests =
             expectValue "let lt a b = a < b in lt 1 2" (VBool true) // unanchored: int, as before
             expectValue "[\"b\"; \"a\"] |> Seq.where (fun s -> s > \"a\") |> Seq.length" (VInt 1L)
 
-            Expect.equal (checkErr "(1, 2) < (1, 3)").Message "operator '<' is not defined for int * int" "tuples"
+            expectValue "(1, 2) < (1, 3)" (VBool true)
+            expectValue "(1, \"b\") < (1, \"c\")" (VBool true)
+            expectValue "(2, \"a\") > (1, \"z\")" (VBool true) // the first part decides
+            expectValue "(1, 2) <= (1, 2)" (VBool true)
+
+            expectValue
+                "show (Seq.sort [(2, \"a\"); (1, \"z\"); (1, \"b\")])"
+                (VStr "[(1, \"b\"); (1, \"z\"); (2, \"a\")]")
+
+            Expect.equal
+                (checkErr "(1, [2]) < (1, [3])").Message
+                $"operator '<' is not defined for int * seq<int> — {keysTail}"
+                "a tuple with a part that does not order"
 
             Expect.equal
                 (checkErr "Some Uuid.nil < None").Message
@@ -397,7 +421,7 @@ let derivedOrdTests =
             Expect.equal (runOrd "let f x = x < { a = 1; b = \"\" } in f { a = 0; b = \"\" }") (VBool true) "x binds"
         }
         // ---- refusals at the use (byte-pinned) ----
-        test "a key without numbers names the repair; a tuple the record spelling; the rest the set" {
+        test "a key without numbers names the repair; the rest the set; a tuple of orderable parts is a key" {
             Expect.equal
                 (ordErrMsg "[{ p = 1 }] |> Seq.sort |> Seq.length")
                 "cannot sort by this key: Plain cannot be ordered — number its fields with [<Ord n>] to order it"
@@ -408,10 +432,16 @@ let derivedOrdTests =
                 "cannot sort by this key: PlainU cannot be ordered — number its cases with [<Ord n>] to order it"
                 "a union, through max"
 
+            expectValue "[(1, 2)] |> Seq.sortBy (fun x -> x) |> Seq.length" (VInt 1L)
+
+            expectValue
+                "show ([(2, \"a\"); (1, \"z\"); (1, \"b\")] |> Seq.sortBy (fun x -> x))"
+                (VStr "[(1, \"b\"); (1, \"z\"); (2, \"a\")]")
+
             Expect.equal
-                (checkErr "[(1, 2)] |> Seq.sortBy (fun x -> x) |> Seq.length").Message
-                $"cannot sort by this key: int * int cannot be ordered — {tupleTail}"
-                "a tuple key"
+                (checkErr "[(1, [2])] |> Seq.sortBy (fun x -> x) |> Seq.length").Message
+                $"cannot sort by this key: int * seq<int> cannot be ordered — {keysTail}"
+                "a tuple key with a part that does not order"
 
             Expect.equal
                 (checkErr "ls |> Seq.sort |> Seq.length").Message
@@ -531,16 +561,39 @@ let derivedOrdTests =
                 "let v = { major = 1; minor = 5 } in [{ v with major = 2 }; { v with minor = 0 }; v] |> Seq.sort"
                 "[{ major = 1; minor = 0 }; { major = 1; minor = 5 }; { major = 2; minor = 5 }]"
         }
-        test "x Map keys: an ordered record keys a Map in name order while it sorts by its key (R8)" {
+        test "x Map keys: an ordered record keys a Map by its key, as it sorts; unnumbered fields break ties" {
             ordShow
-                "Map.ofPairs [({ z = 1; a = 2 }, \"x\"); ({ z = 2; a = 1 }, \"y\")]"
-                "map [({ z = 2; a = 1 }, \"y\"); ({ z = 1; a = 2 }, \"x\")]"
+                "Map.ofPairs [({ z = 2; a = 1 }, \"y\"); ({ z = 1; a = 2 }, \"x\")]"
+                "map [({ z = 1; a = 2 }, \"x\"); ({ z = 2; a = 1 }, \"y\")]"
 
-            ordShow "[{ z = 1; a = 2 }; { z = 2; a = 1 }] |> Seq.sort" "[{ z = 1; a = 2 }; { z = 2; a = 1 }]"
+            ordShow "[{ z = 2; a = 1 }; { z = 1; a = 2 }] |> Seq.sort" "[{ z = 1; a = 2 }; { z = 2; a = 1 }]"
+
+            let path = tempPath "weir-ordtie" + ".weir"
+
+            File.WriteAllLines(
+                path,
+                [
+                    "type OrdTie = { [<Ord 1>] key: int; note: string }"
+                    "let notes ="
+                    "    Map.ofPairs [({ key = 2; note = \"a\" }, 1); ({ key = 1; note = \"z\" }, 2); ({ key = 1; note = \"b\" }, 3)]"
+                    "    |> Map.keys"
+                    "    |> Seq.map (fun k -> k.note)"
+                    "    |> Str.join \"\""
+                    "if notes <> \"bza\" then exit 3"
+                ]
+            )
+
+            try
+                Expect.equal (Weir.Script.run path []) 0 "the key first, then the unnumbered field"
+            finally
+                File.Delete path
+
+            ordShow "Map.ofPairs [(OB 0, 1); (OA, 2)] |> Map.keys" "[OA; OB 0]"
         }
-        test "x floats: an ordered record with a float field orders; == on it still refuses" {
+        test "x floats: an ordered record with a float field orders, and == compares it" {
             ordShow "[{ x = 2.5 }; { x = 1.5 }] |> Seq.sort" "[{ x = 1.5 }; { x = 2.5 }]"
-            Expect.stringContains (ordErrMsg "{ x = 1.0 } == { x = 1.0 }") "it holds a float" ""
+            Expect.equal (runOrd "{ x = 1.0 } == { x = 1.0 }") (VBool true) "equal"
+            Expect.equal (runOrd "{ x = 1.0 } == { x = 1.5 }") (VBool false) "unequal"
         }
         test "a top-level binder hovers its own signature, not an inner let that shadows it" {
             let lines = [

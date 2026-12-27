@@ -1885,10 +1885,10 @@ let hunt4Tests =
                 "pin.weir"
                 [
                     "type B<'a> = | [<Ord 1>] Box of 'a | [<Ord 2>] Nil"
-                    "print (Box (1, 2) >= Box (2, 1))"
+                    "print (Box (1, [2]) >= Box (2, [1]))"
                 ]
-                "operator '>=' is not defined for B<"
-                "a tuple member does not order"
+                "operator '>=' is not defined for B<int * seq<int>>"
+                "a tuple member with a seq part does not order"
 
             Expect.equal
                 (runFile [

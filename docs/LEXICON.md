@@ -85,7 +85,7 @@ wider than Eq by exactly the seq rule, but the same *kind* of failable
 constraint. **Ord** — int, float, string, bool, Duration, Size,
 Instant, Uuid, plus `Option` of those and records/unions whose
 fields/cases carry `[<Ord n>]` positions (ascending `n`, opt-in
-[D:derived-ord]); no tuple ordering — narrower than both.
+[D:derived-ord]), and tuples of those part by part [D:tuple-ord].
 [D:inferred-type-classes]
 
 **Constraint.** A demand attached to a type variable — "this must be

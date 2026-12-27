@@ -267,9 +267,8 @@ can't define your own type classes.
 
 **The one thing that will catch you out:** `==` versus `=`, from the
 first minute. `==` is weir's equality and an error in F#; `=` is F#'s
-equality and weir's binding. (In weir, `0.1 == 0.2` is a check error
-either way: floats can't be compared with `==`, because they're
-finite-only here. Use `Float.near a b eps`. See
+equality and weir's binding. (Floats compare exactly with `==`; for
+computed values `Float.near a b eps` allows a tolerance. See
 [GUIDE.md](GUIDE.md#rates-and-percentages-floats-finite-only).)
 
 Equality on collections surprises you the other way: weir's `==`
@@ -778,8 +777,7 @@ print $"typed rows: {rows}"
   Infinity raises, so floats always sort consistently and `show` never
   prints a special value.\
   *Cost:* `1.0 / 0.0` is a run-time error, code that used NaN as a
-  "missing" marker must use `Option`, and floats can't be compared with
-  `==` at all (use `Float.near`).
+  "missing" marker must use `Option`.
 - **Time is stored as integers.** A `Duration` is whole milliseconds;
   decimals appear only when parsing and printing (`show 90500ms` is
   `"1m30.5s"`).\

@@ -1509,7 +1509,7 @@ let casingTests =
             let cases = [
                 [ "let Total = 1"; "print (show Total)" ], "lowercase-binding"
                 [ "let f () ="; "    1"; "    print \"x\""; "f ()" ], "non-unit-statement"
-                [ "let xs = [(1, 2)] |> Seq.sortBy (fun x -> x)"; "print (show xs)" ], "unsortable-key"
+                [ "let xs = [[1]] |> Seq.sortBy (fun x -> x)"; "print (show xs)" ], "unsortable-key"
                 [ "let render x = show x"; "print (render print)" ], "unrenderable-function"
                 [ "print (show (fail \"x\"))" ], "undetermined-type"
                 [
@@ -1739,7 +1739,7 @@ let typeClassBTests =
 
             Expect.stringContains
                 (formatError terr)
-                "cannot be ordered — keys are int, float, string, bool, Duration, Size, Instant, Uuid, an Option of those, or a record or union numbered with [<Ord n>]"
+                "cannot be ordered — keys are int, float, string, bool, Duration, Size, Instant, Uuid, an Option or a tuple of those, or a record or union numbered with [<Ord n>]"
                 ""
         }
         test "Ord: function key rejects" {

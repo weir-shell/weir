@@ -243,9 +243,9 @@ has no equality. Only JSON is limited to string keys: `to json` and
 `from json` take a `Map<string, V>`, so turn other keys into strings
 with `show` first.
 
-Union keys sort by case name, then payload, unlike F#'s declaration
-order: a union value carries only its case name, and name order needs
-no hidden state. `Error` sorts before `Ok`.
+Union keys sort by case name, then payload, unless the union numbers
+its cases with `[<Ord n>]`; then they sort by those positions, as `<`
+does. `Error` sorts before `Ok`.
 
 ```weir
 let byLength =

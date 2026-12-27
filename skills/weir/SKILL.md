@@ -226,8 +226,8 @@ q.items |> Seq.iter print
   union by case position, then payload). Unnumbered record fields
   take no part; a union numbers every case or none; a numbered member
   must itself order (scalars, `Duration`/`Size`/`Instant`/`Uuid`,
-  `Option` of those, other numbered types) or the declaration
-  refuses. Tuples never order. See docs/reference/types.md#ordering.
+  `Option` or a tuple of those, other numbered types) or the
+  declaration refuses. See docs/reference/types.md#ordering.
 ```weir
 type Pre =
     | [<Ord 1>] Pre of string
@@ -404,9 +404,9 @@ print $"""say "{v}" with a \ backslash"""
   required on both sides of a point — `1.` and `.5` are errors).
   A non-finite result raises (`1.0 / 0.0`, overflow). No implicit
   widening: `3 / 2` is int division `1`, `3 / 2.0` is a type error —
-  wrap with `Float.ofInt`. Floats do not join
-  `==`/`Seq.distinct`/`Seq.contains` (check error naming `Float.near
-  a b eps`); they do sort, print, and interpolate. `show 1.0` =
+  wrap with `Float.ofInt`. `==` compares floats exactly (`0.1 + 0.2
+  == 0.3` is false): for computed values use `Float.near a b eps`.
+  They sort, print, and interpolate. `show 1.0` =
   `"1.0"`; `Float.parse`/`tryParse` read what show writes. Module:
   `Float.ofInt/toInt/round/abs/near/parse/tryParse` (qualified only).
   `Duration.toSeconds` gives float seconds losslessly. Float fields
@@ -1462,8 +1462,8 @@ for { names = n } in [{ names = "a"; size = 1 }] do print n
   Stranded-script reports should cite the error codes.
 - Casing law: binding names start lowercase (`let foo`, `fun x ->`);
   uppercase is types/modules/constructors. Record fields keep their
-  names: `let level = cfg.LOG_LEVEL`. No tuple ordering (a tuple sort
-  key refuses) — a record with `[<Ord n>]`. Prefix minus follows F#'s
+  names: `let level = cfg.LOG_LEVEL`. A tuple orders part by part
+  (`Seq.sortBy (fun r -> (r.zone, r.name))`, `(1, "a") < (1, "b")`). Prefix minus follows F#'s
   adjacency rule: `f -1` passes -1 as the argument, `x - 1` and
   `x-1` subtract (with `x` bound), `-f x` is `-(f x)`.
 - Element access: `xs[0]` (raises out of range; = `Seq.item 0 xs`;

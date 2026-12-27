@@ -1661,9 +1661,9 @@ Floats work everywhere data comes in or goes out:
 
 Floats print in their shortest form, and `Float.parse` reads that
 back exactly. A whole-number float keeps its decimal point
-(`show 1.0` is `"1.0"`). The one thing floats can't do is `==`: it's
-an error, because 0.1 + 0.2 isn't exactly 0.3. The error suggests
-`Float.near a b 1e-9`, or comparing after `Float.round`. Sorting
+(`show 1.0` is `"1.0"`). `==` compares floats exactly, and 0.1 + 0.2
+isn't exactly 0.3, so compare computed values with
+`Float.near a b 1e-9`, or after `Float.round`. Sorting
 works (`Seq.sortBy` accepts float keys), and `Duration.toSeconds`
 makes timing ratios easy:
 
@@ -2014,8 +2014,8 @@ are strings. A `Map<int, …>` field or `from json Map<int, …>` is an
 error that shows how to convert the keys with `show`.
 
 Inside a program a `Map` takes any key with equality (an `int`, a
-union, a tuple, a record) but not a `float`. Pairs come out sorted by
-key (union cases by case name, not declaration order), if a key
+union, a tuple, a record). Pairs come out sorted by
+key (a union by its `[<Ord n>]` positions, or by case name without them), if a key
 appears twice the last one wins, and `to json` writes the object
 back. The `Map` functions:
 

@@ -16,6 +16,21 @@
 
 ### Changed
 
+- **Floats compare with `==`.** `x == 0.0` was a check error naming
+  `Float.near`. A weir float is always finite and has one zero, so
+  equality is exact and well defined; it is allowed now, on floats
+  and on records, unions and tuples that hold one, and a float can
+  key a `Map`. `0.1 + 0.2 == 0.3` is `false`, as in every language:
+  for computed values `Float.near a b eps` is still the tool.
+- **Tuples order.** `(1, "b") < (1, "c")`, `Seq.sort` over pairs and
+  `Seq.sortBy (fun r -> (r.zone, r.name))` all work: a tuple compares
+  part by part from the left when every part orders. Before, a
+  two-part sort key needed a record with `[<Ord n>]` fields.
+- **A `Map` orders its keys the way `<` orders them.** A record or
+  union numbered with `[<Ord n>]` sorted one way under `Seq.sort` and
+  another as a `Map` key (by field name, or by case name). The key
+  order now follows the numbers; a record's unnumbered fields only
+  break a tie. Types with no `[<Ord n>]` keep their order.
 - **A body that ends in a command under a `unit` result says so.**
   `pub let tag (v: string) : unit =` over a last line `git tag $v` is
   refused with "its last line is a command, so it returns the
