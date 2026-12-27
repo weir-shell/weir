@@ -621,7 +621,34 @@ let private addArgs (e: Contracts.LockEntry) (source: string) : string * string 
     | -1 -> source, [ "--as"; e.Name ]
     | i -> source.Substring(0, i), [ "--as"; e.Name; "--path"; source.Substring(i + 8) ]
 
-let private moduleUpdate (names: string list) : int =
+let private moduleUpdate (asked: string list) : int =
+    // `name@ref` moves one entry to a commit, a tag or a branch
+    // [D:vendored-stale]; a bare name follows what it was added as
+    let refs =
+        asked
+        |> List.choose (fun a ->
+            match a.IndexOf '@' with
+            | -1 -> None
+            | i -> Some(a.Substring(0, i), a.Substring(i + 1)))
+        |> Map.ofList
+
+    let names =
+        asked
+        |> List.map (fun a ->
+            match a.IndexOf '@' with
+            | -1 -> a
+            | i -> a.Substring(0, i))
+
+    // the recorded spec with its ref replaced: `…//file@old` and a library
+    // name take one; a raw URL names its commit in its path and takes none
+    let repinned (spec: string) (ref: string) : string option =
+        if spec.Contains "://" then
+            None
+        else
+            match spec.LastIndexOf '@' with
+            | -1 -> Some $"{spec}@{ref}"
+            | i -> Some(spec.Substring(0, i) + "@" + ref)
+
     match entriesNamed "module" names with
     | Error e ->
         Console.Error.WriteLine $"weir module update: {lockText e}"
@@ -641,8 +668,22 @@ let private moduleUpdate (names: string list) : int =
                         $"module {lockText e.Name}: the lock does not record what it was added as — add it once more (weir module add …) and update follows it from then on"
 
                     1
+                | Some source when
+                    refs.ContainsKey e.Name
+                    && (repinned (fst (addArgs e source)) refs[e.Name]).IsNone
+                    ->
+                    Console.Error.WriteLine
+                        $"module {lockText e.Name}: it was added from a raw URL, which names its commit in its own path — add it again from the URL at {lockText refs[e.Name]}"
+
+                    1
                 | Some source ->
                     let spec, flags = addArgs e source
+
+                    let spec =
+                        match Map.tryFind e.Name refs with
+                        | Some ref -> (repinned spec ref).Value
+                        | None -> spec
+
                     let one = moduleAdd spec flags
 
                     // a pinned library module says when a newer release exists
@@ -916,6 +957,7 @@ let main argv =
             "usage: weir doc                    the modules, the forms and the keywords\n"
             + "       weir doc <name>             a module, a member (Seq.map), a type, a form (within, from json), an operator ('&&'), an attribute\n"
             + "       weir doc operators          the operators and their precedence\n"
+            + "       weir doc <file.weir> [<member>]   a module of the project, or a vendored one (weir:name), and one member or type of it\n"
             + "       weir doc --find <text>      search every name and summary; a name that matches comes first\n"
             + "       weir doc --json <name>      one name as a JSON object (name, kind, signature, summary, example, pointer)\n"
             + "       the answer goes to stdout. exit 0 found, 1 no such name (stderr says what is close), 2 a usage error"
@@ -927,7 +969,7 @@ let main argv =
             "sig",
             "usage: weir sig add [--global] <tool>   generate a signature from the installed binary (--global: into the user dir, for the REPL's Tab everywhere)\n       weir sig list                      the signatures in the lock\n       weir sig update [<tool>...]        generate them again from the installed tools\n       weir sig remove <tool>             drop a signature and its lock entry"
             "module",
-            "usage: weir module add <host>/<org>/<repo>//<file>@<ref> --as <name>   vendor a remote module, lock it\n       weir module add <raw url> --as <name>                           one file, fetched verbatim\n       weir module add <raw root url> --path <file> --as <name>        the entry <file> under the root, with its imports\n       weir module add <name>[@<tag>] [--as <name>]                    an official library module (github.com/weir-shell/lib); no tag = the latest release\n       (an explicit @ref is required on the shorthand)\n       weir module list                   the modules in the lock, and what each was added as\n       weir module available [<name>]     the library's modules, or one module's releases\n       weir module update [--check] [<name>...]   move each to what it was added as: a branch's head, the latest release (--check: say what would move, exit 1 if anything would)\n       weir module remove <name>          drop a module, its files and its lock entry"
+            "usage: weir module add <host>/<org>/<repo>//<file>@<ref> --as <name>   vendor a remote module, lock it\n       weir module add <raw url> --as <name>                           one file, fetched verbatim\n       weir module add <raw root url> --path <file> --as <name>        the entry <file> under the root, with its imports\n       weir module add <name>[@<tag>] [--as <name>]                    an official library module (github.com/weir-shell/lib); no tag = the latest release\n       (an explicit @ref is required on the shorthand)\n       weir module list                   the modules in the lock, and what each was added as\n       weir module available [<name>]     the library's modules, or one module's releases\n       weir module update [--check] [<name>...]   move each to what it was added as: a branch's head, the latest release (--check: say what would move, exit 1 if anything would)\n       weir module update <name>@<ref>    move one to a commit, a tag or a branch\n       weir module remove <name>          drop a module, its files and its lock entry"
             "schema",
             "usage: weir schema add <url> --as <name>   fetch a JSON schema into .weir/schemas/, lock it\n       weir schema list                   the schemas in the lock\n       weir schema update [<name>...]     fetch them again\n       weir schema remove <name>          drop a schema and its lock entry\n       weir schema types <name> [--as <TypeName>] [--out <path>|-]   generate weir types from a locked schema"
             "lock",
@@ -1031,6 +1073,14 @@ let main argv =
 
             match rest with
             | [] -> say (Weir.Repl.docAnswer "")
+            // a module of the project, or a vendored one, and a member of it
+            | [ target ] when target.EndsWith ".weir" || target.StartsWith "weir:" ->
+                say (Weir.Repl.docModule target None)
+            | [ target; mem ] when
+                (target.EndsWith ".weir" || target.StartsWith "weir:")
+                && not (mem.StartsWith "-")
+                ->
+                say (Weir.Repl.docModule target (Some mem))
             // an operator may begin with a dash
             | [ name ] when Weir.Builtins.operatorDocs.ContainsKey name -> say (Weir.Repl.docAnswer name)
             | "--find" :: (_ :: _ as query) when query |> List.forall (fun q -> not (q.StartsWith "--")) ->

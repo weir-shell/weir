@@ -1598,6 +1598,42 @@ let private discoverImports (mkR: TypeEnv -> Parser.Resolver) (loads: ModuleLoad
         visit [ entryAbs ] entryAbs (moduleKey entryAbs) entryLines |> ignore
     | _ -> ()
 
+// the vendored module a path lies in: the name under `.weir/modules/`
+let private vendoredName (absPath: string) : string option =
+    let norm = absPath.Replace('\\', '/')
+
+    match norm.LastIndexOf "/.weir/modules/" with
+    | -1 -> None
+    | i ->
+        let rest = norm.Substring(i + "/.weir/modules/".Length)
+
+        let first =
+            match rest.IndexOf '/' with
+            | -1 -> rest
+            | j -> rest.Substring(0, j)
+
+        Some(
+            if first.EndsWith ".weir" then
+                first.Substring(0, first.Length - 5)
+            else
+                first
+        )
+
+// an error inside a vendored module is seldom the importer's to fix: the
+// copy may predate this weir, and the repair is to fetch it again
+// [D:vendored-stale]
+let private namingVendored (r: Result<LoadedModule, ImportError>) : Result<LoadedModule, ImportError> =
+    r
+    |> Result.mapError (fun e ->
+        match e.File |> Option.bind vendoredName with
+        | Some name when not (e.Message.Contains "weir module update") -> {
+            e with
+                Message =
+                    e.Message
+                    + $" — this is inside the vendored module '{name}', which may have been written for an older weir: `weir module update {name}` fetches it again (`{name}@<ref>` for a commit or a tag)"
+          }
+        | _ -> e)
+
 // a file's import loader [D:modules-v1]: imports resolve against the
 // importing file; one cache per loader dedups a diamond, the chain catches
 // a cycle. The REPL init file uses it too [D:init-import]
@@ -1619,8 +1655,16 @@ let fileImportLoader (mkR: TypeEnv -> Parser.Resolver) (importingAbsPath: string
 
         let lm =
             loadModuleCachedWith false mkR loads [ importingAbsPath ] importingAbsPath p alias
+            |> namingVendored
 
-        if isTest && not (p.StartsWith "weir:") then
+        // vendored is where the file lies, however the import spells it
+        let vendored =
+            p.StartsWith "weir:"
+            || (match lm with
+                | Ok m -> (vendoredName m.AbsPath).IsSome
+                | Error _ -> false)
+
+        if isTest && not vendored then
             lm |> Result.map withInternals
         else
             refuseDeadPrivate lm
@@ -1634,6 +1678,7 @@ let sessionImportLoader: ImportLoader =
         let phantom = IO.Path.Combine(Session.Cwd(), "(session)")
 
         loadModuleCachedWith false resolver (ModuleLoads()) [] phantom p alias
+        |> namingVendored
         |> refuseDeadPrivate
 
 // the no-import loader: a form with no place for an import statement (an

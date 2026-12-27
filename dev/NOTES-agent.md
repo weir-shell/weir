@@ -80,41 +80,12 @@ skill lines and targeted hints).
 ## stranded
 
 ## owed (cross-repo)
-- 2026-12-11 | typed Regex groups -> weir-shell/tree-sitter-weir |
-  [D:regex-typed-groups]: a `Regex` binder name may carry a type,
-  `(n: int, wait: Duration)`. The external tree-sitter grammar's
-  pattern rule owes the `name: type` leaf.
-- 2026-12-11 | `pub` before `type` -> weir-shell/tree-sitter-weir |
-  [D:pub-types]: the in-repo grammars paint `pub` as a keyword when it
-  stands directly before `type` (rule `pub-type`). The external
-  tree-sitter grammar owes the same highlight.
-- 2026-12-10 | glued single quote -> weir-shell/tree-sitter-weir |
-  [D:glued-single-quote] lets a `'…'` literal end a plain argv word
-  (`--format='a b'`). The in-repo grammars open a quote after `=`; the
-  external tree-sitter grammar still starts a raw string only at a word
-  start, so the joined form needs a rule there.
 - 2026-11-13 | two F# compiler bugs -> dotnet/fsharp | runtime async
   [D:runtime-async]: FS1118 + fsc hang on a small recursive runtime-async
   function in Release; FS0971 on an inlined lambda holding an `Await`
   applied to its own result. Minimal repros and observed output in
   dev/repros/fsharp-runtime-async. Both are worked around in Eval.fs;
   filing is the maintainer's (no remote access here).
-- 2026-09-15 | `readonly` keyword -> weir-shell/tree-sitter-weir |
-  Stage 2 [D:pure-stage2] added the read-only block keyword (grammar-
-  manifest + lexical.md updated in-repo). It was originally named
-  `deterministic`; the pre-release rename (see the rename note below)
-  freed that word and made the keyword `readonly`. The external
-  tree-sitter-weir grammar owes `readonly`, so `grammar-currency` goes
-  RED until the maintainer's cross-repo push adds it — the KNOWN,
-  ACCEPTED state, the same posture `xml` and `pure` took. No ssh here;
-  do not chase it.
-- 2026-09-15 | `plan` keyword -> weir-shell/tree-sitter-weir |
-  [D:plan-apply] added the `plan` keyword (grammar-manifest + gen-lexical
-  + lexical.md + in-repo tmLanguage/micro updated). The external tree-
-  sitter-weir grammar now owes BOTH `readonly` AND `plan`, so
-  `grammar-currency` stays RED (`[readonly, plan]`) until the
-  maintainer's cross-repo push — the SAME accepted posture. Do not chase
-  it; do not push the external grammar repo.
 
 ## renames (pre-release)
 - 2026-09-15 | keyword `deterministic` -> `readonly` | The Stage 2

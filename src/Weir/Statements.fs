@@ -991,7 +991,7 @@ let yieldImported (n: string) (tenv: TypeEnv) : TypeEnv =
 // the bare name and the import's type is reached qualified. Its
 // transitive types [D:transitive-types] join an existing entry of the
 // same origin, else take the plain name if free, else the qualified one.
-let private mergeModule (tenv: TypeEnv) (lm: LoadedModule) : TypeEnv =
+let mergeModule (tenv: TypeEnv) (lm: LoadedModule) : TypeEnv =
     let originOf n =
         lm.TypeOrigins |> List.tryFind (fst >> (=) n) |> Option.map snd
 

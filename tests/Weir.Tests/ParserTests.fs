@@ -9174,6 +9174,8 @@ let moduleSignatureTests =
                     "m.test.weir", body
                     "use.weir", body
                     "v.test.weir", [ "import \"weir:v\" as V"; "print $\"{V.hid 1}\"" ]
+                    "vpath.test.weir", [ "import \"./.weir/modules/v.weir\" as V"; "print $\"{V.hid 1}\"" ]
+                    "old.weir", [ "import \"weir:stale\" as S"; "print (show (S.f 1))" ]
                 ]
                 (fun td ->
                     let vendored = System.IO.Path.Combine(td, ".weir", "modules")
@@ -9198,9 +9200,30 @@ let moduleSignatureTests =
 
                     Expect.exists refused (fun m -> m.Contains "type 'M.P' is private to its module") "and the type"
 
-                    match diagsOf td "v.test.weir" with
-                    | d :: _ -> Expect.stringContains d.Message "module-private" "a vendored module keeps its privates"
-                    | [] -> failtest "a vendored module's private member must refuse, test file or not")
+                    System.IO.File.WriteAllLines(
+                        System.IO.Path.Combine(vendored, "stale.weir"),
+                        [ "module Stale"; "let f : int -> int"; "let f x = x" ]
+                    )
+
+                    for file in [ "v.test.weir"; "vpath.test.weir" ] do
+                        match diagsOf td file with
+                        | d :: _ ->
+                            Expect.stringContains
+                                d.Message
+                                "module-private"
+                                $"{file}: a vendored module keeps its privates"
+                        | [] ->
+                            failtest $"{file}: a vendored module's private member must refuse, however it is imported"
+
+                    // an error inside a vendored module names the module and
+                    // the command that fetches it again [D:vendored-stale]
+                    match diagsOf td "old.weir" with
+                    | d :: _ ->
+                        Expect.stringContains
+                            d.Message
+                            "inside the vendored module 'stale', which may have been written for an older weir: `weir module update stale`"
+                            "the stale copy is named"
+                    | [] -> failtest "a signature line in a vendored module must refuse")
         }
         test
             "a member only its test file reads: the test file loads the module, any other importer is refused [D:test-sees-private]" {

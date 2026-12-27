@@ -46,6 +46,19 @@
   `File.write`), and `method = Other "get"` in any casing (it was
   accepted only in capitals).
 
+- **`weir doc` answers for your own modules.** `weir doc ./lib/x.weir`
+  lists a module's members and types with their `///` docs, and
+  `weir doc ./lib/x.weir label` shows one. A vendored module is named
+  as it is imported: `weir doc weir:ci`. Before, only the built-in
+  surface was documented outside the REPL.
+- **`weir module update <name>@<ref>` moves one module to a commit, a
+  tag or a branch.** A module pinned at a commit stayed there on
+  `update` and had to be removed and added again.
+- **An error inside a vendored module names the module and the
+  repair.** A copy made for an older weir fails in code you did not
+  write; the error now ends "this is inside the vendored module 'ci',
+  which may have been written for an older weir: `weir module update
+  ci` fetches it again".
 - **`weir skill` prints the agent skill file.** The `SKILL.md` a
   build was made with is inside the binary: `weir skill > SKILL.md`
   gives an agent the rules for exactly the weir it will run. A path
@@ -131,6 +144,9 @@
   2 GiB ended `weir check`, a run or an import with an internal
   error. Each now says the file is too large. `weir fmt` reports a
   file that disappears between its two reads instead of failing.
+- **A test file sees a vendored module's exports only, however it
+  imports it.** `import "weir:name"` already did; importing the same
+  file by its path under `.weir/modules/` showed its private members.
 - **`function` works inside `pure` and `plan`.** `Seq.map (function
   | Regex @"…" n -> n | x -> x)` in a `pure` block was refused as
   "runs a command", and in a `plan` as a command the plan cannot
