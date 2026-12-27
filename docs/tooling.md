@@ -283,6 +283,10 @@ for the whole tree.
   a newer release exists. The new copy is checked before it replaces
   the old one, as in `add`. `--check` changes nothing: it says what
   would move, and exits 1 if anything would.
+- `weir module update <name>@<ref>` moves one module to a commit, a
+  tag or a branch, and records that as what it was added as. It is how
+  a module pinned at a commit moves. A module added from a raw URL has
+  no ref to replace: add it again from the new URL.
 - `weir module remove <name>` deletes the module's files and its lock
   entry.
 
@@ -1019,6 +1023,27 @@ and vendors it. To pin, spell the version with its `v`:
 ```text
 weir module add semver@v0.1.0
 ```
+
+**Which weir a release needs.** Every library module names the oldest
+weir it runs on in its first lines (`#weir 0.0.117`), and
+`weir module available` shows it beside each release. An older weir
+refuses the module at that line, at `add` and at import, so a bare
+`weir module add semver` on an old weir says which weir the latest
+release needs; `weir module available semver` then lists the releases
+to pick an older one from.
+
+The other direction has no line: a release made before a weir removed
+something does not know it. The copy in your project fails inside its
+own code, and the error names the module and the repair:
+`weir module update semver`. When a weir release removes something a
+library module uses, that module gets a new release on the same day,
+with its `#weir` line moved to that weir; the older tags stay, for
+the older weir.
+
+From weir 0.1.0 on ([versioning](INSTALL.md#versioning)), a patch
+release of weir never needs a new module release, and a removal is
+announced one release ahead, so a module release that runs on both
+sides of it comes first.
 
 That's the same as
 `weir module add github.com/weir-shell/lib//modules/semver.weir@semver/v0.1.0 --as semver`:

@@ -4292,6 +4292,70 @@ let docAnswer (name: string) : DocAnswer =
             | None -> miss
         | a -> a
 
+/// a module of the project or a vendored one, as `#help` answers after an
+/// import [D:weir-doc]: the file (`./lib/x.weir`) or the vendored name
+/// (`weir:ci`), then optionally one member or type of it
+let docModule (target: string) (mem: string option) : DocAnswer =
+    let at = {
+        Start = { Line = 1; Col = 1 }
+        End = { Line = 1; Col = 1 }
+    }
+
+    match ModuleLoader.sessionImportLoader target at None with
+    | Error e ->
+        let where =
+            match e.File with
+            | Some f -> $"{Types.quoteData f}:{e.Line}:{e.Col}: "
+            | None -> ""
+
+        DocMiss $"weir doc: {where}{e.Message}"
+    | Ok lm ->
+        let te = Statements.mergeModule initial.TypeEnv lm
+        let prefix = lm.Alias + "."
+        let keptDocs, keptPaths = initDocs, importPaths
+
+        initDocs <-
+            lm.MemberDocs
+            |> Map.fold (fun acc n d -> Map.add $"{prefix}{n}" d acc) initDocs
+            |> withModuleDoc lm
+
+        try
+            let name =
+                match mem with
+                | Some m -> prefix + m
+                | None -> lm.Alias
+
+            // a type of the module answers under the key the env holds it by
+            let typeKey =
+                mem
+                |> Option.bind (fun m -> te.ModuleTypes |> Map.tryFind lm.Alias |> Option.bind (Map.tryFind m))
+
+            let asked =
+                match typeKey with
+                | Some key -> helpDirective false te key
+                | None -> helpDirective false te name
+
+            match asked with
+            | text when text.StartsWith "#help: " -> docMiss "#help: " text
+            | text when mem.IsNone ->
+                let types =
+                    match lm.TypeNames with
+                    | [] -> ""
+                    | ts -> "\ntypes: " + String.concat ", " ts
+
+                DocText(
+                    (forDoc text)
+                        .Replace(
+                            $"weir doc {lm.Alias}.<member> shows one member's doc",
+                            $"weir doc {target} <name> shows one member or type"
+                        )
+                    + types
+                )
+            | text -> DocText(forDoc text)
+        finally
+            initDocs <- keptDocs
+            importPaths <- keptPaths
+
 let docFind (query: string) : DocAnswer =
     match findFallback initial.TypeEnv query with
     | text when text.StartsWith "#find: " -> docMiss "#find: " text
