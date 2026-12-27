@@ -17,7 +17,7 @@ usage: weir                                    the REPL
        weir <script> [args...]                 run a script
        weir --trace <script> [args...]         run it, each command shown on stderr
        weir -e <program>                       evaluate a program; the result is its last expression
-       weir -e --raw <program>                 the result as print writes it: a string bare, a seq one per line
+       weir -e --raw <program>                 the result as print writes it: a string or a number bare, a seq of strings one per line
 
        weir check [--json] <script>...         diagnostics only (no evaluation)
        weir check --can [--strict] [--json] <script>  the static capability report
@@ -70,15 +70,19 @@ usage: weir                                    the REPL
   - Directives are refused: `-e` takes weir code only (the REPL's
     directives work at the prompt).
   - `--raw` prints the result as `print` would, for a shell to capture:
-    a string with no quotes or type, a seq of strings one per line.
-    `version=$(weir -e --raw 'File.read "VERSION" |> Seq.head')`. Any
-    other result is refused before anything runs, naming `show` and
-    `to json`.
+    a string with no quotes or type, a number, a bool or a Uuid bare
+    (`weir -e --raw '1 + 1'` prints `2`), a seq of strings one per
+    line. `version=$(weir -e --raw 'File.read "VERSION" |> Seq.head')`.
+    Any other result is refused before anything runs, naming `show`
+    and `to json`.
 
 ### Checking
 
-**`weir check script.weir`** prints every diagnostic, each with its
-location and code, without running anything. A command that isn't on
+**`weir check script.weir`** prints the diagnostics, each with its
+location and code, without running anything. Three whole-file checks
+(an unused binding, a seq read twice, a temp directory left behind)
+are judged only once every statement checks: an error elsewhere often
+causes them, so they wait for it to be fixed. A command that isn't on
 PATH is only a warning here (running the script makes it an error), so
 you can work on scripts for tools you haven't installed. Give it
 several scripts and it checks each: the exit code is 1 if any has an
@@ -294,6 +298,7 @@ reports. A test file is an ordinary script: it passes when it exits 0.
 ```text
 $ weir test
 ok    tests/semver.weir  parses a release  1ms
+ok    tests/paths.weir  16ms
 FAIL  tests/semver.weir  bump keeps tags
       tests/semver.weir:10:9
         not equal:
@@ -302,7 +307,6 @@ FAIL  tests/semver.weir  bump keeps tags
       output:
         parsing 1.2.3
 FAIL  tools/deploy.test.weir  (exited 3)  12ms
-ok    tests/paths.weir  16ms
 3 files: 2 failed, 1 passed; 2 cases: 1 failed, 1 passed (0.04s)
 ```
 
@@ -341,7 +345,10 @@ is not killed, and `weir test` does not wait for it, though a file
 that itself waits on such a process's output runs into the timeout.
 Start a helper with `within proc`, which ends it with the block.
 
-**Output.** What a file prints is shown only when it fails;
+**Output.** Every failure is printed after every pass, just above the
+summary, so the end of the report is what needs reading. Within each
+group the files keep their order. (`--json` prints results as files
+finish.) What a file prints is shown only when it fails;
 `--show-output` shows it always. The report is coloured at a terminal;
 `--color` forces colour (for a CI log that renders it), `--no-color`
 and `NO_COLOR` turn it off. `--json` prints one JSON object per result
@@ -375,7 +382,9 @@ writes these lines for you: catch each case with
 `--only <text>` is passed to the files as `WEIR_TEST_ONLY`, for a test
 library to run only the cases whose name contains it. `weir test` does
 not filter by itself, because it doesn't know a file's cases before the
-file runs.
+file runs; it warns when a file reported a case the text does not
+name, since that file ran whole. The library's `test` module applies
+it: `weir module add test`.
 
 ## Command signatures
 

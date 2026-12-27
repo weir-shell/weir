@@ -371,8 +371,16 @@ let private duration (ms: int64) : string =
 /// case's name, message and place — is quoted as data wherever the report
 /// goes, so it can neither forge a report line nor carry an escape; its
 /// captured output keeps its bytes behind the indent, and `clean` quotes
-/// that for a terminal
-let render (o: Options) (color: bool) (clean: string -> string) (timeoutMs: int64) (r: FileRun) : string list =
+/// that for a terminal. The lines come in two runs: what passed, and what
+/// failed with its output — a report prints every failure after every pass,
+/// where the eye lands
+let renderParts
+    (o: Options)
+    (color: bool)
+    (clean: string -> string)
+    (timeoutMs: int64)
+    (r: FileRun)
+    : string list * string list =
     let green (s: string) =
         if color then $"\x1b[32m{s}\x1b[0m" else s
 
@@ -437,7 +445,17 @@ let render (o: Options) (color: bool) (clean: string -> string) (timeoutMs: int6
         else
             []
 
-    (r.Cases |> List.collect caseLines) @ fileLine @ outputLines
+    let passes, failures = r.Cases |> List.partition _.Ok
+
+    if failed then
+        passes |> List.collect caseLines, (failures |> List.collect caseLines) @ fileLine @ outputLines
+    else
+        (passes |> List.collect caseLines) @ fileLine @ outputLines, []
+
+/// one file's lines in one run, passes first
+let render (o: Options) (color: bool) (clean: string -> string) (timeoutMs: int64) (r: FileRun) : string list =
+    let passed, failed = renderParts o color clean timeoutMs r
+    passed @ failed
 
 /// one JSON line per case, and one for a file that failed apart from
 /// its cases or reported none
@@ -565,6 +583,7 @@ let run (args: string list) : int =
                 let mutable casesPassed = 0
                 let mutable casesFailed = 0
                 let mutable filesFailed = 0
+                let failures = ResizeArray<string>()
 
                 for i in 0 .. files.Length - 1 do
                     ready[i].Wait()
@@ -579,23 +598,36 @@ let run (args: string list) : int =
                     if f > 0 then
                         filesFailed <- filesFailed + 1
 
-                    let lines =
-                        if o.Json then
-                            renderJson r
-                        else
-                            render o color forTerminal o.TimeoutMs r
-
-                    lines |> List.iter Console.WriteLine
+                    if o.Json then
+                        renderJson r |> List.iter Console.WriteLine
+                    else
+                        // a pass prints as its file finishes; a failure waits
+                        // for the end of the report
+                        let passes, fails = renderParts o color forTerminal o.TimeoutMs r
+                        passes |> List.iter Console.WriteLine
+                        failures.AddRange fails
 
                 workers |> List.iter (fun t -> t.Join())
+                failures |> Seq.iter Console.WriteLine
 
                 // --only is a test library's to honour: where no file
-                // reported a case, nothing read it, and saying nothing would
-                // let a run of everything pass for a run of one
+                // reported a case, or one reported a case the text does not
+                // name, nothing read it there, and saying nothing would let
+                // a run of everything pass for a run of one
                 match o.Only with
                 | Some only when results |> Array.forall (fun r -> r.Cases.IsEmpty) ->
                     Console.Error.WriteLine
                         $"weir test: --only {only} filtered nothing — it reaches a file as WEIR_TEST_ONLY for a test library to apply, and no file here reported cases, so every file ran whole"
+                | Some only ->
+                    let whole =
+                        results
+                        |> Array.filter (fun r -> r.Cases |> List.exists (fun c -> not (c.Name.Contains only)))
+
+                    if whole.Length > 0 then
+                        let names = whole |> Array.map (fun r -> quoteData r.File) |> String.concat ", "
+
+                        Console.Error.WriteLine
+                            $"weir test: --only {only} did not filter {names} — it reported cases the text does not name, so it ran whole; --only reaches a file as WEIR_TEST_ONLY for a test library to apply"
                 | _ -> ()
 
                 let files' =

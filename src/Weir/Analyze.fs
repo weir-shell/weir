@@ -603,14 +603,14 @@ let private analyzeLinesBare
                     | Some home ->
                         $"'{prog}' is a bare module member, not a program — spell it '{home}.{prog}' (bare names live in the REPL session)"
                     | None when prog.StartsWith "~/" || Extern.isPathy prog ->
-                        $"no executable at {prog} — weir resolves commands at check time; the script runs once it exists"
+                        $"no executable at {prog} — weir resolves commands before running, so the script cannot start until it exists"
                     | None when namesProgram ->
                         $"command not found on PATH: {prog} — '{prog}' is a binding here, and `^${prog}` runs the program it names"
                     | None ->
                         match Types.foreignReflex prog with
                         | Some said -> $"command not found on PATH: {prog} — {said}"
                         | None ->
-                            $"command not found on PATH: {prog}{hint} — weir resolves commands at check time; the script runs once it is installed"
+                            $"command not found on PATH: {prog}{hint} — weir resolves commands before running, so the script cannot start until it is installed"
 
                 diags.Add {
                     File = path

@@ -452,7 +452,9 @@ Yes, for commands that have a signature. `weir sig add git` writes
 one for the project (`--global` for every directory), and Tab then
 offers git's subcommands and flags, and the values a flag lists.
 Without a signature, arguments complete as paths. Values that only
-the tool knows, such as branch names, aren't completed.
+the tool knows, such as branch names, complete in the REPL when the
+signature says how to ask for them (`let dynamic = "git"`); the
+editor's completion doesn't run the tool.
 
 ```text
 weir sig add --global git

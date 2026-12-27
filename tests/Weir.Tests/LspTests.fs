@@ -3869,7 +3869,7 @@ let semanticTokenTests =
 
                 Expect.equal
                     d.Message
-                    "no executable at ./weir-not-yet-built.sh — weir resolves commands at check time; the script runs once it exists"
+                    "no executable at ./weir-not-yet-built.sh — weir resolves commands before running, so the script cannot start until it exists"
                     "named as a path"
             | other -> failtest $"expected one warning, got {other |> List.map _.Message}"
 
