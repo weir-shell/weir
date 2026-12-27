@@ -37,7 +37,7 @@ type Cli = {
     // py-def's `def f():` left the def teaching by ruling [D:def-shape];
     // pasted-indented-command teaches [D:continued-command]
     // the second batch: thirteen receipts, and the redirect and ignore cases
-    // three annotation cases left the corpus: a pin is weir now [D:type-pins]
+    // three annotation cases left the corpus: an annotation is weir now [D:type-annotations]
     [<Default 44>]
     baseline: int
 }
@@ -134,7 +134,7 @@ let teachPhrases =
       "weir's sequences are"
       // the DX batch's reflex teachings
       "write `"
-      "pin a type"
+      "annotate one"
       "wrap it in"
       "weir has no"
       "weir composes"

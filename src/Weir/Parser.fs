@@ -2220,56 +2220,60 @@ let private rejectDupParams (ps: Pattern list) =
 
 let private curryParams = Desugar.curryParams
 
-// type pins [D:type-pins]: `(x: int)` on a parameter, `: int` before a
+// type annotations [D:type-annotations]: `(x: int)` on a parameter, `: int` before a
 // binding's `=`. The type grammar is set where it is defined.
-let private pinTySyn, private pinTySynRef = createParserForwardedToRef<Ty, unit>()
+let private annotTySyn, private annotTySynRef =
+    createParserForwardedToRef<Ty, unit>()
 
-type private ParamPin = string * Span * Ty * Span
+type private ParamAnnot = string * Span * Ty * Span
 
 // `: <type>`, never the `::` of a cons pattern
-let private pinTail: Parser<Ty * Span, unit> =
-    attempt (pchar ':' .>> notFollowedBy (pchar ':')) >>. ws >>. spanned pinTySyn
+let private resultAnnot: Parser<Ty * Span, unit> =
+    attempt (pchar ':' .>> notFollowedBy (pchar ':')) >>. ws >>. spanned annotTySyn
     .>> ws
 
-// a parenthesised parameter whose names carry pins: `(x: int)`,
-// `(a: int, b: string)`. One without a pin is a pattern like any other
-let private pinnedParam: Parser<Pattern * ParamPin list, unit> =
+// a parenthesised parameter whose names carry annotations: `(x: int)`,
+// `(a: int, b: string)`. One without an annotation is a pattern like any other
+let private annotatedParam: Parser<Pattern * ParamAnnot list, unit> =
     attempt (
-        spanned (str_ws "(" >>. sepBy1 (identSpanned .>>. opt pinTail) (str_ws ",") .>> pchar ')')
+        spanned (
+            str_ws "(" >>. sepBy1 (identSpanned .>>. opt resultAnnot) (str_ws ",")
+            .>> pchar ')'
+        )
         .>> ws
         >>= fun (elems, span) ->
-            let pins =
+            let annotations =
                 elems
-                |> List.choose (fun ((n, ns), pin) -> pin |> Option.map (fun (ty, at) -> n, ns, ty, at))
+                |> List.choose (fun ((n, ns), annotation) -> annotation |> Option.map (fun (ty, at) -> n, ns, ty, at))
 
-            if pins.IsEmpty then
-                ifail "no pin — the pattern path takes it"
+            if annotations.IsEmpty then
+                ifail "no annotation — the pattern path takes it"
             else
                 let vars = elems |> List.map (fun ((n, ns), _) -> { PKind = PVar n; PSpan = ns })
 
                 match vars with
-                | [ one ] -> preturn (one, pins)
-                | many -> preturn ({ PKind = PTuple many; PSpan = span }, pins)
+                | [ one ] -> preturn (one, annotations)
+                | many -> preturn ({ PKind = PTuple many; PSpan = span }, annotations)
     )
     <|> (binderParam |>> fun p -> p, [])
 
-// each pinned parameter is held to its type before the body is read,
-// then the body to its own pin
-let private withPins (pins: ParamPin list) (ret: (Ty * Span) option) (body: Expr) : Expr =
+// each annotated parameter is held to its type before the body is read,
+// then the body to its own annotation
+let private withAnnots (annotations: ParamAnnot list) (ret: (Ty * Span) option) (body: Expr) : Expr =
     let body =
         match ret with
         | Some(ty, at) -> {
-            Kind = EPin(body, ty, at, None)
+            Kind = EAnnot(body, ty, at, None)
             Span = body.Span
           }
         | None -> body
 
     List.foldBack
         (fun (n, ns, ty, at) rest -> {
-            Kind = EPin({ Kind = EVar n; Span = ns }, ty, at, Some rest)
+            Kind = EAnnot({ Kind = EVar n; Span = ns }, ty, at, Some rest)
             Span = rest.Span
         })
-        pins
+        annotations
         body
 
 let rec private paramLeafNames (pt: Pattern) : string list =
@@ -2312,7 +2316,7 @@ let private lambdaBody =
     // params shadow PATH exactly as let params do [D:paramful-rhs]
     getPosition
     >>= fun p ->
-        (keyword "fun" >>. many1 pinnedParam
+        (keyword "fun" >>. many1 annotatedParam
          >>= fun pps -> rejectDupParams (List.map fst pps) >>% pps
          .>> str_ws "->")
         >>= fun pps ->
@@ -2322,7 +2326,7 @@ let private lambdaBody =
             // grants command lets wherever it sits, as the spine does
             withParamNames ps (withExprParen false (withStmtLetCmd seqExpr))
             |>> fun body ->
-                let inner = curryParams ps (withPins (List.collect snd pps) None body)
+                let inner = curryParams ps (withAnnots (List.collect snd pps) None body)
 
                 {
                     inner with
@@ -2384,12 +2388,12 @@ let private letInBody =
             }
         getPosition
         >>= fun p ->
-            (keyword "let" >>. spanned ident .>>. many pinnedParam .>>. opt pinTail
+            (keyword "let" >>. spanned ident .>>. many annotatedParam .>>. opt resultAnnot
              >>= fun ((n, pps), ret) -> rejectDupParams (List.map fst pps) >>% (n, pps, ret))
             .>> str_ws "="
             >>= fun ((name, nameSpan), pps, ret) ->
                 let ps = List.map fst pps
-                let pinned = withPins (List.collect snd pps) ret
+                let annotated = withAnnots (List.collect snd pps) ret
                 // the block-let command RHS [D:block-let-cmd]: the same
                 // grammar the top-level bare RHS takes (in-stop argv, one
                 // gate), live on the spine and in every statement
@@ -2451,7 +2455,7 @@ let private letInBody =
                 >>= fun value ->
                     withAmbientName name (withExprParen false (undeepen seqExpr))
                     |>> fun body -> {
-                        Kind = ELet(name, nameSpan, curryParams ps (pinned value), body)
+                        Kind = ELet(name, nameSpan, curryParams ps (annotated value), body)
                         Span = { Start = pos p; End = body.Span.End }
                     }
     ]
@@ -2564,14 +2568,14 @@ let private commaPats =
             }
           }
 
-// a `:` after a parenthesised pattern that is no pinned name
-// [D:type-pins]: `((a, b): int)`, a pattern in a match arm
+// a `:` after a parenthesised pattern that is no annotated name
+// [D:type-annotations]: `((a, b): int)`, a pattern in a match arm
 let private patAnnotationTeaching: Parser<unit, unit> =
     attempt (getPosition .>> pchar ':' .>> notFollowedBy (pchar ':'))
     >>= fun at ->
         failFatallyAt
             at
-            "a type pin goes on a parameter's name, `(x: int)` or `(a: int, b: string)`, and names a type — this is a pattern, or what follows the ':' is not a type"
+            "a type annotation goes on a parameter's name, `(x: int)` or `(a: int, b: string)`, and names a type — this is a pattern, or what follows the ':' is not a type"
 
 let private patParens =
     between (str_ws "(") (str_ws ")") (commaPats .>> (patAnnotationTeaching <|> preturn ()))
@@ -5962,7 +5966,7 @@ tySynRef.Value <-
                     preturn (List.reduceBack (fun a b -> TFun(a, b)) parts)
     )
 
-pinTySynRef.Value <- tySyn
+annotTySynRef.Value <- tySyn
 
 // literal-only attribute arguments [D:attributes]
 let private attrArgLit =
@@ -6205,16 +6209,16 @@ let private typeDecl =
 // of the logical line, so commit-to-command semantics carry over.
 // Expression-level `let ... in` stays expression-only — a greedy
 // command grammar would eat `in x` as barewords.
-// a top-level let from its `=` on: the head is topLet's, or a pinned
-// name's (`let n: int = …`) [D:type-pins]
+// a top-level let from its `=` on: the head is topLet's, or a annotated
+// name's (`let n: int = …`) [D:type-annotations]
 let private topLetTail
     (pureMod: string option)
     (name: string)
-    (pps: (Pattern * ParamPin list) list)
+    (pps: (Pattern * ParamAnnot list) list)
     (ret: (Ty * Span) option)
     : Parser<Stmt, unit> =
     let ps = List.map fst pps
-    let pinned = withPins (List.collect snd pps) ret
+    let annotated = withAnnots (List.collect snd pps) ret
 
     (rejectDupParams ps
      >>= fun () ->
@@ -6276,7 +6280,7 @@ let private topLetTail
 
          withSpine (rhsP .>> eof)
          |>> fun rhs ->
-             let curried = curryParams ps (pinned rhs)
+             let curried = curryParams ps (annotated rhs)
 
              let value =
                  match pureMod with
@@ -6298,7 +6302,7 @@ let private topLet (_: Resolver) =
         // (no let rec/inline/mutable exists) — a new let-head production,
         // one token, no list; desugars below to a body-spanning pure block
         keyword "let" >>. opt (attempt (keyword "pure"))
-        .>>. (ident .>>. many pinnedParam .>>. opt pinTail)
+        .>>. (ident .>>. many annotatedParam .>>. opt resultAnnot)
         .>> str_ws "="
         >>= fun (pureMod, ((name, pps), ret)) -> topLetTail pureMod name pps ret
     )
@@ -6364,7 +6368,7 @@ let private letSig: Parser<Stmt, unit> =
         >>= fun (ty, at) ->
             choice [
                 eof >>% SSig(name, ty, nameSpan)
-                // with a value it is a pinned binding [D:type-pins]
+                // with a value it is a annotated binding [D:type-annotations]
                 str_ws "=" >>. topLetTail None name [] (Some(ty, at))
                 failFatally "unexpected content after the signature's type"
             ]
@@ -6759,7 +6763,7 @@ let private dumpTeach (r: Resolver) (input: string) (idx: int) (msg: string) : s
         Some "an empty '()' is not a command argument — quote literal text: \"()\""
     elif rest.StartsWith ":" && not (rest.StartsWith "::") && parenDepth > 0 then
         Some
-            "weir has no type annotation inside an expression — it infers the type, so drop the `: <type>`; a `let` pins its parameters and result: `let f (y: <type>) : <type> = …`"
+            "weir has no type annotation inside an expression — it infers the type, so drop the `: <type>`; a `let` annotates its parameters and its result: `let f (y: <type>) : <type> = …`"
     elif
         (rest.StartsWith "/" || rest.StartsWith "./" || rest.StartsWith "~/")
         && lastIdent.IsSome

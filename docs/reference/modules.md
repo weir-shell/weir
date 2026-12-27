@@ -73,7 +73,7 @@ weir use-refmod.weir
 - **Every type is written.** Every parameter and the result take a
   type (`pub let version : string = "1.0"` for a value); a missing one
   is an error that names it and shows the type the checker infers.
-- **The body is checked against the pins**, so a parameter can
+- **The body is checked against the annotations**, so a parameter can
   pattern-match on its declared union, and a generic member
   (`(x: 'a) : 'a`) is enforced: a less general body is an error.
 - **Defined once.** A later `let` of an exported name is an error.
@@ -89,7 +89,7 @@ weir use-refmod.weir
   type` with a field or case payload of one. `pub` is only for a
   module's types; a script refuses it. Command signature files are
   not imports, so their types need no `pub`.
-- **Scripts** refuse `pub`; a script's `let` may pin its types, and
+- **Scripts** refuse `pub`; a script's `let` may annotate its types, and
   exports nothing.
 - **Tests.** A file named `*.test.weir` sees a module's private
   members and types too, when it imports the module by path. See
@@ -128,7 +128,7 @@ takes precedence over an imported name.
 
 An imported type is `X.Ctx`, in every place a type is written:
 
-- a record field, a union case's payload, a pin
+- a record field, a union case's payload, an annotation
 - the `from json` slot: `from json X.Ctx`, `seq<X.Ctx>`,
   `Map<string, X.Ctx>`
 - `Env.load` / `Args.load`

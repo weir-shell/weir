@@ -8048,7 +8048,7 @@ let dumpTeachTests =
                     [ "let e = 1"; "let y = (e : int)" ],
                     2,
                     12,
-                    "weir has no type annotation inside an expression — it infers the type, so drop the `: <type>`; a `let` pins its parameters and result: `let f (y: <type>) : <type> = …`"
+                    "weir has no type annotation inside an expression — it infers the type, so drop the `: <type>`; a `let` annotates its parameters and its result: `let f (y: <type>) : <type> = …`"
                 ] do
                 let d = one lines
                 Expect.equal (d.Message.Replace("\r\n", " ").Replace("\n", " ")) msg $"{lines}"
@@ -9120,13 +9120,13 @@ let moduleSignatureTests =
             | Ok(SSig("pick", _, _)) -> ()
             | other -> failtest $"expected generic SSig, got {other}"
 
-            // with a value it is a pinned binding [D:type-pins]
+            // with a value it is a annotated binding [D:type-annotations]
             match Weir.Parser.parseLine cmdResolver "let f : int = 5" with
             | Ok(SLet("f",
                       {
-                          Kind = EPin({ Kind = EInt 5L }, TInt, _, None)
+                          Kind = EAnnot({ Kind = EInt 5L }, TInt, _, None)
                       })) -> ()
-            | other -> failtest $"expected a pinned let, got {other}"
+            | other -> failtest $"expected a annotated let, got {other}"
         }
         test "a pub let exports; a member without it is private and teaches the export" {
             withDir
@@ -9142,7 +9142,7 @@ let moduleSignatureTests =
                     | d :: _ ->
                         Expect.stringContains
                             d.Message
-                            "'Lib.helper' is module-private — write 'pub let helper …' in the module to export it, its pins spelling int -> int"
+                            "'Lib.helper' is module-private — write 'pub let helper …' in the module to export it, annotated as int -> int"
                             "the export teaching, inferred type included"
                     | [] -> failtest "the private member must refuse")
         }
@@ -9280,7 +9280,7 @@ let moduleSignatureTests =
                     | d :: _ ->
                         Expect.equal
                             d.Message
-                            "'M._id' is module-private — write 'pub let _id …' in the module to export it, its pins spelling 'a -> 'a"
+                            "'M._id' is module-private — write 'pub let _id …' in the module to export it, annotated as 'a -> 'a"
                             "normalized vars"
                     | [] -> failtest "the private member must refuse"
 
@@ -9288,8 +9288,8 @@ let moduleSignatureTests =
                     | d :: _ ->
                         Expect.equal
                             d.Message
-                            "'M._get' is module-private — to export it, declare the record it reads as a type and write 'pub let _get …' in the module, its pins naming that type (its inferred type reads fields of any record, which a pin cannot spell)"
-                            "a row type has no pin spelling"
+                            "'M._get' is module-private — to export it, declare the record it reads as a type and write 'pub let _get …' in the module, naming that type in its annotations (its inferred type reads fields of any record, which an annotation cannot spell)"
+                            "a row type has no annotation spelling"
                     | [] -> failtest "the private member must refuse")
         }
         test "a type a module imports crosses with the signatures that mention it (B23)" {
@@ -9459,7 +9459,7 @@ let moduleSignatureTests =
 
                          Expect.stringContains
                              d.Message
-                             "'let f : …' exports nothing — a member exports with 'pub let', its pins spelling the type: write 'pub let f (a1: int) (a2: (int -> int)) () : int = …' where 'f' is defined"
+                             "'let f : …' exports nothing — a member exports with 'pub let', which annotates its types: write 'pub let f (a1: int) (a2: (int -> int)) () : int = …' where 'f' is defined"
                              ""
                      | ds -> failtest $"expected exactly the refusal, got {ds |> List.map (fun d -> d.Message)}")
 
@@ -9467,7 +9467,7 @@ let moduleSignatureTests =
                     | d :: _ ->
                         Expect.stringContains
                             d.Message
-                            "'let f : …' binds nothing — a script infers its types: drop the line, or pin the binding itself (let f (a1: int) : int = …)"
+                            "'let f : …' binds nothing — a script infers its types: drop the line, or annotate the binding itself (let f (a1: int) : int = …)"
                             ""
                     | [] -> failtest "a script's signature line must refuse")
         }
@@ -9523,7 +9523,7 @@ let moduleSignatureTests =
                 ]
                 (fun td ->
                     Expect.isEmpty (diagsOf td "k.weir") "the sig types the scrutinee"
-                    Expect.isEmpty (diagsOf td "y.weir") "the sig pins the adapter's record")
+                    Expect.isEmpty (diagsOf td "y.weir") "the annotation fixes the adapter's record")
         }
         test "a unit result over a body ending in a command teaches `()` [D:pub-let]" {
             withDir
@@ -9608,8 +9608,8 @@ let moduleSignatureTests =
                     Expect.isEmpty (diagsOf td "u.weir") "type + exported member cross"
 
                     match diagsOf td "bad.weir" with
-                    | d :: _ -> Expect.stringContains d.Message "unknown type 'Nope'" "the pinned type validates"
-                    | [] -> failtest "an unknown pinned type must refuse")
+                    | d :: _ -> Expect.stringContains d.Message "unknown type 'Nope'" "the annotated type validates"
+                    | [] -> failtest "an unknown annotated type must refuse")
         }
         test
             "def-less builtin nominals are nameable in signatures [D:yaml-nodes]: YamlPatch exports a patch builder; Proc and the declared builtins pin" {
@@ -9685,7 +9685,7 @@ let moduleSignatureTests =
                     Expect.isEmpty (diagsOf td "t.weir") "the by= marker checks")
         }
         test
-            "the privacy teaching's type exports [D:pub-let]: the member pinned with it checks, and the import resolves" {
+            "the privacy teaching's type exports [D:pub-let]: the member annotated with it checks, and the import resolves" {
             withDir
                 [
                     "lib.weir",
@@ -9709,7 +9709,7 @@ let moduleSignatureTests =
                      | d :: _ ->
                          Expect.stringContains
                              d.Message
-                             "its pins spelling 'a -> YamlPatch"
+                             "annotated as 'a -> YamlPatch"
                              "the teaching names a YamlPatch result"
                      | [] -> failtest "the private member must refuse")
 
@@ -9796,7 +9796,7 @@ let pubLetTests =
         msg
 
     testList "pub let [D:pub-let]" [
-        test "a pub let exports with the type its pins spell; private members stand beside it" {
+        test "a pub let exports with the type its annotations spell; private members stand beside it" {
             withDir
                 [
                     "lib.weir", lib
@@ -9824,7 +9824,7 @@ let pubLetTests =
                         Expect.stringContains d.Message "'L.raw' is module-private" "an unmarked let stays private"
                     | [] -> failtest "the private member must refuse")
         }
-        test "a missing pin is named, with the type the checker infers" {
+        test "a missing annotation is named, with the type the checker infers" {
             Expect.equal
                 (refusal "pub let f x : int = x")
                 "'pub let f' spells its whole signature, and the parameter 'x' has no type — write (x: <type>) (the checker infers int -> int)"
@@ -9849,7 +9849,7 @@ let pubLetTests =
             Expect.stringContains
                 (refusal "pub let bad (x: 'a) : 'a = x + 1")
                 "the implementation of 'bad' is less general than its signature"
-                "a pin promises its variable"
+                "an annotation promises its variable"
 
             withDir
                 [
@@ -10613,7 +10613,7 @@ let reflexTeachingTests =
                 (Weir.Assemble.retiredDistrictMarker "if c then !e")
                 "a district header still teaches its retirement"
         }
-        test "type annotations are pins: on a parameter, a binding and a result [D:type-pins]" {
+        test "type annotations: on a parameter, a binding and a result [D:type-annotations]" {
             Expect.isEmpty (errs [ "let f (x: int) = x + 1"; "print $\"{f 1}\"" ]) "a parameter"
             Expect.isEmpty (errs [ "let x: int = 1"; "print $\"{x}\"" ]) "a binding"
             Expect.isEmpty (errs [ "let add a b : int = a + b"; "print $\"{add 1 2}\"" ]) "a result settles +"
@@ -10643,17 +10643,17 @@ let reflexTeachingTests =
             Expect.stringContains
                 (only [ "let x: int = \"a\""; "print $\"{x}\"" ])
                 "the type written here is int, but the value is string"
-                "a pin the value disagrees with, said at the pin"
+                "an annotation the value disagrees with, said at the annotation"
 
             Expect.stringContains
                 (only [ "let f (x: int) = x + \"a\""; "print (f 1)" ])
                 "expected int, got string"
-                "a pinned parameter is its type in the body"
+                "a annotated parameter is its type in the body"
 
             Expect.stringContains
                 (only [ "let f (x: Nope) = x"; "print (show (f 1))" ])
                 "unknown type 'Nope'"
-                "a pin names a real type"
+                "an annotation names a real type"
 
             Expect.stringContains
                 (only [
@@ -10665,8 +10665,8 @@ let reflexTeachingTests =
 
             Expect.stringContains
                 (only [ "let f ((a, b): int) = a"; "print (show (f (1, 2)))" ])
-                "a type pin goes on a parameter's name"
-                "a pin on a pattern"
+                "a type annotation goes on a parameter's name"
+                "an annotation on a pattern"
         }
         test "a bare range in for teaches the list" {
             Expect.stringContains (only [ "for i in 1..3 do print $\"{i}\"" ]) "wrap it in brackets" ""

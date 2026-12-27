@@ -239,8 +239,8 @@ The longer story behind some of those rows:
   transform or accumulate, and `for … do` (the same as `Seq.iter`) for
   effects.
 - `pub let` is what exports a function: a member without it is private
-  to the module. A `pub let` pins every parameter and its result; a
-  private `let` needs no annotations, though it can pin a type as any
+  to the module. A `pub let` annotates every parameter and its result; a
+  private `let` needs none, though it can take one as any
   `let` can.
 - In a pattern, the type of the value being matched tells weir which
   union a case belongs to, imported unions included.
@@ -301,8 +301,8 @@ print word
 - Classes, interfaces, members. Use records and functions.
 - `mutable`, `<-`. Use copy-and-update: `{ r with F = v }`.
 - `(e : ty)` ascription on an expression. weir infers types. Where
-  you want to say one, a parameter, a binding and a result each take a
-  pin as in F#: `let f (x: int) : int = …`, `let n: int = …`. They are
+  you want to say one, a parameter, a binding and a result each take an
+  annotation as in F#: `let f (x: int) : int = …`, `let n: int = …`. They are
   rarely needed; higher-order parameters need none
   (`let apply f x = f x`).
 

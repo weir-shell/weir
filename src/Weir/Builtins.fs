@@ -8637,7 +8637,7 @@ let builtinDocs: Lazy<Map<string, BuiltinDoc>> =
             // run as a statement
             "let",
             bd
-                "Bind a name: `let x = 1` a value, `let f a b = a + b` a function, `let (a, b) = pair` and `let { name = n } = r` by pattern. A binding does not change; a later `let` of the same name is a new binding that hides the old one. The body may be an indented block, whose last expression is the value. A lowercase type annotation is a pin: `let n: int = …`."
+                "Bind a name: `let x = 1` a value, `let f a b = a + b` a function, `let (a, b) = pair` and `let { name = n } = r` by pattern. A binding does not change; a later `let` of the same name is a new binding that hides the old one. The body may be an indented block, whose last expression is the value. A lowercase type annotation is an annotation: `let n: int = …`."
                 (Some "let double n = n * 2\ndouble 21")
                 (Some
                     "There is no `let rec` and no `let mutable`: iterate with `Seq.fold`, a `for`, or the `Tree` and `Graph` walks.")
@@ -8680,7 +8680,7 @@ let builtinDocs: Lazy<Map<string, BuiltinDoc>> =
                     "Field attributes such as `[<Wire \"type\">]` and `[<Default v>]` go before the field. `#help from json` shows how a type reads data.")
             "module",
             bd
-                "A file whose first line is `module` or `module Name` is a module: it holds only `type` and `let` declarations, is imported, and is never run. `pub let` exports a member, and it pins every parameter and its result: `pub let helper (n: int) : int = …`; a member without `pub` is private. `pub type` exports a type."
+                "A file whose first line is `module` or `module Name` is a module: it holds only `type` and `let` declarations, is imported, and is never run. `pub let` exports a member, and it annotates every parameter and its result with a type: `pub let helper (n: int) : int = …`; a member without `pub` is private. `pub type` exports a type."
                 None
                 (Some "A file named `*.test.weir` sees the private members of a module it imports by path.")
             "import",

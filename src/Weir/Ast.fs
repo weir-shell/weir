@@ -369,11 +369,11 @@ and ExprKind =
     | ETuple of items: Expr list
     | ELetPat of binder: Pattern * value: Expr * body: Expr
     | ELambdaPat of binder: Pattern * body: Expr
-    // a type pin [D:type-pins]: `subject` has type `ty`, said at `at`.
-    // With no `rest` it is the subject (a binding's or a body's pin);
+    // a type annotation [D:type-annotations]: `subject` has type `ty`, said at `at`.
+    // With no `rest` it is the subject (a binding's or a body's annotation);
     // with one, the subject is a parameter's name and the value is the
     // rest. The checker unifies and drops the node: no typed form
-    | EPin of subject: Expr * ty: Ty * at: Span * rest: Expr option
+    | EAnnot of subject: Expr * ty: Ty * at: Span * rest: Expr option
     // within <kind> … + block [D:within-scopes]: a scoped resource.
     // The kinds are asymmetric by design: tmp produces a path (binder,
     // no arg); cd and env consume one (arg, no binder) — which is why
@@ -725,7 +725,7 @@ let exprChildren (e: Expr) : Expr list =
     | EOrFailForm m -> Option.toList m
     | ELet(_, _, v, b)
     | ELetPat(_, v, b) -> [ v; b ]
-    | EPin(s, _, _, r) -> s :: Option.toList r
+    | EAnnot(s, _, _, r) -> s :: Option.toList r
     | ELambda(_, _, b)
     | ELambdaPat(_, b) -> [ b ]
     | EWithin(_, _, arg, opts, b) -> Option.toList arg @ Option.toList opts @ [ b ]
@@ -797,7 +797,7 @@ let tryPickExprChild (f: Expr -> 'a option) (e: Expr) : 'a option =
     | EOrFailForm m -> ofOpt m
     | ELet(_, _, v, b)
     | ELetPat(_, v, b) -> two v b
-    | EPin(s, _, _, r) ->
+    | EAnnot(s, _, _, r) ->
         match f s with
         | Some _ as hit -> hit
         | None -> ofOpt r
@@ -936,7 +936,7 @@ let iterExprChildren (f: Expr -> unit) (e: Expr) : unit =
     | ELetPat(_, v, b) ->
         f v
         f b
-    | EPin(s, _, _, r) ->
+    | EAnnot(s, _, _, r) ->
         f s
         ofOpt r
     | ELambda(_, _, b)
@@ -1086,8 +1086,8 @@ let rec sexprPat (p: Pattern) : string =
 
 let rec sexpr (e: Expr) : string =
     match e.Kind with
-    | EPin(subject, ty, _, None) -> $"(pin {sexpr subject} {Weir.Types.formatTy ty})"
-    | EPin(subject, ty, _, Some rest) -> $"(pin {sexpr subject} {Weir.Types.formatTy ty} {sexpr rest})"
+    | EAnnot(subject, ty, _, None) -> $"(annot {sexpr subject} {Weir.Types.formatTy ty})"
+    | EAnnot(subject, ty, _, Some rest) -> $"(annot {sexpr subject} {Weir.Types.formatTy ty} {sexpr rest})"
     | EInt n -> string n
     | EDur n -> formatDuration n
     | EFloat f -> formatFloat f

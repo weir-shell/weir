@@ -187,7 +187,7 @@ print (f 2)
 - User GENERICS, F#'s spelling: `type Page<'a> = { items: seq<'a> }`,
   `type Either<'a, 'e> = Left of 'a | Right of 'e`. Use sites infer
   the instance (`{ items = [1] }` is `Page<int>`); write it in a TYPE
-  position: fields, signatures, pins and the adapter slot (`from json
+  position: fields, signatures, annotations and the adapter slot (`from json
   Page<string>`, `seq<Page<int>>`). REFUSED: a bare generic name in
   the slot (`from json Page`), `from toml`/`xml`/`table`,
   `Env.load`/`Args.load`, a generic TAGGED union, and `to json` of a
@@ -314,7 +314,7 @@ print $"{w}"
 - `let f x y = ...` defines a curried function. Params are idents,
   `()` (a unit param: `let cleanup () =`), parenthesized irrefutable
   patterns (`let dist (x, y) = ...`) or bare record patterns; a
-  refutable pattern is rejected ("use match"). Type pins are
+  refutable pattern is rejected ("use match"). Type annotations are
   optional, wherever a name is bound: `(x: int)`, `let n: int = …`,
   `let f x : int = …` — a hint to inference and a check. A param-ful
   let TAKES a command RHS (`let revParse r = git rev-parse $r |>
@@ -332,7 +332,7 @@ echo --file=$f // a splice cannot join a word under construction
 ```
 - `+` on two unknowns waits for the rest of the statement: an anchor
   ANYWHERE decides it (an operand, the result's use, a later link).
-  Nothing deciding it is a check error (int-or-string): pin a type —
+  Nothing deciding it is a check error (int-or-string): annotate one —
   `(x: int)` on a parameter or `let f a b : int = …` on the result.
   The single-typing operators (`- * / % > <`) default to int;
   anchored by an operand, `<`/`>`/`<=`/`>=` also order strings
@@ -1361,9 +1361,9 @@ conf |> Seq.iter print
   literal path, relative to the importing file) or `import
   "./lib/x.weir" as X`; the alias defaults to the module's declared
   name. Access is ALWAYS qualified: `X.helper`, `X.Ctx`. THE EXPORT
-  RULE: `pub let` exports a member, and it pins EVERY parameter and
+  RULE: `pub let` exports a member, and it annotates EVERY parameter and
   its result: `pub let helper (n: int) : int = …` (a value: `pub let
-  v : string = …`; a missing pin is an error naming it; its `///`
+  v : string = …`; a missing annotation is an error naming it; its `///`
   sits directly above it). A member without `pub` is module-PRIVATE
   (importing one errors, naming the `pub let` to write). There is NO
   signature line: `let helper : int -> int` with no `=` is an error.

@@ -10211,7 +10211,7 @@ expect "an arm no regex matches is still the fall-through" 'unparsed nope' "$rxo
 expect "the failed read names the group and the reason, at the match" "rx.weir:4:5: error: Regex group 2: 70000 is not a port" "$rxout"
 printf '%s\n' 'let f = fun (x: int) -> x' 'print (f 1)' > "$rxdir/ann.weir"
 rxrc=0; rxout=$($BIN check "$rxdir/ann.weir" 2>&1) || rxrc=$?
-[ "$rxrc" -eq 0 ] || fail "a parameter's type is a pin [D:type-pins]: $rxout"
+[ "$rxrc" -eq 0 ] || fail "a parameter takes a type annotation [D:type-annotations]: $rxout"
 echo "e2e ok: typed regex groups (scalars, an enum and a validated type across a module, Option and Result outcomes, a failed read raises at the match, a parameter's type is a pin)"
 # a single-quoted literal that ends a plain word joins it [D:glued-single-quote]
 out=$(printf "printf '%%s|' --name='a b' -o jsonpath='{.x}{\"\\\\n\"}' k='' end\n" | runPiped 2>&1) || fail "a glued single-quoted literal must run: $out"
@@ -10696,13 +10696,13 @@ out=$($BIN "$mdir/sig_ok.weir")
 expect "a signed member exports and runs" "42" "$out"
 printf 'import "./sigmod.weir"\nprint (show (Sigmod.hidden 1))\n' > "$mdir/sig_priv.weir"
 out=$($BIN check "$mdir/sig_priv.weir" 2>&1 || true)
-expect "an unexported member is module-private; the teaching names the pub let and its type" "'Sigmod.hidden' is module-private — write 'pub let hidden …' in the module to export it, its pins spelling int -> int" "$out"
+expect "an unexported member is module-private; the teaching names the pub let and its type" "'Sigmod.hidden' is module-private — write 'pub let hidden …' in the module to export it, annotated as int -> int" "$out"
 printf 'let f : int -> int\nlet f x = x\nprint (show (f 1))\n' > "$mdir/sig_script.weir"
 out=$($BIN check "$mdir/sig_script.weir" 2>&1 || true)
-expect "a script refuses a signature line" "sig_script.weir:1:5: error [check]: 'let f : …' binds nothing — a script infers its types: drop the line, or pin the binding itself (let f (a1: int) : int = …)" "$out"
+expect "a script refuses a signature line" "sig_script.weir:1:5: error [check]: 'let f : …' binds nothing — a script infers its types: drop the line, or annotate the binding itself (let f (a1: int) : int = …)" "$out"
 printf 'module Orph\nlet f : int -> int\nlet f x = x\n' > "$mdir/sig_orph.weir"
 out=$($BIN check "$mdir/sig_orph.weir" 2>&1 || true)
-expect "a module refuses a signature line, naming the pub let it becomes" "sig_orph.weir:2:5: error [check]: 'let f : …' exports nothing — a member exports with 'pub let', its pins spelling the type: write 'pub let f (a1: int) : int = …' where 'f' is defined" "$out"
+expect "a module refuses a signature line, naming the pub let it becomes" "sig_orph.weir:2:5: error [check]: 'let f : …' exports nothing — a member exports with 'pub let', which annotates its types: write 'pub let f (a1: int) : int = …' where 'f' is defined" "$out"
 printf 'module Mm\npub let f (x: int) : int = "s"\n' > "$mdir/sig_mis.weir"
 out=$($BIN check "$mdir/sig_mis.weir" 2>&1 || true)
 expect "a body off its pinned result names both types" "sig_mis.weir:2:22: error [type-mismatch]: the type written here is int, but the value is string" "$out"

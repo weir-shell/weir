@@ -86,7 +86,7 @@ across the workspace:
   and type references in other declarations.
 - **A module's members, types, fields and cases**: the module's own
   sites and the uses in every file that imports it, whichever of those
-  files you ask from. A type is followed into type pins, signatures
+  files you ask from. A type is followed into type annotations, signatures
   and other files' declarations (`inner: Lib.Box`).
 - **Builtins**: their uses in this file.
 

@@ -439,11 +439,11 @@ print (apply (fun n -> n + 1) 1)
 ```
 
 One gap: `+` on two values of unknown type can't be inferred (int,
-float or string?). A type pin says which.
+float or string?). A type annotation says which.
 
-### Type pins
+### Type annotations
 
-A pin states a type where inference would otherwise decide it. There
+An annotation states a type where inference would otherwise decide it. There
 are three places:
 
 ```weir
@@ -454,7 +454,7 @@ print $"{total} {half 3.0}"
 ```
 
 - **A parameter:** `(a: int)`, in a `let` or a `fun`. A tuple
-  parameter pins its names one by one: `(a: int, b: string)`.
+  parameter annotates its names one by one: `(a: int, b: string)`.
 - **A binding:** `let n: int = …`, at the top level or inside a block.
 - **A result:** `let f x : int = …`, after the parameters.
 
@@ -463,16 +463,16 @@ Any type can be written, generics and function types included
 `'a` stands for one type throughout the statement, so
 `(a: 'a) (b: 'a)` says the two are the same type without saying which.
 
-A pin is a hint and a check. The value is inferred as usual and then
-held to the pin; if they disagree, the error is at the pin:
+An annotation is a hint and a check. The value is inferred as usual and then
+held to the annotation; if they disagree, the error is at the annotation:
 
 ```weir-error
 let n: int = "three" // the type written here is int, but the value is string
 ```
 
 Pins work in scripts and modules alike. In a module, `pub let` exports
-a member with the type its pins spell, so there every parameter and the
-result take one. A pin goes on a name:
+a member with the type its annotations spell, so there every parameter and the
+result take one. An annotation goes on a name:
 a pattern such as `((a, b): int * int)` and an arbitrary expression
 `(e : int)` take none.
 
