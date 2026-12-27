@@ -46,6 +46,45 @@
   `File.write`), and `method = Other "get"` in any casing (it was
   accepted only in capitals).
 
+- **`weir test` prints every failure last.** Passing lines print as
+  each file finishes; the failing cases, with their messages and
+  output, come together just above the summary, so a long run ends on
+  what needs reading. `--json` is unchanged.
+- **`weir test --only` says when a file ignored it.** `--only` is
+  applied by the test library inside each file. A file that reported
+  a case the text does not name ran whole, and the run now warns and
+  names it. Before, the warning came only when no file reported any
+  case.
+- **`weir doc` answers more of what a script can write.** Operators
+  (`weir doc '&&'`, `weir doc operators` for the precedence table),
+  the primitive types (`bool`, `int`, `float`, `string`, `unit`,
+  `seq`), the `Regex` pattern and the attributes (`weir doc Default`)
+  now have entries; `weir doc Self` lists all six members. A retired
+  name teaches as `weir check` does (`weir doc Seq.filter` names
+  `Seq.where`), a bare member names its module (`apply` is
+  `Plan.apply`), a form asked with its argument answers (`weir doc
+  within tmp`), and a symbol no longer gets "Did you mean 'Ok'?".
+- **`weir doc --find` searches every documented name.** Bare builtins
+  (`not`, `print`), forms (`within`, `from json`), operators and
+  attributes were left out. A name that matches now comes before a
+  summary that mentions it, several words need no quotes (`weir doc
+  --find from json`), and a piped result is no longer cut at 100
+  columns.
+- **`weir -e --raw` prints a number, a bool or a Uuid.**
+  `weir -e --raw '1 + 1'` prints `2`; it was refused, naming
+  `|> show`. Records, unions and other seqs are still refused.
+- **A session piped into `weir` exits 1 if any line failed.** It
+  exited 0 whatever happened, so `weir < steps.weir` could not gate
+  anything. Every line still runs.
+- **A `plan` refuses at check what it cannot record.** `File.append`,
+  `File.appendText` and `File.writeBytes` inside a `plan` passed
+  `weir check` and failed when the script ran; they are check errors
+  now. `exit` inside a `plan` is one too: it ended the script with
+  the plan unapplied.
+- **A missing command's warning says what a run will do.** `weir
+  check` said "the script runs once it is installed"; it now says "the
+  script cannot start until it is installed".
+
 ### Fixed
 
 - **`pure`, `readonly` and `validate` see a function held in a
@@ -64,6 +103,10 @@
   2 GiB ended `weir check`, a run or an import with an internal
   error. Each now says the file is too large. `weir fmt` reports a
   file that disappears between its two reads instead of failing.
+- **`function` works inside `pure` and `plan`.** `Seq.map (function
+  | Regex @"…" n -> n | x -> x)` in a `pure` block was refused as
+  "runs a command", and in a `plan` as a command the plan cannot
+  record. The `fun x -> match x with` spelling was unaffected.
 
 ## v0.0.117
 

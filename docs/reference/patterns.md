@@ -290,8 +290,9 @@ for text in ["port=8080"; "port=70000"; "port="] do
 
 A group that took no part in the match, or matched nothing, is the
 empty string: unreadable as an `int`, and `None` as an `Option<int>`.
-Types are written in a `Regex` binder only; a function's parameters
-are still inferred.
+A `Regex` binder's type is a read, not a check: the group's text is
+parsed as that type. A parameter's or a binding's type
+([Types](types.md)) only checks what was inferred.
 
 ## `function`
 

@@ -385,11 +385,30 @@ let hunt5Tests =
                 "| Error e -> if not (Str.contains \"plan\" e) then fail e"
                 "Plan.apply pl"
                 "if (File.readBytes f |> Str.fromUtf8) <> \"in a plan\\n\\nno final newline\" then fail \"apply writes the text as it is\""
-                "match (plan (File.appendText f \"x\")) |> try result with"
-                "| Ok _ -> fail \"an append has no op\""
-                "| Error e -> if not (Str.contains \"File.appendText\" e) then fail e"
                 "Dir.deleteAll d"
             ]
+
+            // what a plan has no operation for is refused before anything runs
+            for line, said in
+                [
+                    "File.appendText \"x.txt\" \"a\"", "'File.appendText' is refused inside 'plan'"
+                    "File.append \"x.txt\" [\"a\"]", "'File.append' is refused inside 'plan'"
+                    "exit 3", "'exit' is refused inside 'plan'"
+                ] do
+                Expect.stringContains
+                    (errorsOf "pl.weir" [ "let _p ="; "    plan"; $"        {line}" ]
+                     |> List.map snd
+                     |> String.concat "\n")
+                    said
+                    line
+
+            // `function`'s own parameter is a binder, not a command
+            Expect.isEmpty
+                (errorsOf "fn.weir" [
+                    "let pure tag k = k |> Seq.map (function | Regex @\"^#(a)$\" n -> n | x -> x) |> Str.join \".\""
+                    "let _p = plan (print (tag [ \"#a\" ]))"
+                ])
+                "function inside pure and plan"
 
             for m in [ "writeText"; "appendText" ] do
                 let errs =
@@ -401,6 +420,54 @@ let hunt5Tests =
                     $"readonly refuses File.{m}"
         }
 
+        test
+            "weir doc answers what a script can write: operators, primitive types, attributes, retired names [D:weir-doc]" {
+            let text (name: string) =
+                match Weir.Repl.docAnswer name with
+                | Weir.Repl.DocText t -> t
+                | Weir.Repl.DocMiss m -> failtest $"{name}: {m}"
+
+            let miss (name: string) =
+                match Weir.Repl.docAnswer name with
+                | Weir.Repl.DocMiss m -> m
+                | Weir.Repl.DocText t -> failtest $"{name} must miss: {t}"
+
+            for name, said in
+                [
+                    "&&", "boolean and"
+                    "||", "boolean or"
+                    "==", "equality"
+                    "|>", "pipe-apply"
+                    "-", "subtraction"
+                    "operators", "loosest to tightest"
+                    "bool", "`true` or `false`"
+                    "seq", "the one collection"
+                    "Regex", "A pattern in a `match` arm"
+                    "Default", "[<Default v>]"
+                    "within tmp", "Each kind's head"
+                    "Self", "scriptPath"
+                ] do
+                Expect.stringContains (text name) said name
+
+            Expect.stringContains (miss "Seq.filter") "'Seq.where'" "a retired name teaches as the checker does"
+            Expect.stringContains (miss "apply") "it is a member: Plan.apply" "a bare member names its module"
+            Expect.isFalse ((miss "=>").Contains "Did you mean") "a symbol is no near-miss of a word"
+
+            for q, first in
+                [
+                    "negation", "not — "
+                    "from json", "from json — "
+                    "within", "within — "
+                    "Seq.map", "Seq.map — "
+                ] do
+                match Weir.Repl.docFind q with
+                | Weir.Repl.DocText t -> Expect.stringStarts t first $"--find {q}: the name leads"
+                | Weir.Repl.DocMiss m -> failtest $"--find {q}: {m}"
+
+            match Weir.Repl.docJson "&&" with
+            | Weir.Repl.DocText t -> Expect.stringContains t "\"kind\":\"operator\"" "an operator as data"
+            | Weir.Repl.DocMiss m -> failtest m
+        }
         test "weir doc answers for a member, a module, a form and a keyword, as text and as data [D:weir-doc]" {
             let text (name: string) =
                 match Weir.Repl.docAnswer name with

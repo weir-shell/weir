@@ -2761,7 +2761,7 @@
       "signature": null,
       "summary": "Run an indented block as a dry run. Its reads happen; its file, directory and mutating-request changes are captured in order instead of performed, and the block\u0027s value is a \u0060Plan\u0060. \u0060Plan.preview\u0060 renders it, \u0060Plan.apply\u0060 performs it, and two plans compare with \u0060==\u0060.",
       "example": "let p =\n    plan\n        File.write \u0022out.txt\u0022 [\u0022x\u0022]\nPlan.isEmpty p",
-      "pointer": "A command, \u0060cd\u0060, \u0060within serve\u0060, \u0060repeat\u0060, \u0060until stopped\u0060, \u0060Plan.apply\u0060 and parallel work are refused inside a plan: they cannot be captured. \u0060within tmp\u0060 and \u0060within cd\u0060 run there. \u0060Plan.apply\u0060 is not transactional; it stops at the first change that fails."
+      "pointer": "A command, \u0060cd\u0060, \u0060exit\u0060, an append (\u0060File.append\u0060, \u0060File.appendText\u0060), \u0060File.writeBytes\u0060, \u0060within serve\u0060, \u0060repeat\u0060, \u0060until stopped\u0060, \u0060Plan.apply\u0060 and parallel work are refused inside a plan: they cannot be captured. Everything else in the block runs at once as it is written: a \u0060print\u0060 prints and a read reads while the plan is being built. \u0060within tmp\u0060 and \u0060within cd\u0060 run there. \u0060Plan.apply\u0060 is not transactional; it stops at the first change that fails."
     },
     {
       "name": "poll",
@@ -2936,7 +2936,7 @@
       "signature": null,
       "summary": "Open a resource for an indented block. It is released however the block exits, normally or by an error. The kinds: \u0060tmp\u0060 \u2014 a fresh directory, removed when the block exits; \u0060cd\u0060 \u2014 the working directory for the block, restored after; \u0060env\u0060 \u2014 environment variables set for the commands the block runs; \u0060proc\u0060 \u2014 a background process, stopped together with anything it started when the block exits; \u0060serve\u0060 \u2014 an HTTP server that runs until the block exits; its port is freed however the block ends; \u0060lock\u0060 \u2014 an advisory file lock, held for the block and released however it ends, even on kill -9. After the block, \u0060until stopped\u0060 holds the scope until the first stop signal (\u0060SIGINT\u0060, \u0060SIGTERM\u0060, \u0060SIGHUP\u0060), then it closes by its normal path and the program exits 0; an \u0060always\u0060 cleanup comes after it.",
       "example": "within tmp d\n    print d",
-      "pointer": "\u0060within proc srv = \u003Ccommand\u003E\u0060 binds a Proc handle; the process and its children are killed and reaped when the block exits. \u0060within serve srv port=8080 handler=route\u0060 binds a Server handle; its options are \u0060Server.defaults\u0060\u0027 fields, and with no block, \u0060until stopped\u0060 goes directly under the head.",
+      "pointer": "Each kind\u0027s head: \u0060within tmp d\u0060 binds the directory\u0027s path as \u0060d\u0060; \u0060within cd \u0022path\u0022\u0060 takes the directory; \u0060within env A=1 B=$x\u0060 takes words, or \u0060within env e\u0060 a \u0060seq\u003CEnvVar\u003E\u0060; \u0060within lock \u0022path\u0022 timeout=10s\u0060 takes the lock file. \u0060within proc srv = \u003Ccommand\u003E\u0060 binds a Proc handle; the process and its children are killed and reaped when the block exits. \u0060within serve srv port=8080 handler=route\u0060 binds a Server handle; its options are \u0060Server.defaults\u0060\u0027 fields, and with no block, \u0060until stopped\u0060 goes directly under the head.",
       "kinds": [
         {
           "name": "tmp",
@@ -3055,7 +3055,7 @@
     },
     {
       "name": "EnvVar",
-      "summary": "A name/value environment pair. From \u0060Env.vars\u0060 / \u0060pair\u0060 / \u0060ofPairs\u0060 / \u0060fromFile\u0060.",
+      "summary": "A name/value environment pair. From \u0060Env.vars\u0060, \u0060Env.pair\u0060, \u0060Env.ofPairs\u0060 and \u0060Env.fromFile\u0060; \u0060within env\u0060 takes a seq of them.",
       "example": null,
       "pointer": null,
       "kind": "record",

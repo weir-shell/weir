@@ -8617,7 +8617,7 @@ let builtinDocs: Lazy<Map<string, BuiltinDoc>> =
                  + ". After the block, `until stopped` holds the scope until the first stop signal (`SIGINT`, `SIGTERM`, `SIGHUP`), then it closes by its normal path and the program exits 0; an `always` cleanup comes after it.")
                 (Some "within tmp d\n    print d")
                 (Some
-                    "`within proc srv = <command>` binds a Proc handle; the process and its children are killed and reaped when the block exits. `within serve srv port=8080 handler=route` binds a Server handle; its options are `Server.defaults`' fields, and with no block, `until stopped` goes directly under the head.")
+                    "Each kind's head: `within tmp d` binds the directory's path as `d`; `within cd \"path\"` takes the directory; `within env A=1 B=$x` takes words, or `within env e` a `seq<EnvVar>`; `within lock \"path\" timeout=10s` takes the lock file. `within proc srv = <command>` binds a Proc handle; the process and its children are killed and reaped when the block exits. `within serve srv port=8080 handler=route` binds a Server handle; its options are `Server.defaults`' fields, and with no block, `until stopped` goes directly under the head.")
             // the purity assertion's two spellings [D:pure-stage1] — its
             // own head, never `within pure`
             "pure",
@@ -8693,7 +8693,7 @@ let builtinDocs: Lazy<Map<string, BuiltinDoc>> =
                 "Run an indented block as a dry run. Its reads happen; its file, directory and mutating-request changes are captured in order instead of performed, and the block's value is a `Plan`. `Plan.preview` renders it, `Plan.apply` performs it, and two plans compare with `==`."
                 (Some "let p =\n    plan\n        File.write \"out.txt\" [\"x\"]\nPlan.isEmpty p")
                 (Some
-                    "A command, `cd`, `within serve`, `repeat`, `until stopped`, `Plan.apply` and parallel work are refused inside a plan: they cannot be captured. `within tmp` and `within cd` run there. `Plan.apply` is not transactional; it stops at the first change that fails.")
+                    "A command, `cd`, `exit`, an append (`File.append`, `File.appendText`), `File.writeBytes`, `within serve`, `repeat`, `until stopped`, `Plan.apply` and parallel work are refused inside a plan: they cannot be captured. Everything else in the block runs at once as it is written: a `print` prints and a read reads while the plan is being built. `within tmp` and `within cd` run there. `Plan.apply` is not transactional; it stops at the first change that fails.")
             "readonly",
             bd
                 "Assert that an indented block changes nothing outside the program: no file writes, commands, `cd`, console output, mutating requests or `within` resources. Reads are allowed: files, the environment, the clock, query requests. `weir check` reports a reachable change as an error naming it."
@@ -10713,7 +10713,11 @@ let builtinDocs: Lazy<Map<string, BuiltinDoc>> =
                 "A directory entry, as returned by `ls`. Fields: name; kind (Regular, Directory or Symlink); target (Some link target for a symlink, None otherwise; no File.* function gives you this); bytes (0 B for a directory); modified (the last-write time as an Instant, which does not change after you read it; tables show it as relative time, show prints ISO); hidden; and path. `ls` lists files and subdirectories sorted by name, case-sensitively with uppercase first, regardless of locale. Use name for matching and display and path when calling File.* functions. Less common details are separate functions rather than fields, such as File.mode for permissions."
                 None
                 None
-            "EnvVar", bd "A name/value environment pair. From `Env.vars` / `pair` / `ofPairs` / `fromFile`." None None
+            "EnvVar",
+            bd
+                "A name/value environment pair. From `Env.vars`, `Env.pair`, `Env.ofPairs` and `Env.fromFile`; `within env` takes a seq of them."
+                None
+                None
             "Raised",
             bd
                 "What `e |> try located` carries when e raised: message, the error text; at, where it was raised; callers, the calls that led there, innermost first. A helper that reports failures picks the first position outside its own file."
@@ -10855,6 +10859,75 @@ let builtinDocs: Lazy<Map<string, BuiltinDoc>> =
         /// line per name, shown on hover inside `[<…>]`. Keyed by the bare
         /// name; the checker owns validation, this owns the explanation.
         )
+
+/// the infix operators and the words other languages spell them with
+/// [D:weir-doc]: what `weir doc` answers for a name that is no member, no
+/// type and no form. Precedence runs loosest to tightest down the
+/// `operators` table; every operator is left-associative.
+let operatorDocs: Map<string, string> =
+    let table =
+        [
+            "|>  >>", "pipe-apply, composition (loosest)"
+            "||", "boolean or"
+            "&&", "boolean and"
+            "==  <>  <  <=  >  >=", "equality and comparison"
+            "+  -", "additive"
+            "*  /  %", "multiplicative (tightest)"
+        ]
+        |> List.map (fun (ops, what) -> $"  {ops.PadRight 22}{what}")
+        |> String.concat "\n"
+
+    let cmp (op: string) (what: string) =
+        op,
+        $"`a {op} b` — {what}, a bool. Both sides have one type, and it orders: numbers, strings, Duration, Size, Instant, or a type whose members carry `[<Ord n>]`."
+
+    Map.ofList [
+        "operators",
+        "The infix operators, loosest to tightest; all are left-associative:\n"
+        + table
+        + "\n\nA minus directly before a value negates it (`2 * -3`). `|` is not here: it is the command pipe.\nweir doc '<operator>' shows one."
+        "|>",
+        "`x |> f` — pipe-apply: `f x`. It shares the loosest level with `>>`, so `xs |> f >> g` is `(xs |> f) >> g`; write `xs |> (f >> g)`. When the right side is a program, the pipe is `|`."
+        ">>", "`f >> g` — composition, left to right: `fun x -> g (f x)`. There is no `<<` and no `<|`."
+        "||",
+        "`a || b` — boolean or, in an expression. On a command line `||` is refused: chain commands with `cmd | or <rest>`."
+        "&&",
+        "`a && b` — boolean and, in an expression; it binds tighter than `||`. On a command line `&&` is not the chain: write `cmd | and <rest>`."
+        "==", "`a == b` — equality, a bool. `=` is not equality: it binds in `let` and in record fields."
+        "<>", "`a <> b` — inequality, a bool. `!=` is not weir."
+        cmp "<" "less than"
+        cmp "<=" "less than or equal"
+        cmp ">" "greater than"
+        cmp ">=" "greater than or equal"
+        "+",
+        "`a + b` — addition: int, float, Duration, Size, and it joins two strings. Both sides have one type; an int beside a float is wrapped with `Float.ofInt`."
+        "-", "`a - b` — subtraction: int, float, Duration, Size. Directly before a value it negates: `2 * -3`."
+        "*", "`a * b` — multiplication: int and float; a Duration or a Size times an int."
+        "/", "`a / b` — division: int (whole) and float; a Duration or a Size by an int."
+        "%", "`a % b` — integer remainder, with the sign of the left side. Floats are refused."
+        "=", "`=` binds: `let x = 1`, `{ name = \"a\" }`. Equality is `==`."
+        "!=", "`!=` is not weir: inequality is `<>`."
+        "!", "`!` is not weir: negation is the word `not`."
+        "|",
+        "`|` is the command pipe: `git log | grep x` feeds a program, and the reifiers end a command (`cmd | text`, `cmd | complete`). To apply a weir function, pipe with `|>`."
+    ]
+
+/// the types a script writes without declaring them [D:weir-doc]
+let primitiveDocs: Map<string, string> =
+    Map.ofList [
+        "int", "A whole number, 64 bits: `42`, `-7`. An int beside a float is wrapped with `Float.ofInt`."
+        "float",
+        "A number with a fraction: `1.5`. Always finite — no infinity, no NaN — and never equal-compared (`==` refuses)."
+        "string",
+        "Text: `\"plain\"`, `$\"with {holes}\"`, `@\"verbatim\\path\"`. The escapes are `\\\"`, `\\\\`, `\\n`, `\\t`, `\\e`, `\\u{…}`. Its members are the `Str` module; lengths and positions count code points."
+        "bool", "`true` or `false`. The operators are `&&`, `||` and the word `not`."
+        "unit",
+        "The value `()`: what a statement that only acts returns. Every statement that is not a command line is unit."
+        "seq",
+        "`seq<T>` — the one collection: `[1; 2; 3]` is a `seq<int>`, `[a..b]` a range. It is lazy; `Seq.freeze` holds the values. There is no list and no array type. Its members are the `Seq` module."
+        "Regex",
+        "A pattern in a `match` arm: `| Regex @\"(\\w+)=(\\d+)\" (key, count) -> …` matches a string and binds one name per group. A binder may carry a type, read as that type's `parse`: `(count: int, wait: Duration)`. A group that does not read raises naming the group; `(port: Result<int, string>)` takes the failure as data."
+    ]
 
 let attrDocs: Map<string, string> =
     Map.ofList [

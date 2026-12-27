@@ -11,11 +11,16 @@ stops being true fails the build.
   boundaries, exactly as in a file) and echoes its LAST statement's
   value — so declarations may precede the expression, but a lone
   declaration is refused. `-e --raw` prints
-  a string/seq<string> result as `print` would, for shell capture.
+  the result as `print` would, for shell capture: a string, int,
+  float, bool or Uuid bare (`weir -e --raw '1 + 1'` is `2`), a
+  seq<string> one per line. A session piped into `weir` exits 1 if
+  any line failed.
 - `weir doc <name>` is the MEMBER MANUAL: the signature, edge cases
   and an example for a member (`weir doc Seq.fold`), a module's list
-  (`weir doc Str`), a type or a form (`weir doc within`); `--find
-  <text>` searches, `--json` is data. This file states the rules and
+  (`weir doc Str`), a type or a form (`weir doc within`), an operator
+  (`weir doc '&&'`, `weir doc operators`), an attribute (`weir doc
+  Default`); `--find <text>` searches every name and summary,
+  `--json` is data. This file states the rules and
   names every member (Surface inventory); read a member's doc before
   first use. Never guess a name.
 - `weir check` and `weir fmt` take several files. `weir <command>
@@ -160,7 +165,9 @@ print (f 2)
 
 - Equality is `==` (never `=`); inequality is `<>` (never `!=`, which is
   a teaching error). `=` is for `let` and record fields only. Negation is
-  the word `not` — `!x` is a teaching error.
+  the word `not` — `!x` is a teaching error. `&&` and `||` are the
+  boolean operators in an EXPRESSION (`if a && not b then …`); only a
+  command line has no `&&` (there: `cmd | and <rest>`).
 - A bare record literal needs a declared type with the exact field set
   (no width subtyping): `{ Host = h; Port = p }` needs
   `type Endpoint = { Host: string; Port: int }`; an anonymous record
@@ -1751,7 +1758,7 @@ are `weir doc Module.member`.
 - `Secret`: `map` `of` `reveal`
 - `Color`: `red` `green` `yellow` `blue` `magenta` `cyan` `gray` `bold` `dim` `underline` `sgr` — each `string -> string`; the escape is emitted only at a terminal with colour on, so piped output stays plain. Nest to combine (`Color.bold (Color.red "!")`)
 - `Term`: `width` `title` — `Term.width () : int` (80 when there is no terminal); `Term.title : string -> unit`
-- `Self`: `prompt`, everywhere — writes its message to stderr and reads one stdin line (raises at end of input); and `args` `entryPath` `pid` `scriptPath` `stdin` (script-only — absent in the REPL, so `#help` does not list it)
+- `Self`: `args` `entryPath` `pid` `prompt` `scriptPath` `stdin` — `prompt` works everywhere: it writes its message to stderr and reads one stdin line (raises at end of input); the other five are script-only, absent in the REPL and `-e`
 - `Seq`: `append` `average` `choose` `chunkBySize` `collect` `concat` `contains` `countBy` `distinct` `distinctBy` `equal` `except` `exactlyOne` `exists` `find` `fold` `forall` `freeze` `groupBy` `head` `indexed` `initInfinite` `isEmpty` `item` `iter` `last` `length` `map` `max` `maxBy` `min` `minBy` `pairwise` `pfirst` `pfirstWith` `pick` `piter` `piterWith` `pmap` `pmapWith` `range` `reduce` `replicate` `rev` `scan` `skip` `skipWhile` `sort` `sortBy` `sortByDescending` `sortDescending` `splitWhen` `sum` `take` `takeWhile` `tryExactlyOne` `tryFind` `tryHead` `tryItem` `tryLast` `tryPick` `tryReduce` `where` `windowed` `zip`
 - `Bytes`: `fromBase64` `fromHex` `hmacSha256` `length` `sha1` `sha256` `sub` `toBase64` `toHex` `tryFromBase64`
 - `Size`: `bytes` `parse` `toBytes` `tryParse`

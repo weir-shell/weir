@@ -161,6 +161,8 @@ let isCommandReifier (n: string) =
     && not (libraryDesugarTargets.ContainsKey n)
     // a validated type's `create` is weir code, no spawn [D:validated-types]
     && not (n.StartsWith Weir.Types.createVarPrefix)
+    // `function`'s own parameter is a binder, no spawn
+    && n <> "|function"
 
 /// is a name classified-effectful? A command reifier targets a spawn
 /// [D:exit-reifiers]; a library desugar reads as its target member, so a

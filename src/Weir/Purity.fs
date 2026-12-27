@@ -646,6 +646,20 @@ let rec private planRefusalRoot (refused: Map<string, string>) (te: TypedExpr) :
             found
                 te.Span
                 "'Plan.apply' is refused inside 'plan' — a mutation cannot be coherently captured; build the plan here, apply it OUTSIDE the block"
+        // a write the plan has no Op for: refused here, as the run refuses it
+        | [| "File"; ("append" | "appendText") |] ->
+            found
+                te.Span
+                $"'{n}' is refused inside 'plan' — an append is a read-modify-write, and the plan has no operation that records one; write the whole file (File.write, File.writeText), or append outside the plan"
+        | [| "File"; "writeBytes" |] ->
+            found
+                te.Span
+                "'File.writeBytes' is refused inside 'plan' — the plan records text, not bytes; write the bytes outside the plan"
+        // it would end the script with the plan unapplied
+        | [| "exit" |] ->
+            found
+                te.Span
+                "'exit' is refused inside 'plan' — it ends the script before the plan it is building can be applied; leave the block, then exit"
         // the working directory is the process's, and a plan has no Op
         // for it: a `cd` here would move every later relative path, in
         // the plan and after it

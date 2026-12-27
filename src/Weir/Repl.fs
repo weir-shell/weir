@@ -106,6 +106,13 @@ let sanitizePromptForTest (raw: string) =
 // zero-width — column math everywhere counts prompt.Length.
 let mutable private lastErrored = false
 
+// did any entry of the session fail: a redirected session's exit code
+let mutable private sessionErrored = false
+
+let private markErrored () =
+    lastErrored <- true
+    sessionErrored <- true
+
 // the tint's exit twin [D:prompt-status-arg]: a bare command's nonzero
 // code, None for every other outcome — set and cleared wherever the
 // tint is
@@ -3304,7 +3311,7 @@ let private bindIt (ty: Ty) (v: Eval.Value) (env: State) : State =
     }
 
 let private evalError (state: State) (ex: exn) : State =
-    lastErrored <- true
+    markErrored ()
     lastExit <- None
 
     Console.WriteLine(
@@ -3512,7 +3519,7 @@ let private evalCheckedBody (source: string) (state: State) (chk: Statements.Che
              // below still errors loudly). The red prompt cue rides
              // `lastErrored`.
              | :? Proc.CommandFailure as cf ->
-                 lastErrored <- true
+                 markErrored ()
                  lastExit <- Some cf.Code
                  echoMeta $"↳ exit {cf.Code}{cf.SignalNote}"
                  bindIt TUnit Eval.VUnit state
@@ -3706,7 +3713,7 @@ let private evalChecked (source: string) (state: State) (chk: Statements.Checked
         with :? Session.Interrupted ->
             // ^C cut a runtime-owned wait [D:repl-interrupt]: the status a
             // ^C'd child shows, and the session goes on
-            lastErrored <- true
+            markErrored ()
             lastExit <- Some 130
             echoMeta "↳ exit 130 (SIGINT — interrupted/cancelled)"
             state
@@ -3730,6 +3737,14 @@ let private moduleMembersOf (te: TypeEnv) (name: string) : string list =
          |> Option.map (fun m -> Map.keys m :> seq<string>)
          |> Option.defaultValue Seq.empty)
         (Check.specialModuleMembers |> Map.tryFind name |> Option.defaultValue [])
+    // a member the session does not hold is still documented: a script's
+    // own facts under `Self`
+    |> Seq.append (
+        Builtins.builtinDocs.Value
+        |> Map.keys
+        |> Seq.filter (fun k -> k.StartsWith(name + ".") && k.IndexOf('.', name.Length + 1) < 0)
+        |> Seq.map (fun k -> k.Substring(name.Length + 1))
+    )
     |> Seq.distinct
     |> Seq.sort
     |> List.ofSeq
@@ -3890,6 +3905,11 @@ let private helpDirective (color: bool) (te: TypeEnv) (arg: string) : string =
             | None ->
                 // a dotted typo did-you-means within its module's members
                 match name.Split '.' with
+                | _ when (Check.retiredTeach name).IsSome ->
+                    $"#help: '{name}' is retired: {(Check.retiredTeach name).Value}"
+                | _ when Builtins.operatorDocs.ContainsKey name -> Builtins.operatorDocs[name]
+                | _ when Builtins.primitiveDocs.ContainsKey name -> Builtins.primitiveDocs[name]
+                | _ when Builtins.attrDocs.ContainsKey name -> Builtins.attrDocs[name]
                 | [| m; mem |] when Map.containsKey m te.Modules ->
                     $"#help: {m} has no member '{mem}'{didYouMean mem (te.Modules[m] |> Map.keys)}"
                 | _ when Builtins.bareTwoHome.Contains name ->
@@ -3909,7 +3929,28 @@ let private helpDirective (color: bool) (te: TypeEnv) (arg: string) : string =
                     // the did-you-mean over misses, cannot drift
                     let pool = Complete.helpNames te
 
-                    $"#help: unknown name '{name}'{didYouMean name pool}"
+                    // a member asked for bare names its modules
+                    let homes =
+                        te.Modules
+                        |> Map.toSeq
+                        |> Seq.filter (fun (_, members) -> Map.containsKey name members)
+                        |> Seq.map (fun (m, _) -> $"{m}.{name}")
+                        |> Seq.sort
+                        |> List.ofSeq
+
+                    match homes with
+                    | [] ->
+                        // a name with no letter in it is no near-miss of a word
+                        let hint =
+                            if name |> Seq.exists Char.IsLetter then
+                                didYouMean name pool
+                            else
+                                ". #help operators lists the operators"
+
+                        $"#help: unknown name '{name}'{hint}"
+                    | homes ->
+                        let listed = homes |> String.concat ", "
+                        $"#help: unknown name '{name}' — it is a member: {listed}"
 
 /// the headless doc render [D:help-find]: `weir --repl-doc <name>`
 /// prints the exact `#help <name>` text for weir's own builtin surface
@@ -4055,6 +4096,19 @@ let private findCandidates (te: TypeEnv) : string list = [
     for t in te.Types |> Map.keys |> Seq.filter (fun t -> Char.IsUpper t[0]) |> Seq.sort do
         let g = memberGlance t
         yield (if g = "" then $"{t} — type" else $"{t} — {g}")
+
+    // the bare builtins and the forms: every name `#help` answers is found
+    for f in
+        Builtins.builtinDocs.Value
+        |> Map.keys
+        |> Seq.filter (fun k -> not (k.Contains '.') && not (Map.containsKey k te.Types))
+        |> Seq.sort do
+        let g = memberGlance f
+        yield (if g = "" then f else $"{f} — {g}")
+
+    for docs in [ Builtins.primitiveDocs; Builtins.operatorDocs; Builtins.attrDocs ] do
+        for KeyValue(name, text) in docs do
+            yield $"{name} — {text.Replace('\n', ' ')}"
 ]
 
 /// the fallback (and the piped behavior): case-insensitive substring
@@ -4065,14 +4119,37 @@ let private findFallback (te: TypeEnv) (query: string) : string =
     else
         let w = glanceWidth ()
 
-        let hits =
-            findCandidates te
-            |> List.filter (fun l -> l.Contains(query, StringComparison.OrdinalIgnoreCase))
+        let has (text: string) =
+            text.Contains(query, StringComparison.OrdinalIgnoreCase)
+
+        // a name that matches comes before a summary that mentions it, an
+        // exact name first
+        let rank (l: string) =
+            let name =
+                match l.IndexOf " — " with
+                | -1 -> l
+                | i -> l.Substring(0, i)
+
+            if String.Equals(name, query, StringComparison.OrdinalIgnoreCase) then
+                0
+            elif name.EndsWith("." + query, StringComparison.OrdinalIgnoreCase) then
+                1
+            elif has name then
+                2
+            else
+                3
+
+        let hits = findCandidates te |> List.filter has |> List.sortBy rank
+
+        // a line is cut to the screen; a pipe takes it whole, so what
+        // matched is always there to read
+        let shown (l: string) =
+            if Console.IsOutputRedirected then l else clipTo w l
 
         if List.isEmpty hits then
             $"#find: no matches for '{query}'"
         else
-            hits |> List.map (clipTo w) |> String.concat "\n"
+            hits |> List.map shown |> String.concat "\n"
 
 /// the fzf path: feed the candidates, `{1}` (the name field) previews
 /// via the running binary's own --repl-doc, selection prints the exact
@@ -4198,9 +4275,22 @@ let docAnswer (name: string) : DocAnswer =
             + "\n\nweir doc <name> shows a module, a member, a type or a form; weir doc --find <text> searches"
         )
     | name ->
-        match helpDirective false initial.TypeEnv name with
-        | text when text.StartsWith "#help: " -> docMiss "#help: " text
-        | text -> DocText(forDoc text)
+        let answer (name: string) =
+            match helpDirective false initial.TypeEnv name with
+            | text when text.StartsWith "#help: " -> docMiss "#help: " text
+            | text -> DocText(forDoc text)
+
+        // a form asked for with its argument (`within tmp`, `let rec`)
+        // answers as the word that has the doc
+        let words = name.Split(' ', StringSplitOptions.RemoveEmptyEntries)
+        let forms = docForms ()
+
+        match answer name with
+        | DocMiss _ as miss when words.Length > 1 ->
+            match words |> Array.tryFind (fun w -> List.contains w forms) with
+            | Some form -> answer form
+            | None -> miss
+        | a -> a
 
 let docFind (query: string) : DocAnswer =
     match findFallback initial.TypeEnv query with
@@ -4306,10 +4396,28 @@ let docJson (name: string) : DocAnswer =
                 }
             )
         | None, None, None ->
-            docAnswer name
-            |> (function
-            | DocMiss m -> DocMiss m
-            | DocText t -> DocMiss("weir doc: " + t))
+            let topic =
+                [
+                    "operator", Builtins.operatorDocs
+                    "type", Builtins.primitiveDocs
+                    "attribute", Builtins.attrDocs
+                ]
+                |> List.tryPick (fun (kind, docs) -> Map.tryFind name docs |> Option.map (fun text -> kind, text))
+
+            match topic with
+            | Some(kind, text) ->
+                build (
+                    Json.jobj {
+                        "name", name
+                        "kind", kind
+                        "summary", text
+                    }
+                )
+            | None ->
+                docAnswer name
+                |> (function
+                | DocMiss m -> DocMiss m
+                | DocText t -> DocMiss("weir doc: " + t))
 
 /// a prompt session seam [D:repl-import]: each call runs one entry
 /// through the single-line path's check + eval (a `#help` entry through
@@ -5494,7 +5602,7 @@ let rec private loop (state: State) =
         let next =
             match assembled, continued with
             | _, Some h ->
-                lastErrored <- true
+                markErrored ()
                 lastExit <- None
 
                 (if h.CLine >= 1 && h.CLine <= srcLines.Length then
@@ -5523,12 +5631,12 @@ let rec private loop (state: State) =
                     | Error({ File = Some mf } as d) ->
                         // a prompt import's module error, at the module's
                         // own site [D:repl-import]
-                        lastErrored <- true
+                        markErrored ()
                         lastExit <- None
                         diagLine $"{quoteData mf}:{d.PhysLine}:{d.PhysCol}: error: {d.Message}"
                         st
                     | Error d ->
-                        lastErrored <- true
+                        markErrored ()
                         lastExit <- None
                         // script-style rendering: the offending source
                         // line + caret + message (the buffer's echo is
@@ -5603,7 +5711,7 @@ let rec private loop (state: State) =
                                 echoCut <- false
 
                                 if not lastErrored && not cut && Session.interruptRequested () then
-                                    lastErrored <- true
+                                    markErrored ()
                                     lastExit <- Some 130
                                     echoMeta "↳ exit 130 (SIGINT — interrupted/cancelled)"
 
@@ -5629,7 +5737,7 @@ let rec private loop (state: State) =
 
             match checkWith sessionImport state ll with
             | Error d when d.Parse ->
-                lastErrored <- true
+                markErrored ()
                 lastExit <- None
                 // the input sits on the prompt line above — caret under it
                 Console.WriteLine(
@@ -5648,7 +5756,7 @@ let rec private loop (state: State) =
 
                 state
             | Error d ->
-                lastErrored <- true
+                markErrored ()
                 lastExit <- None
 
                 d.Span
@@ -6065,6 +6173,8 @@ let run () =
 
     try
         loop state
-        0
+        // a session read from a pipe or a file is a script's run to its
+        // caller: one failed entry fails it
+        if Console.IsInputRedirected && sessionErrored then 1 else 0
     with Eval.ExitRequest code ->
         code

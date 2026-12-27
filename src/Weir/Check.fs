@@ -87,6 +87,13 @@ let private retiredBare (name: string) : string option =
     | "Stream" -> Some "the body case is 'Lines' for plain lines, or 'Events' for server-sent events"
     | _ -> None
 
+/// what a retired name teaches [D:seq-force], for the lookups outside the
+/// checker: `weir doc` answers a retired name as `weir check` does
+let retiredTeach (name: string) : string option =
+    match name.Split '.' with
+    | [| m; field |] -> retiredMember m field
+    | _ -> retiredBare name
+
 // the bare-name inverse [D:structured-fixes]: (bare, qualified) read
 // back from the two bare-partition teachings — the module-qualified
 // arm below and the parser's "spell it" form [D:bare-partition]

@@ -165,12 +165,12 @@ let private evalOnce (raw: bool) (input: string) : int =
                         | Some(_, chk) when raw ->
                             match chk.Kind with
                             | Statements.KExpr {
-                                                   Ty = Types.TStr | Types.TUnit | Types.TSeq Types.TStr
+                                                   Ty = Types.TStr | Types.TInt | Types.TFloat | Types.TBool | Types.TUuid | Types.TUnit | Types.TSeq Types.TStr
                                                }
                             | Statements.KCmd _ -> None
                             | Statements.KExpr te ->
                                 Some
-                                    $"weir -e --raw prints a string, or a seq of strings one per line, as they are; this result is {formatEchoTy te.Ty} — end with `|> show` for its text or `|> to json` for data"
+                                    $"weir -e --raw prints a string, a number, a bool or a Uuid, or a seq of strings one per line, as they are; this result is {formatEchoTy te.Ty} — end with `|> show` for its text or `|> to json` for data"
                             | _ -> None
                         | _ -> None)
 
@@ -849,7 +849,7 @@ let main argv =
         + "       weir <script> [args...]                 run a script\n"
         + "       weir --trace <script> [args...]         run it, each command shown on stderr\n"
         + "       weir -e <program>                       evaluate a program; the result is its last expression\n"
-        + "       weir -e --raw <program>                 the result as print writes it: a string bare, a seq one per line\n"
+        + "       weir -e --raw <program>                 the result as print writes it: a string or a number bare, a seq of strings one per line\n"
         + "\n"
         + "       weir check [--json] <script>...         diagnostics only (no evaluation)\n"
         + "       weir check --can [--strict] [--json] <script>  the static capability report\n"
@@ -962,7 +962,10 @@ let main argv =
 
             match rest with
             | [] -> say (Weir.Repl.docAnswer "")
-            | [ "--find"; query ] -> say (Weir.Repl.docFind query)
+            // an operator may begin with a dash
+            | [ name ] when Weir.Builtins.operatorDocs.ContainsKey name -> say (Weir.Repl.docAnswer name)
+            | "--find" :: (_ :: _ as query) when query |> List.forall (fun q -> not (q.StartsWith "--")) ->
+                say (Weir.Repl.docFind (String.concat " " query))
             | [ "--json"; name ]
             | [ name; "--json" ] when not (name.StartsWith "-") -> say (Weir.Repl.docJson name)
             // a form of two words unquoted: `weir doc from json`

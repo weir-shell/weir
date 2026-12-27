@@ -2744,6 +2744,20 @@ let weirTestTests =
                 (1, 1)
                 "an unread line fails the file"
         }
+        test "the report keeps a file's failures apart, for the end of the run" {
+            let passes, failures =
+                Weir.TestRunner.renderParts opts false id 60000L (run [ case "bumps" false; case "adds" true ] 0)
+
+            Expect.equal passes [ "ok    tests/a.weir  adds  2ms" ] "what passed prints as the file finishes"
+            Expect.equal (List.head failures) "FAIL  tests/a.weir  bumps  2ms" "what failed waits"
+            Expect.contains failures "      output:" "with the file's output"
+
+            Expect.equal
+                (Weir.TestRunner.renderParts opts false id 60000L (run [ case "adds" true ] 0)
+                 |> snd)
+                []
+                "a passing file holds nothing back"
+        }
         test "the report: plain without colour, coloured with it, output only on failure" {
             let plain =
                 Weir.TestRunner.render opts false id 60000L (run [ case "adds" true; case "bumps" false ] 0)

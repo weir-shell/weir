@@ -311,7 +311,7 @@ echo "$jout" | grep -qF '"line":2,"col":5,"endLine":2,"endCol":9,"severity":"war
 rout=$($BIN "$ccdir/pasted.weir" 2>"$ccdir/err") || fail "the run is not refused: $rout"
 [ "$(echo "$rout" | head -1)" = "one echo two" ] || fail "the run keeps its meaning: $rout"
 grep -qF "pasted.weir:2:5: warning: this indented line continues" "$ccdir/err" || fail "the run prints the warning: $(cat "$ccdir/err")"
-rpl=$(printf 'echo one\n    echo two\n' | $BIN 2>&1)
+rpl=$(printf 'echo one\n    echo two\n' | $BIN 2>&1) || true
 echo "$rpl" | grep -qF "error: this indented line continues \`echo one …\`" || fail "the REPL refuses the entry: $rpl"
 echo "$rpl" | grep -qF "one echo two" && fail "the refused entry must not run: $rpl" || true
 echo "e2e ok: continued command — check warns at the second command (exit 0, --json code), the run warns and runs, the REPL refuses the entry; | lines and wrappers silent"
@@ -603,7 +603,7 @@ dir=$(mkweirtmp)
     echo n > untracked.txt
 )
 
-out=$(printf 'cd "%s"\ngit status --porcelain |> where (Str.startsWith "M ") |> map (Str.replace "M  " "")\n^ls\nlet pat = "a"\ngrep -l $pat staged.txt\n#quit\n' "$dir" | $BIN)
+out=$(printf 'cd "%s"\ngit status --porcelain |> where (Str.startsWith "M ") |> map (Str.replace "M  " "")\n^ls\nlet pat = "a"\ngrep -l $pat staged.txt\n#quit\n' "$dir" | $BIN) || true
 expect "cd + staged filter over git status lines" '["staged.txt"]' "$out"
 expect "^ls forces external" 'untracked.txt' "$out"
 expect "bound-variable splice into grep" '["staged.txt"]' "$out"
@@ -1158,7 +1158,7 @@ branchdir=$(mkweirtmp)
     git branch feature/b
     git branch keep-me
 )
-out=$(printf 'cd "%s"\ngit branch |> map trim |> where (startsWith "feature") |> join ","\n#quit\n' "$branchdir" | $BIN)
+out=$(printf 'cd "%s"\ngit branch |> map trim |> where (startsWith "feature") |> join ","\n#quit\n' "$branchdir" | $BIN) || true
 expect "git-branch-cleanup dogfood task" '"feature/a,feature/b"' "$out"
 rm -rf "$branchdir"
 
@@ -1721,7 +1721,7 @@ fi
 bigdir=$(mkweirtmp)
 truncate -s 3G "$bigdir/sparse.bin"
 touch "$bigdir/empty.txt"
-out=$(printf 'cd "%s"\nls |> Seq.where (fun f -> f.bytes > 2147483647B) |> Seq.map _.name\nls |> Seq.where (fun f -> f.bytes == 0B) |> Seq.map _.name\n#quit\n' "$bigdir" | $BIN)
+out=$(printf 'cd "%s"\nls |> Seq.where (fun f -> f.bytes > 2147483647B) |> Seq.map _.name\nls |> Seq.where (fun f -> f.bytes == 0B) |> Seq.map _.name\n#quit\n' "$bigdir" | $BIN) || true
 expect ">2GB file survives int64 end to end" "sparse.bin" "$out"
 expect "0-byte file filters exactly" "empty.txt" "$out"
 rm -rf "$bigdir"
@@ -1860,7 +1860,7 @@ echo "e2e ok: unit is invisible in -e"
 # unit stays invisible on the piped surface (its bytes are pinned) —
 # the tty echoes `() : unit` since the FSI-parity ruling [D:repl-it],
 # pinned in tests/repl/repl-it-streamed.py
-out=$(printf 'print "hi"\nlet u = ()\nu\n#quit\n' | $BIN)
+out=$(printf 'print "hi"\nlet u = ()\nu\n#quit\n' | $BIN) || true
 echo "$out" | grep -qF "hi" || fail "REPL print lost its output"
 if echo "$out" | grep -qF "() : unit"; then fail "unit leaked into the piped REPL display"; fi
 echo "e2e ok: unit is invisible in the piped REPL"
@@ -1871,13 +1871,13 @@ echo "e2e ok: unit is invisible in the piped REPL"
 # fresh session's `it` is unbound. These cells pin the piped value path;
 # the streamed (tty) half — it := () and the misuse teach — lives in
 # tests/repl/repl-it-streamed.py.
-out=$(printf '5\nit\n#quit\n' | $BIN)
+out=$(printf '5\nit\n#quit\n' | $BIN) || true
 [ "$(echo "$out" | grep -cF '5 : int')" = "2" ] || fail "a non-unit expression must rebind it: $out"
-out=$(printf 'print "hi"\n(it, 1)\n#quit\n' | $BIN)
+out=$(printf 'print "hi"\n(it, 1)\n#quit\n' | $BIN) || true
 echo "$out" | grep -qF '((), 1) : unit * int' || fail "a unit expression must rebind it := (): $out"
-out=$(printf 'let o = 10\nit\n#quit\n' | $BIN)
+out=$(printf 'let o = 10\nit\n#quit\n' | $BIN) || true
 echo "$out" | grep -qF "unbound variable 'it'" || fail "a let must not rebind it (FSI parity): $out"
-out=$(printf '7\n#echo\nit\n#quit\n' | $BIN)
+out=$(printf '7\n#echo\nit\n#quit\n' | $BIN) || true
 [ "$(echo "$out" | grep -cF '7 : int')" = "2" ] || fail "a directive must leave it untouched: $out"
 echo "e2e ok: the it-rebinding matrix — expr/command always (unit included), let never, directive inert [D:repl-it]"
 
@@ -1885,16 +1885,16 @@ echo "e2e ok: the it-rebinding matrix — expr/command always (unit included), l
 # a named builtin echoes the plain #help signature + glance; a session
 # function echoes name : scheme + its definition line; an anonymous
 # closure keeps <fun> : ty — vars normalized ('a1 -> 'a2 reads 'a -> 'b)
-out=$(printf 'Seq.map\n#quit\n' | $BIN)
+out=$(printf 'Seq.map\n#quit\n' | $BIN) || true
 echo "$out" | grep -qF "Seq.map (f: 'a -> 'b) (xs: seq<'a>) : seq<'b>" || fail "Seq.map must echo the #help signature: $out"
 echo "$out" | grep -qF "Apply a function to every element, lazily." || fail "Seq.map must echo the doc's first line: $out"
-out=$(printf 'find\n#quit\n' | $BIN)
+out=$(printf 'find\n#quit\n' | $BIN) || true
 echo "$out" | grep -qF "Seq.find (pred: 'a -> bool) (xs: seq<'a>) : 'a" || fail "a bare alias must echo its qualified home: $out"
-out=$(printf 'let f x = x + 1\nf\n#quit\n' | $BIN)
+out=$(printf 'let f x = x + 1\nf\n#quit\n' | $BIN) || true
 echo "$out" | grep -qF "f : int -> int" || fail "a session function must echo name : scheme: $out"
 # piped stdin is not echoed, so the definition line in the output is the echo's
 echo "$out" | grep -qF "let f x = x + 1" || fail "a session function must echo its recorded definition line: $out"
-out=$(printf 'fun x -> x\n#quit\n' | $BIN)
+out=$(printf 'fun x -> x\n#quit\n' | $BIN) || true
 echo "$out" | grep -qF "<fun> : 'a -> 'a" || fail "an anonymous closure keeps <fun> : ty, vars normalized: $out"
 echo "e2e ok: the function-value echo — builtin mini-help, session def line, anonymous <fun> [D:repl-fn-echo]"
 
@@ -1919,14 +1919,14 @@ infout=$(printf '%s\n%s\n%s\n%s\n%s\n%s\n%s\n%s\n%s\n%s\n%s\n%s\n' \
   'let picked = ["a"; "b"] |> map (Str.toUpper)' \
   'let gobeldy = it' \
   "#save $infdir/explore.weir" \
-  '#quit' | $BIN)
+  '#quit' | $BIN) || true
 echo "$infout" | grep -qF "defined: Item, Root" || fail "#infer did not define the auto-named types: $infout"
 # the piped spelling of the one-step form reads in the two-step form too
 # [D:infer-one-shot]: `<source> |> from <fmt> as <Name>`
 pipout=$(printf '%s\n%s\n%s\n' \
   'let lines = ["{\"n\": 1}"; "{\"n\": 2}"; "{\"n\": 3}"]' \
   '#infer lines |> Seq.take 2 |> from jsonl as Rowz' \
-  '#quit' | $BIN 2>&1)
+  '#quit' | $BIN 2>&1) || true
 echo "$pipout" | grep -qF "defined: Rowz" || fail "#infer must read '<source> |> from <fmt> as <Name>': $pipout"
 echo "$pipout" | grep -qF "is going away" && fail "the piped spelling is the spelling — no note: $pipout"
 echo "$pipout" | grep -qF "names the element" && fail "a jsonl sample has no top-level array to note: $pipout"
@@ -1937,7 +1937,7 @@ oldout=$(printf '%s\n%s\n%s\n%s\n%s\n' \
   '#infer lines from jsonl as Rowa' \
   'lines' \
   '#infer from jsonl as Rowb' \
-  '#quit' | $BIN 2>&1)
+  '#quit' | $BIN 2>&1) || true
 echo "$oldout" | grep -qF "defined: Rowa" || fail "#infer without '|>' must still read: $oldout"
 echo "$oldout" | grep -qF "write this as '#infer lines |> from jsonl as Rowa'" || fail "#infer without '|>' must name the piped line: $oldout"
 echo "$oldout" | grep -qF "defined: Rowb" || fail "#infer without a source must still read 'it': $oldout"
@@ -1977,7 +1977,7 @@ svout=$(printf '%s\n' \
   "#save \"$svdir/my file.weir\"" \
   "#save $svdir" \
   "#save $svdir/nope/x.weir" \
-  '#quit' | $BIN 2>&1)
+  '#quit' | $BIN 2>&1) || true
 [ -f "$svdir/my file.weir" ] || fail "#save must unquote its path: $svout"
 $BIN check "$svdir/my file.weir" || fail "the saved chain must check: $(cat "$svdir/my file.weir")"
 printf 'print $"{_xs |> Seq.sum} {_g 1} {_f 1}"\n' >> "$svdir/my file.weir"
@@ -2000,7 +2000,7 @@ idout=$(printf '%s\n%s\n%s\n%s\n%s\n' \
   '#infer js |> from json as PodsJson' \
   'let v = js |> from json PodsJson' \
   'print $"read={v.a}"' \
-  '#quit' | $BIN 2>&1)
+  '#quit' | $BIN 2>&1) || true
 echo "$idout" | grep -qF "defined: PodsJson (1 type)" || fail "a repeated key must draft one checking field: $idout"
 echo "$idout" | grep -qF "read=x" || fail "the repeated key's field must read the last value: $idout"
 echo "$idout" | grep -qF "did not check" && fail "a repeated key must not draft a non-checking type: $idout" || true
@@ -2025,7 +2025,7 @@ inpos=$(printf '%s\n%s\n%s\n%s\n%s\n' \
   '#infer js |> from json as InJson' \
   'let v = js |> from json InJson' \
   'print $"read={v.inField}"' \
-  '#quit' | $BIN 2>&1)
+  '#quit' | $BIN 2>&1) || true
 echo "$inpos" | grep -qF "defined: InJson (1 type)" || fail "a keyword key must draft a checking type: $inpos"
 echo "$inpos" | grep -qF "read=2" || fail "the Wire'd keyword-key field must READ the sample: $inpos"
 
@@ -2038,7 +2038,7 @@ ekout=$(printf '%s\n%s\n%s\n%s\n%s\n' \
   '#infer ek |> from json as EmptyKey' \
   'let w = ek |> from json EmptyKey' \
   'print $"a={w.a}"' \
-  '#quit' | $BIN 2>&1)
+  '#quit' | $BIN 2>&1) || true
 echo "$ekout" | grep -qF "empty-string key" || fail "the empty-key drop must print its note: $ekout"
 echo "$ekout" | grep -qF "a=2" || fail "the draft must read around the dropped empty key: $ekout"
 echo "e2e ok: a keyword key rides [<Wire>] and reads; an empty-string key drops loudly and reads around"
@@ -2056,7 +2056,7 @@ osout=$(printf '%s\n%s\n%s\n%s\n%s\n' \
   '#infer let z = js |> from json as _' \
   'print z.a' \
   "#save $osdir/one.weir" \
-  '#quit' | $BIN 2>&1)
+  '#quit' | $BIN 2>&1) || true
 echo "$osout" | grep -qF "defined: Type1 (1 type)" || fail "#infer let must auto-name the root on as _: $osout"
 echo "$osout" | grep -qF 'z : Type1 = { a = "b" }' || fail "#infer let must bind and echo the parsed value: $osout"
 grep -qF "type Type1" "$osdir/one.weir" || fail "#save must carry the one-shot's drafted type: $(cat "$osdir/one.weir")"
@@ -2067,7 +2067,7 @@ oscount="$osdir/runs.txt"
 osrun=$(printf '%s\n%s\n%s\n' \
   "#infer let p = \$(sh -c \"echo run >> $oscount; echo '{\\\"n\\\": 1}'\") |> from json as Ping" \
   'print p.n' \
-  '#quit' | $BIN 2>&1)
+  '#quit' | $BIN 2>&1) || true
 echo "$osrun" | grep -qF "defined: Ping (1 type)" || fail "#infer let over a command must draft: $osrun"
 # -eq, not =: BSD/macOS wc -l pads the count with leading spaces
 [ "$(wc -l < "$oscount")" -eq 1 ] || fail "#infer let must run the source exactly once, ran $(wc -l < "$oscount")"
@@ -2075,7 +2075,7 @@ echo "$osrun" | grep -qF "defined: Ping (1 type)" || fail "#infer let over a com
 osarr=$(printf '%s\n%s\n%s\n' \
   'let ns = ["[{\"name\": \"a\"}, {\"name\": \"b\"}]"]' \
   '#infer let xs = ns |> from json as Svc' \
-  '#quit' | $BIN 2>&1)
+  '#quit' | $BIN 2>&1) || true
 echo "$osarr" | grep -qF "xs : seq<Svc>" || fail "#infer let must bind a top-level array as seq<Name>: $osarr"
 echo "$osarr" | grep -qF "names the element" && fail "#infer let has done the read — no note on how to spell it: $osarr"
 # the script-side leak of the directive spelling teaches, at check
@@ -2088,10 +2088,10 @@ oschk=$($BIN check "$osdir/leak.weir" 2>&1) && fail "from json as <Name> must re
 # that cannot straddle the wrap
 echo "$oschk" | grep -qF "#infer spelling" || fail "the file-side 'as' misuse must teach #infer: $oschk"
 # a scalar top drafts no root record — nothing bound, the notes stand
-ossc=$(printf '%s\n%s\n' '#infer let z = ["42"] |> from json as _' '#quit' | $BIN 2>&1)
+ossc=$(printf '%s\n%s\n' '#infer let z = ["42"] |> from json as _' '#quit' | $BIN 2>&1) || true
 echo "$ossc" | grep -qF "nothing bound" || fail "#infer let must refuse to bind a scalar top: $ossc"
 # usage: the pipe-from marker is required
-osus=$(printf '%s\n%s\n' '#infer let z = foo as _' '#quit' | $BIN 2>&1)
+osus=$(printf '%s\n%s\n' '#infer let z = foo as _' '#quit' | $BIN 2>&1) || true
 echo "$osus" | grep -qF "missing '|> from <format>'" || fail "#infer let usage lost the from marker teach: $osus"
 echo "e2e ok: #infer let drafts, binds run-once, distills the explicit spelling; the file-side 'as' teaches; scalar refused, usage taught"
 
@@ -2115,7 +2115,7 @@ ivout=$(printf '%s\n%s\n%s\n%s\n%s\n%s\n' \
   'let vol = raw |> from yaml PodSpec |> _.volumes |> Seq.head' \
   'print vol.secret.secretName' \
   'print (show vol.secret.defaultMode)' \
-  '#quit' | $BIN 2>&1)
+  '#quit' | $BIN 2>&1) || true
 echo "$ivout" | grep -qF "defined: VolumeSecret, Volume, PodSpec (3 types)" \
   || fail "the secret volume must draft VolumeSecret (parent-prefixed off the taken name): $ivout"
 echo "$ivout" | grep -qF "note: 'secret' would shadow the existing type 'Secret' — drafted as 'VolumeSecret'" \
@@ -2129,7 +2129,7 @@ echo "e2e ok: a k8s secret volume infers around the builtin Secret (VolumeSecret
 asout=$(printf '%s\n%s\n%s\n' \
   'let js = ["{\"x\": 1}"]' \
   '#infer js |> from json as Secret' \
-  '#quit' | $BIN 2>&1)
+  '#quit' | $BIN 2>&1) || true
 echo "$asout" | grep -qF "#infer: 'Secret' is a built-in type" || fail "a builtin 'as'-name must refuse: $asout"
 echo "$asout" | grep -qF "pick another 'as' name" || fail "the refusal must carry the teaching: $asout"
 echo "$asout" | grep -qF "defined:" && fail "a refused 'as'-name must define nothing: $asout" || true
@@ -2207,7 +2207,7 @@ cmout=$(printf '%s\n%s\n%s\n%s\n%s\n%s\n%s\n' \
   'print (v |> _.metadata.resourceVersion)' \
   'let hit = v.items |> Seq.head |> _.data |> Seq.tryFind (fun (k, _) -> k == "Corefile")' \
   'print (match hit with | Some (k, _) -> $"hit={k}" | None -> "miss")' \
-  '#quit' | $BIN 2>&1)
+  '#quit' | $BIN 2>&1) || true
 echo "$cmout" | grep -qF "ConfigMapList" || fail "#infer must define the as-named type: $cmout"
 echo "$cmout" | grep -qF "note: 'items.data' carries different keys across the array's elements" \
   || fail "the open-map merge note must print: $cmout"
@@ -2246,7 +2246,7 @@ cmyout=$(printf '%s\n%s\n%s\n%s\n%s\n' \
   'let vy = cmy |> from yaml CmListY' \
   'let hy = vy.items |> Seq.skip 1 |> Seq.head |> _.data |> Seq.tryFind (fun (k, _) -> k == "network.yml")' \
   'print (match hy with | Some (_, c) -> $"content={c}" | None -> "miss")' \
-  '#quit' | $BIN 2>&1)
+  '#quit' | $BIN 2>&1) || true
 echo "$cmyout" | grep -qF "note: 'items.data' carries different keys across the array's elements" \
   || fail "the yaml twin must print the open-map merge note: $cmyout"
 echo "$cmyout" | grep -qF "content=nodes: 3" || fail "the yaml twin must read per-item data as pairs: $cmyout"
@@ -2263,56 +2263,56 @@ rm -rf "$cmdir"
 
 # the flagship repro: a heredoc body of two lines, then a statement that
 # uses the binding — both must assemble, and Seq.length is 2
-out=$(printf 'let block = <<<\n    a\n    b\nblock |> Seq.length\n' | $BIN 2>&1)
+out=$(printf 'let block = <<<\n    a\n    b\nblock |> Seq.length\n' | $BIN 2>&1) || true
 expect "piped heredoc assembles its body" 'block : seq<string> = ["a"; "b"]' "$out"
 expect "piped heredoc then a using-statement evaluates" "2 : int" "$out"
 
 # a multi-line record `type`, then a value that uses it — the type must
 # declare and the following field-access must evaluate as its own echo
-out=$(printf 'type Point = {\n  x: int\n  y: int\n}\n{ x = 1; y = 2 }.x\n' | $BIN 2>&1)
+out=$(printf 'type Point = {\n  x: int\n  y: int\n}\n{ x = 1; y = 2 }.x\n' | $BIN 2>&1) || true
 expect "piped multi-line type declares" "type Point declared" "$out"
 expect "piped value after a type evaluates separately" "1 : int" "$out"
 
 # an offside if/else block under a `let` (col-0 if/then/else is not one
 # statement in weir — the block rides its binding); the `else` and body
 # lines must stay attached
-out=$(printf 'let r =\n  if 1 > 0 then\n    "yes"\n  else\n    "no"\nr\n' | $BIN 2>&1)
+out=$(printf 'let r =\n  if 1 > 0 then\n    "yes"\n  else\n    "no"\nr\n' | $BIN 2>&1) || true
 expect "piped offside if/else block assembles" 'r : string = "yes"' "$out"
 
 # a leading-`|>` pipeline: `xs` then continuation lines each begin with
 # `|>` — they must attach to the value above, not error "continuation
 # without a statement"
-out=$(printf 'let xs = [1; 2; 3]\nxs\n|> Seq.map (fun n -> n * 2)\n|> Seq.sum\n' | $BIN 2>&1)
+out=$(printf 'let xs = [1; 2; 3]\nxs\n|> Seq.map (fun n -> n * 2)\n|> Seq.sum\n' | $BIN 2>&1) || true
 expect "piped leading-pipe continuation assembles" "12 : int" "$out"
 echo "$out" | grep -qF "continuation without a statement" && fail "leading-|> lines split into separate statements: $out"
 
 # the regression guard: a run of single-line statements must each still
 # evaluate and echo, exactly as before — no gluing of independent lines
-out=$(printf 'let a = 1\na + 1\n"hi"\n' | $BIN 2>&1)
+out=$(printf 'let a = 1\na + 1\n"hi"\n' | $BIN 2>&1) || true
 expect "single-line: let echoes" "a : int = 1" "$out"
 expect "single-line: expression echoes" "2 : int" "$out"
 expect "single-line: string echoes" '"hi" : string' "$out"
 # a destructuring let echoes each binding with its value, as two lets would
-out=$(printf 'let (a, b) = (1, "s")\n' | $BIN 2>&1)
+out=$(printf 'let (a, b) = (1, "s")\n' | $BIN 2>&1) || true
 expect "destructuring: the first binding's value" "a : int = 1" "$out"
 expect "destructuring: the second binding's value" 'b : string = "s"' "$out"
 
 # a blank line ends a pending entry, as the tty's blank-line escape does:
 # the incomplete line errors and the rest of stdin still runs
-out=$(printf 'let x = [1;\n\nprint (Str.toUpper "after")\nprint (Str.toUpper "later")\n' | $BIN 2>&1)
+out=$(printf 'let x = [1;\n\nprint (Str.toUpper "after")\nprint (Str.toUpper "later")\n' | $BIN 2>&1) || true
 expect "piped: a blank line ends an incomplete entry" "AFTER" "$out"
 expect "…and the next line still runs" "LATER" "$out"
 # a column-0 line ends an unfinished statement, as in a script: its error
 # shows and the lines after it run; an indented line still continues
 # [D:piped-column-zero]
-out=$(printf 'let y = 1 +\n2\nprint (Str.toUpper "after")\nprint (Str.toUpper "later")\n' | $BIN 2>&1)
+out=$(printf 'let y = 1 +\n2\nprint (Str.toUpper "after")\nprint (Str.toUpper "later")\n' | $BIN 2>&1) || true
 expect "piped: a dangling operator errors alone" "parse error" "$out"
 expect "piped: the column-0 line after a dangling operator runs" "2 : int" "$out"
 expect "…and the lines after it" "AFTER" "$out"
 expect "…to the end of the input" "LATER" "$out"
-out=$(printf 'echo hi |\nprint (Str.toUpper "after")\n' | $BIN 2>&1)
+out=$(printf 'echo hi |\nprint (Str.toUpper "after")\n' | $BIN 2>&1) || true
 expect "piped: the line after a dangling pipe runs" "AFTER" "$out"
-out=$(printf 'let y = 1 +\n  2\ny\n' | $BIN 2>&1)
+out=$(printf 'let y = 1 +\n  2\ny\n' | $BIN 2>&1) || true
 expect "piped: an indented line continues the statement" "y : int = 3" "$out"
 echo "e2e ok: piped REPL assembles multi-line statements; single-line lines each still echo"
 
@@ -4603,7 +4603,7 @@ PYEOF
 
     # R6 (C21): a REPL ^C that cut no wait still ends a multi-statement
     # entry — a `| exitCode` child, pure compute [D:repl-entry-check]
-    tout=$(printf '%s\n' 'SLEEP 2500' 'SEND let c = sh -c "sleep 5" | exitCode\n' 'SLEEP 150' 'SEND print (Str.toUpper "late-c")\x1b\r' 'SLEEP 700' 'SEND \x03' 'SLEEP 1000' 'SEND let n = [1..600000000] |> Seq.map (fun i -> i % 7) |> Seq.length\n' 'SLEEP 150' 'SEND print (Str.toUpper "late-n")\x1b\r' 'SLEEP 500' 'SEND \x03' 'SLEEP 6000' 'SEND print (Str.toUpper "still-here")\r' 'SLEEP 800' 'SEND \x04' 'SLEEP 500' | env HOME="$stdir" XDG_CONFIG_HOME="$stdir/c" XDG_DATA_HOME="$stdir/d" XDG_STATE_HOME="$stdir/s" XDG_CACHE_HOME="$stdir/k" NO_COLOR=1 python3 "$ptyrun" 20 "$BIN")
+    tout=$(printf '%s\n' 'SLEEP 2500' 'SEND let c = sh -c "sleep 5" | exitCode\n' 'SLEEP 150' 'SEND print (Str.toUpper "late-c")\x1b\r' 'SLEEP 700' 'SEND \x03' 'SLEEP 1000' 'SEND let n = [1..600000000] |> Seq.map (fun i -> i % 7) |> Seq.length\n' 'SLEEP 150' 'SEND print (Str.toUpper "late-n")\x1b\r' 'SLEEP 500' 'SEND \x03' 'SLEEP 6000' 'SEND print (Str.toUpper "still-here")\r' 'SLEEP 800' 'SEND \x04' 'SLEEP 500' | env HOME="$stdir" XDG_CONFIG_HOME="$stdir/c" XDG_DATA_HOME="$stdir/d" XDG_STATE_HOME="$stdir/s" XDG_CACHE_HOME="$stdir/k" NO_COLOR=1 python3 "$ptyrun" 20 "$BIN") || true
     echo "$tout" | grep -qF "STILL-HERE" || fail "the REPL survives the entries' ^C: $tout"
     echo "$tout" | grep -qE "LATE-C|LATE-N" && fail "a REPL ^C that cut no wait ends the entry: $tout"
     [ "$(echo "$tout" | grep -o "exit 130" | wc -l)" -ge 2 ] || fail "each ^C'd entry shows exit 130: $tout"
@@ -4613,7 +4613,7 @@ PYEOF
     # with exit 130, never "command failed … 130" [D:repl-interrupt]. The
     # entry goes in one write: queued input keeps its own indentation
     # [D:repl-autoindent]
-    tout=$(printf '%s\n' 'SLEEP 2500' 'SEND within\n    sleep 3.41\nalways\n    print (Str.toUpper "cl-ran")\x1b\r' 'SLEEP 800' 'SEND \x03' 'SLEEP 1500' 'SEND print (Str.toUpper "still-here")\r' 'SLEEP 800' 'SEND \x04' 'SLEEP 500' | env HOME="$stdir" XDG_CONFIG_HOME="$stdir/c" XDG_DATA_HOME="$stdir/d" XDG_STATE_HOME="$stdir/s" XDG_CACHE_HOME="$stdir/k" NO_COLOR=1 python3 "$ptyrun" 15 "$BIN")
+    tout=$(printf '%s\n' 'SLEEP 2500' 'SEND within\n    sleep 3.41\nalways\n    print (Str.toUpper "cl-ran")\x1b\r' 'SLEEP 800' 'SEND \x03' 'SLEEP 1500' 'SEND print (Str.toUpper "still-here")\r' 'SLEEP 800' 'SEND \x04' 'SLEEP 500' | env HOME="$stdir" XDG_CONFIG_HOME="$stdir/c" XDG_DATA_HOME="$stdir/d" XDG_STATE_HOME="$stdir/s" XDG_CACHE_HOME="$stdir/k" NO_COLOR=1 python3 "$ptyrun" 15 "$BIN") || true
     for want in "CL-RAN" "exit 130" "STILL-HERE"; do
         echo "$tout" | grep -qF "$want" || fail "a REPL ^C in a within body: '$want' expected: $tout"
     done
@@ -4705,7 +4705,7 @@ PYEOF
     # reads the ESC alone; a lone Esc abandons the
     # buffer, and so does a human's Esc then Enter: no waiting for the
     # Enter [D:repl-esc-enter]
-    tout=$(printf '%s\n' 'SLEEP 2500' 'SEND print (Str.toUpper "esc-a")' 'SEND \x1b\r' 'SLEEP 100' 'SEND print (Str.toUpper "esc-b")\x1b\r' 'SLEEP 600' 'SEND print (Str.toUpper "esc-c")' 'SEND \x1b' 'SLEEP 300' 'SEND print (Str.toUpper "esc-d")\r' 'SLEEP 600' 'SEND print (Str.toUpper "esc-e")' 'SEND \x1b' 'SLEEP 60' 'SEND \r' 'SLEEP 300' 'SEND print (Str.toUpper "esc-f")\r' 'SLEEP 600' 'SEND \x04' 'SLEEP 400' | env HOME="$stdir" XDG_CONFIG_HOME="$stdir/c" XDG_DATA_HOME="$stdir/d" XDG_STATE_HOME="$stdir/s" XDG_CACHE_HOME="$stdir/k" NO_COLOR=1 python3 "$ptyrun" 12 "$BIN")
+    tout=$(printf '%s\n' 'SLEEP 2500' 'SEND print (Str.toUpper "esc-a")' 'SEND \x1b\r' 'SLEEP 100' 'SEND print (Str.toUpper "esc-b")\x1b\r' 'SLEEP 600' 'SEND print (Str.toUpper "esc-c")' 'SEND \x1b' 'SLEEP 300' 'SEND print (Str.toUpper "esc-d")\r' 'SLEEP 600' 'SEND print (Str.toUpper "esc-e")' 'SEND \x1b' 'SLEEP 60' 'SEND \r' 'SLEEP 300' 'SEND print (Str.toUpper "esc-f")\r' 'SLEEP 600' 'SEND \x04' 'SLEEP 400' | env HOME="$stdir" XDG_CONFIG_HOME="$stdir/c" XDG_DATA_HOME="$stdir/d" XDG_STATE_HOME="$stdir/s" XDG_CACHE_HOME="$stdir/k" NO_COLOR=1 python3 "$ptyrun" 12 "$BIN") || true
     for want in ESC-A ESC-B ESC-D ESC-F; do
         echo "$tout" | grep -qF "$want" || fail "an Alt+Enter is a newline, a lone Esc abandons: '$want' expected: $tout"
     done
@@ -4767,7 +4767,7 @@ PYEOF
 
     # C23: a tty REPL entry of several statements is one evaluation — a ^C
     # or a failure ends the whole entry, the session goes on
-    tout=$(printf '%s\n' 'SLEEP 2500' 'SEND Duration.sleep 2s\n' 'SLEEP 150' 'SEND print (Str.toUpper "late-two")\n' 'SLEEP 150' 'SEND sh -c "sleep 2; echo late-three | tr a-z A-Z"\x1b\r' 'SLEEP 700' 'SEND \x03' 'SLEEP 3500' 'SEND fail "boom"\n' 'SLEEP 150' 'SEND print (Str.toUpper "after-fail")\x1b\r' 'SLEEP 1000' 'SEND print (Str.toUpper "still-here")\r' 'SLEEP 800' 'SEND \x04' 'SLEEP 500' | env HOME="$stdir" XDG_CONFIG_HOME="$stdir/c" XDG_DATA_HOME="$stdir/d" XDG_STATE_HOME="$stdir/s" XDG_CACHE_HOME="$stdir/k" python3 "$ptyrun" 15 "$BIN")
+    tout=$(printf '%s\n' 'SLEEP 2500' 'SEND Duration.sleep 2s\n' 'SLEEP 150' 'SEND print (Str.toUpper "late-two")\n' 'SLEEP 150' 'SEND sh -c "sleep 2; echo late-three | tr a-z A-Z"\x1b\r' 'SLEEP 700' 'SEND \x03' 'SLEEP 3500' 'SEND fail "boom"\n' 'SLEEP 150' 'SEND print (Str.toUpper "after-fail")\x1b\r' 'SLEEP 1000' 'SEND print (Str.toUpper "still-here")\r' 'SLEEP 800' 'SEND \x04' 'SLEEP 500' | env HOME="$stdir" XDG_CONFIG_HOME="$stdir/c" XDG_DATA_HOME="$stdir/d" XDG_STATE_HOME="$stdir/s" XDG_CACHE_HOME="$stdir/k" python3 "$ptyrun" 15 "$BIN") || true
     echo "$tout" | grep -qF "STILL-HERE" || fail "the REPL survives an entry's ^C and failure: $tout"
     echo "$tout" | grep -qE "LATE-TWO|LATE-THREE|AFTER-FAIL" && fail "a ^C or a failure ends the whole REPL entry: $tout"
     echo "e2e ok: a REPL entry is one evaluation — a ^C or a failure ends all of it, the session goes on"
@@ -4868,7 +4868,7 @@ WEOF
     [ "$out" = "FAST" ] || fail "a 129/130/131/143 exit with no signal never waits the 250ms (script): $out"
     tout=$(printf 'SLEEP 1500\n' | python3 "$ptyrun" 10 "$BIN" "$stdir/settle.weir")
     echo "$tout" | grep -qF "FAST" || fail "a 129/130/131/143 exit with no signal never waits the 250ms (script at a tty): $tout"
-    tout=$(printf '%s\n' 'SLEEP 2500' 'SEND let t0 = Instant.now ()\n' 'SEND let ds = [1..12] |> Seq.map (fun _ -> sh -c "exit 130" | exitCode) |> Seq.freeze\n' 'SEND if Instant.now () - t0 < 1500ms then print (Str.toUpper "fast") else print (Str.toUpper "slow")\x1b\r' 'SLEEP 5000' 'SEND \x04' 'SLEEP 500' | env HOME="$stdir" XDG_CONFIG_HOME="$stdir/c" XDG_DATA_HOME="$stdir/d" XDG_STATE_HOME="$stdir/s" XDG_CACHE_HOME="$stdir/k" NO_COLOR=1 python3 "$ptyrun" 15 "$BIN")
+    tout=$(printf '%s\n' 'SLEEP 2500' 'SEND let t0 = Instant.now ()\n' 'SEND let ds = [1..12] |> Seq.map (fun _ -> sh -c "exit 130" | exitCode) |> Seq.freeze\n' 'SEND if Instant.now () - t0 < 1500ms then print (Str.toUpper "fast") else print (Str.toUpper "slow")\x1b\r' 'SLEEP 5000' 'SEND \x04' 'SLEEP 500' | env HOME="$stdir" XDG_CONFIG_HOME="$stdir/c" XDG_DATA_HOME="$stdir/d" XDG_STATE_HOME="$stdir/s" XDG_CACHE_HOME="$stdir/k" NO_COLOR=1 python3 "$ptyrun" 15 "$BIN") || true
     echo "$tout" | grep -qF "FAST" || fail "a REPL child exiting 130 with no ^C never waits the 250ms: $tout"
     echo "e2e ok: a 129/130/131/143 exit with no signal in flight never waits the 250ms — script, tty script, tty REPL"
 
@@ -5022,7 +5022,7 @@ PYEOF
     mkdir -p "$stdir/pc/weir"
     printf '%s\n' '#init' '' 'let sigil () =' "    let s = sh -c 'if [ -e $stdir/hang ]; then sleep 30; fi; echo P' | line" '    $"{s}> "' '' '#session {' '    prompt = sigil' '}' > "$stdir/pc/weir/init.weir"
     rm -f "$stdir/hang"
-    tout=$(printf '%s\n' 'SLEEP 2500' 'SEND #infer let po = sh -c "sleep 30; echo {}" |> from json as _\r' 'SLEEP 800' 'SEND \x03' 'SLEEP 800' "SEND touch $stdir/hang\\r" 'SLEEP 1000' 'SEND \x03' 'SLEEP 800' "SEND rm -f $stdir/hang\\r" 'SLEEP 1000' 'SEND print (Str.toUpper "responsive")\r' 'SLEEP 1000' 'SEND \x04' 'SLEEP 500' | env HOME="$stdir" XDG_CONFIG_HOME="$stdir/pc" XDG_DATA_HOME="$stdir/d" XDG_STATE_HOME="$stdir/s" XDG_CACHE_HOME="$stdir/k" NO_COLOR=1 python3 "$ptyrun" 20 "$BIN")
+    tout=$(printf '%s\n' 'SLEEP 2500' 'SEND #infer let po = sh -c "sleep 30; echo {}" |> from json as _\r' 'SLEEP 800' 'SEND \x03' 'SLEEP 800' "SEND touch $stdir/hang\\r" 'SLEEP 1000' 'SEND \x03' 'SLEEP 800' "SEND rm -f $stdir/hang\\r" 'SLEEP 1000' 'SEND print (Str.toUpper "responsive")\r' 'SLEEP 1000' 'SEND \x04' 'SLEEP 500' | env HOME="$stdir" XDG_CONFIG_HOME="$stdir/pc" XDG_DATA_HOME="$stdir/d" XDG_STATE_HOME="$stdir/s" XDG_CACHE_HOME="$stdir/k" NO_COLOR=1 python3 "$ptyrun" 20 "$BIN") || true
     rm -f "$stdir/hang"
     echo "$tout" | grep -qF "interrupted" || fail "a ^C stops #infer's source: $tout"
     echo "$tout" | grep -qF "RESPONSIVE" || fail "a ^C stops a hung prompt function, the session goes on: $tout"
@@ -7820,7 +7820,7 @@ tinf=$(printf '%s\n%s\n%s\n%s\n%s\n' \
   '#infer tsample |> from table as Pod' \
   'tsample |> from table Pod |> Seq.where (fun p -> p.restarts > 0) |> Seq.map (fun p -> p.name) |> Seq.length |> show' \
   '#infer tsample |> from table as DNode' \
-  '#quit' | $BIN)
+  '#quit' | $BIN) || true
 echo "$tinf" | grep -qF "defined: Pod (1 type)" || fail "#infer it |> from table did not define the row type: $tinf"
 echo "$tinf" | grep -qF "read the value as 'seq<Pod>'" || fail "#infer it |> from table lost the seq note: $tinf"
 echo "$tinf" | grep -qF '"1" : string' || fail "the injected type must read typed rows: $tinf"
@@ -7851,7 +7851,7 @@ cinf=$(printf '%s\n%s\n%s\n%s\n' \
   'let csample = ["id,Full Name,score,joined"; "1,Ann,9.5,"; "2,Bob,7,2026"]' \
   '#infer csample |> from csv as Person' \
   'csample |> from csv Person |> Seq.where (fun p -> p.score > 8.0) |> Seq.map (fun p -> p.fullName) |> Seq.length |> show' \
-  '#quit' | $BIN)
+  '#quit' | $BIN) || true
 echo "$cinf" | grep -qF "defined: Person (1 type)" || fail "#infer |> from csv did not define the row type: $cinf"
 echo "$cinf" | grep -qF "column 'joined' has empty cells — drafted Option<int>" || fail "#infer |> from csv lost the Option note: $cinf"
 echo "$cinf" | grep -qF '"1" : string' || fail "the drafted type must read typed rows: $cinf"
@@ -9037,7 +9037,7 @@ errout=$(printf 'type C = { b: Option<bool> }\nlet c = Args.load C\n' | checkPip
 echo "$errout" | grep -qF "a presence flag is already optional" || fail "Option<bool> message: $errout"
 echo "e2e ok: Option<bool> rejects with the presence explanation"
 
-errout=$(printf 'type C = { env: string }\nlet c = Args.load C\n' | $BIN 2>&1)
+errout=$(printf 'type C = { env: string }\nlet c = Args.load C\n' | $BIN 2>&1) || true
 echo "$errout" | grep -qF "Args.load is script-only" || fail "REPL/stdin gate: $errout"
 echo "e2e ok: Args.load is script-only; the REPL errors by name"
 
@@ -9172,9 +9172,9 @@ rm -rf "$bbdir"
 
 # the echo rule [D:echo-rule]: unforced caps with the lever that works;
 # forced echoes in full — Seq.freeze means something at the prompt now
-out=$(printf 'let xs = [1..200]\nxs\n' | $BIN 2>&1)
+out=$(printf 'let xs = [1..200]\nxs\n' | $BIN 2>&1) || true
 echo "$out" | grep -qF "100; …] : seq<int> (first 100 of an unforced seq — Seq.freeze to echo everything)" || fail "the unforced echo names the honest lever: $out"
-out=$(printf '[1..12] |> Seq.freeze\n' | $BIN 2>&1)
+out=$(printf '[1..12] |> Seq.freeze\n' | $BIN 2>&1) || true
 echo "$out" | grep -qF "11; 12] : seq<int>" || fail "a forced seq echoes in full: $out"
 out=$($BIN -e '["a"; "b"; "c"; "d"; "e"; "f"; "g"; "h"; "i"; "j"; "k"]')
 echo "$out" | grep -qF "\"k\"] : seq<string>" || fail "a literal list is forced — full echo, no hint: $out"
@@ -9183,7 +9183,7 @@ echo "e2e ok: the echo rule — unforced caps honestly, forced echoes whole"
 out=$($BIN -e '[1..200]')
 echo "$out" | grep -qF "100; …] : seq<int> (first 100 of an unforced seq — Seq.freeze to echo everything)" || fail "-e echoes like the REPL, cap 100 (decided): $out"
 # one cap everywhere [D:echo-cap-100]: the piped REPL clips at 100 too, and #echo moves it
-out=$(printf '[1..200]\n#echo 5\n[1..200]\n' | $BIN 2>&1)
+out=$(printf '[1..200]\n#echo 5\n[1..200]\n' | $BIN 2>&1) || true
 echo "$out" | grep -qF "100; …] : seq<int> (first 100 of an unforced seq" || fail "piped REPL echo cap is 100: $out"
 echo "$out" | grep -qF "5; …] : seq<int> (first 5 of an unforced seq" || fail "#echo moves the piped cap: $out"
 # one renderer for both echoes [D:echo-one-renderer]: piped, the echo is the
@@ -9194,13 +9194,13 @@ echo "$out" | grep -qF '033' || fail "-e piped echo stays byte-faithful: $out"
 echo "$out2" | grep -qF '033' || fail "the piped REPL echo stays byte-faithful like -e: $out2"
 echo "e2e ok: -e shares the echo rule"
 
-out=$(printf 'print (show [1..100])\n' | $BIN 2>&1)
+out=$(printf 'print (show [1..100])\n' | $BIN 2>&1) || true
 echo "$out" | grep -qF "; 20; ...]" || fail "show byte-identical (20 + dots): $out"
 echo "e2e ok: show is unchanged — byte-identical to its shipped lossy contract"
 
 # REPL coloring (PLAN-repl-color): the harness-sees-no-ANSI guard —
 # piped stdin bypasses the tty editor structurally; pin it stays true
-out=$(printf 'let x = 1 + 2\nx\n' | $BIN 2>&1)
+out=$(printf 'let x = 1 + 2\nx\n' | $BIN 2>&1) || true
 case "$out" in
     *$'\x1b['*) fail "piped REPL output must carry zero ANSI: $(echo "$out" | head -1)" ;;
 esac
@@ -10607,7 +10607,7 @@ rc=0; out=$($BIN "$mdir/vt-create.weir" 2>&1) || rc=$?
 expect "T.create stores the payload exactly as given" "A@B" "$out"
 expect "T.create raises validate's message, located at the call" "vt-create.weir:4:19: error: not an email: nope" "$out"
 [ "$rc" = 1 ] || fail "an uncaught T.create refusal exits 1, got $rc"
-out=$(printf 'type Port = Port of int\n    validate p = if p <= 0 then fail $"{p} is no port"\nPort.create 8080\nPort.create 0 |> try result\nPort 1\n' | $BIN 2>&1)
+out=$(printf 'type Port = Port of int\n    validate p = if p <= 0 then fail $"{p} is no port"\nPort.create 8080\nPort.create 0 |> try result\nPort 1\n' | $BIN 2>&1) || true
 expect "the REPL: T.create builds" "Port 8080 : Port" "$out"
 expect "the REPL: try result keeps the validator's message" 'Error "0 is no port" : Result<Port, string>' "$out"
 expect "the REPL: the case refuses to construct" "'Port' is validated — build it with Port.create" "$out"
@@ -10892,7 +10892,7 @@ mkdir -p "$rdir/sub"
 printf 'module M\n\n\n/// doubles-from-the-module-doc\npub let twice (n: int) : int = n * 2\n\npub let v : int = 1\n' > "$rdir/m.weir"
 printf 'module M\n\n\n/// doubles-from-the-module-doc\npub let twice (n: int) : int = n * 2\n\npub let v : int = 42\n' > "$rdir/next.weir"
 printf 'module S\n\npub let w : string = "from-sub"\n' > "$rdir/sub/s.weir"
-out=$(cd "$rdir" && printf '%s\n' 'import "./m.weir"' 'print $"v={M.v}"' 'let y = M.twice 5' 'cp next.weir m.weir' 'import "./m.weir"' 'print $"v={M.v}"' '#help M.twice' 'cd sub' 'import "./s.weir"' 'print S.w' "#save $rdir/saved.weir" '#quit' | $BIN 2>&1)
+out=$(cd "$rdir" && printf '%s\n' 'import "./m.weir"' 'print $"v={M.v}"' 'let y = M.twice 5' 'cp next.weir m.weir' 'import "./m.weir"' 'print $"v={M.v}"' '#help M.twice' 'cd sub' 'import "./s.weir"' 'print S.w' "#save $rdir/saved.weir" '#quit' | $BIN 2>&1) || true
 expect "prompt import binds the members" "module M imported (2 members: twice, v)" "$out"
 expect "prompt import: the value" "v=1" "$out"
 expect "a re-import after an edit reloads" "module M reloaded" "$out"
@@ -10911,7 +10911,7 @@ ckout=$($BIN check "$rdir/saved.weir" 2>&1) || fail "the saved session must chec
 # the module rules hold at the prompt: a non-module and a command at import refuse
 printf 'let x = 1\n' > "$rdir/plain.weir"
 printf 'module C\n\npub let x : string = echo hi | line\n' > "$rdir/cmd.weir"
-out=$(cd "$rdir" && printf '%s\n' 'import "./plain.weir" as P' 'import "./cmd.weir"' '#quit' | $BIN 2>&1)
+out=$(cd "$rdir" && printf '%s\n' 'import "./plain.weir" as P' 'import "./cmd.weir"' '#quit' | $BIN 2>&1) || true
 expect "prompt import of a non-module refuses" "is not a module" "$out"
 expect "prompt import refuses a command at import" "cannot run a command at import" "$out"
 # -e: newline-separated statements, the import resolving from the process cwd
@@ -15241,11 +15241,11 @@ rm "$wtdir/empty"/*.weir
 [ "$("$BIN" -e '"a b"' --raw)" = "a b" ] || fail "--raw may follow the program"
 wtcode=0
 wtout=$("$BIN" -e --raw 'print "ran"
-1 + 2' 2>&1) || wtcode=$?
+{| a = 1 |}' 2>&1) || wtcode=$?
 [ "$wtcode" = "1" ] || fail "-e --raw refuses another type (got $wtcode)"
-echo "$wtout" | grep -qF "this result is int" || fail "-e --raw names the type: $wtout"
+echo "$wtout" | grep -qF "this result is {| a: int |}" || fail "-e --raw names the type: $wtout"
 echo "$wtout" | grep -qF "ran" && fail "-e --raw refuses before anything runs: $wtout"
-echo "e2e ok: -e --raw prints a string or a seq of strings as print does, and refuses the rest before running [D:e-raw]"
+echo "e2e ok: -e --raw prints a string, a scalar or a seq of strings as print does, and refuses the rest before running [D:e-raw]"
 # weir doc is #help without a session [D:weir-doc]
 [ "$("$BIN" doc Str.trim)" = "$("$BIN" --repl-doc Str.trim)" ] || fail "weir doc answers as #help does"
 "$BIN" doc plan | grep -qF "dry run" || fail "weir doc answers for a keyword"
@@ -16213,7 +16213,7 @@ WEOF
     for line in \
         "deploy.weir:3:13: error [sig]: unknown flag '--outfil' for bicep. Did you mean '--outfile'? (#sig bicep, line 1; exhaustive signature)" \
         "deploy.weir:6:5: error [schema]: schema k8s-configmap: unknown field 'apiVerison' — did you mean 'apiVersion'?" \
-        "deploy.weir:14:1: warning [cmd-not-found]: command not found on PATH: rsnyc — weir resolves commands at check time; the script runs once it is installed"; do
+        "deploy.weir:14:1: warning [cmd-not-found]: command not found on PATH: rsnyc — weir resolves commands before running, so the script cannot start until it is installed"; do
         echo "$b1" | grep -qF "$line" || fail "beat-1 check output drifted — update index.astro; missing: $line"
     done
     [ ! -e "$b1dir/config.yaml" ] || fail "beat 1's money line is false — check WROTE a file"
@@ -19221,7 +19221,7 @@ WEOF
     # its blocked and ignored signals: where a platform's ^C misses it, the
     # transcript names why
     printf 'import signal\nprint("sigint", signal.getsignal(2))\n' > "$rpdir/sigdisp.py"
-    tout=$(printf '%s\n' 'WAIT weir>' 'SEND repeat interval=100ms\x1b\r    sh -c "ps -o pid=,pgid=,tpgid=,sigmask= -p $$; stty -a | grep -o -e -isig -e isig | head -1; python3 '"$rpdir/sigdisp.py"'; echo tick-a | tr a-z A-Z; sleep 3; echo tick-z | tr a-z A-Z"\x1b\r' 'WAIT TICK-A' 'SEND \x03' 'WAIT weir>' 'SEND repeat interval=50ms\x1b\r    print (Str.toUpper "again")\r    true\x1b\r' 'WAIT AGAIN' 'SEND repeat interval=100ms\x1b\r    print (Str.toUpper "tock")\r    Duration.sleep 5s\r    print (Str.toUpper "tock-end")\x1b\r' 'WAIT TOCK' 'SEND \x03' 'SLEEP 300' 'SEND \x03' 'WAIT weir>' 'SEND print (Str.toUpper "still-here")\r' 'WAIT STILL-HERE' 'SEND within\x1b\r    print (Str.toUpper "held-a")\runtil stopped\x1b\r' 'WAIT HELD-A' 'SEND \x03' 'WAIT weir>' 'SEND print (Str.toUpper "post-held")\r' 'WAIT POST-HELD' 'SEND \x04' 'SLEEP 500' | env HOME="$rph" XDG_CONFIG_HOME="$rph/c" XDG_DATA_HOME="$rph/d" XDG_STATE_HOME="$rph/s" XDG_CACHE_HOME="$rph/k" NO_COLOR=1 python3 "$ptyrun" 30 "$BIN")
+    tout=$(printf '%s\n' 'WAIT weir>' 'SEND repeat interval=100ms\x1b\r    sh -c "ps -o pid=,pgid=,tpgid=,sigmask= -p $$; stty -a | grep -o -e -isig -e isig | head -1; python3 '"$rpdir/sigdisp.py"'; echo tick-a | tr a-z A-Z; sleep 3; echo tick-z | tr a-z A-Z"\x1b\r' 'WAIT TICK-A' 'SEND \x03' 'WAIT weir>' 'SEND repeat interval=50ms\x1b\r    print (Str.toUpper "again")\r    true\x1b\r' 'WAIT AGAIN' 'SEND repeat interval=100ms\x1b\r    print (Str.toUpper "tock")\r    Duration.sleep 5s\r    print (Str.toUpper "tock-end")\x1b\r' 'WAIT TOCK' 'SEND \x03' 'SLEEP 300' 'SEND \x03' 'WAIT weir>' 'SEND print (Str.toUpper "still-here")\r' 'WAIT STILL-HERE' 'SEND within\x1b\r    print (Str.toUpper "held-a")\runtil stopped\x1b\r' 'WAIT HELD-A' 'SEND \x03' 'WAIT weir>' 'SEND print (Str.toUpper "post-held")\r' 'WAIT POST-HELD' 'SEND \x04' 'SLEEP 500' | env HOME="$rph" XDG_CONFIG_HOME="$rph/c" XDG_DATA_HOME="$rph/d" XDG_STATE_HOME="$rph/s" XDG_CACHE_HOME="$rph/k" NO_COLOR=1 python3 "$ptyrun" 30 "$BIN") || true
     echo "diag (repl repeat child): $(echo "$tout" | grep -aoE "b'([0-9]+ [0-9]+ [0-9]+ +[0-9a-f]+|-?isig|sigint [A-Za-z_.<> -]*)" | sed "s/^b'//" | tr '\n' ' ')"
     for want in "AGAIN" "STILL-HERE" "HELD-A" "POST-HELD" "EXIT 0"; do
         echo "$tout" | grep -qF "$want" || fail "repeat at the REPL: '$want' expected: $tout"
@@ -19234,7 +19234,7 @@ WEOF
     # the REPL's stop request sends it the SIGINT itself, and its death is the
     # stop [D:repl-stop-request]
     if command -v setsid >/dev/null 2>&1; then
-        tout=$(printf '%s\n' 'WAIT weir>' 'SEND repeat interval=100ms\x1b\r    setsid sh -c "echo sid-a | tr a-z A-Z; sleep 3; echo sid-z | tr a-z A-Z"\x1b\r' 'WAIT SID-A' 'SEND \x03' 'WAIT weir>' 'SEND print (Str.toUpper "sid-after")\r' 'WAIT SID-AFTER' 'SEND \x04' 'SLEEP 500' | env HOME="$rph" XDG_CONFIG_HOME="$rph/c" XDG_DATA_HOME="$rph/d" XDG_STATE_HOME="$rph/s" XDG_CACHE_HOME="$rph/k" NO_COLOR=1 python3 "$ptyrun" 15 "$BIN")
+        tout=$(printf '%s\n' 'WAIT weir>' 'SEND repeat interval=100ms\x1b\r    setsid sh -c "echo sid-a | tr a-z A-Z; sleep 3; echo sid-z | tr a-z A-Z"\x1b\r' 'WAIT SID-A' 'SEND \x03' 'WAIT weir>' 'SEND print (Str.toUpper "sid-after")\r' 'WAIT SID-AFTER' 'SEND \x04' 'SLEEP 500' | env HOME="$rph" XDG_CONFIG_HOME="$rph/c" XDG_DATA_HOME="$rph/d" XDG_STATE_HOME="$rph/s" XDG_CACHE_HOME="$rph/k" NO_COLOR=1 python3 "$ptyrun" 15 "$BIN") || true
         for want in "SID-AFTER" "EXIT 0"; do
             echo "$tout" | grep -qF "$want" || fail "repeat at the REPL, a child outside the terminal's group: '$want' expected: $tout"
         done
@@ -19359,4 +19359,37 @@ out=$(cd "$dbgdir" && "$BIN" check p.weir 2>&1) || fail "a debugging aid is a wa
 echo "e2e ok: debug aids (peek at its line, a break without a terminal skipped, check warns) [D:debug-aids]"
 rm -rf "$dbgdir"
 
+# ---- the usage-DX batch [D:dx-review-batch] --------------------------------
+dxdir=$(mktemp -d)
+rc=0; printf 'print 1\nfail "x"\nprint 2\n' | $BIN > "$dxdir/piped.out" 2>&1 || rc=$?
+[ "$rc" = "1" ] || fail "a piped session with a failed line exits 1, got $rc"
+grep -q "2" "$dxdir/piped.out" || fail "the lines after the failure still run: $(cat "$dxdir/piped.out")"
+rc=0; printf 'print 1\n' | $BIN > /dev/null 2>&1 || rc=$?
+[ "$rc" = "0" ] || fail "a clean piped session exits 0, got $rc"
+[ "$($BIN -e --raw '1 + 1')" = "2" ] || fail "-e --raw prints an int bare"
+[ "$($BIN -e --raw '1 > 0')" = "true" ] || fail "-e --raw prints a bool bare"
+out=$($BIN -e --raw '{| a = 1 |}' 2>&1) && fail "-e --raw still refuses a record: $out"
+expect "weir doc answers an operator" "boolean and, in an expression" "$($BIN doc '&&')"
+out=$($BIN doc Seq.filter 2>&1) && fail "a retired name is a miss: $out"
+expect "weir doc teaches a retired name as check does" "'Seq.where'" "$out"
+expect "weir doc --find takes words unquoted and leads with the name" "from json — " "$($BIN doc --find from json | head -1)"
+expect "weir doc --find reaches a bare builtin" "not — Boolean negation." "$($BIN doc --find negation | head -1)"
+printf 'let _p =\n    plan\n        File.appendText "x.txt" "a"\n' > "$dxdir/app.weir"
+out=$($BIN check "$dxdir/app.weir" 2>&1) && fail "an append inside a plan must refuse at check: $out"
+expect "a plan refuses an append at check" "'File.appendText' is refused inside 'plan'" "$out"
+cat > "$dxdir/a.test.weir" <<'WEOF'
+let line name ok = $"{{\"name\":\"{name}\",\"ok\":{ok}}}"
+match $WEIR_TEST_REPORT |> try with
+| Some r -> [line "one" "false"; line "two" "true"] |> File.write r
+| None -> ()
+exit 1
+WEOF
+printf 'print "fine"\n' > "$dxdir/b.test.weir"
+out=$($BIN test "$dxdir" --only one 2>&1) && fail "a failing case fails the run: $out"
+last_ok=$(echo "$out" | grep -n '^ok ' | tail -1 | cut -d: -f1)
+first_fail=$(echo "$out" | grep -n '^FAIL ' | head -1 | cut -d: -f1)
+[ -n "$last_ok" ] && [ -n "$first_fail" ] && [ "$last_ok" -lt "$first_fail" ] || fail "every failure prints after every pass: $out"
+expect "--only names a file that ran whole" "did not filter" "$out"
+rm -rf "$dxdir"
+echo "e2e ok: a piped session's exit code, -e --raw scalars, weir doc operators / retired names / --find, a plan's append at check, weir test failures last and the --only warning [D:dx-review-batch]"
 echo "e2e battery: all green"
