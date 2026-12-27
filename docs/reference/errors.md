@@ -2,8 +2,11 @@
 
 ## Check, then run
 
-`weir check` reports all diagnostics at once, each with a location
-and a code, without running anything. A missing command is a warning
+`weir check` reports its diagnostics at once, each with a location
+and a code, without running anything. A file whose first statement
+does not parse gets one more line ahead of them, with neither: `<file>:
+this does not look like a weir script — the first statement could not
+be parsed`. A missing command is a warning
 at check time (exit 0, so you can still edit scripts for tools you
 haven't installed) and an error at run time:
 
@@ -16,16 +19,19 @@ print $"run exits {r.exitCode}"
 ```
 
 `weir check --json` emits the same diagnostics as an array of
-`{file, line, col, endLine, endCol, severity, code, message}` — for
-editors, CI gates and agent loops.
+objects, for editors, CI gates and agent loops. Each has `file`,
+`line`, `col`, `severity`, `code` and `message`. `endLine` and
+`endCol` are there when the span is known, `related` when another
+site belongs to the error, and `fix` when weir knows the repair
+([tooling](../tooling.md#checking) has the keys and the codes).
 
 ## Which error you see
 
 ### At check time
 
-A line with several mistakes reports one error: the one at the
-furthest point the parser reached. So a later mistake can't hide an
-earlier one, and each broken statement reports its own.
+A statement with several mistakes reports one error: the one at the
+furthest point the parser reached. Each broken statement reports its
+own, so a mistake in one statement can't hide a mistake in another.
 
 The position is always a real spot in your file. A hint may replace
 the message but never moves the position. `check`, `check --json`
@@ -45,7 +51,8 @@ not at the first line of its block (`if`, `match`, `for`, `within`,
 | anything else | the start of the failing line |
 
 A failure inside a function reports the line in the function, then
-one `called from` line per call, innermost first:
+one `called from` line per call, innermost first. Past ten calls the
+rest are counted on a last line, `… N more`:
 
 ```text
 lib.weir:7:5: error: command failed with exit code 9: sh -c exit 9
@@ -80,8 +87,10 @@ Operations raise on failure. `|> try` / `|> try result` (or
 a `tryX` twin such as `Str.tryToInt`) turn a failure into a value.
 `|> orFail` turns an `Option`/`Result` back into a raise.
 
-A failing command raises when its output is read; a reifier makes the
-failure a value instead ([commands](commands.md#reifiers-and-chaining)).
+A failing command raises when its output is read. Three reifiers make
+the failure a value instead: `| complete`, `| succeeds` and
+`| exitCode`; the others still raise on a nonzero exit
+([commands](commands.md#reifiers-and-chaining)).
 Builtins raise with a location and a readable message
 (`File.read: no such file: …`).
 
@@ -91,7 +100,8 @@ block exits.
 
 ### `try`
 
-The expression twin of `| complete`:
+What `| complete` is for a command, `|> try` is for an expression:
+the failure as a value. A command takes the reifier, never `|> try`.
 
 - `e |> try` is `Option<'T>`: `Some value`, or `None` if `e` raised.
 - `e |> try result` is `Result<'T, string>`: `Ok value` or
@@ -114,8 +124,9 @@ The expression twin of `| complete`:
 
 ### `orFail`
 
-The inverse: a failed value becomes an error. Fail fast in helpers
-with `|> orFail`; decide at the boundary with `|> try result`.
+The inverse: a failed value becomes an error. A helper raises with
+`|> orFail`, and the caller that can act on the failure turns it back
+into a value with `|> try result`.
 
 - `e |> orFail` takes a `Result<'T, string>` or an `Option<'T>`: `Ok v`
   and `Some v` give `v`. Anything else is a check error naming both
@@ -148,7 +159,7 @@ A script's own union cases take precedence over the prelude's: a
 its own `Ok`, while a match on a `try result` value still sees
 `Result`'s cases.
 
-### Raise inside, decide at the edge
+### Where a failure becomes a value
 
 The two forms together are weir's way to write a sequence of steps
 that stops at the first failure. Inside, each step raises; the one
@@ -176,8 +187,7 @@ for id in ["2"; "9"; "x"] do
 and all three failures (a missing header, a bad number, an offset past
 the end) reach the one `Error why` arm. Matching on each step's
 `Result` in turn, or threading it through `Result.bind` and
-`Result.map`, gives the same answers with the steps buried in the
-plumbing. Prefer the shape above, and keep `Result` for the edge.
+`Result.map`, gives the same answers in more lines.
 
 **What sits under `try result` must be finite.** `try` evaluates
 everything to its left in full, a lazy sequence included, so a stream
@@ -198,8 +208,9 @@ for text in ["5"; "x"; "500"] do
     | Ok ids -> ids |> Seq.take 3 |> Seq.map (fun id -> $"event {id}") |> Seq.iter print
 ```
 
-Two cases are not a sequence that stops, and there a `Result` in hand
-is the right tool.
+Two cases are not a sequence of steps that stops at the first
+failure, and in both a `Result` in hand is the right tool: collecting
+every failure, and failures the caller tells apart.
 
 **Every failure, not the first.** To check a whole list and report
 all that is wrong, try each item, then split the outcomes:
@@ -245,17 +256,21 @@ for user in ["ada"; "root"; "bob"] do
 on a child process's failure:
 
 ```weir
-let r = sh -c "exit 3" | complete
-if r.exitCode <> 0 then print $"would exit {r.exitCode}"
+[
+    "let r = sh -c \"exit 3\" | complete"
+    "if r.exitCode <> 0 then exit r.exitCode"
+] |> File.write "ref-exit.weir"
+
+let outer = weir ref-exit.weir | complete
+print $"the script exits {outer.exitCode}"
 ```
 
 ## `Log` and log levels
 
 `Log.trace`/`debug`/`info`/`warn` write levelled diagnostics to
 stderr; `WEIR_LOG` sets the level for one run (`off` silences them).
-There is deliberately no `Log.error`, because an error message should
-never be hidden by an environment variable. For a message that must
-always appear, use `printerr`; to stop, use `fail`. Stdout is exactly
+There is no `Log.error`: a log level can be silenced. For a message
+that must always appear, use `printerr`; to stop, use `fail`. Stdout is exactly
 the same at every log level:
 
 ```weir
@@ -268,5 +283,5 @@ within env e
 
 Warnings never stop a run; they point out a likely mistake and carry
 on. Examples are a missing command at check time, `>` passed as a
-literal argv word, and `;` in a command line. Each warning says what
-to use instead.
+literal argv word, and `;` in a command line. A warning about a
+spelling says what to write instead.

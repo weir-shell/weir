@@ -1,0 +1,53 @@
+#!/usr/bin/env weir
+// Every `Module.member` the reference names in its prose exists. A fenced
+// block is run by ci/skill-doc.sh; a name inside a sentence is checked by
+// nothing else, and one that does not exist sends the reader to a
+// member weir does not have.
+//
+//   weir ci/doc-members.weir        (from the repo root; the weir on PATH)
+
+type Member = { name: string }
+type Module = { name: string; members: seq<Member> }
+type Reference = { modules: seq<Module> }
+
+// names the pages mention to say they do not exist, or that are retired
+let absent = ["Log.error"; "Seq.filter"; "Seq.toList"; "Seq.flatMap"]
+
+// forms that read as a member and are documented as forms
+let forms = ["Args.load"; "Env.load"]
+
+let reference = weir docs-json |> from json Reference
+let known =
+    reference.modules
+    |> Seq.collect (fun m -> m.members |> Seq.map (fun mem -> $"{m.name}.{mem.name}"))
+    |> Seq.freeze
+let moduleNames = reference.modules |> Seq.map (fun m -> m.name) |> Seq.freeze
+
+// the lines of a page outside its fenced blocks, with their numbers
+let prose path =
+    let step (inFence, kept) (n, line) =
+        if Str.startsWith "```" (Str.trim line) then (not inFence, kept)
+        elif inFence then (inFence, kept)
+        else (inFence, Seq.append kept [(n, line)] |> Seq.freeze)
+    let (_, kept) = File.read path |> Seq.indexed |> Seq.fold step (false, [])
+    kept
+
+let named line =
+    Str.rmatchAll @"`([^`]+)`" line
+    |> Seq.collect (fun span -> Str.rmatchAll @"\b([A-Z][A-Za-z]+)\.([a-z][A-Za-z0-9]*)" (Seq.head span))
+    |> Seq.map (fun groups -> (Seq.item 0 groups, Seq.item 1 groups))
+
+let unknown m full = Seq.contains m moduleNames && not (Seq.contains full known) && not (Seq.contains full absent) && not (Seq.contains full forms)
+
+let missingIn path =
+    prose path
+    |> Seq.collect (fun (n, line) ->
+        named line
+        |> Seq.where (fun (m, mem) -> unknown m $"{m}.{mem}")
+        |> Seq.map (fun (m, mem) -> $"{path}:{n + 1}: `{m}.{mem}` is not a member of {m}"))
+    |> Seq.freeze
+
+let missing = Path.glob "docs/reference/*.md" |> Seq.collect missingIn |> Seq.freeze
+missing |> Seq.iter printerr
+if not (Seq.isEmpty missing) then fail $"{Seq.length missing} name(s) in the reference's prose do not exist"
+print $"ok: every Module.member named in docs/reference prose exists"

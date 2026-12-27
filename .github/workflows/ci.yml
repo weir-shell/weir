@@ -210,6 +210,8 @@ jobs:
         run: mkdir -p ~/.local/bin && install -m 755 "$RUNNER_TEMP/weir-bin/weir" ~/.local/bin/weir && ./ci/check-fresh.sh
       - name: decision-key check
         run: ~/.local/bin/weir ci/decision-keys.weir
+      - name: the reference names only members that exist
+        run: PATH="$HOME/.local/bin:$PATH" weir ci/doc-members.weir
 
       - name: release-published check
         run: ~/.local/bin/weir ci/release-published.weir

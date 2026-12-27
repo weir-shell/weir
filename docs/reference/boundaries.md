@@ -3,7 +3,9 @@
 Command-line arguments and environment variables load the same way:
 declare a record, load it once, and use the typed values from then
 on. Loading is strict and reports every problem at once, in a single
-error, before the script does anything.
+error, before anything after the load runs. What a script does above
+its load has already happened, which is why the load
+[comes first](#argsload).
 
 ## `Args.load`
 

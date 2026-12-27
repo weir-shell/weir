@@ -73,12 +73,21 @@ Data is read with `from` (`csv`, `json`, `jsonl`, `node`, `table`, `toml`, `xml`
 These words are special only in those positions; anywhere else they are
 ordinary names.
 
-`pure`, `readonly` and `plan` each start their own indented block. Code in a
-`pure` block may have no effects at all; code in a `readonly` block may
-read (files, the environment, the clock, HTTP GETs) but change nothing;
-a `plan` block runs its reads and captures its file and HTTP changes as a
-`Plan` to preview, compare or apply. `pure` also marks a function:
-`let pure f x = …`. None of them goes after `within`.
+`pure`, `readonly` and `plan` each head an indented block, or one
+expression on the same line (`pure 1 + 1`). None of them goes after
+`within`. `weir check` enforces each:
+
+- `pure`: the code must have no effects: no file, environment, command,
+  network, clock or console. Raising with `fail` or `orFail` is allowed.
+  A call the checker cannot see into (a function parameter, a field
+  that holds a function) counts as an effect. `pure` also marks a
+  function: `let pure f x = …`.
+- `readonly`: the code may read (files, the environment, the clock,
+  requests with the methods GET, HEAD, OPTIONS and QUERY) and must
+  change nothing outside the program: no file write, command, `cd`,
+  console output or other request.
+- `plan`: the block runs its reads and records its file and HTTP
+  changes as a `Plan` to preview, compare or apply.
 <!-- keywords:end -->
 
 `rec` and `mutable` have no meaning. They're reserved so F# habit gets
@@ -334,6 +343,7 @@ These are all of weir's sigils:
 |---|---|---|
 | `$name` | command argv | splice a binding as exactly one argv word |
 | `$@xs` | command argv | splat a seq: N elements become N words |
+| `$*xs` | command argv | join a seq into one word, its elements separated by line breaks |
 | `$(...)` | expression | capture a command chain's output |
 | `$e(...)` | expression | the same, under the env overlay bound to `e` |
 | `^cmd` / `^$name` | command name | always run an external program: one named literally, or by a `$`-spliced value |
@@ -357,14 +367,16 @@ prompt (runs immediately).
 | directive | purpose | context |
 |---|---|---|
 | `#sig` | bind a command signature file | script file, read at check time |
+| `#weir` | the oldest weir release the file runs on (`#weir 0.0.117`); an older weir refuses the file at that line | script or module file, read at check time |
 | `#init` | marks the file as the init file; its required first line | init.weir, read once at startup |
 | `#session` | session settings: cwd, env, log level, echo cap, prompt | init.weir, read once at startup |
 | `#alias` | a command alias (`#alias k = kubectl`) | init.weir (also works at the prompt) |
 | `#help` | the directives, the modules, one member's doc | REPL prompt, runs now |
 | `#find` | fuzzy help search (fzf + live preview; substring fallback) | REPL prompt, runs now |
-| `#echo` | how many elements of a lazy seq the REPL echoes | REPL prompt, runs now |
+| `#echo` | how many elements of a lazy seq the REPL echoes: `#echo 20`, `#echo all` for no limit, `#echo` alone to show it (default 100) | REPL prompt, runs now |
 | `#types` | show types in the REPL echo (`#types on`/`off`; default off) | REPL prompt, runs now |
-| `#infer` | draft named types from a JSON/YAML sample | REPL prompt, runs now |
+| `#infer` | draft named types from a sample: JSON, JSON lines, YAML, a table or CSV | REPL prompt, runs now |
+| `#keys` | the editor's key bindings | REPL prompt, runs now |
 | `#save` | distill the session to a runnable script | REPL prompt, runs now |
 | `#history` | show history (`#history` all, `#history N` last N); prints the file path | REPL prompt, runs now |
 | `#quit` | leave the REPL | REPL prompt, runs now |

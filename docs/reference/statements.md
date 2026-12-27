@@ -44,8 +44,8 @@ an argument.
 ### Lets and brackets
 
 An indented `let` ends at the next line with the same indentation.
-An open bracket keeps the statement going, but the closing bracket
-must not be at column 0 while the statement is unfinished:
+An open bracket keeps the statement going until it closes, wherever
+the closing bracket sits:
 
 ```weir
 let xs = [
@@ -58,12 +58,12 @@ print $"{xs |> Seq.length}"
 
 ### Literal blocks
 
-A line ending in `yaml` or a heredoc marker (`<<<`, `$<<<`, `$$<<<`)
+A line ending in `yaml` or a text-block marker (`<<<`, `$<<<`, `$$<<<`)
 opens a block. The indented lines below are the literal's content, not
 statements; the first less-indented line ends it. A marker with no
 indented block below is an error naming the marker.
 
-Heredocs are covered in [Lexical](lexical.md#strings); the `yaml`
+Text blocks are covered in [Lexical](lexical.md#strings); the `yaml`
 template in [the guide](../GUIDE.md#commands-and-processes) and
 [Adapters](adapters.md).
 
@@ -78,8 +78,8 @@ motd |> Seq.iter print
 
 Lines at the same indentation inside a block run in order. Each one
 except the last must be unit, and the last expression is the block's
-value. A check before the result, such as `if … then fail …`, works
-as you would expect:
+value. A check before the result, such as `if … then fail …`, is unit,
+so it may come first:
 
 ```weir
 type Target = { Name: string }
@@ -96,8 +96,9 @@ print target.Name
 
 `;` puts several statements on one line. After an `if` or `match`,
 everything following the `;` still belongs to the body, as if it were
-an indented block. Both statements below are in the then-branch, so
-nothing prints:
+an indented block. Both statements on the first line below are in the
+then-branch, so neither prints; the next line is its own statement
+(the script prints `after`):
 
 ```weir
 if 1 > 2 then print "a" ; print "b"
@@ -182,7 +183,12 @@ squares |> Seq.map show |> print
 
 ## Declarations
 
-`type` and `module` are statements too; `import` must come first in
-the file. A file that starts with `module` is a module: it contains
-only declarations, can be imported, and cannot be run. Directives
-(`#sig`) go at the top of the file and are read at check time.
+`type`, `module` and `import` are statements too. An `import` usually
+opens the file; a later one works, and its alias is usable from that
+line down ([Modules](modules.md)). A file that starts with `module` is
+a module: it contains only declarations, can be imported, and cannot
+be run. Directives go at the top of the file and are read at check
+time: `#sig <tool>` turns on a command signature
+([tooling](../tooling.md#command-signatures)), and `#weir 0.0.117`
+names the oldest weir release the file runs on. An older weir refuses
+the file at that line, at check, at run and at import.

@@ -13,7 +13,7 @@ print $"{s} and {[1; 2; 3]}"
 ```
 
 ```weir-error
-print $"{fun x -> x}" // 'a1 -> 'a1 cannot be shown (functions never render)
+print $"{fun x -> x}" // 'a -> 'a cannot be shown (functions never render)
 ```
 
 `{{` and `}}` are literal braces. A comment cannot go inside a hole.
@@ -52,7 +52,8 @@ for a `Secret`, which `show` masks as `***` while interpolation
 refuses it.
 
 Rendering is meant for reading, not for exchanging data: strings
-inside rendered structures are quoted, and long seqs are truncated.
+inside rendered structures are quoted, and a seq shows its first 20
+elements, then `...`.
 Use `print` for raw output and `to json` for data other programs
 will read.
 
