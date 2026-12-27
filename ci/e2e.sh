@@ -2444,7 +2444,7 @@ cat "anything"
 WEOF
 rc=0; errout=$($BIN "$svdir/shadow.weir" 2>&1) || rc=$?
 [ $rc -ne 0 ] || fail "shadowed cat must not run the binary"
-echo "$errout" | grep -qF "not a function" || fail "expected an application type error: $errout"
+echo "$errout" | grep -qF "'cat' is bound here to a int value, not the cat program — run that with ^cat" || fail "a binding applied like the program it hides must say so: $errout"
 echo "e2e ok: script bindings shadow PATH commands (per-statement resolver)"
 
 out=$($BIN -e '$(^cat /etc/hosts) |> Seq.length')
