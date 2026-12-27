@@ -138,9 +138,9 @@ and LoadedModule = {
     AbsPath: string
     TypeDefs: (string * TypeDef) list
     Members: (string * Scheme) list
-    // unsigned members [D:module-signatures]: never resolvable from an
-    // importer — carried so the import-of-private error can suggest
-    // the signature to add (type included)
+    // unexported members [D:pub-let]: never resolvable from an
+    // importer — carried so the import-of-private error can name
+    // the type the 'pub let' pins
     PrivateMembers: (string * Scheme) list
     // a private type's name, or a private union's case -> its type
     // [D:pub-types]
@@ -152,7 +152,7 @@ and LoadedModule = {
     // carries the segment table, so a capability inside a module can
     // name its own file:line:col like any diagnostic
     Body: (LogicalLine * CheckedStmt) list
-    // each signed member's /// doc, read from its signature [D:module-signatures]
+    // each exported member's /// doc, read from its `pub let` [D:pub-let]
     MemberDocs: Map<string, string list>
     // the /// run above the `module` line [D:module-doc]
     ModuleDoc: string list
@@ -504,10 +504,9 @@ let discardError (ty: Ty) : string option =
 // physical spans computed inside. Every consumer (runner, REPL, -e,
 // check/LSP, the oracle mirror) calls this and only renders.
 
-// a module member signature [D:module-signatures] — the export
-// declaration. Line/Col are the sig's own physical site (mismatch and
-// orphan errors name it); Scheme is the sig type generalized (the
-// paired implementation's check refines its Cs).
+// an exported member's signature [D:pub-let] — what its `pub let` pins
+// spell. Line/Col are the member's own physical site; Scheme is the
+// pinned type generalized (the body's check refines its Cs).
 type MemberSig = {
     Ty: Ty
     Scheme: Scheme
@@ -515,14 +514,12 @@ type MemberSig = {
     Col: int
 }
 
-// the module-signature context a module check threads [D:module-signatures]:
-// None = script/REPL/-e, where the form refuses with the teaching.
-// Pending = declared, not yet implemented; Signed = every name ever
-// signed (re-implementation guard); Implemented = every module-own
-// binder so far (the sig-after-impl guard); SigLines = each signature's
-// line, where its /// doc lives (one doc home).
+// the export context a module check threads [D:pub-let]: None =
+// script/REPL/-e, where `pub` refuses with the teaching. Signed = every
+// exported name (the defined-once guard); Implemented = every module-own
+// binder so far; SigLines = each exported member's line, where its ///
+// doc lives.
 type SigContext = {
-    Pending: Map<string, MemberSig>
     Signed: Set<string>
     Implemented: Set<string>
     SigLines: Map<string, int>
@@ -530,7 +527,6 @@ type SigContext = {
 
 module SigContext =
     let empty = {
-        Pending = Map.empty
         Signed = Set.empty
         Implemented = Set.empty
         SigLines = Map.empty
@@ -547,9 +543,6 @@ type CheckedKind =
     | KModule of name: string option * kwSpan: Span
     // a resolved import [D:modules-v1] — its Env merge already applied
     | KImport of LoadedModule
-    // a member signature [D:module-signatures] — binds nothing yet; the
-    // caller pairs it with its implementation (and errors the orphan)
-    | KSig of name: string * decl: MemberSig
 
 [<RequireQualifiedAccess>]
 type StmtTag =
@@ -585,8 +578,7 @@ type CheckedStatement = {
     Kind: CheckedKind
     Env: TypeEnv // the env AFTER this statement (bindings added)
     Warnings: (int * int * string) list // physical line, col, message
-    // a `pub let` is its own signature [D:pub-let]: the member it
-    // exports, where a signature line would have come before it
+    // a `pub let` is its own signature [D:pub-let]: the member it exports
     Export: MemberSig option
 }
 
@@ -1522,51 +1514,35 @@ let rec private checkStatementCore
                         Export = None
                     })
         | Ok(SSig(name, ty, nameSpan)) ->
-            let sigErr msg = Error(typedAt StmtTag.Let nameSpan msg)
+            // a signature line exports nothing [D:pub-let]: the teaching
+            // spells the `pub let` it becomes
+            let rec split (t: Ty) =
+                match t with
+                | TFun(a, r) ->
+                    let ps, res = split r
+                    a :: ps, res
+                | t -> [], t
 
-            match sigCtx with
-            | None ->
-                // scripts infer [D:module-signatures] — the API-surface rule
-                // is a module rule; a script's lets need no export marker
-                sigErr
-                    $"signatures belong to module APIs — scripts infer: drop the signature (let {name} = …), or move this into a module"
-            | Some sc ->
-                match Check.checkBinderName nameSpan name with
-                | Error terr -> Error(typed StmtTag.Let terr)
-                | Ok() ->
-                    if Map.containsKey name sc.Pending then
-                        sigErr $"duplicate signature for '{name}'"
-                    elif Set.contains name sc.Signed then
-                        sigErr $"'{name}' already has a signature and an implementation — one signature per member"
-                    elif Set.contains name sc.Implemented then
-                        sigErr
-                            $"the signature for '{name}' comes after its implementation — declare the signature above it"
-                    else
-                        match Check.validateSigTy tenv nameSpan ty with
-                        | Error terr -> Error(typed StmtTag.Let terr)
-                        | Ok(tenv', ty) when not (privateTypesIn tenv' ty).IsEmpty ->
-                            let t = privateTypesIn tenv' ty |> List.head
+            let ps, res = split ty
 
-                            sigErr
-                                $"the signature of '{name}' names the private type '{t}' — write 'pub type {t}' to export it, or keep it out of the signature"
-                        | Ok(tenv', ty) ->
-                            let line, col = translate ll nameSpan.Start.Col
+            let pin (t: Ty) =
+                match t with
+                | TFun _ -> $"({formatTy t})"
+                | t -> formatTy t
 
-                            Ok {
-                                Kind =
-                                    KSig(
-                                        name,
-                                        {
-                                            Ty = ty
-                                            Scheme = generalize ty
-                                            Line = line
-                                            Col = col
-                                        }
-                                    )
-                                Env = tenv'
-                                Warnings = []
-                                Export = None
-                            }
+            let head =
+                ps
+                |> List.mapi (fun i t -> if t = TUnit then " ()" else $" (a{i + 1}: {pin t})")
+                |> String.concat ""
+
+            let msg =
+                match sigCtx with
+                | Some _ ->
+                    $"'let {name} : …' exports nothing — a member exports with 'pub let', its pins spelling the type: write 'pub let {name}{head} : {formatTy res} = …' where '{name}' is defined"
+                | None ->
+                    $"'let {name} : …' binds nothing — a script infers its types: drop the line, or pin the binding itself (let {name}{head} : {formatTy res} = …)"
+
+            Error(typedAt StmtTag.Let nameSpan msg)
         | Ok(SLetPat({ PKind = PWildcard } as pat, _)) when gateExprs ->
             // a bare `_` binder discards anonymously — binding is how
             // weir silences raise-on-nonzero, so the discard gets a name
@@ -1579,29 +1555,17 @@ let rec private checkStatementCore
                     "a bare '_' binder discards its value anonymously — name the discard (let _r = …) so the intent survives a grep"
             )
         | Ok(SLetPat(pat, e)) ->
-            // a destructuring let cannot implement a signature
-            // [D:module-signatures] — pairing is by the plain name
-            let sigClash =
+            // a destructuring let cannot rebind an exported member
+            // [D:pub-let] — the export keeps the first definition
+            let exported =
                 sigCtx
                 |> Option.bind (fun sc ->
-                    let rec patVars (p: Pattern) =
-                        match p.PKind with
-                        | PVar n -> [ n ]
-                        | PTuple ps -> ps |> List.collect patVars
-                        | PRecord fields -> fields |> List.map snd |> List.collect patVars
-                        | PCase(_, Some inner, _) -> patVars inner
-                        | _ -> []
+                    Check.patNameSpans pat |> List.tryFind (fun (n, _) -> Set.contains n sc.Signed))
 
-                    patVars pat
-                    |> List.tryFind (fun n -> Map.containsKey n sc.Pending || Set.contains n sc.Signed))
-
-            match sigClash with
-            | Some n ->
+            match exported with
+            | Some(n, span) ->
                 Error(
-                    typedAt
-                        StmtTag.LetPat
-                        pat.PSpan
-                        $"'{n}' has a signature, and a signature pairs with a plain implementation — write 'let {n} … = …'"
+                    typedAt StmtTag.LetPat span $"'{n}' is already exported above — an exported member is defined once"
                 )
             | None ->
                 // anonymous adapter shapes persist their defs [D:anon-records]
@@ -1649,10 +1613,6 @@ let rec private checkStatementCore
                         pubErr
                             nameSpan
                             $"'pub' exports a module's member, and this is not a module — write 'let {name} …'"
-                    | Some sc when Map.containsKey name sc.Pending ->
-                        pubErr
-                            nameSpan
-                            $"'{name}' has a signature line, which already exports it — drop 'pub', or drop the signature line"
                     | Some sc when Set.contains name sc.Signed || Set.contains name sc.Implemented ->
                         pubErr nameSpan $"'{name}' is already defined above — an exported member is defined once"
                     | Some _ ->
@@ -1700,16 +1660,11 @@ let rec private checkStatementCore
                     | Some(_, tenv') -> tenv'
                     | None -> tenv
 
-                match
-                    export
-                    |> Option.orElse (sigCtx |> Option.bind (fun sc -> Map.tryFind name sc.Pending))
-                with
+                match export with
                 | Some sd ->
-                    // check-against-sig [D:module-signatures]: the signature's
-                    // types flow into the implementation's checking; the
-                    // exported scheme is the signature's (plus the
-                    // implementation's constraint residue)
-                    // the signature line rides as related [D:diagnostic-tags]
+                    // check-against-sig [D:pub-let]: the pinned types flow
+                    // into the body's checking; the exported scheme is the
+                    // pins' (plus the body's constraint residue)
                     let sigErrAt (span: Span) msg =
                         Error {
                             typedAt StmtTag.Let span msg with
@@ -1723,7 +1678,7 @@ let rec private checkStatementCore
                         | Error(Check.SigBody terr) -> typedOrMissing StmtTag.Let terr
                         | Error(Check.SigShape(implTy, span)) ->
                             // a body ending in a command returns its output
-                            // where the signature says unit [D:module-signatures]
+                            // where the signature says unit [D:pub-let]
                             let rec result (t: Ty) =
                                 match t with
                                 | TFun(_, r) -> result r
@@ -1776,14 +1731,14 @@ let rec private checkStatementCore
                 | None ->
                     match sigCtx with
                     | Some sc when Set.contains name sc.Signed ->
-                        // paired already — a second implementation would let the
+                        // exported already — a second definition would let the
                         // last binding win at replay while the export keeps the
-                        // signature's, so the split is refused
+                        // first's, so the split is refused
                         Error(
                             typedAt
                                 StmtTag.Let
                                 nameSpan
-                                $"'{name}' already implements its signature — one implementation per signed member"
+                                $"'{name}' is already exported above — an exported member is defined once"
                         )
                     | _ ->
                         match
@@ -2137,7 +2092,6 @@ let checkStatement
             | KExpr te -> Some(te, StmtTag.Expr)
             | KType(_, Some(_, te)) -> Some(te, StmtTag.Type)
             | KType _
-            | KSig _
             | KModule _
             | KImport _ -> None
 
@@ -2208,8 +2162,7 @@ let checkStatement
 
 // ---- unused bindings [D:unused-bindings]: whole-file threading ------------
 // The check is a whole-file judgement (a binder's readers may sit any
-// number of statements later), so it applies post-fold — beside the
-// missing-implementation check — in every consumer that folds a complete file:
+// number of statements later), so it applies post-fold in every consumer that folds a complete file:
 // analyzeLines (check / --can / LSP), the runner's check phase, the
 // module loader, and the fidelity mirror. Per-statement consumers
 // (REPL, -e, Complete) never see it. An errored statement poisons the
@@ -2320,7 +2273,6 @@ type UnusedTracker() =
         | KCmd te
         | KExpr te -> usage te
         | KType _
-        | KSig _
         | KModule _
         | KImport _ -> ()
         | KLet(name, _, te) ->
@@ -2332,8 +2284,8 @@ type UnusedTracker() =
             for n, sp in Check.patNameSpans pat do
                 this.Binder ll n sp.Start.Col sp.End.Col
 
-    /// end of file: every still-unread binder errors — signed module
-    /// members exempt (the signature is the use); an unsigned module
+    /// end of file: every still-unread binder errors — exported module
+    /// members exempt (the export is the use); an unexported module
     /// member unread at home is dead private code
     member _.Flush (signedNames: Set<string>) (isModule: bool) : UnusedFinding list =
         if poisoned then
@@ -2348,7 +2300,7 @@ type UnusedTracker() =
                             UEndCol = e
                             UMessage =
                                 if isModule then
-                                    $"'{name}' is not used in this module — an unsigned member is private, so only the module and its test file can read it: use it, export it with a signature line or 'pub let', or name it '_{name}'"
+                                    $"'{name}' is not used in this module — an unexported member is private, so only the module and its test file can read it: use it, export it with 'pub let', or name it '_{name}'"
                                 else
                                     plainMsg name
                             URelated = []
@@ -2433,7 +2385,6 @@ type ReenumTracker() =
     member _.Feed (ll: LogicalLine) (chk: CheckedStatement) =
         match chk.Kind with
         | KType _
-        | KSig _
         | KModule _
         | KImport _ -> ()
         | KLet(name, _, te) ->
@@ -2539,7 +2490,6 @@ type TempDirTracker() =
     member _.Feed (ll: LogicalLine) (chk: CheckedStatement) =
         match chk.Kind with
         | KType _
-        | KSig _
         | KModule _
         | KImport _ -> ()
         | KLet(name, _, te) ->

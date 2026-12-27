@@ -8168,8 +8168,8 @@ let validatedTypeTests =
 
             withFiles
                 [
-                    "mail.weir", emailModule @ [ "let mk : string -> Email"; "let mk s = Email s" ]
-                    "ok.weir", emailModule @ [ "let mk : string -> Email"; "let mk s = Email.create s" ]
+                    "mail.weir", emailModule @ [ "pub let mk (s: string) : Email = Email s" ]
+                    "ok.weir", emailModule @ [ "pub let mk (s: string) : Email = Email.create s" ]
                     "use.weir", [ "import \"./ok.weir\" as Mail"; "let e = Mail.Email \"a@b\"" ]
                 ]
                 (fun td ->
@@ -8207,12 +8207,7 @@ let validatedTypeTests =
                 [
                     "m.weir",
                     dirModule
-                    @ [
-                        "let raw : Dir -> string"
-                        "let raw d ="
-                        "    match d with"
-                        "    | Dir s -> s"
-                    ]
+                    @ [ "pub let raw (d: Dir) : string ="; "    match d with"; "    | Dir s -> s" ]
                     "use.weir",
                     [
                         "import \"./m.weir\" as M"
@@ -8238,7 +8233,7 @@ let validatedTypeTests =
         test "importing a file whose module name is lowercase reports the name, as checking the file does" {
             withFiles
                 [
-                    "low.weir", [ "module lower"; "let a : int"; "let a = 1" ]
+                    "low.weir", [ "module lower"; "pub let a : int = 1" ]
                     "use.weir", [ "import \"./low.weir\" as L"; "print $\"{L.a}\"" ]
                 ]
                 (fun td ->
@@ -8752,8 +8747,7 @@ let validatedTypeTests =
                     emailModule
                     @ [
                         "pub type Contact = { name: string; email: Email }"
-                        "let mk : string -> Email"
-                        "let mk s = Email.create s"
+                        "pub let mk (s: string) : Email = Email.create s"
                     ]
                     "use.weir",
                     [
@@ -8912,11 +8906,9 @@ let qualifiedTypeNameTests =
         "    | Circle of int"
         "    | Square of int"
         ""
-        "let make : string -> LangDefaults"
-        "let make s = { symbol = s }"
+        "pub let make (s: string) : LangDefaults = { symbol = s }"
         ""
-        "let area : Shape -> int"
-        "let area s ="
+        "pub let area (s: Shape) : int ="
         "    match s with"
         "    | Circle r -> r * 3"
         "    | Square w -> w * w"
@@ -8931,8 +8923,7 @@ let qualifiedTypeNameTests =
         "    | Circle of int"
         "    | Tri of int"
         ""
-        "let make : string -> LangDefaults"
-        "let make s = { symbol = s; style = \"bold\" }"
+        "pub let make (s: string) : LangDefaults = { symbol = s; style = \"bold\" }"
     ]
 
     let both = [ "import \"a.weir\" as A"; "import \"b.weir\" as B" ]
@@ -8974,10 +8965,8 @@ let qualifiedTypeNameTests =
                         "pub type Pick ="
                         "    | First of A.LangDefaults"
                         "    | Second of B.LangDefaults"
-                        "let pair : string -> Both"
-                        "let pair s = { a = A.make s; b = [ B.make s ] }"
-                        "let name : B.Shape -> string"
-                        "let name s ="
+                        "pub let pair (s: string) : Both = { a = A.make s; b = [ B.make s ] }"
+                        "pub let name (s: B.Shape) : string ="
                         "    match s with"
                         "    | Circle r -> $\"c{r}\""
                         "    | Tri t -> $\"t{t}\""
@@ -9024,10 +9013,7 @@ let qualifiedTypeNameTests =
                 [
                     "lit.weir", both @ [ "let x = LangDefaults { symbol = \"a\" }"; "print x.symbol" ]
                     "slot.weir", both @ [ "let x = [\"{}\"] |> from json LangDefaults"; "print x.symbol" ]
-                    "sig.weir",
-                    [ "module S" ]
-                    @ both
-                    @ [ "let f : LangDefaults -> string"; "let f d = d.symbol" ]
+                    "sig.weir", [ "module S" ] @ both @ [ "pub let f (d: LangDefaults) : string = d.symbol" ]
                     "field.weir", [ "module F" ] @ both @ [ "pub type W = { d: LangDefaults }" ]
                     "load.weir", both @ [ "let e = Env.load LangDefaults"; "print e.symbol" ]
                 ]
@@ -9051,8 +9037,7 @@ let qualifiedTypeNameTests =
                     [
                         "module S"
                         "import \"a.weir\" as A"
-                        "let f : LangDefaults -> A.LangDefaults"
-                        "let f d = d"
+                        "pub let f (d: LangDefaults) : A.LangDefaults = d"
                     ]
                 ]
                 (fun td ->
@@ -9066,25 +9051,21 @@ let qualifiedTypeNameTests =
                     [
                         "module A"
                         "pub type Cfg = { name: string }"
-                        "let mk : string -> Cfg"
-                        "let mk s = { name = s }"
+                        "pub let mk (s: string) : Cfg = { name = s }"
                     ]
                     "b.weir",
                     [
                         "module B"
                         "pub type Cfg = { name: string }"
-                        "let mk : string -> Cfg"
-                        "let mk s = { name = s }"
+                        "pub let mk (s: string) : Cfg = { name = s }"
                     ]
                     "eq.weir", both @ [ "let same = A.mk \"x\" == B.mk \"x\""; "print $\"{same}\"" ]
                     "arg.weir",
                     [ "module G" ]
                     @ both
                     @ [
-                        "let f : A.Cfg -> string"
-                        "let f c = c.name"
-                        "let g : unit -> string"
-                        "let g () = f (B.mk \"x\")"
+                        "pub let f (c: A.Cfg) : string = c.name"
+                        "pub let g () : string = f (B.mk \"x\")"
                     ]
                     "lit.weir", both @ [ "let c = { name = \"x\" }"; "print c.name" ]
                     "ok.weir", both @ [ "let c = B.Cfg { name = \"x\" }"; "print $\"{c == B.mk \"x\"}\"" ]
@@ -9119,8 +9100,7 @@ let qualifiedTypeNameTests =
                     @ both
                     @ [
                         "pub type Both = { a: A.LangDefaults; b: B.LangDefaults }"
-                        "let pair : string -> Both"
-                        "let pair s = { a = A.make s; b = B.make s }"
+                        "pub let pair (s: string) : Both = { a = A.make s; b = B.make s }"
                     ]
                     "only.weir",
                     [
@@ -9249,13 +9229,11 @@ let pubTypeTests =
         "type Hidden = { x: int }"
         "type Mode = Fast | Slow"
         "pub type Shade = Dark | Light"
-        "let make : string -> Case"
-        "let make name ="
+        "pub let make (name: string) : Case ="
         "    let h = { x = 3 }"
         "    let _m = Fast"
         "    { name = name; n = h.x }"
-        "let shade : unit -> Shade"
-        "let shade () = Dark"
+        "pub let shade () : Shade = Dark"
     ]
 
     let using (lines: string list) = [ "m.weir", m; "use.weir", "import \"./m.weir\" as M" :: lines ]
@@ -9300,15 +9278,14 @@ let pubTypeTests =
                     "'M.Fast' is a case of the private type 'Mode' — write 'pub type Mode' in the module to export it"
                     "a case")
         }
-        test "a signature naming a private type refuses at the signature" {
+        test "a pub let naming a private type refuses at the member" {
             withFiles
                 [
                     "l.weir",
                     [
                         "module L"
                         "type Hidden = { x: int }"
-                        "let make : int -> seq<Option<Hidden>>"
-                        "let make n = [ Some { x = n } ]"
+                        "pub let make (n: int) : seq<Option<Hidden>> = [ Some { x = n } ]"
                     ]
                 ]
                 (fun td ->
@@ -9321,7 +9298,7 @@ let pubTypeTests =
                             "the signature of 'make' names the private type 'Hidden' — write 'pub type Hidden' to export it, or keep it out of the signature"
                             "the teaching"
 
-                        Expect.equal (d.Line, d.Col) (3, 5) "at the member's name"
+                        Expect.equal (d.Line, d.Col) (3, 9) "at the member's name"
                     | [] -> failtest "the signature must refuse")
         }
         test "a pub type holding a private type refuses, in a field and in a case payload" {
@@ -9356,8 +9333,7 @@ let pubTypeTests =
                         "/// a tagged shape"
                         "[<Tag \"kind\">]"
                         "pub type K = A of {| x: int |} | B of {| y: int |}"
-                        "let read : seq<string> -> K"
-                        "let read lines = lines |> from json K"
+                        "pub let read (lines: seq<string>) : K = lines |> from json K"
                     ]
                     "use.weir",
                     [

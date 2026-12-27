@@ -381,7 +381,7 @@ let lockfileConfinementTests =
 
                 try
                     let modP = System.IO.Path.Combine(dir, "mod.weir")
-                    System.IO.File.WriteAllLines(modP, [ "module M"; "let f : int -> int"; "let f x = x + 1" ])
+                    System.IO.File.WriteAllLines(modP, [ "module M"; "pub let f (x: int) : int = x + 1" ])
                     let mainP = System.IO.Path.Combine(dir, "main.weir")
                     System.IO.File.WriteAllLines(mainP, [ "import \"./mod.weir\" as M"; "print (show (M.f 1))" ])
                     System.IO.File.SetUnixFileMode(modP, System.IO.UnixFileMode.None)
@@ -948,7 +948,7 @@ let vendorClosureTests =
             "\n"
             ([ $"module {name}"; "" ]
              @ imports
-             @ [ ""; "/// x"; "let f : int -> int"; ""; "let f x = x" ])
+             @ [ ""; "/// x"; "pub let f (x: int) : int = x" ])
 
     let sha (c: char) = System.String(c, 64)
 
@@ -1120,7 +1120,7 @@ let vendorClosureTests =
 
                 System.IO.File.WriteAllText(
                     System.IO.Path.Combine(dir, "e.weir"),
-                    "module E\n\nimport \"./lib/a.weir\" as A\n\n/// y\nlet g : int -> int\n\nlet g x = A.f x\n"
+                    "module E\n\nimport \"./lib/a.weir\" as A\n\n/// y\npub let g (x: int) : int = A.f x\n"
                 )
 
                 match Weir.ModuleLoader.checkVendoredClosure dir "e.weir" with
@@ -1241,7 +1241,7 @@ let vendorClosureTests =
 
                 System.IO.File.WriteAllText(
                     System.IO.Path.Combine(mdir, "entry.weir"),
-                    "module Entry\n\nimport \"./lib/a.weir\" as A\n\n/// y\nlet g : int -> int\n\nlet g x = A.f x\n"
+                    "module Entry\n\nimport \"./lib/a.weir\" as A\n\n/// y\npub let g (x: int) : int = A.f x\n"
                 )
 
                 let usage = [ "import \"weir:m\" as M"; "print (show (M.g 1))" ]

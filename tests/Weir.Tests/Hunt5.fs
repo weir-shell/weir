@@ -182,13 +182,9 @@ let hunt5Tests =
                         ""
                         "pub type Box = { width: int; label: string }"
                         ""
-                        "let double : int -> int"
+                        "pub let double (n: int) : int = n + n"
                         ""
-                        "let double n = n + n"
-                        ""
-                        "let grow : Box -> Box"
-                        ""
-                        "let grow (b: Box) : Box = { b with width = double b.width }"
+                        "pub let grow (b: Box) : Box = { b with width = double b.width }"
                     ]
 
                 let main, mainLines =
@@ -232,22 +228,18 @@ let hunt5Tests =
                         |> Result.map (List.map (fun (f, sites) -> name f, sites))
 
                     let doubleSites = [
-                        "lib.weir", 9, 5, 6
-                        "lib.weir", 11, 5, 6
-                        "lib.weir", 15, 44, 6
+                        "lib.weir", 9, 9, 6
+                        "lib.weir", 11, 48, 6
                         "main.weir", 2, 13, 6
                         "main.weir", 5, 14, 6
                     ]
 
-                    Expect.equal (refs lib libLines 9 5) doubleSites "a member, asked of its signature line"
+                    Expect.equal (refs lib libLines 9 9) doubleSites "a member, asked of its own line"
                     Expect.equal (refs main mainLines 2 13) doubleSites "and of a use in an importer: the same answer"
 
                     Expect.equal
                         (rename main mainLines 2 13 "twice")
-                        (Ok [
-                            "lib.weir", [ 9, 5, 6; 11, 5, 6; 15, 44, 6 ]
-                            "main.weir", [ 2, 13, 6; 5, 14, 6 ]
-                        ])
+                        (Ok [ "lib.weir", [ 9, 9, 6; 11, 48, 6 ]; "main.weir", [ 2, 13, 6; 5, 14, 6 ] ])
                         "a rename from an importer edits the module and every importer"
 
                     Expect.equal
@@ -264,8 +256,8 @@ let hunt5Tests =
                         (refs lib libLines 7 18 |> List.map (fun (f, l, _, _) -> f, l))
                         [
                             "lib.weir", 7
-                            "lib.weir", 15
-                            "lib.weir", 15
+                            "lib.weir", 11
+                            "lib.weir", 11
                             "main.weir", 3
                             "main.weir", 5
                         ]
@@ -286,7 +278,7 @@ let hunt5Tests =
 
                     File.WriteAllLines(other, [ "import \"../lib.weir\" as L"; "print (show (L.double \"x\"))" ])
 
-                    match rename lib libLines 9 5 "twice" with
+                    match rename lib libLines 9 9 "twice" with
                     | Error m ->
                         Expect.stringContains
                             m
@@ -310,7 +302,7 @@ let hunt5Tests =
                 let dir = Path.Combine(td, ".weir", "modules", "kit")
                 Directory.CreateDirectory dir |> ignore
                 let kit = Path.Combine(dir, "kit.weir")
-                let kitLines = [ "module Kit"; ""; "let twice : int -> int"; ""; "let twice n = n + n" ]
+                let kitLines = [ "module Kit"; ""; ""; "pub let twice (n: int) : int = n + n" ]
                 File.WriteAllLines(kit, kitLines)
 
                 match Weir.Lsp.workspacePrepareRenameFor kit kitLines 3 5 with
@@ -637,7 +629,7 @@ let hunt5Tests =
                     File.WriteAllLines(Path.Combine(td, name + ".weir"), lines)
 
                 for s in [ "a"; "b" ] do
-                    write $"L0_{s}" [ $"module L0_{s}"; ""; "let v : int"; ""; "let v = 1" ]
+                    write $"L0_{s}" [ $"module L0_{s}"; ""; ""; "pub let v : int = 1" ]
 
                 for k in 1..26 do
                     for s in [ "a"; "b" ] do
@@ -647,9 +639,8 @@ let hunt5Tests =
                             $"import \"./L{k - 1}_a.weir\" as A"
                             $"import \"./L{k - 1}_b.weir\" as B"
                             ""
-                            "let v : int"
                             ""
-                            "let v = A.v + B.v"
+                            "pub let v : int = A.v + B.v"
                         ]
 
                 let entry = [

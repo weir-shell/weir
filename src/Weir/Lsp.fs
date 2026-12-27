@@ -478,7 +478,6 @@ let semanticTokensFor (lines: string list) : (int * int * int * int) list =
     for (ll, chk) in stmts do
         match chk.Kind with
         | Statements.KType _
-        | Statements.KSig _
         | Statements.KModule _
         | Statements.KImport _ -> ()
         | Statements.KLet(_, _, te)
@@ -748,7 +747,6 @@ let private statementUpTo
 let private teOf (chk: Statements.CheckedStatement) =
     match chk.Kind with
     | Statements.KType _
-    | Statements.KSig _
     | Statements.KModule _
     | Statements.KImport _ -> None
     | Statements.KLet(_, _, te)
@@ -1188,28 +1186,16 @@ let private letSiteIn
             let pl, pc = Assemble.translate ll bc
             (pl, pc, n.Length))
 
-    // the signature is the declaration a member reference lands on
-    // [D:module-signatures] — the API home (doc included); the impl is
-    // one hop below it in the source
-    let sigSite =
-        inScope
-        |> List.tryPick (fun (ll, c) ->
+    inScope
+    |> List.rev
+    |> List.tryPick (fun (ll, c) ->
+        let binds =
             match c.Kind with
-            | Statements.KSig(bn, _) when bn = n -> site ll
-            | _ -> None)
+            | Statements.KLet(bn, _, _) -> bn = n
+            | Statements.KLetPat(_, schemes, _) -> schemes |> List.exists (fun (bn, _) -> bn = n)
+            | _ -> false
 
-    sigSite
-    |> Option.orElseWith (fun () ->
-        inScope
-        |> List.rev
-        |> List.tryPick (fun (ll, c) ->
-            let binds =
-                match c.Kind with
-                | Statements.KLet(bn, _, _) -> bn = n
-                | Statements.KLetPat(_, schemes, _) -> schemes |> List.exists (fun (bn, _) -> bn = n)
-                | _ -> false
-
-            if binds then site ll else None))
+        if binds then site ll else None)
 
 let private strWord (a: Check.TypedExpr) =
     match a.Kind with
@@ -1669,8 +1655,7 @@ let definitionFor (lines: string list) (line: int) (col: int) : (int * int * int
 // binder that owns it. Inside a statement Check.occurrences decides
 // (the checker's own scoping); across statements a free name belongs
 // to the last top-level binder above it — there is no `let rec`, so a
-// use inside a binder's own statement is the previous binder's — and
-// a signed member's signature line is a site of the same binder.
+// use inside a binder's own statement is the previous binder's.
 // A name no statement binds (a builtin, an imported member) keys to
 // the file-less TopKey: references and highlight still list its uses
 // in this file; rename refuses it.
@@ -1701,11 +1686,6 @@ let private valueOccurrences (stmts: (Assemble.LogicalLine * Statements.CheckedS
     let arr = List.toArray stmts
     let lastTop = Collections.Generic.Dictionary<string, int>()
     let found = ResizeArray<FileOcc>()
-
-    let isSigOf (n: string) (j: int) =
-        match (snd arr[j]).Kind with
-        | Statements.KSig(bn, _) -> bn = n
-        | _ -> false
 
     for i in 0 .. arr.Length - 1 do
         let ll, chk = arr[i]
@@ -1756,15 +1736,6 @@ let private valueOccurrences (stmts: (Assemble.LogicalLine * Statements.CheckedS
         let bound =
             match chk.Kind with
             | Statements.KLet(n, _, _) when Check.occurrenceName n ->
-                // the implementation of a signed member shares its sig's key
-                let key =
-                    match lastTop.TryGetValue n with
-                    | true, j when isSigOf n j -> TopKey(n, j)
-                    | _ -> TopKey(n, i)
-
-                add n key true (siteOf ll n)
-                [ n, key ]
-            | Statements.KSig(n, _) when Check.occurrenceName n ->
                 add n (TopKey(n, i)) true (siteOf ll n)
                 [ n, TopKey(n, i) ]
             | Statements.KLetPat(pat, _, _) ->
@@ -2330,12 +2301,6 @@ let private memberOccurrences
                 walkPat payload v.Binder)
 
             validator |> Option.iter (snd >> walk)
-        | Statements.KSig _ ->
-            let mask = stringMask text
-
-            match firstUnmasked ':' text mask with
-            | -1 -> ()
-            | colon -> typeRefs (colon + 1) text.Length []
         | Statements.KLetPat(pat, _, te) ->
             walkPat (Some te.Ty) pat
             walk te
@@ -3944,9 +3909,6 @@ let hoverAt (path: string) (lines: string list) (line: int) (col: int) : string 
             |> Option.orElseWith (fun () ->
                 match chk.Kind with
                 | Statements.KLet _ -> topLetSig ()
-                // a member signature line hovers the sig verbatim
-                // [D:module-signatures]
-                | Statements.KSig(name, sd) when word = Some name -> Some $"{name} : {formatTy sd.Ty}"
                 | Statements.KType(decl, _) -> word |> Option.bind (declHover decl)
                 | _ -> None)
             // a referenced type name anywhere hovers its shape
@@ -4163,8 +4125,8 @@ let rec private lastParam (te: Check.TypedExpr) : (Span * Ty) option =
 /// inlay hints for the physical lines [fromLine, toLine] (1-based)
 /// [D:inlay-hints]: a binder's type after the binder, a parameter's
 /// after the parameter (Kind 2), a function's return type before its
-/// `=`, each the type hover shows there — never on a signed member (the
-/// signature is the annotation [D:module-signatures]), never on `()`,
+/// `=`, each the type hover shows there — never on an exported member (its
+/// pins are the annotation [D:pub-let]), never on `()`,
 /// `_` or a pattern binder, never off a sentinel type, and only where
 /// the word sits verbatim at its physical home (verbatimAt). A failed
 /// statement hints nothing; its neighbours still do.
@@ -4178,14 +4140,6 @@ let inlayHintsFor
     let _, stmts, _, _, _ = analyzeCached path lines
     let raw = List.toArray lines
     let out = ResizeArray<InlayHint>()
-
-    let signed =
-        stmts
-        |> List.choose (fun (_, c) ->
-            match c.Kind with
-            | Statements.KSig(n, _) -> Some n
-            | _ -> None)
-        |> Set.ofList
 
     // the viewport filter runs before any walk: a statement is visible
     // when its physical lines overlap the range
@@ -4283,7 +4237,7 @@ let inlayHintsFor
 
     for (ll, chk) in stmts |> List.filter (fun (ll, _) -> overlaps ll) do
         match chk.Kind with
-        | Statements.KLet(name, _, _) when Set.contains name signed -> ()
+        | Statements.KLet _ when chk.Export.IsSome -> ()
         | Statements.KLet(name, sch, te) ->
             (match te.Kind with
              | Check.TELambda _ -> returnHint ll te (lambdaBodyStart te)
@@ -4311,7 +4265,6 @@ let inlayHintsFor
 
             walk ll te
         | Statements.KType _
-        | Statements.KSig _
         | Statements.KModule _
         | Statements.KImport _ -> ()
         | Statements.KCmd te
@@ -4404,22 +4357,10 @@ let documentSymbolsFor (path: string) (lines: string list) : DocSymbol list =
         let l, _, _, _ = sel
         sym word detail kind (lineRange l) sel []
 
-    // signatures attach to the implementation below them [R4]: the impl
-    // symbol's range starts at the sig line, its detail is the declared
-    // type; an orphan keeps its own symbol
-    let sigs =
-        stmts
-        |> List.choose (fun (ll, c) ->
-            match c.Kind with
-            | Statements.KSig(n, ms) -> Some(n, (ll, ms))
-            | _ -> None)
-        |> Map.ofList
-
     let checkedHeads = stmts |> List.map (fun (ll, _) -> ll.Head) |> Set.ofList
 
     // a failed statement that reads as a declaration keeps a textual
-    // symbol (no detail) until recovery lands [R5]; a signature above
-    // it still attaches
+    // symbol (no detail) until recovery lands [R5]
     let fallback =
         lls
         |> List.filter (fun ll -> not (Set.contains ll.Head checkedHeads))
@@ -4433,25 +4374,9 @@ let documentSymbolsFor (path: string) (lines: string list) : DocSymbol list =
             if m.Success then
                 let name = m.Groups[2].Value
                 let kind = if m.Groups[1].Value = "let" then 13 else 23
-                let l1, c1, l2, c2 = rangeOf ll
-
-                let range =
-                    match Map.tryFind name sigs with
-                    | Some(sll, _) when kind = 13 && sll.Head < ll.Head -> sll.Head, 1, l2, c2
-                    | _ -> l1, c1, l2, c2
-
-                Some(sym name None kind range (selAt ll (Some(m.Groups[2].Index + 1)) name.Length) [])
+                Some(sym name None kind (rangeOf ll) (selAt ll (Some(m.Groups[2].Index + 1)) name.Length) [])
             else
                 None)
-
-    let implemented =
-        (stmts
-         |> List.choose (fun (_, c) ->
-             match c.Kind with
-             | Statements.KLet(n, _, _) -> Some n
-             | _ -> None))
-        @ (fallback |> List.filter (fun f -> f.Kind = 13) |> List.map (fun f -> f.Name))
-        |> Set.ofList
 
     let fromStmts =
         stmts
@@ -4531,15 +4456,15 @@ let documentSymbolsFor (path: string) (lines: string list) : DocSymbol list =
             | Statements.KLet(name, sch, te) ->
                 let ps = Check.lambdaParamNames te
                 let kind = if isFun sch.Ty || not ps.IsEmpty then 12 else 13
-                let l1, c1, l2, c2 = rangeOf ll
-
-                let range, detail =
-                    match Map.tryFind name sigs with
-                    | Some(sll, ms) when sll.Head < ll.Head -> (sll.Head, 1, l2, c2), sigOrFlat name ps ms.Ty
-                    | _ -> (l1, c1, l2, c2), sigOrFlat name ps sch.Ty
 
                 [
-                    sym name (Some detail) kind range (selAt ll (binderCol name ll.Text) name.Length) (nestedFns ll te)
+                    sym
+                        name
+                        (Some(sigOrFlat name ps sch.Ty))
+                        kind
+                        (rangeOf ll)
+                        (selAt ll (binderCol name ll.Text) name.Length)
+                        (nestedFns ll te)
                 ]
             | Statements.KLetPat(pat, schemes, _) ->
                 Check.patNameSpans pat
@@ -4550,16 +4475,6 @@ let documentSymbolsFor (path: string) (lines: string list) : DocSymbol list =
                         |> List.tryPick (fun (sn, sc) -> if sn = n then Some(formatTy sc.Ty) else None)
 
                     sym n detail 13 (rangeOf ll) (selAt ll (Some sp.Start.Col) n.Length) [])
-            | Statements.KSig(name, ms) when not (Set.contains name implemented) -> [
-                sym
-                    name
-                    (Some "signature — no implementation")
-                    (if isFun ms.Ty then 12 else 13)
-                    (rangeOf ll)
-                    (selAt ll (binderCol name ll.Text) name.Length)
-                    []
-              ]
-            | Statements.KSig _
             | Statements.KCmd _
             | Statements.KExpr _ -> [])
 

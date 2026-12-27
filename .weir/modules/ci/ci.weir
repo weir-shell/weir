@@ -1,4 +1,4 @@
-#weir 0.0.108
+#weir 0.0.117
 /// CI from a script, whichever CI runs it
 module Ci
 
@@ -40,25 +40,38 @@ type GitlabRun = {
 }
 
 /// The CI this script runs under, or None on a laptop.
-let provider: unit -> Option<Provider>
-
-let provider () =
+pub let provider () : Option<Provider> =
     if Env.get "GITHUB_ACTIONS" == Some "true" then Some GitHub
     elif Env.get "GITLAB_CI" == Some "true" then Some GitLab
     elif Env.get "CI" == Some "true" || Env.get "CI" == Some "1" then Some Other
     else None
 
 /// True under any CI.
-let isCi: unit -> bool
+pub let isCi () : bool = provider () |> Option.isSome
 
-let isCi () = provider () |> Option.isSome
+/// True when the run was asked for debug output: GitHub's "enable
+/// debug logging" on a re-run (`RUNNER_DEBUG=1`), GitLab's
+/// `CI_DEBUG_TRACE=true`.
+pub let isDebug () : bool =
+    match provider () with
+    | Some GitHub -> Env.get "RUNNER_DEBUG" == Some "1"
+    | Some GitLab -> Env.get "CI_DEBUG_TRACE" == Some "true"
+    | _ -> false
+
+/// Turns the script's own debug logging on for the rest of the run
+/// when the CI is in debug mode, as `WEIR_LOG=debug` would have. A
+/// level already at debug or trace is left alone. Call it once, at the
+/// top of the script.
+pub let adoptDebug () : unit =
+    if isDebug () then
+        match Log.level () with
+        | Trace | Debug -> ()
+        | Info | Warn | Off -> Log.setLevel Debug
 
 /// The run's repository, commit, ref, event, run id and actor, where
 /// the CI is one this module knows. A variable the CI did not set is a
 /// raise naming it.
-let context: unit -> Option<Context>
-
-let context () =
+pub let context () : Option<Context> =
     match provider () with
     | Some GitHub ->
         let r = Env.load GithubRun
@@ -80,19 +93,13 @@ let annotate level message =
 /// An error on the run: an annotation where the CI has them, a plain
 /// `error: …` on stderr elsewhere. It does not fail the script: raise
 /// or `exit` for that.
-let error: string -> unit
-
-let error message = annotate "error" message
+pub let error (message: string) : unit = annotate "error" message
 
 /// A warning.
-let warning: string -> unit
-
-let warning message = annotate "warning" message
+pub let warning (message: string) : unit = annotate "warning" message
 
 /// A notice.
-let notice: string -> unit
-
-let notice message = annotate "notice" message
+pub let notice (message: string) : unit = annotate "notice" message
 
 // a path as read from the checkout, where the CI says where that is
 let checkoutPath file =
@@ -115,27 +122,19 @@ let annotateAt level at message =
 /// An error on a line of a file. `at` is a `try located` failure's
 /// `at`, or any `RaisedAt` you build. GitHub shows it in the pull
 /// request's diff; elsewhere it is a `file:line:col: error: …` line.
-let errorAt: RaisedAt -> string -> unit
-
-let errorAt at message = annotateAt "error" at message
+pub let errorAt (at: RaisedAt) (message: string) : unit = annotateAt "error" at message
 
 /// A warning on a line of a file.
-let warningAt: RaisedAt -> string -> unit
-
-let warningAt at message = annotateAt "warning" at message
+pub let warningAt (at: RaisedAt) (message: string) : unit = annotateAt "warning" at message
 
 /// A notice on a line of a file.
-let noticeAt: RaisedAt -> string -> unit
-
-let noticeAt at message = annotateAt "notice" at message
+pub let noticeAt (at: RaisedAt) (message: string) : unit = annotateAt "notice" at message
 
 let seconds () = Instant.epochMs (Instant.now ()) / 1000
 
 /// Runs `body` inside a collapsible group of the job log, where the CI
 /// has them; elsewhere it is the body.
-let group: string -> (unit -> 'a) -> 'a
-
-let group title body =
+pub let group (title: string) (body: (unit -> 'a)) : 'a =
     match provider () with
     | Some GitHub ->
         within
@@ -157,9 +156,7 @@ let group title body =
 /// `steps.<id>.outputs.<name>`. GitLab reads a dotenv report: name the
 /// file in `WEIR_CI_DOTENV` and under `artifacts:reports:dotenv`, and
 /// the value must be one line. Elsewhere nothing happens.
-let output: string -> string -> unit
-
-let output name value =
+pub let output (name: string) (value: string) : unit =
     if not (Str.isMatch @"^[A-Za-z_][A-Za-z0-9_]*$" name) then
         fail $"not a name for an output: '{name}' — letters, digits and '_', starting with a letter or '_'"
     match provider () with
@@ -172,9 +169,7 @@ let output name value =
 
 /// Appends Markdown lines to the job's summary page. Only GitHub has
 /// one; elsewhere nothing happens.
-let summary: seq<string> -> unit
-
-let summary lines =
+pub let summary (lines: seq<string>) : unit =
     match provider () with
     | Some GitHub -> named "GITHUB_STEP_SUMMARY" |> Option.iter (fun file -> lines |> File.append file)
     | _ -> ()
@@ -183,9 +178,7 @@ let summary lines =
 /// Nothing happens on a laptop. A CI that cannot hide a value while
 /// the job runs is a raise, so a script never believes a secret hidden
 /// when it is not.
-let mask: Secret -> unit
-
-let mask secret =
+pub let mask (secret: Secret) : unit =
     match provider () with
     | Some GitHub -> print (Gh.command "add-mask" [] (Secret.reveal secret))
     | Some GitLab -> fail "GitLab cannot hide a value while the job runs: mark the variable masked in the project's CI/CD settings"
@@ -223,9 +216,7 @@ let pure failure l =
 /// Turns the lines of `weir test --json` into errors, one per failure,
 /// at the failing line when the test reported one. Returns the number
 /// of failures.
-let annotateTests: seq<string> -> int
-
-let annotateTests lines =
+pub let annotateTests (lines: seq<string>) : int =
     let failures =
         lines
         |> Seq.where Str.nonEmpty

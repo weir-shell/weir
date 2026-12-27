@@ -805,7 +805,6 @@ let private stmtRoots (chk: CheckedStatement) : Check.TypedExpr list =
     | KCmd te
     | KExpr te -> [ te ]
     | KType _
-    | KSig _
     | KModule _
     | KImport _ -> []
 

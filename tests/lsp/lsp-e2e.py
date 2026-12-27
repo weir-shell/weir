@@ -789,7 +789,7 @@ else:
 import tempfile
 td = tempfile.mkdtemp()
 modp = os.path.join(td, "mod.weir"); entryp = os.path.join(td, "main.weir")
-open(modp, "w").write("module Mod\nlet base : int\nlet base = 10\n")  # clean on disk, signed = exported
+open(modp, "w").write("module Mod\n\npub let base : int = 10\n")  # clean on disk, pub = exported
 open(entryp, "w").write('import "./mod.weir"\nprint (show Mod.base)\n')
 p3 = subprocess.Popen([BIN, "lsp"], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
 PROCS.append(p3)
@@ -815,7 +815,7 @@ for _ in range(3):
 expect(got.get(entry_uri) == [], f"a clean entry importing a clean module publishes empty: {got}")
 # open the module with a BROKEN buffer (disk stays clean)
 send3({"jsonrpc": "2.0", "method": "textDocument/didOpen",
-       "params": {"textDocument": {"uri": mod_uri, "text": "module Mod\nlet base : int\nlet base = Str.trim 5\n"}}})
+       "params": {"textDocument": {"uri": mod_uri, "text": "module Mod\n\npub let base : int = Str.trim 5\n"}}})
 seen = {}
 for _ in range(5):
     m = read3()
@@ -834,7 +834,7 @@ send3({"jsonrpc": "2.0", "method": "exit", "params": {}}); p3.wait(timeout=5)
 td2 = tempfile.mkdtemp()
 os.makedirs(os.path.join(td2, ".weir", "sigs"))
 libp = os.path.join(td2, "lib.weir")
-open(libp, "w").write("module Lib\n\n/// doubles a number\nlet double : int -> int\n\nlet double n = n * 2\n")
+open(libp, "w").write("module Lib\n\n\n\n/// doubles a number\npub let double (n: int) : int = n * 2\n")
 open(os.path.join(td2, ".weir", "sigs", "mytool.weir"), "w").write(
     'module Mytool\nlet version = "mytool 1.0"\ntype Cmd = {\n    /// run without side effects\n    dryRun: bool\n}\n')
 entp = os.path.join(td2, "main.weir")
@@ -874,7 +874,7 @@ expect(v == "Lib.double (n: int) : int \n \ndoubles a number",
 # definition crosses to the UNOPENED module file — pathToUri spelling
 d = req4(3, "textDocument/definition", ent_uri, 3, 13)["result"]
 expect(d and nuri(d["uri"]) == nuri(furi(libp))
-       and d["range"]["start"] == {"line": 3, "character": 4},
+       and d["range"]["start"] == {"line": 5, "character": 8},
        f"cross-file definition to the unopened module: {d}")
 
 # definition on the import path opens the module file at 0:0
@@ -919,7 +919,7 @@ expect(d and d["uri"] == lib_spelled, f"open target must use the client's spelli
 # the importer's hover — buffer over disk through the decoded-path match
 send4({"jsonrpc": "2.0", "method": "textDocument/didChange",
        "params": {"textDocument": {"uri": lib_spelled},
-                  "contentChanges": [{"text": "module Lib\n\n/// TRIPLES a number\nlet double : int -> int\n\nlet double n = n * 3\n"}]}})
+                  "contentChanges": [{"text": "module Lib\n\n\n\n/// TRIPLES a number\npub let double (n: int) : int = n * 3\n"}]}})
 v = req4(10, "textDocument/hover", ent_uri, 3, 13)["result"]["contents"]["value"]
 expect("TRIPLES a number" in v, f"module edit must refresh the importer's hover: {v!r}")
 
@@ -1460,8 +1460,8 @@ send7({"jsonrpc": "2.0", "method": "exit", "params": {}}); p7.wait(timeout=5)
 td8 = tempfile.mkdtemp()
 os.makedirs(os.path.join(td8, ".weir", "sigs"))
 lib8 = os.path.join(td8, "lib.weir")
-LIB8_GOOD = "module Lib\n\nlet double : int -> int\n\nlet double n = n * 2\n"
-LIB8_BAD = "module Lib\n\nlet double : int -> int\n\nlet double n = show n\n"
+LIB8_GOOD = "module Lib\n\n\n\npub let double (n: int) : int = n * 2\n"
+LIB8_BAD = "module Lib\n\n\n\npub let double (n: int) : int = show n\n"
 open(lib8, "w").write(LIB8_GOOD)
 open(os.path.join(td8, ".weir", "sigs", "mytool.weir"), "w").write(
     'module Mytool\nlet version = "mytool 1.0"\ntype Cmd = {\n    dryRun: bool\n}\n')
@@ -1574,17 +1574,15 @@ expect((4, ": int", 1) in labels and any(l == 5 and k == 1 for l, _, k in labels
 hs = req8(7, "textDocument/inlayHint", {"textDocument": {"uri": ent8_uri},
                                          "range": {"start": {"line": 4, "character": 0}, "end": {"line": 4, "character": 0}}})
 expect(hs and {h["position"]["line"] for h in hs} == {4}, f"hints honour the range: {hs}")
-# related [R13]: the module OPEN with a sig mismatch — its direct analysis
-# relates the error to the signature line; the entry's imported-here
-# note (still published) relates to the module's error site
+# related [R13]: the module OPEN with a body off its pinned result — the
+# entry's imported-here note (still published) relates to the module's
+# error site
 open(lib8, "w").write(LIB8_BAD)
 send8({"jsonrpc": "2.0", "method": "textDocument/didChange",
        "params": {"textDocument": {"uri": lib8_uri, "version": 2}, "contentChanges": [{"text": LIB8_BAD}]}})
 got = collect8([lib8_uri, ent8_uri])
-mm = [d for d in got[nuri(lib8_uri)] if "does not match its signature" in d["message"]]
-expect(mm and any(r["message"].startswith("the signature declares") and r["location"]["range"]["start"]["line"] == 2
-                  for r in mm[0].get("relatedInformation", [])),
-       f"a sig mismatch relates to its signature line: {mm}")
+mm = [d for d in got[nuri(lib8_uri)] if "this is pinned as int, but it is string" in d["message"]]
+expect(mm and mm[0]["range"]["start"]["line"] == 4, f"the mismatch is at the member: {got[nuri(lib8_uri)]}")
 note = [d for d in got[nuri(ent8_uri)] if d["code"] == "imported-here"]
 expect(note and note[0].get("relatedInformation")
        and nuri(note[0]["relatedInformation"][0]["location"]["uri"]) == nuri(lib8_uri),
@@ -1608,7 +1606,7 @@ collect8([lib8_uri, ent8_uri])
 # entry's import line
 send8({"jsonrpc": "2.0", "method": "textDocument/didClose", "params": {"textDocument": {"uri": lib8_uri}}})
 got = collect8([lib8_uri, ent8_uri])
-mm = [d for d in got[nuri(lib8_uri)] if "does not match its signature" in d["message"]]
+mm = [d for d in got[nuri(lib8_uri)] if "this is pinned as int, but it is string" in d["message"]]
 expect(mm and any(nuri(r["location"]["uri"]) == nuri(ent8_uri) and r["message"] == "imported here"
                   for r in mm[0].get("relatedInformation", [])),
        f"the module error relates to the import line: {mm}")

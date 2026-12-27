@@ -528,10 +528,8 @@ let private analyzeLinesBare
          | _ -> [])
         @ (Check.childExprs te |> List.collect cmdHeads)
 
-    // module-signature pairing state [D:module-signatures] — module
-    // files only; scripts pass None so the form refuses with its
-    // explanation. The whole-file rules (orphan, doc-on-impl) are
-    // judged after the fold, mirroring the module loader.
+    // the export state [D:pub-let] — module files only; scripts pass
+    // None so `pub` refuses with its explanation
     let mutable sigState = if isModule then Some SigContext.empty else None
     // the module's command-reaching functions so far [D:modules-v1]
     let mutable moduleHelpers: Map<string, int> = Map.empty
@@ -543,7 +541,6 @@ let private analyzeLinesBare
     let mutable failedTypes: Set<string> = Set.empty
     // …and a failed record's literal, which resolves to no record now
     let mutable failedRecordLiterals: Set<string> = Set.empty
-    let sigImplLines = ResizeArray<string * int>()
 
     // unused bindings [D:unused-bindings]: fed per statement, judged
     // after the fold with the module's Signed set
@@ -674,7 +671,6 @@ let private analyzeLinesBare
 
                 (match chk.Kind with
                  | KType _
-                 | KSig _
                  | KModule _
                  | KImport _ -> ()
                  | KLet(_, _, te)
@@ -709,14 +705,6 @@ let private analyzeLinesBare
                      | None -> ())
 
                 (match sigState, chk.Kind with
-                 | Some sc, KSig(name, sd) ->
-                     sigState <-
-                         Some {
-                             sc with
-                                 Pending = Map.add name sd sc.Pending
-                                 Signed = Set.add name sc.Signed
-                                 SigLines = Map.add name sd.Line sc.SigLines
-                         }
                  | Some sc, KLet(name, _, _) ->
                      // a `pub let` signs itself [D:pub-let]
                      let sc =
@@ -728,13 +716,9 @@ let private analyzeLinesBare
                            }
                          | None -> sc
 
-                     if Set.contains name sc.Signed && chk.Export.IsNone then
-                         sigImplLines.Add(name, ll.Head)
-
                      sigState <-
                          Some {
                              sc with
-                                 Pending = Map.remove name sc.Pending
                                  Implemented = Set.add name sc.Implemented
                          }
                  | Some sc, KLetPat(_, schemes, _) ->
@@ -841,19 +825,6 @@ let private analyzeLinesBare
                           |> Option.map fst
                           |> Option.orElseWith (fun () -> deriveModuleName ipath)
                           |> Option.iter (fun alias -> failedImports <- Set.add alias failedImports)
-                      | _ -> ())
-
-                     // an errored implementation still discharges its
-                     // pending signature — one real error beats a trailing
-                     // orphan echo [D:module-signatures]
-                     (match sigState with
-                      | Some sc when bound |> List.exists (fun n -> Map.containsKey n sc.Pending) ->
-                          sigState <-
-                              Some {
-                                  sc with
-                                      Pending = bound |> List.fold (fun m n -> Map.remove n m) sc.Pending
-                                      Implemented = bound |> List.fold (fun st n -> Set.add n st) sc.Implemented
-                              }
                       | _ -> ())
 
                      // the tree, against the env the statement checked in;
@@ -963,103 +934,6 @@ let private analyzeLinesBare
                 // checked, so one exhaustion cannot multiply across the file
                 if Check.isBudgetMessage d.Message then
                     budgetStop <- true
-
-    // the whole-file signature rules [D:module-signatures]: every
-    // remaining pending sig is an orphan; a /// doc on a signed
-    // member's implementation names its one home
-    (match sigState with
-     | Some sc ->
-         for name, sd in sc.Pending |> Map.toList |> List.sortBy (fun (_, sd) -> sd.Line) do
-             diags.Add {
-                 File = path
-                 Line = sd.Line
-                 Col = sd.Col
-                 EndLine = None
-                 EndCol = None
-                 Severity = "error"
-                 Code = "missing-implementation"
-                 Related = []
-                 Fix =
-                     // under the signature's last physical line (an
-                     // indented continuation belongs to it)
-                     (let mutable last = sd.Line
-
-                      while last < rawArr.Length
-                            && rawArr[last].Trim() <> ""
-                            && Char.IsWhiteSpace(rawArr[last].[0]) do
-                          last <- last + 1
-
-                      Some {
-                          Title = "Add a stub implementation"
-                          Edits = [
-                              {
-                                  Line = last
-                                  Col = (if last <= rawArr.Length then rawArr[last - 1].Length else 0) + 1
-                                  EndLine = last
-                                  EndCol = (if last <= rawArr.Length then rawArr[last - 1].Length else 0) + 1
-                                  NewText = $"\nlet {name} = fail \"todo\""
-                              }
-                          ]
-                          Family = None
-                      })
-                 Message = $"signature without implementation — no 'let {name} … = …' follows in this module"
-             }
-
-         let attaches = docAttachments rawLines
-
-         for name, implLine in sigImplLines do
-             match attaches |> List.tryFind (fun d -> d.Line = implLine) with
-             | Some d ->
-                 diags.Add {
-                     File = path
-                     Line = max 1 (d.Line - List.length d.Doc)
-                     Col = 1
-                     EndLine = None
-                     EndCol = None
-                     Severity = "error"
-                     Code = "doc-on-implementation"
-                     Related =
-                         (match Map.tryFind name sc.SigLines with
-                          | Some sl -> [ path, sl, 1, "the doc's one home" ]
-                          | None -> [])
-                     Fix =
-                         // two edits against the unedited text: the doc run
-                         // leaves the implementation, lands above the sig
-                         (let first = max 1 (d.Line - List.length d.Doc)
-                          let run = [ first .. d.Line - 1 ] |> List.map (fun l -> rawArr[l - 1])
-
-                          match Map.tryFind name sc.SigLines with
-                          | Some sigLine when
-                              run.Length = List.length d.Doc
-                              && run |> List.forall isDocLine
-                              && sigLine < first
-                              ->
-                              Some {
-                                  Title = "Move doc to the signature"
-                                  Edits = [
-                                      {
-                                          Line = sigLine
-                                          Col = 1
-                                          EndLine = sigLine
-                                          EndCol = 1
-                                          NewText = (run |> List.map (fun l -> l + "\n") |> String.concat "")
-                                      }
-                                      {
-                                          Line = first
-                                          Col = 1
-                                          EndLine = d.Line
-                                          EndCol = 1
-                                          NewText = ""
-                                      }
-                                  ]
-                                  Family = None
-                              }
-                          | _ -> None)
-                     Message =
-                         $"'{name}' is signed, and its /// doc belongs on the signature — move it above 'let {name} : …' (one doc home)"
-                 }
-             | None -> ()
-     | None -> ())
 
     // the unused-binding check [D:unused-bindings]: whole-file, so it
     // judges after the fold; poisoned (any errored statement) = silent.

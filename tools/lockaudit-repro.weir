@@ -154,7 +154,7 @@ let token = <<<
     import http.server
     class H(http.server.BaseHTTPRequestHandler):
         def do_GET(self):
-            body = b"module M\nlet x : int\nlet x = 1\n"
+            body = b"module M\npub let x : int = 1\n"
             self.send_response(200 if self.headers.get("Authorization") else 404)
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
@@ -213,7 +213,7 @@ let arrows = <<<
     grep -q "bound is 256" deep.out || fail 5 "the refusal does not name the bound"
 
 let tmpName = <<<
-    let route = fun rq -> Reply.text 200 "module M\nlet x : int\nlet x = 1\n"
+    let route = fun rq -> Reply.text 200 "module M\npub let x : int = 1\n"
     within serve srv handler=route
         File.write "victim" ["keep"]
         mkdir t
@@ -240,7 +240,7 @@ let hops = <<<
         | "/r9" -> Reply.redirect 302 "/r10"
         | "/r10" -> Reply.redirect 302 "/r11"
         | "/r11" -> Reply.redirect 302 "/r12"
-        | _ -> Reply.text 200 "module M\nlet x : int\nlet x = 1\n"
+        | _ -> Reply.text 200 "module M\npub let x : int = 1\n"
     within serve srv handler=route
         let far = $"http://127.0.0.1:{Server.port srv}/r0"
         let near = $"http://127.0.0.1:{Server.port srv}/r3"

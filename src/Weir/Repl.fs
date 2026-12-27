@@ -304,8 +304,7 @@ let private recordKind (chk: Statements.CheckedStatement) : TranscriptKind optio
     | Statements.KCmd te
     | Statements.KExpr te -> Some(if te.Ty = TUnit then TOther else TDiscard)
     | Statements.KModule _
-    | Statements.KImport _
-    | Statements.KSig _ -> None
+    | Statements.KImport _ -> None
 
 // the init file's /// docs [D:repl-init]: position-keyed attachments
 // mapped to binding names at load, so #help on a session name answers
@@ -3620,11 +3619,6 @@ let private evalCheckedBody (source: string) (state: State) (chk: Statements.Che
          | Eval.ExitRequest _ -> reraise ()
          | :? Session.Interrupted -> reraise ()
          | ex -> evalError state ex)
-    | Statements.KSig _ ->
-        // unreachable: the REPL passes no sig context, so the form
-        // already refused with the scripts-infer teaching
-        // [D:module-signatures]
-        state
 
 /// the entry's first continued command [D:continued-command], found by
 /// checking the whole entry before any statement runs: the fold threads

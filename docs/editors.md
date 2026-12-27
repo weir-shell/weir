@@ -52,9 +52,7 @@ the `.weir` extension and by the shebang line.
 - **Links** on import paths, `schema=` names and `#sig` tools, to the
   module, the vendored schema and the signature file. Only resolved
   targets are links; a missing one gets a diagnostic.
-- **Unused binders fade**, and an error on a signed implementation
-  points at its signature line, in editors that show diagnostic tags
-  and related information.
+- **Unused binders fade**, in editors that show diagnostic tags.
 - **Quick fixes** for the diagnostics weir can repair:
   - replace a misspelled name with the one it meant
   - qualify a bare module member (one or all)
@@ -104,12 +102,10 @@ label r = r.id`) belongs to no named field, so it isn't listed.
 ### Rename
 
 F2 renames a value binder, or a type, record field or union case,
-over the same sites references lists. The sig line of a signed module
-member renames with it.
+over the same sites references lists.
 
 A module's name renames across the workspace in one edit: the module's
-signature line, its implementation and its own uses, and every use in
-the files that import it. You can start from the module or from any
+`pub let`, its own uses, and every use in the files that import it. You can start from the module or from any
 use, such as the `double` in `Lib.double`.
 
 A field is a wire name. Renaming it changes what `from json`/`to json`

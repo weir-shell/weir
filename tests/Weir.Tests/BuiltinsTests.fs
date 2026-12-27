@@ -702,8 +702,7 @@ let portFindingsTests =
                     [|
                         "module"
                         ""
-                        "let ver : unit -> seq<string>"
-                        "let ver () ="
+                        "pub let ver () : seq<string> ="
                         "    let r = $(weirnosuchtoolzz -Vv | complete)"
                         "    r.stdout"
                     |]
@@ -711,12 +710,7 @@ let portFindingsTests =
 
                 File.WriteAllLines(
                     Path.Combine(dir, "modmiss2.weir"),
-                    [|
-                        "module"
-                        ""
-                        "let ver : unit -> seq<string>"
-                        "let ver () = weirnosuchtoolzz -Vv"
-                    |]
+                    [| "module"; ""; "pub let ver () : seq<string> = weirnosuchtoolzz -Vv" |]
                 )
 
                 for m in [ "modmiss.weir"; "modmiss2.weir" ] do

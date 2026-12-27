@@ -1,4 +1,4 @@
-#weir 0.0.108
+#weir 0.0.117
 /// GitHub Actions' workflow commands and files, as text
 module CiGithub
 
@@ -11,9 +11,7 @@ let pure property text =
     escaped text |> Str.replace ":" "%3A" |> Str.replace "," "%2C"
 
 /// A workflow command: its name, its properties and its message.
-let command: string -> seq<string * string> -> string -> string
-
-let pure command name props message =
+pub let pure command (name: string) (props: seq<string * string>) (message: string) : string =
     let head =
         if Seq.isEmpty props then
             name
@@ -24,9 +22,7 @@ let pure command name props message =
 
 /// The lines that give `name` the value in $GITHUB_OUTPUT: a value of
 /// several lines takes the delimiter form.
-let assignment: string -> string -> seq<string>
-
-let assignment name value =
+pub let assignment (name: string) (value: string) : seq<string> =
     if not (Str.contains "\n" value || Str.contains "\u{d}" value) then
         [$"{name}={value}"]
     else

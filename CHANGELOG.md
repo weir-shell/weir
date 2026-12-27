@@ -1,5 +1,31 @@
 # Changelog
 
+## v0.0.118
+
+### Removed
+
+- **Signature lines are gone; `pub let` is the one way to export a
+  member.** `let helper : int -> int` followed by `let helper n = …`
+  is now an error at the first line, and the message spells the
+  `pub let` to write: `pub let helper (a1: int) : int = …`. Move the
+  types onto the definition and put its `///` doc directly above it.
+  With the form go its own errors (a signature with no implementation,
+  a doc on the implementation, a signature after its implementation)
+  and the two quick fixes for them. In the editor, an outline entry,
+  a rename and go-to-definition now land on the `pub let` itself.
+
+### Changed
+
+- **A body that ends in a command under a `unit` result says so.**
+  `pub let tag (v: string) : unit =` over a last line `git tag $v` is
+  refused with "its last line is a command, so it returns the
+  command's output (seq<string>) — end the body with `()`", on any
+  pinned `let`, in a script too. Before, a `pub let` only said the pin
+  and the value disagree.
+- **Importing a private member names `pub let`.** The error was "add
+  `let helper : int -> int`"; it is now "write 'pub let helper …' in
+  the module to export it, its pins spelling int -> int".
+
 ## v0.0.117
 
 ### Added

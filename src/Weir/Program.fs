@@ -153,10 +153,6 @@ let private evalOnce (raw: bool) (input: string) : int =
                         | Statements.KLetPat _ -> Some "-e evaluates one expression; use 'let (x, y) = ... in ...'"
                         | Statements.KModule _ -> Some "-e takes an expression, not a module declaration"
                         | Statements.KImport _ -> Some "-e takes an expression, not an import — follow it with one"
-                        | Statements.KSig _ ->
-                            // unreachable: -e passes no sig context, so the
-                            // form already refused [D:module-signatures]
-                            Some "signatures belong to module APIs — scripts infer"
                         | Statements.KExpr _
                         | Statements.KCmd _ -> None)
 

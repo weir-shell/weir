@@ -318,7 +318,7 @@ reached it, so a link back to a parent does not repeat anything.
 `--list` prints the files and runs nothing.
 
 **What a test file sees.** A file named `*.test.weir` sees everything
-in a module it imports by path: the unsigned members, the types without
+in a module it imports by path: the members without `pub`, the types without
 `pub` and their cases, as well as the exports. So a private helper is
 tested directly, with no need to export it. This comes from the file's
 name, not from `weir test`, so `weir check` and the editor agree with

@@ -394,8 +394,7 @@ let checkInit (mkR: TypeEnv -> Parser.Resolver) (file: string) (lines: string li
 
         match chk.Kind with
         | KType _
-        | KImport _
-        | KSig _ -> ()
+        | KImport _ -> ()
         | KLet(_, _, te)
         | KLetPat(_, _, te) ->
             match Check.commandRunsNow cmdBindings te, chk.Kind with

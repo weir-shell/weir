@@ -7,6 +7,6 @@ module Lib
 pub type Ctx = { name: string; port: int }
 
 /// derive a display label from a context
-// the SIGNATURE is the export [D:module-signatures]: its types flow
-// into the implementation's check, so the fields resolve against Ctx
+// `pub let` is the export [D:pub-let]: its pins flow into the
+// body's check, so the fields resolve against Ctx
 pub let label (c: Ctx) : string = $"{c.name}:{c.port}"

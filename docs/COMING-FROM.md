@@ -221,7 +221,7 @@ widening.
 | `try … finally` | a bare `within` + `always` block |
 | `while` / `let rec` | neither exists; `let rec` is a parse error (`'rec' is a keyword`). A recursive function over a tree is [`Tree.fold`](reference/loops.md#walking-trees-and-graphs) |
 | `open Seq` | no `open`; names are always qualified. Share code with `import "./lib/x.weir" as X` |
-| `.fsi` / `.mli` signature files | write the signature inline, `let f : int -> int` (no `=`), above the definition |
+| `.fsi` / `.mli` signature files | none: `pub let f (n: int) : int = …` exports a member and states its type |
 | `\| MyMod.Case v ->` qualified cases in patterns | the same (`\| X.Case v ->`, where `X` is the import's name), or bare: `\| Case v ->` |
 | `$@"…"` / `$$"""…"""` | only `$"""…{hole}…"""`; a literal brace in `$"…"` is `{{` |
 | `[\| 1; 2 \|]` arrays, `list` | one sequence type, `seq<'a>`; `[1; 2]` literals are eager |
@@ -238,11 +238,10 @@ The longer story behind some of those rows:
   runs until the program is stopped, pipelines and `Seq.fold` to
   transform or accumulate, and `for … do` (the same as `Seq.iter`) for
   effects.
-- The signature line is also what exports a function: members without
-  one are private to the module. The definition needs no type
-  annotations, though it can pin a type as any `let` can. A fully
-  annotated definition can export itself with `pub let`, as an F#
-  `let` in a module does.
+- `pub let` is what exports a function: a member without it is private
+  to the module. A `pub let` pins every parameter and its result; a
+  private `let` needs no annotations, though it can pin a type as any
+  `let` can.
 - In a pattern, the type of the value being matched tells weir which
   union a case belongs to, imported unions included.
 - There's one raw interpolated string form; F#'s scheme of multiple

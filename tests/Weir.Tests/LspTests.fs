@@ -651,18 +651,18 @@ let lspCrossFileTests =
                 "    | Bad of int"
                 ""
                 "/// doubles a number"
-                "let double : int -> int"
+                "pub let double (n: int) : int = n * 2"
                 ""
-                "let double n = n * 2"
+                ""
                 ""
                 "/// a plain constant"
-                "let origin : string"
+                "pub let origin : string = \"here\""
                 ""
-                "let origin = \"here\""
                 ""
-                "let sample : Verdict"
                 ""
-                "let sample = Bad 7"
+                "pub let sample : Verdict = Bad 7"
+                ""
+                ""
             |]
         )
 
@@ -720,7 +720,7 @@ let lspCrossFileTests =
         }
         test "definition crosses files: member, field, union case, each to the declaring module" {
             withTree (fun entry lines lib _ ->
-                Expect.equal (Weir.Lsp.definitionTarget entry lines 4 14) (Some(Some lib, 16, 5, 6)) "Lib.double"
+                Expect.equal (Weir.Lsp.definitionTarget entry lines 4 14) (Some(Some lib, 16, 9, 6)) "Lib.double"
                 Expect.equal (Weir.Lsp.definitionTarget entry lines 6 12) (Some(Some lib, 6, 5, 4)) "field Name"
                 // imported cases reach expressions only through patterns (a bare
                 // `Bad 3` reads as a command head — cases do not merge into
@@ -1679,19 +1679,14 @@ let lspRenameMemberTests =
                 (Error "'Pair' is already a type visible here — pick another name")
                 "a type declared below"
 
-            let m = [
-                "module"
-                "pub type T = { f: int }"
-                "let mk : int -> T"
-                "let mk n = { f = n }"
-            ]
+            let m = [ "module"; "pub type T = { f: int }"; "pub let mk (n: int) : T = { f = n }" ]
 
             Expect.equal
                 (ren "m.weir" m 2 10 "Rec")
-                (Ok [ (2, 10, 1); (3, 17, 1) ])
-                "a module's signature line references the type"
+                (Ok [ (2, 10, 1); (3, 23, 1) ])
+                "a module's pub let pin references the type"
 
-            Expect.equal (ren "m.weir" m 2 16 "g") (Ok [ (2, 16, 1); (4, 14, 1) ]) "a module's field"
+            Expect.equal (ren "m.weir" m 2 16 "g") (Ok [ (2, 16, 1); (3, 29, 1) ]) "a module's field"
         }
         test "an anonymous record's field is no occurrence and does not refuse; a generic record's field" {
             let lines = [
@@ -1755,12 +1750,7 @@ let lspRenameMemberTests =
 
             System.IO.File.WriteAllLines(
                 System.IO.Path.Combine(dir, "lib.weir"),
-                [
-                    "module"
-                    "pub type T = { f: int }"
-                    "let mk : int -> T"
-                    "let mk n = { f = n }"
-                ]
+                [ "module"; "pub type T = { f: int }"; "pub let mk (n: int) : T = { f = n }" ]
             )
 
             let main = System.IO.Path.Combine(dir, "main.weir")
@@ -2013,7 +2003,7 @@ let lspRenameTests =
                 (Some [ (1, 12, 1); (2, 11, 1); (3, 19, 1); (4, 16, 1); (5, 18, 1) ])
                 "a field: its declaration, literal key, update key and accesses [D:lsp-rename-members]"
         }
-        test "referencesFor: within/until binders, and a signed member's signature line" {
+        test "referencesFor: within/until binders, and an exported member" {
             let within = [ "let d = \"top\""; "within tmp d"; "    print d"; "print d" ]
             Expect.equal (refs within 2 12) (Some [ (2, 12, 1); (3, 11, 1) ]) "the within binder's scope"
             Expect.equal (refs within 1 5) (Some [ (1, 5, 1); (4, 7, 1) ]) "the top-level d outside it"
@@ -2021,14 +2011,13 @@ let lspRenameTests =
             let m = [
                 "module"
                 "/// doc"
-                "let f : int -> int"
-                "let f x = x + 1"
+                "pub let f (x: int) : int = x + 1"
                 "let g = f 2"
                 "let _ = g"
             ]
 
-            Expect.equal (refs m 3 5) (Some [ (3, 5, 1); (4, 5, 1); (5, 9, 1) ]) "from the sig: sig, impl, use"
-            Expect.equal (refs m 5 9) (Some [ (3, 5, 1); (4, 5, 1); (5, 9, 1) ]) "from the use: the same set"
+            Expect.equal (refs m 3 9) (Some [ (3, 9, 1); (4, 9, 1) ]) "from the binder: binder, use"
+            Expect.equal (refs m 4 9) (Some [ (3, 9, 1); (4, 9, 1) ]) "from the use: the same set"
         }
         test "renameFor: a shadowed name edits only its scope; edits cover every occurrence form" {
             let ren (lines: string list) (line: int) (col: int) (nn: string) =
@@ -2066,16 +2055,11 @@ let lspRenameTests =
 
             let m = [
                 "module"
-                "let s : string"
-                "let s = \"v\""
-                "let shout : unit -> string"
-                "let shout () = $\"{s}!\""
+                "pub let s : string = \"v\""
+                "pub let shout () : string = $\"{s}!\""
             ]
 
-            Expect.equal
-                (ren m 3 5 "t")
-                (Ok [ (2, 5, 1); (3, 5, 1); (5, 19, 1) ])
-                "a signed member: the sig line renames too"
+            Expect.equal (ren m 2 9 "t") (Ok [ (2, 9, 1); (3, 32, 1) ]) "an exported member: its binder and its use"
 
             Expect.equal (Weir.Lsp.prepareRenameFor "rename.weir" sh 3 16) (Ok(3, 16, 1)) "prepare: the use's own range"
         }
@@ -2087,7 +2071,7 @@ let lspRenameTests =
 
             System.IO.File.WriteAllLines(
                 System.IO.Path.Combine(dir, "lib.weir"),
-                [ "module"; "let f : int -> int"; "let f x = x + 1" ]
+                [ "module"; "pub let f (x: int) : int = x + 1" ]
             )
 
             let main = System.IO.Path.Combine(dir, "main.weir")
@@ -2381,9 +2365,9 @@ let lspPolishTests =
                 "module Lib"
                 ""
                 "/// doubles a number"
-                "let double : int -> int"
+                "pub let double (n: int) : int = n * 2"
                 ""
-                "let double n = n * 2"
+                ""
             |]
         )
 
@@ -2433,24 +2417,17 @@ let lspPolishTests =
             "        if not (Str.contains \"@\" s) then fail \"no\""
             ""
             "/// doubles twice"
-            "let quad : int -> int"
-            "let quad n = Lib.double (Lib.double n)"
+            "pub let quad (n: int) : int = Lib.double (Lib.double n)"
             ""
-            "let answer : int"
-            "let answer = 42"
+            "pub let answer : int = 42"
             ""
-            "let orphan : string"
+            "pub let pair : int * int = 1, 2"
             ""
-            "let pair : int * int"
-            "let pair = 1, 2"
-            ""
-            "let outer : int -> int"
-            "let outer x ="
+            "pub let outer (x: int) : int ="
             "    let inner y = y + x"
             "    inner 1"
             ""
-            "let broken : int"
-            "let broken = 1 + \"a\""
+            "pub let broken : int = 1 + \"a\""
         ]
 
         try
@@ -2498,17 +2475,11 @@ let lspPolishTests =
                 [ (1, 11, ": unit", 1); (2, 11, ": seq<FileRow>", 1); (3, 26, ": FileRow", 2) ]
                 ""
         }
-        test "inlay hints: a signed module member gets no hint at all [D:module-signatures]" {
+        test "inlay hints: an exported module member gets no hint at all [D:pub-let]" {
             Expect.equal
-                (hints [
-                    "module M"
-                    "let double : int -> int"
-                    "let double n = n * 2"
-                    "let v : int"
-                    "let v = 1"
-                ])
+                (hints [ "module M"; "pub let double (n: int) : int = n * 2"; "pub let v : int = 1" ])
                 []
-                "the signature is the annotation"
+                "the pins are the annotation"
         }
         test "inlay hints: a broken statement hints nothing, its neighbours still do (partial truth)" {
             Expect.equal
@@ -2662,7 +2633,6 @@ let lspPolishTests =
                         ("Email", 10)
                         ("quad", 12)
                         ("answer", 13)
-                        ("orphan", 13)
                         ("pair", 13)
                         ("outer", 12)
                         ("broken", 13)
@@ -2694,14 +2664,11 @@ let lspPolishTests =
                     [ ("Email", 22); ("validate", 6) ]
                     "the validate block is a method"
 
-                // R4: the signature attaches — the range starts at the sig line
                 let q = by "quad"
                 let l1, _, l2, _ = q.Range
-                Expect.equal (l1, l2) (17, 18) "sig line .. impl line"
-                Expect.equal q.Selection (18, 5, 18, 9) "the binder on the impl line"
+                Expect.equal (l1, l2) (17, 17) "the member's own line"
+                Expect.equal q.Selection (17, 9, 17, 13) "the binder"
                 Expect.equal q.Detail (Some "quad (n: int) : int") "the declared type, annotated"
-                // an orphan keeps its own symbol
-                Expect.equal (by "orphan").Detail (Some "signature — no implementation") ""
                 // R5: a nested function is a child; the broken let is a textual fallback
                 Expect.equal
                     ((by "outer").Children |> List.map (fun c -> c.Name, c.Kind, c.Detail))
@@ -2851,15 +2818,7 @@ let lspPolishTests =
                 (fun (c, t) -> c = "unreachable-arm" && t = [ 1 ])
                 "an unreachable arm"
         }
-        test
-            "related information: a sig mismatch points at the signature line; the shadow variant at the rebinding [D:diagnostic-tags]" {
-            let ds = diagsIn "m.weir" [ "module M"; "let f : int -> int"; "let f n = show n" ]
-
-            let mismatch =
-                ds |> List.find (fun d -> d.Message.Contains "does not match its signature")
-
-            Expect.equal mismatch.Related [ ("m.weir", 2, 5, "the signature declares int -> int") ] ""
-
+        test "related information: the shadow variant points at the rebinding [D:diagnostic-tags]" {
             let shadow =
                 diagsIn "s.weir" [ "let x = 1"; "let x = 2"; "print (show x)" ]
                 |> List.find (fun d -> d.Code = "unused-binding")
@@ -2869,10 +2828,7 @@ let lspPolishTests =
         test
             "related information: a module error carries its import line; the imported-here note carries the error site (R13, additive)" {
             withPolishTree (fun entry lines lib _ _ ->
-                System.IO.File.WriteAllLines(
-                    lib,
-                    [| "module Lib"; ""; "let double : int -> int"; ""; "let double n = show n" |]
-                )
+                System.IO.File.WriteAllLines(lib, [| "module Lib"; ""; ""; "pub let double (n: int) : int = show n" |])
 
                 let script = [ "import \"./lib.weir\" as Lib"; "print (show (Lib.double 1))" ]
                 System.IO.File.WriteAllLines(entry, script)
@@ -4677,21 +4633,6 @@ let quickFixTests =
                 fixes "q.weir" [ "/// doc for f"; "  /// second"; "let f x = x + 1"; "print $\"{f 1}\"" ] "doc-align"
 
             Expect.equal (f.Title, f.Edits, f.Family) ("Align doc comment", [ edit 2 1 2 3 "" ], Some "doc-align") ""
-        }
-        test "Move doc to the signature: two edits against the unedited text" {
-            let lines = [ "module"; "let f : int -> int"; "/// the doc"; "let f x = x + 1" ]
-            let f = fixes "lib.weir" lines "doc-on-implementation"
-            Expect.equal f.Title "Move doc to the signature" ""
-            Expect.equal f.Edits [ edit 2 1 2 1 "/// the doc\n"; edit 3 1 4 1 "" ] ""
-
-            Expect.equal
-                (applyEdits lines f.Edits)
-                [ "module"; "/// the doc"; "let f : int -> int"; "let f x = x + 1" ]
-                ""
-        }
-        test "Add a stub implementation under the signature" {
-            let f = fixes "lib.weir" [ "module"; "let g : string" ] "missing-implementation"
-            Expect.equal (f.Title, f.Edits) ("Add a stub implementation", [ edit 2 15 2 15 $"\nlet g = {todo}" ]) ""
         }
         test "Call it: a unit -> X statement names the function, not its result [D:structured-fixes]" {
             Expect.equal

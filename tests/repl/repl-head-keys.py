@@ -17,7 +17,7 @@ assert_fresh(WEIR, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."
 d = tempfile.mkdtemp()
 os.mkdir(os.path.join(d, "lib"))
 with open(os.path.join(d, "lib", "m.weir"), "w") as f:
-    f.write("module\nlet x : int\nlet x = 41\n")
+    f.write("module\n\npub let x : int = 41\n")
 
 failures = []
 r = Repl(WEIR, cwd=d)

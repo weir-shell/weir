@@ -140,8 +140,7 @@ let f2importer p = $<<<
 
 let f2module = <<<
     module M
-    let f : int -> int
-    let f x = x + 1
+    pub let f (x: int) : int = x + 1
 
 // F5: a `for` body that reaches no effect, inside each gate. Fixed = clean.
 let f5pure = <<<

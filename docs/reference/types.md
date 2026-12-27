@@ -470,9 +470,9 @@ held to the pin; if they disagree, the error is at the pin:
 let n: int = "three" // this is pinned as int, but it is string
 ```
 
-Pins work in scripts and modules alike. In a module the signature
-line still decides what is exported and with what type; a pin there
-only helps inference inside the implementation. A pin goes on a name:
+Pins work in scripts and modules alike. In a module, `pub let` exports
+a member with the type its pins spell, so there every parameter and the
+result take one. A pin goes on a name:
 a pattern such as `((a, b): int * int)` and an arbitrary expression
 `(e : int)` take none.
 
