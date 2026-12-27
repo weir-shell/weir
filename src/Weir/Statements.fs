@@ -2103,11 +2103,12 @@ let checkStatement
             // "…forbids external mutation, but…") [D:pure-stage2]; a
             // validator is a pure region of its own [D:validated-types]
             let violation =
-                match st.Kind with
-                | KType _ -> Purity.validatorViolation tenv.PureBindings te
-                | _ ->
-                    Purity.pureViolation tenv.PlanRefused tenv.PureBindings te
-                    |> Option.orElseWith (fun () -> Purity.execScopeViolation tenv.ExecHelpers te)
+                Purity.withTypes st.Env.Types (fun () ->
+                    match st.Kind with
+                    | KType _ -> Purity.validatorViolation tenv.PureBindings te
+                    | _ ->
+                        Purity.pureViolation tenv.PlanRefused tenv.PureBindings te
+                        |> Option.orElseWith (fun () -> Purity.execScopeViolation tenv.ExecHelpers te))
 
             match violation with
             | Some(span, message) ->
@@ -2135,7 +2136,11 @@ let checkStatement
                             Env = {
                                 st.Env with
                                     PureBindings =
-                                        Map.add name (Purity.isPureExpr tenv.PureBindings te) st.Env.PureBindings
+                                        Map.add
+                                            name
+                                            (Purity.withTypes st.Env.Types (fun () ->
+                                                Purity.isPureExpr tenv.PureBindings te))
+                                            st.Env.PureBindings
                                     PlanRefused =
                                         match Purity.planRefusalOf tenv.PlanRefused te with
                                         | Some why -> Map.add name why st.Env.PlanRefused

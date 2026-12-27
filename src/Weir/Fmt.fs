@@ -1186,13 +1186,21 @@ let formatFile (checkOnly: bool) (path: string) : int =
     | Ok _ ->
         // the entry read validated the file [D:source-utf8]; the formatter
         // takes the raw text so a BOM and the shebang survive verbatim
-        let text = System.IO.File.ReadAllText path
+        let text =
+            try
+                Ok(System.IO.File.ReadAllText path)
+            with
+            | :? System.IO.IOException
+            | :? System.UnauthorizedAccessException as ex -> Error ex.Message
 
-        match formatSource path text with
+        match
+            text
+            |> Result.bind (fun text -> formatSource path text |> Result.map (fun r -> text, r))
+        with
         | Error msg ->
             System.Console.Error.WriteLine $"weir fmt: {msg}"
             3
-        | Ok(result, changed) ->
+        | Ok(text, (result, changed)) ->
             if not changed then
                 0
             elif checkOnly then

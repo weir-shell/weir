@@ -41,6 +41,29 @@
   written `(n: int)`, a binding `let n: int = …` and a result
   `: int =` no longer get a hint repeating the type, so a `pub let`
   shows none at all.
+- **`readonly` accepts two things it refused.** `File.writeText`
+  inside a `plan` under `readonly` (the plan records it, as it does
+  `File.write`), and `method = Other "get"` in any casing (it was
+  accepted only in capitals).
+
+### Fixed
+
+- **`pure`, `readonly` and `validate` see a function held in a
+  record or union.** A parameter whose type has a function field was
+  treated as plain data, so calling that field through a pipe, a
+  `Seq.iter` or a local `let` passed the check and ran. Such a value
+  is now an unknown callable like any function parameter: the block
+  is refused where it is mentioned. A record proven pure at the top
+  level still passes.
+- **`weir dap` survives a malformed request.** A request whose JSON
+  is not an object, or whose `arguments` is missing or the wrong
+  shape, ended the adapter with an internal error and left the script
+  running without a debugger. The request is now answered as failed,
+  the session goes on, and the script always ends with its adapter.
+- **A source file over 64 MiB is refused, not read.** A file past
+  2 GiB ended `weir check`, a run or an import with an internal
+  error. Each now says the file is too large. `weir fmt` reports a
+  file that disappears between its two reads instead of failing.
 
 ## v0.0.117
 

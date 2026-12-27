@@ -35,6 +35,14 @@ let private writeLine (stream: Stream) (gate: obj) (build: Utf8JsonWriter -> uni
         stream.Write(buf.GetBuffer(), 0, int buf.Length)
         stream.Flush())
 
+// a property is read off an object only: a request whose `arguments`
+// is absent, null or a scalar has none
+let private tryGet (el: JsonElement) (name: string) : bool * JsonElement =
+    if el.ValueKind = JsonValueKind.Object then
+        el.TryGetProperty name
+    else
+        false, Unchecked.defaultof<JsonElement>
+
 let private str (el: JsonElement) (name: string) : string = strOr "" name el
 
 let private num (el: JsonElement) (name: string) : int =
@@ -280,7 +288,7 @@ type private Engine(channel: Stream) =
         let file = str m "file"
 
         let requested = [
-            match m.TryGetProperty "lines" with
+            match tryGet m "lines" with
             | true, arr when arr.ValueKind = JsonValueKind.Array ->
                 for l in arr.EnumerateArray() do
                     match l.TryGetInt32() with
@@ -604,7 +612,7 @@ type private Adapter() =
                 use doc = doc
 
                 Some [
-                    match doc.RootElement.TryGetProperty "breakpoints" with
+                    match tryGet doc.RootElement "breakpoints" with
                     | true, bs ->
                         for b in bs.EnumerateArray() do
                             num b "line", flag b "verified", num b "at", str b "message"
@@ -666,7 +674,7 @@ type private Adapter() =
 
     let launch (request: JsonElement) : unit =
         let args =
-            match request.TryGetProperty "arguments" with
+            match tryGet request "arguments" with
             | true, a -> a
             | _ -> Unchecked.defaultof<JsonElement>
 
@@ -682,7 +690,7 @@ type private Adapter() =
             let psi = Diagnostics.ProcessStartInfo(Environment.ProcessPath)
             psi.ArgumentList.Add program
 
-            match args.TryGetProperty "args" with
+            match tryGet args "args" with
             | true, a when a.ValueKind = JsonValueKind.Array ->
                 for x in a.EnumerateArray() do
                     if x.ValueKind = JsonValueKind.String then
@@ -814,7 +822,7 @@ type private Adapter() =
 
     let handle (request: JsonElement) : bool =
         let args =
-            match request.TryGetProperty "arguments" with
+            match tryGet request "arguments" with
             | true, a -> a
             | _ -> Unchecked.defaultof<JsonElement>
 
@@ -836,12 +844,12 @@ type private Adapter() =
             true
         | "setBreakpoints" ->
             let file =
-                match args.TryGetProperty "source" with
+                match tryGet args "source" with
                 | true, src -> str src "path"
                 | _ -> ""
 
             let lines =
-                match args.TryGetProperty "breakpoints" with
+                match tryGet args "breakpoints" with
                 | true, bs when bs.ValueKind = JsonValueKind.Array -> [ for b in bs.EnumerateArray() -> num b "line" ]
                 | _ -> []
 
@@ -926,7 +934,7 @@ type private Adapter() =
                     ""
                     (jfields {
                         let stackFrames = [
-                            match doc.RootElement.TryGetProperty "frames" with
+                            match tryGet doc.RootElement "frames" with
                             | true, fs ->
                                 for f in fs.EnumerateArray() do
                                     let file = str f "file"
@@ -996,7 +1004,7 @@ type private Adapter() =
                     (jfields {
                         "variables",
                         [
-                            match doc.RootElement.TryGetProperty "variables" with
+                            match tryGet doc.RootElement "variables" with
                             | true, vs ->
                                 for v in vs.EnumerateArray() do
                                     jobj {
@@ -1072,22 +1080,33 @@ type private Adapter() =
     member _.Run() : int =
         let mutable go = true
 
-        while go do
-            // the bounds are the shared reader's [D:one-framing]; a request
-            // past them is dropped and the session goes on
-            match Framing.read input (16 * 1024 * 1024) with
-            | Framing.End -> go <- false
-            | Framing.Dropped _ -> ()
-            | Framing.Message body ->
-                try
-                    use doc = JsonDocument.Parse(ReadOnlyMemory body)
+        // the script never outlives its adapter, however the adapter ends
+        try
+            while go do
+                // the bounds are the shared reader's [D:one-framing]; a request
+                // past them is dropped and the session goes on
+                match Framing.read input (16 * 1024 * 1024) with
+                | Framing.End -> go <- false
+                | Framing.Dropped _ -> ()
+                | Framing.Message body ->
+                    try
+                        use doc = JsonDocument.Parse(ReadOnlyMemory body)
 
-                    if str doc.RootElement "type" = "request" then
-                        go <- handle doc.RootElement
-                with :? JsonException ->
-                    ()
+                        if str doc.RootElement "type" = "request" then
+                            // a request that cannot be served is answered
+                            // as failed, and the session goes on
+                            try
+                                go <- handle doc.RootElement
+                            with ex when
+                                (ex :? InvalidOperationException
+                                 || ex :? FormatException
+                                 || ex :? ArgumentException) ->
+                                respond doc.RootElement false ex.Message ignore
+                    with :? JsonException ->
+                        ()
+        finally
+            stop ()
 
-        stop ()
         0
 
 /// `weir dap`: the adapter an editor starts
