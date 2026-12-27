@@ -5294,7 +5294,7 @@ let agentFindingsTests =
                     "echo $x/tail"
                     "echo (x)/tail"
                     "echo \"A\"/tail"
-                    "echo --flag=\"quoted v\""
+                    "echo --flag=\"quoted $v\""
                     "echo pre(x)"
                     "echo pre$\"i-{x}\""
                 ] do
@@ -5334,11 +5334,16 @@ let agentFindingsTests =
                 "argv words do not concatenate — the glued piece would be its own argument; build one word (`$\"{root}/*\"`, or `Path.under dir name` for a path) or quote the whole word"
                 "the general refusal"
 
-            // a double quote is not joined: bash would expand inside it
+            // a double quote a shell would expand is not joined
             Expect.stringEnds
-                (refusal "echo --flag=\"quoted v\"")
-                "argv words do not concatenate — quote the whole word: \"--flag=quoted v\""
+                (refusal "echo --flag=\"quoted $v\"")
+                "argv words do not concatenate — a shell would expand the '$' inside these quotes, and weir passes it as written: quote the whole word for that text (\"--flag=quoted $v\"), or interpolate a binding (`$\"--flag={x}\"`)"
                 "the repaired word"
+
+            Expect.stringEnds
+                (refusal "echo a='b'\"c\"")
+                "the glued piece would be its own argument; build one word (`$\"{root}/*\"`, or `Path.under dir name` for a path) or quote the whole word"
+                "a second literal does not join"
 
             // glued on the far side too, unterminated, or a prefix that
             // is not plain text: the general refusal
@@ -5347,7 +5352,6 @@ let agentFindingsTests =
                     "echo a='b'c"
                     "echo a='b''c'"
                     "echo k='open"
-                    "echo x\\y=\"v\""
                     "echo \"A\"/tail"
                     "echo ~/x='y'"
                     "echo 'a'='b'"
@@ -5388,6 +5392,40 @@ let agentFindingsTests =
                 Expect.equal g.Kind w.Kind "the same argument as the whole-quoted word"
                 Expect.equal (g.Span.Start.Col, g.Span.End.Col) (6, 13) "the span covers prefix and literal"
             | other -> failtest $"both spellings must parse: {other}"
+        }
+        test "a double-quoted literal a shell would not expand joins its word too [D:glued-double-quote]" {
+            let args (src: string) =
+                match Weir.Parser.parseLine cmdResolver src with
+                | Ok(Weir.Ast.SCmd { Kind = Weir.Ast.ECmd(_, args, _) }) ->
+                    args
+                    |> List.map (fun a ->
+                        match a.Kind with
+                        | Weir.Ast.EStr s -> s
+                        | k -> failtest $"a literal word expected, got {k}")
+                | other -> failtest $"expected a command, got {other}"
+
+            Expect.equal
+                (args "echo --flag=\"quoted v\" k=\"\" x=\"q\\\"r\\tz\" end")
+                [ "--flag=quoted v"; "k="; "x=q\"r\tz"; "end" ]
+                "the string's value joins its word; escapes are the string's own"
+
+            match Weir.Parser.parseLine cmdResolver "echo a=\"b\"|cat" with
+            | Ok s -> Expect.stringContains (sprintf "%A" s) "EStr \"a=b\"" "a pipe ends the word"
+            | Error msg -> failtest msg
+
+            for src in
+                [
+                    "echo a=\"$x\""
+                    "echo a=\"`id`\""
+                    "echo a=\"b\"c"
+                    "echo a=\"b\"\"c\""
+                    "echo a=\"\"\"b\"\"\""
+                    "echo ~/x=\"y\""
+                    "echo \"a\"=\"b\""
+                ] do
+                match Weir.Parser.parseLine cmdResolver src with
+                | Error msg -> Expect.stringContains msg "do not concatenate" src
+                | Ok _ -> failtest $"must refuse: {src}"
         }
         test "the path-splice refusal text is pinned EXACTLY [D:splice-path-hint]" {
             // byte-equality on a shipped teaching message (the hero

@@ -4980,6 +4980,13 @@ let private notGluedPiece: Parser<unit, unit> =
      >>= fun at ->
          gluedQuoteRepair
          >>= function
+             // only a double quote a shell would expand is left to
+             // refuse [D:glued-double-quote]
+             | Some word when word.StartsWith "\"" ->
+                 anyChar
+                 >>. failFatallyAt
+                         at
+                         $"argv words do not concatenate — a shell would expand the '$' inside these quotes, and weir passes it as written: quote the whole word for that text ({word}), or interpolate a binding (`$\"--flag={{x}}\"`)"
              | Some word ->
                  anyChar
                  >>. failFatallyAt at $"argv words do not concatenate — quote the whole word: {word}"
@@ -5095,6 +5102,18 @@ let private cmdArgStops (stopAtIn: bool) (stopAtThen: bool) (stopAtElse: bool) =
                 .>> pchar '\''
                 .>> notFollowedBy (satisfy Desugar.gluesOn)
             )
+
+        // and a double-quoted one a shell would not expand
+        // [D:glued-double-quote]
+        let gluedDouble =
+            attempt (
+                notFollowedBy (pstring "\"\"\"") >>. pchar '"' >>. manyStrings stringChar
+                .>> pchar '"'
+                .>> notFollowedBy (satisfy Desugar.gluesOn)
+                >>= fun body -> if Desugar.shellInert body then preturn body else pzero
+            )
+
+        let gluedLiteral = gluedLiteral <|> gluedDouble
 
         let core =
             spanned (

@@ -386,33 +386,32 @@ let warningTests =
         test "Regex pattern: non-capturing groups do not count" {
             expectValue "match \"a-1\" with | Regex @\"(?:\\w+)-(\\d+)\" n -> n | _ -> \"?\"" (VStr "1")
         }
-        test "named groups REJECT with the binder teaching [D:no-named-groups]" {
-            // .NET numbers positionals first, named after — the outlier
-            // among engines; weir names captures at the binder
-            let terr =
-                checkErr "match \"ab\" with | Regex @\"(?<x>a)(b)\" (p, q) -> p | _ -> \"?\""
+        test "a named group is read by its position, counted by opening paren [D:no-named-groups]" {
+            // .NET numbers plain groups first and named ones after; weir
+            // counts every group by its paren, the name a label
+            expectValue "match \"ab\" with | Regex @\"(?<x>a)(b)\" (p, q) -> p + q | _ -> \"?\"" (VStr "ab")
+            expectValue "match \"abc\" with | Regex @\"(a)(?<x>b)(c)\" (p, q, r) -> q + r | _ -> \"?\"" (VStr "bc")
+            expectValue "match \"abc\" with | Regex @\"(a)(?'x'b)(c)\" (_, q, _) -> q | _ -> \"?\"" (VStr "b")
+            expectValue "Str.rreplace @\"(?<x>a)(b)\" \"$2$1\" \"ab\"" (VStr "ba")
+            // an opener inside a class or after an escape is no group
+            expectValue "Str.isMatch @\"[(?<x>]+b\" \"<b\"" (VBool true)
+            expectValue "Str.isMatch @\"\\(?<x>\" \"<x>\"" (VBool true)
 
-            Expect.stringContains terr.Message "named group '(?<x>'" "names the group"
-            Expect.stringContains terr.Message "names captures at the binder" "the design statement"
-
-            // the (?'name') spelling rejects through the same table
-            let m2 =
-                (checkErr "match \"a\" with | Regex @\"(?'y'a)\" p -> p | _ -> \"?\"").Message
-
-            Expect.stringContains m2 "named group '(?<y>'" "the quote spelling, same refusal"
+            // what a position cannot stand for refuses: a name used
+            // twice, a reference by name, and a
+            // pattern whose class holds an opener's text beside one
+            for pat in [ "(?<x>a)|(?<x>b)"; "(?<x>a)\\k<x>"; "[(?<x>]+(?<y>b)" ] do
+                Expect.stringContains (msgOf $"Str.isMatch @\"{pat}\" \"a\"") "cannot be read by position here" pat
         }
-        test "a Python (?P<name>) group gets the named-group teaching [D:no-named-groups]" {
-            let terr =
-                checkErr "match \"a=1\" with | Regex @\"(?P<k>\\w+)=(\\d+)\" (k, v) -> k + v | _ -> \"\""
+        test "a Python (?P<name>) group reads the same way [D:no-named-groups]" {
+            expectValue "match \"a=1\" with | Regex @\"(?P<k>\\w+)=(\\d+)\" (k, v) -> k + v | _ -> \"\"" (VStr "a1")
 
-            Expect.stringContains terr.Message "named group '(?P<k>'" "at check time"
-            Expect.stringContains terr.Message "names captures at the binder" "the teaching"
-            Expect.isFalse (terr.Message.Contains "Unrecognized grouping") "never .NET's raw message"
+            expectValue "Str.isMatch @\"(?P<k>\\w+)\" \"abc\"" (VBool true)
 
             Expect.stringContains
-                (msgOf "Str.isMatch @\"(?P<k>\\w+)\" \"abc\"")
-                "named group '(?P<k>'"
-                "expression side"
+                (msgOf "Str.isMatch @\"(?P<k>a)(?P=k)\" \"aa\"")
+                "named group '(?P<k>' cannot be read by position here"
+                "a reference by name"
             // an escaped paren is no group: a literal `(`, `?` on it
             expectValue "Str.isMatch @\"\\(?P<k>\" \"P<k>\"" (VBool true)
         }
@@ -1281,12 +1280,12 @@ let stringTests =
 
             Expect.stringContains
                 (msgOf "Str.rreplace \"(a)\" \"${x}\" \"a\"")
-                "weir patterns have no named groups"
+                "weir reads groups by position only"
                 "${name} teaches"
 
             Expect.stringContains (msgOf "Str.rreplace \"(a)\" \"${1\" \"a\"") "needs its closing '}'" "an open ${"
             Expect.stringStarts (msgOf "Str.rreplace \"(\" \"x\" \"a\"") "invalid regex:" "the r-family's error class"
-            Expect.stringContains (msgOf "Str.rreplace \"(?P<n>a)\" \"x\" \"a\"") "named" "the (?P<name>) teaching"
+            expectValue "Str.rreplace \"(?P<n>a)\" \"x\" \"a\"" (VStr "x")
         }
         // the r-family counts code points [D:regex-code-points]: `.`, a
         // negated class and \S take a whole pair; no match or capture

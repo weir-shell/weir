@@ -9279,6 +9279,8 @@ and private orFailValue (env: Scope) (msg: TypedExpr option) (site: TypedExpr) (
     | VUnion(("Ok" | "Some"), Some x), _ -> x
     | VUnion("Error", Some(VStr e)), Some l -> raiseAtSite $"{l}: {quoteData e}"
     | VUnion("Error", Some(VStr e)), None -> raiseAtSite (quoteData e)
+    | VUnion("Error", Some e), Some l -> raiseAtSite $"{l}: {interpPiece e}"
+    | VUnion("Error", Some e), None -> raiseAtSite (interpPiece e)
     | VUnion("None", None), Some l -> raiseAtSite l
     | VUnion("None", None), None -> raiseAtSite "orFail: no value (None)"
     | other, _ -> unreachable $"the checker types orFail's left side as a Result or an Option, got {formatValue other}"

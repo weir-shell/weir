@@ -28,7 +28,8 @@ happen.
 | `# comment` | `// comment`, on its own line or after code (with a space before it) |
 | `cmd a \` + newline | indent the next line instead; a trailing `\` is an error that tells you so |
 | `find … -exec cmd {} \;` | `find … -exec cmd {} ";"` (no backslash escapes in commands, so quote the word) |
-| `--format='a b'`, `-o jsonpath='{.items[0]}'` | the same: a single-quoted piece that ends a word joins it, and nothing inside is read. A double-quoted piece does not join (`--flag="v"` is an error); quote the whole word, `"--flag=v"` |
+| `--format='a b'`, `-o jsonpath='{.items[0]}'` | the same: a single-quoted piece that ends a word joins it, and nothing inside is read |
+| `--flag="a b"` | the same, while the quoted text holds no `$` or backtick. `--flag="$v"` is an error, because a shell would expand it and weir would pass it as written: write `$"--flag={v}"` |
 | `\ls` (skip the alias) | `^ls` runs the program from PATH |
 | `[ "$a" != "$b" ]` | `a <> b` (`!=` is an error that points you to `<>`) |
 | `cp "$f" "$f.bak"` | `cp $f $"{f}.bak"` |
@@ -208,7 +209,8 @@ weir looks like F# on purpose (pipelines, records, unions, `match`
 including `function`, indentation-based blocks), but it is not F#.
 Every difference is listed in
 [tests/fidelity/divergences.md](../tests/fidelity/divergences.md).
-The short version: no mutation, no exceptions, no classes or objects,
+The short version: no mutation, no catch blocks (a failure is raised and
+turned into a value with `|> try`), no classes or objects,
 no async (parallelism is `Seq.pmap`/`piter`; the TypeScript section
 shows how), no computation expressions, no `let rec`, and no implicit
 widening.
@@ -655,10 +657,12 @@ print $"version {ver}"
 
 `Str.rmatch` returns an `Option`, and `Str.rmatchAll` returns every
 match (lazily; no matches gives an empty seq). The inline flags `(?s)`
-and `(?m)` turn on DOTALL and MULTILINE. **Named groups `(?<name>…)`
-are rejected**: you name captures in the binder instead
-(`Regex @"(\w+)=(\d+)" (k, v)`), so the name sits next to the pattern
-rather than inside it. Lookbehind (`(?<=`, `(?<!`) works.
+and `(?m)` turn on DOTALL and MULTILINE. **A named group `(?<name>…)` (or
+Python's `(?P<name>…)`) is a group like any other**: it is read by its
+position, counted by opening paren, and its name is only a label. The
+binder is what names a capture (`Regex @"(\w+)=(\d+)" (k, v)`), and
+nothing refers to a group by name: `\k<name>` and `${name}` are
+errors. Lookbehind (`(?<=`, `(?<!`) works.
 
 **The one thing that will catch you out:** sigils. In Perl, `$`/`@`/`%`
 mark what kind of variable you have. In weir, `$` splices a value into

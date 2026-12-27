@@ -3885,7 +3885,7 @@ let orFailTests =
             expectParse "x |> orFail \"m\" |> g" "((orFail x \"m\") |> g)"
             expectParse "x |> orFail $\"{n} bad\" |> g" "((orFail x (interp {n}\" bad\")) |> g)"
         }
-        test "the form types as the payload of a Result<'T, string> or an Option<'T>" {
+        test "the form types as the payload of a Result or an Option" {
             Expect.equal (formatTy (checkOk "Some 3 |> orFail").Ty) "int" "Option"
             Expect.equal (formatTy (checkOk "Str.tryToInt \"3\" |> orFail \"m\"").Ty) "int" "Option, with a message"
             Expect.equal (formatTy (checkOk "3 |> try result |> orFail").Ty) "int" "Result"
@@ -3894,7 +3894,7 @@ let orFailTests =
         test "anything else is refused, naming both accepted shapes" {
             for src in [ "3 |> orFail"; "[1] |> orFail \"m\""; "\"a\" |> orFail" ] do
                 let m = (checkErr src).Message
-                Expect.stringContains m "orFail takes a Result<'T, string> or an Option<'T>" src
+                Expect.stringContains m "orFail takes a Result or an Option" src
 
             Expect.stringContains
                 (checkErr "Some 1 |> orFail 5").Message
@@ -3906,16 +3906,58 @@ let orFailTests =
                 "not known yet"
                 "an undetermined left side"
         }
-        test "a Result whose Error is not a string is refused" {
-            let diags =
-                diagsIn "re.weir" [
-                    "type R = { n: int }"
-                    "let r = (if 1 > 0 then Error { n = 1 } else Ok 2) |> orFail"
-                    "print (show r)"
-                ]
-                |> List.map (fun d -> d.Message)
+        test "an Error of any type a hole renders raises as that text [D:orfail-any-error]" {
+            let raised (lines: string list) =
+                diagsIn "re.weir" lines |> List.map (fun d -> d.Message)
 
-            Expect.exists diags (fun m -> m.Contains "its Error must carry a string") "Result<int, R>"
+            Expect.isEmpty
+                (raised [
+                    "type R = { n: int }"
+                    "let r = (if 1 > 0 then Ok 2 else Error { n = 1 }) |> orFail"
+                    "print (show r)"
+                ])
+                "Result<int, R> checks"
+
+            Expect.equal (raisesWith "(if 1 == 1 then Error 5 else Ok 1) |> orFail \"bad\"") "bad: 5" "an int"
+
+            Expect.exists
+                (raised [
+                    "let r = (if 1 > 0 then Error (fun x -> x + 1) else Ok 2) |> orFail"
+                    "print (show r)"
+                ])
+                (fun m -> m.Contains "orFail raises the Error as text" && m.Contains "Result.mapError")
+                "a function has no text form"
+
+            Expect.exists
+                (raised [
+                    "let r = (if 1 > 0 then Error (Secret.of \"k\") else Ok 2) |> orFail"
+                    "print (show r)"
+                ])
+                (fun m -> m.Contains "orFail raises the Error as text")
+                "a Secret is never raised as text"
+        }
+        test "a binding that hides a program says so where it is used as one [D:shadow-note]" {
+            skipOnWindows ()
+
+            let msgs (lines: string list) =
+                diagsIn "sn.weir" lines |> List.map (fun d -> d.Message)
+
+            Expect.exists
+                (msgs [ "let sh = \"x\""; "print sh"; "sh -c true" ])
+                (fun m -> m.Contains "'sh' is bound here to a string value, not the sh program — run that with ^sh")
+                "applied like the program"
+
+            Expect.exists
+                (msgs [ "let sh = \"x\""; "print sh"; "echo hi | sh" ])
+                (fun m ->
+                    m.Contains "pipe expressions with '|>'"
+                    && m.Contains "'sh' here is the weir name, not the sh program; `| ^sh` runs the program")
+                "piped to like the program"
+
+            Expect.exists
+                (msgs [ "let weirnosuchzz = 5"; "weirnosuchzz 3" ])
+                (fun m -> m.Contains "this expression is not a function taking 1 argument(s)")
+                "a name no program has keeps the plain message"
         }
         test "Ok and Some unwrap" {
             Expect.equal (run "Some 3 |> orFail") (VInt 3L) "Some"

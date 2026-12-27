@@ -59,16 +59,22 @@ let root = "build"
 rm -rf $root/* // argv words do not concatenate — write $"{root}/*"
 ```
 
-One piece does join: a single-quoted literal that ends a plain word.
+One piece does join: a quoted literal that ends a plain word.
 `--format='%h %s'` is the one argument `--format=%h %s`, as it is in
 a shell, so a pasted `-o jsonpath='{.items[0]}'` runs as written.
-Nothing inside single quotes is read, so there is nothing to
-misjudge. A double-quoted piece does not join (`--flag="v"` is an
-error that shows the whole-quoted spelling): a shell would expand
-`$NAME` inside it and weir would not.
+Nothing inside single quotes is read. A double-quoted literal joins
+the same way (`--name="a b"` is `--name=a b`, with the string's usual
+escapes) unless it holds a `$` or a backtick: a shell would expand
+those and weir would pass them as written, so `--flag="$v"` is an
+error that shows both repairs. An interpolated string never joins;
+write the whole word as one, `$"--flag={v}"`.
 
 ```weir
-printf '%s\n' --format='%h %s' key='' // two arguments: --format=%h %s, key=
+printf '%s\n' --format='%h %s' key='' --name="a b" // three arguments: --format=%h %s, key=, --name=a b
+```
+
+```weir-error
+echo --flag="$HOME/x" // a shell would expand this; weir would not
 ```
 
 A command line continues onto indented lines, like every other

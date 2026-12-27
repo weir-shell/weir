@@ -1255,7 +1255,7 @@ let private parseReplacement (groups: int) (rep: string) : ReplPart list =
                     | _ -> group System.Int32.MaxValue $"${{{name}}}"
                 else
                     failwith
-                        $"rreplace: '${{{quoteData name}}}' names a group, but weir patterns have no named groups — refer to it by position, ${{1}} for the first"
+                        $"rreplace: '${{{quoteData name}}}' names a group, and weir reads groups by position only — refer to it by position, ${{1}} for the first"
 
                 i <- close + 1
         else
@@ -9745,7 +9745,7 @@ let builtinDocs: Lazy<Map<string, BuiltinDoc>> =
             |> named [ "pattern"; "subject" ]
             "Str.rmatch",
             bd
-                "The groups of the first regex match as Some sequence, or None when there is no match. Groups are positional: named groups `(?<x>...)` are rejected, because in weir you name captures when you bind them."
+                "The groups of the first regex match as Some sequence, or None when there is no match. Groups are positional, counted by opening paren: a named group `(?<x>...)` is read by its position like any other, and its name is only a label."
                 (Some "Str.rmatch \"([0-9]+)\" \"x42\"")
                 None
             |> named [ "pattern"; "s" ]

@@ -737,7 +737,7 @@ To pass a value as an argument, write `$name`, `$rec.field` or
 `(expr)`. A value
 always becomes exactly one argument and is never split on spaces,
 which is why there's no injection to defend against. Arguments also
-never join together: `$root/*` and `--flag="value"` are errors,
+never join together: `$root/*` and `--flag=$value` are errors,
 because the two halves would otherwise end up as separate arguments.
 To build one word from several parts, use interpolation:
 
@@ -3415,7 +3415,7 @@ and checked against the real F# compiler. In short, weir has:
   walks a tree for its effects, and `Tree.fold` computes a value over
   a tree from the leaves up, which is what a recursive function would
   do ([reference](reference/loops.md#walking-trees-and-graphs)).
-- no exceptions and no try/with; `fail` raises, `|> try` and
+- no catch blocks: there is no try/with; `fail` raises, `|> try` and
   `| complete` turn a failure into a value, and `within … always`
   does cleanup
 - no OO

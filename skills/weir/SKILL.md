@@ -321,10 +321,21 @@ print $"{w}"
   Seq.exactlyOne`): params shadow PATH inside their own RHS (`^x`
   still forces the binary).
 - Splices are whole argv entries, and argv pieces do not concatenate:
-  `--file=$f`, `./dir/$f`, `$root/*`, `--flag="v"`, `"x"y` all
+  `--file=$f`, `./dir/$f`, `$root/*`, `"x"y`, `pre(x)` all
   refuse. Spell `--file $f`, an interp arg `$"--file={f}"`, or
-  `Path.under` for a path. One piece joins: a `'…'` literal ending a
-  plain word — `--format='a b'` is the one argument `--format=a b`.
+  `Path.under` for a path. One piece joins: a quoted literal ending a
+  plain word — `--format='a b'` and `--format="a b"` are both the one
+  argument `--format=a b`. A double-quoted one holding `$` or a
+  backtick refuses (`--flag="$v"`: a shell would expand it, weir
+  would not), and `$"…"` never joins.
+
+```weir
+printf "%s\n" --name="a b" key=''
+```
+
+```weir-error
+echo --flag="$HOME/x" // a shell would expand the $; write $"--flag={home}/x"
+```
 
 ```weir-error
 let f = "x"
@@ -362,8 +373,9 @@ print $"""say "{v}" with a \ backslash"""
   `| Regex @"(\w+)=(\d+)" (k, v) ->`. The literal is raw-only
   (`@"..."` or `"""..."""`), compiled at check time, and the binder
   arity must equal the capture count — `()` for 0, one name for 1, a
-  tuple for n. Named groups `(?<x>...)` reject (the binder names
-  them). It is a search: anchor with `^…$` for a whole match. Groups
+  tuple for n. A named group `(?<x>...)` (or `(?P<x>...)`) is read by
+  position like any other — the name is a label, the binder names the
+  capture, and `\k<x>`/`${x}` refuse. It is a search: anchor with `^…$` for a whole match. Groups
   bind as strings, or a binder carries a type: `| Regex @"(\d+)
   (\S+)" (n: int, wait: Duration) ->` (`string` `int` `float` `bool`
   `Duration` `Size` `Instant`, an enum, a validated type); text that

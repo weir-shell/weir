@@ -1033,11 +1033,42 @@ let private bareword (st: St) : Expr =
             else
                 w, j
 
+        // and so does a double-quoted one a shell would not expand
+        // [D:glued-double-quote]; any other glued quote is the full
+        // parser's refusal
+        let dq =
+            if
+                close < 0
+                && j < t.Length
+                && t[j] = '"'
+                && takesGluedLiteral w
+                && not (j + 2 < t.Length && t[j + 1] = '"' && t[j + 2] = '"')
+            then
+                st.I <- j
+                let body = plainStringBody st
+
+                if st.Ok && shellInert body && (st.I = t.Length || not (gluesOn t[st.I])) then
+                    Some(body, st.I)
+                else
+                    refuse st |> ignore
+                    None
+            else
+                None
+
+        let close = if dq.IsSome then 0 else close
+
+        let w, j =
+            match dq with
+            | Some(body, k) -> w + body, k
+            | None -> w, j
+
         st.I <- j
         let span = { Start = at s; End = at j }
 
         let e =
-            if close >= 0 then
+            if not st.Ok then
+                Unchecked.defaultof<_>
+            elif close >= 0 then
                 { Kind = EStr w; Span = span }
             elif isTildeWord w then
                 tildeExpr w span

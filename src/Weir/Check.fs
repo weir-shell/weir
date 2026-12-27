@@ -3072,7 +3072,12 @@ let regexGuarded (pat: string) (input: string) (f: unit -> 'a) : 'a =
                 $"{ran} — the pattern backtracks catastrophically on this input (nested repetition like (a+)+ or (a|a)*); rewrite it so each character can match only one way"
 
 let private namedGroupMsg (opener: string) =
-    $"named group '{opener}' — weir names captures at the binder, not in the pattern: use a plain (…) group and name it in the binder list"
+    $"named group '{opener}' cannot be read by position here (a name used twice, a group numbered by hand, a reference to the group by its name, or the same text inside a [class]) — use a plain (…) group; the binder names the capture"
+
+let private namedOpener =
+    System.Text.RegularExpressions.Regex(
+        @"(?<!\\)((?:\\\\)*)\(\?(?:P?<[A-Za-z_][A-Za-z0-9_]*>|'[A-Za-z_][A-Za-z0-9_]*')"
+    )
 
 // the first unescaped `(?P<name>` opener, if any
 let private pythonNamedGroup (pat: string) : string option =
@@ -3081,14 +3086,14 @@ let private pythonNamedGroup (pat: string) : string option =
 
     if m.Success then Some $"(?P<{m.Groups[1].Value}>" else None
 
-let compileRegex (pat: string) : Result<System.Text.RegularExpressions.Regex, string> =
+let rec compileRegex (pat: string) : Result<System.Text.RegularExpressions.Regex, string> =
     match regexCache.TryGetValue pat with
     | true, rx -> Ok rx
     | _ ->
         try
             // the engine runs the pattern's code-point form
             // [D:regex-code-points]
-            let codePointForm () =
+            let codePointForm (pat: string) =
                 try
                     Some(
                         System.Text.RegularExpressions.Regex(
@@ -3103,7 +3108,7 @@ let compileRegex (pat: string) : Result<System.Text.RegularExpressions.Regex, st
             // the user's own pattern is validated first, so an error quotes
             // what they wrote — except where the engine misreads it: a class
             // range ending in an emoji is two halves to it
-            let rx =
+            let build (pat: string) =
                 try
                     let rx =
                         System.Text.RegularExpressions.Regex(
@@ -3112,21 +3117,46 @@ let compileRegex (pat: string) : Result<System.Text.RegularExpressions.Regex, st
                             regexTimeout
                         )
 
-                    codePointForm () |> Option.defaultValue rx
+                    codePointForm pat |> Option.defaultValue rx
                 with _ when pat |> Seq.exists System.Char.IsSurrogate ->
-                    match codePointForm () with
+                    match codePointForm pat with
                     | Some rx -> rx
                     | None -> reraise ()
 
-            // named groups are rejected [D:no-named-groups]: .NET
-            // numbers positional groups first and named ones after —
-            // the outlier among engines, so binders would follow
-            // neither the pattern's reading order nor the user's
-            // Perl/Python experience. Weir names captures at the
-            // binder instead. Detection uses the engine's own group
-            // table — lookbehind (?<= (?<! and non-capturing (?:
-            // create no groups, so they cannot false-positive here
-            // (the one place a hand-rolled scan could go wrong).
+            let rx = build pat
+
+            let wordNames (rx: System.Text.RegularExpressions.Regex) =
+                rx.GetGroupNames()
+                |> Array.filter (fun n -> not (n |> Seq.forall System.Char.IsDigit))
+
+            // a named group is read by position, its name a label
+            // [D:no-named-groups]: .NET numbers plain groups first and
+            // named ones after, so the pattern runs with the names
+            // taken off — every group then counts by its opening paren,
+            // as other engines count. The engine's own group tables
+            // judge the rewrite: it stands only when each name it took
+            // off was one group and the group count is unchanged, so an
+            // opener inside a class or after an escape changes nothing
+            let positional () =
+                let hits = namedOpener.Matches(pat).Count
+                let names = wordNames rx
+
+                if hits = 0 || hits <> names.Length then
+                    None
+                else
+                    try
+                        let plain = build (namedOpener.Replace(pat, "$1("))
+
+                        if
+                            (wordNames plain).Length = 0
+                            && plain.GetGroupNumbers().Length = rx.GetGroupNumbers().Length
+                        then
+                            Some plain
+                        else
+                            None
+                    with _ ->
+                        None
+
             let named =
                 rx.GetGroupNames()
                 |> Array.tryFind (fun n -> not (n |> Seq.forall System.Char.IsDigit))
@@ -3143,16 +3173,33 @@ let compileRegex (pat: string) : Result<System.Text.RegularExpressions.Regex, st
                         None)
 
             match named with
-            | Some n -> Error(namedGroupMsg $"(?<{n}>")
+            | Some n ->
+                match positional () with
+                | Some plain ->
+                    regexCache[pat] <- plain
+                    Ok plain
+                | None -> Error(namedGroupMsg $"(?<{n}>")
             | None ->
                 regexCache[pat] <- rx
                 Ok rx
         with ex ->
             // Python's `(?P<name>…)` is a named group too
-            // [D:no-named-groups]: .NET cannot parse it, so its raw
-            // "unrecognized grouping construct" would hide the teaching
+            // [D:no-named-groups]: .NET cannot parse it, so it is read
+            // in .NET's spelling
             match pythonNamedGroup pat with
-            | Some opener -> Error(namedGroupMsg opener)
+            | Some opener ->
+                let dotnet =
+                    System.Text.RegularExpressions.Regex.Replace(
+                        pat,
+                        @"(?<!\\)((?:\\\\)*)\(\?P<([A-Za-z_][A-Za-z0-9_]*)>",
+                        "$1(?<$2>"
+                    )
+
+                match compileRegex dotnet with
+                | Ok rx ->
+                    regexCache[pat] <- rx
+                    Ok rx
+                | Error _ -> Error(namedGroupMsg opener)
             | None -> Error ex.Message
 
 let casingError (span: Span) (name: string) : Result<'a, TypeError> =
@@ -4841,16 +4888,30 @@ let rec private infer (ctx: Ctx) (env: TypeEnv) (expr: Expr) : Result<TypedExpr,
                         | TVar _ as v -> bind ctx env m.Span TStr v |> Result.map (fun () -> Some tm)
                         | t -> err m.Span $"orFail's message is a string; this is {formatTy (finalTy ctx t)}")
 
-            let shapes = "orFail takes a Result<'T, string> or an Option<'T>"
+            let shapes = "orFail takes a Result or an Option"
 
             let! ty =
                 match resolve ctx tb.Ty with
                 | TNamed("Option", [ t ]) -> Ok t
                 | TNamed("Result", [ t; e ]) ->
+                    // the Error is raised as text: a string as it is, any
+                    // other value as a hole renders it [D:orfail-any-error]
                     (match resolve ctx e with
                      | TStr -> Ok t
                      | TVar _ as v -> bind ctx env body.Span TStr v |> Result.map (fun () -> t)
-                     | _ -> err site $"{shapes}; this is {formatTy (finalTy ctx tb.Ty)} — its Error must carry a string")
+                     | e ->
+                         demand
+                             ctx
+                             env
+                             {
+                                 Cls = Cls.Render
+                                 Span = site
+                                 Describe =
+                                     fun _ bad ->
+                                         $"orFail raises the Error as text, and {formatTy (finalTy ctx bad)} has no text form — `Result.mapError` it to a string first"
+                             }
+                             e
+                         |> Result.map (fun () -> t))
                 | TVar _ ->
                     err
                         site
@@ -8296,6 +8357,13 @@ and private checkSpineOn
                                 err
                                     head.Span
                                     $"'{name}' is bound here to a {formatTy (finalTy ctx thead.Ty)} value, not the {name} program — run that with ^{name}"
+                    // a binding that hides a program, used the way the
+                    // program is [D:shadow-note]
+                    | TEVar name, _ when Desugar.programOnPath.Value name ->
+                        return!
+                            err
+                                head.Span
+                                $"'{name}' is bound here to a {formatTy (finalTy ctx thead.Ty)} value, not the {name} program — run that with ^{name}"
                     | _ ->
                         return!
                             err

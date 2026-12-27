@@ -299,6 +299,11 @@ let takesGluedLiteral (w: string) =
 let gluesOn (c: char) =
     not (System.Char.IsWhiteSpace c || c = '|' || c = ')' || c = sibSep || c = fieldSep)
 
+// a double-quoted literal joins a word the same way when a shell
+// would read its text as written [D:glued-double-quote]: `$` and a
+// backtick expand there and never here
+let shellInert (body: string) = body.IndexOfAny [| '$'; '`' |] < 0
+
 let tildeExpr (w: string) (span: Span) : Expr =
     let at k = { Kind = k; Span = span }
     let home = at (EApp(at (EVar "|home"), at EUnit))
@@ -424,6 +429,10 @@ let pipeOpError (got: string) : string =
     else
         "'|>' applies functions; feed a program with '|'"
 
+// whether a name is a program on PATH, for the note on a name that
+// hides one [D:shadow-note]; set by the statement checker, which can ask
+let programOnPath: (string -> bool) ref = ref (fun _ -> false)
+
 // shared by foldChain's arms [D:cmd-chaining]: a command streams through
 // the armed |print (stream + raise); a builtin command (cd) or a nested
 // and/or returns a value or unit, so it runs for effect and is discarded
@@ -533,7 +542,24 @@ let rec private foldChainCore
                         e.Span
                     )
                 | _ -> Result.Error(pipeOpError op, opSpan)
-            | Result.Ok _ when op <> requiredPipeOp seg -> Result.Error(pipeOpError op, opSpan)
+            | Result.Ok _ when op <> requiredPipeOp seg ->
+                // a name bound in the script stands where a program
+                // would [D:shadow-note]
+                let rec headName (e: Expr) =
+                    match e.Kind with
+                    | EVar n when n <> "" && System.Char.IsLower n[0] -> Some n
+                    | EApp(f, _) -> headName f
+                    | _ -> None
+
+                match op, seg with
+                | "|", Stage e when headName e |> Option.exists programOnPath.Value ->
+                    let n = (headName e).Value
+
+                    Result.Error(
+                        $"{pipeOpError op} — '{n}' here is the weir name, not the {n} program; `| ^{n}` runs the program",
+                        opSpan
+                    )
+                | _ -> Result.Error(pipeOpError op, opSpan)
             | Result.Ok acc when
                 (match seg with
                  | AndMarker _

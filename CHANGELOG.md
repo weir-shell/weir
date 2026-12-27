@@ -21,6 +21,28 @@
   `apt-get install …` under it starts on a machine with no `apt-get`.
   The test and the command must be one statement; every other command
   is resolved before anything runs, as before.
+- **A double-quoted literal joins the word it ends.** `--name="a b"`
+  is the one argument `--name=a b`, as `--name='a b'` already was.
+  The exception is a string holding `$` or a backtick: a shell would
+  expand those and weir passes them as written, so `--flag="$v"` stays
+  an error, and its message now shows both repairs.
+- **`|> orFail` takes a `Result` with any error type.** The `Error`
+  is raised as the text an interpolation hole would give it, so a
+  `Result<int, ParseError>` no longer needs `Result.mapError` first. A
+  function or a `Secret` as the error is still refused.
+
+### Changed
+
+- **A named regex group is read by position.** `(?<year>\d+)` and
+  Python's `(?P<year>\d+)` were errors; they are now groups like any
+  other, counted by opening paren, with the name as a label. The
+  binder still names the capture, and nothing refers to a group by
+  name: `\k<name>`, a name used twice and `${name}` in
+  `Str.rreplace` stay errors.
+- **A binding that hides a program says so.** With `let id = …` in
+  scope, `id -u` and `… | id` are errors as before; where the name is
+  also a program on PATH the message now says the name is the
+  binding and that `^id` runs the program.
 
 ### Removed
 

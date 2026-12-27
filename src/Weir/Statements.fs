@@ -2091,6 +2091,7 @@ let checkStatement
     // set stands until the next statement's replaces it, so what a
     // consumer reads off this statement afterwards sees it too
     Extern.assume (guardedPrograms ll.Text)
+    Desugar.programOnPath.Value <- Extern.exists
 
     checkStatementCore gateExprs sigCtx mkR loadImport tenv ll
     // no checker var reaches the author [D:user-language-messages]
