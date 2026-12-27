@@ -8139,12 +8139,12 @@ and private pinned
                 return!
                     err
                         at
-                        "this is pinned as unit, but its last line is a command, so it returns the command's output (seq<string>) — end the body with `()`"
+                        "the type written here is unit, but the last line is a command, so the value is its output (seq<string>) — end the body with `()`"
             | pinned, actual ->
                 return!
                     err
                         at
-                        $"this is pinned as {formatTy pinned}, but it is {formatTy actual} — change the pin or the value"
+                        $"the type written here is {formatTy pinned}, but the value is {formatTy actual} — change one of them"
     }
 
 and private inferPlanBody (ctx: Ctx) (env: TypeEnv) (body: Expr) : Result<TypedExpr, TypeError> =

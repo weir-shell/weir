@@ -1581,7 +1581,7 @@ open(lib8, "w").write(LIB8_BAD)
 send8({"jsonrpc": "2.0", "method": "textDocument/didChange",
        "params": {"textDocument": {"uri": lib8_uri, "version": 2}, "contentChanges": [{"text": LIB8_BAD}]}})
 got = collect8([lib8_uri, ent8_uri])
-mm = [d for d in got[nuri(lib8_uri)] if "this is pinned as int, but it is string" in d["message"]]
+mm = [d for d in got[nuri(lib8_uri)] if "the type written here is int, but the value is string" in d["message"]]
 expect(mm and mm[0]["range"]["start"]["line"] == 4, f"the mismatch is at the member: {got[nuri(lib8_uri)]}")
 note = [d for d in got[nuri(ent8_uri)] if d["code"] == "imported-here"]
 expect(note and note[0].get("relatedInformation")
@@ -1606,7 +1606,7 @@ collect8([lib8_uri, ent8_uri])
 # entry's import line
 send8({"jsonrpc": "2.0", "method": "textDocument/didClose", "params": {"textDocument": {"uri": lib8_uri}}})
 got = collect8([lib8_uri, ent8_uri])
-mm = [d for d in got[nuri(lib8_uri)] if "this is pinned as int, but it is string" in d["message"]]
+mm = [d for d in got[nuri(lib8_uri)] if "the type written here is int, but the value is string" in d["message"]]
 expect(mm and any(nuri(r["location"]["uri"]) == nuri(ent8_uri) and r["message"] == "imported here"
                   for r in mm[0].get("relatedInformation", [])),
        f"the module error relates to the import line: {mm}")

@@ -4125,8 +4125,8 @@ let rec private lastParam (te: Check.TypedExpr) : (Span * Ty) option =
 /// inlay hints for the physical lines [fromLine, toLine] (1-based)
 /// [D:inlay-hints]: a binder's type after the binder, a parameter's
 /// after the parameter (Kind 2), a function's return type before its
-/// `=`, each the type hover shows there — never on an exported member (its
-/// pins are the annotation [D:pub-let]), never on `()`,
+/// `=`, each the type hover shows there — never where a pin already
+/// writes the type [D:type-pins], never on `()`,
 /// `_` or a pattern binder, never off a sentinel type, and only where
 /// the word sits verbatim at its physical home (verbatimAt). A failed
 /// statement hints nothing; its neighbours still do.
@@ -4168,9 +4168,21 @@ let inlayHintsFor
                 PaddingRight = padRight
             }
 
+    // a pin written at the logical column [D:type-pins]: the type is
+    // already there, so a hint would say it twice
+    let pinnedAt (ll: Assemble.LogicalLine) (jcol: int) (word: string) (kind: int) =
+        let rest =
+            ll.Text.Substring(min ll.Text.Length (max 0 (jcol - 1 + word.Length))).TrimStart()
+
+        // a parameter's pin sits inside its parentheses; a `:` after a
+        // bare parameter is the result's
+        let opened = ll.Text.Substring(0, max 0 (jcol - 1)).TrimEnd().EndsWith "("
+
+        rest.StartsWith ":" && not (rest.StartsWith "::") && (kind <> 2 || opened)
+
     // after the word at the logical column, when it is verbatim there
     let afterWord (ll: Assemble.LogicalLine) (jcol: int) (word: string) (ty: Ty) (kind: int) =
-        if word <> "()" && word <> "_" then
+        if word <> "()" && word <> "_" && not (pinnedAt ll jcol word kind) then
             verbatimAt raw ll jcol word.Length
             |> Option.iter (fun (l, c) -> place l (c + word.Length) ty kind false false)
 
@@ -4183,7 +4195,12 @@ let inlayHintsFor
             | Some(pspan, ret) ->
                 let eq = ll.Text.IndexOf('=', pspan.End.Col - 1)
 
-                if eq >= 0 && eq + 1 < bodyStart then
+                // a pinned result sits between the last parameter and the `=`
+                let pinned =
+                    eq >= 0
+                    && ll.Text.Substring(pspan.End.Col - 1, eq - (pspan.End.Col - 1)).Contains ':'
+
+                if eq >= 0 && eq + 1 < bodyStart && not pinned then
                     verbatimAt raw ll (eq + 1) 1
                     |> Option.iter (fun (l, c) -> place l c ret 1 false true)
             | None -> ()
@@ -4237,7 +4254,6 @@ let inlayHintsFor
 
     for (ll, chk) in stmts |> List.filter (fun (ll, _) -> overlaps ll) do
         match chk.Kind with
-        | Statements.KLet _ when chk.Export.IsSome -> ()
         | Statements.KLet(name, sch, te) ->
             (match te.Kind with
              | Check.TELambda _ -> returnHint ll te (lambdaBodyStart te)

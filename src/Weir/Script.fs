@@ -339,22 +339,51 @@ let run (path: string) (scriptArgs: string list) : int =
                                         warn wl wc wm
 
                                     let sameFileMsg =
-                                        if d.Parse then
+                                        let width =
+                                            match d.PhysEnd with
+                                            | Some(el, ec) when el = d.PhysLine -> max 1 (ec - d.PhysCol)
+                                            | _ -> 1
+
+                                        if d.Parse && d.Span.IsSome then
+                                            // a command head nothing resolves parsed fine:
+                                            // it is no parse error, and its name is the span
+                                            let code =
+                                                if
+                                                    d.Message.StartsWith "unknown command"
+                                                    || d.Message.StartsWith "no executable"
+                                                then
+                                                    "cmd-not-found"
+                                                else
+                                                    codeOf false d.Message
+
+                                            // the name, not its arguments
+                                            let word =
+                                                rawByLine
+                                                |> Map.tryFind d.PhysLine
+                                                |> Option.map (fun src ->
+                                                    let rest = src.Substring(min src.Length (max 0 (d.PhysCol - 1)))
+                                                    let stop = rest.IndexOfAny [| ' '; '\t' |]
+                                                    if stop < 0 then rest.Length else stop)
+                                                |> Option.filter (fun n -> n > 0)
+                                                |> Option.defaultValue width
+
+                                            framed $"error [{code}]" d.PhysLine d.PhysCol (String('^', word)) d.Message
+                                        elif d.Parse then
                                             if d.HasCol then
                                                 // the original source line + caret — never
                                                 // the assembled text
-                                                framed "parse error" d.PhysLine d.PhysCol "^" d.Message
+                                                framed "parse error [parse]" d.PhysLine d.PhysCol "^" d.Message
                                             else
                                                 located path d.PhysLine d.Message
                                         else
                                             // same source-line treatment as parse
                                             // errors, with the span underlined
-                                            let width =
-                                                match d.PhysEnd with
-                                                | Some(el, ec) when el = d.PhysLine -> max 1 (ec - d.PhysCol)
-                                                | _ -> 1
-
-                                            framed "type error" d.PhysLine d.PhysCol (String('^', width)) d.Message
+                                            framed
+                                                $"type error [{codeOf false d.Message}]"
+                                                d.PhysLine
+                                                d.PhysCol
+                                                (String('^', width))
+                                                d.Message
 
                                     // multi-file [D:modules-v1]: a module error
                                     // renders at its own file + an "imported here"
@@ -373,7 +402,7 @@ let run (path: string) (scriptArgs: string list) : int =
 
                                             Color.bold c $"{quoteData mf}:{d.PhysLine}:{d.PhysCol}"
                                             + ": "
-                                            + Color.red c "error"
+                                            + Color.red c $"error [{codeOf d.Parse d.Message}]"
                                             + $": {d.Message}"
                                             + note
                                         | None -> sameFileMsg
@@ -409,7 +438,14 @@ let run (path: string) (scriptArgs: string list) : int =
                                             | Some el, Some ec when el = d.Line -> max 1 (ec - d.Col)
                                             | _ -> 1
 
-                                        Error(framed "schema error" d.Line d.Col (String('^', width)) d.Message)
+                                        Error(
+                                            framed
+                                                $"schema error [{d.Code}]"
+                                                d.Line
+                                                d.Col
+                                                (String('^', width))
+                                                d.Message
+                                        )
                                     | [] ->
 
                                         // duplicate type declarations gate the
@@ -520,7 +556,12 @@ let run (path: string) (scriptArgs: string list) : int =
                     // the whole-file fold, before any line runs
                     for f in runUnused.Flush Set.empty false do
                         Console.Error.WriteLine(
-                            framed "check error" f.ULine f.UCol (String('^', max 1 (f.UEndCol - f.UCol))) f.UMessage
+                            framed
+                                "check error [unused-binding]"
+                                f.ULine
+                                f.UCol
+                                (String('^', max 1 (f.UEndCol - f.UCol)))
+                                f.UMessage
                         )
 
                     1
@@ -528,7 +569,7 @@ let run (path: string) (scriptArgs: string list) : int =
                     // a check error means nothing runs [D:check-error-no-run],
                     // the doc-alignment lint included
                     for d in docMisalignments path rawLines do
-                        Console.Error.WriteLine(framed "check error" d.Line d.Col "^" d.Message)
+                        Console.Error.WriteLine(framed $"check error [{d.Code}]" d.Line d.Col "^" d.Message)
 
                     1
                 | Ok(_, revStmts) ->

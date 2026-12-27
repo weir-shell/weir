@@ -8646,7 +8646,7 @@ let replImportTests =
 
                     let bad = run "import \"./bad.weir\""
                     Expect.stringContains bad "bad.weir:2:" "a module error names the module's own site"
-                    Expect.stringContains bad "this is pinned as int, but it is string" "full typecheck"
+                    Expect.stringContains bad "the type written here is int, but the value is string" "full typecheck"
 
                     for alias in [ "P"; "C"; "W"; "B" ] do
                         Expect.isFalse (Map.containsKey alias (env ()).Modules) $"{alias} bound nothing"
@@ -8786,7 +8786,7 @@ let parallelImportTests =
                 Expect.equal (List.length first) 2 "both modules' errors surface (the fold recovers)"
                 let (fa, la, _, ma), (fb, lb, _, mb) = first[0], first[1]
                 Expect.equal (fa, la) (a, 2) "a's error first, at its site"
-                Expect.stringContains ma "this is pinned as int, but it is string" "a's message"
+                Expect.stringContains ma "the type written here is int, but the value is string" "a's message"
                 Expect.equal (fb, lb) (b, 2) "b's error second"
                 Expect.equal mb "expected int, got string" "b's message"
 

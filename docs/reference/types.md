@@ -467,7 +467,7 @@ A pin is a hint and a check. The value is inferred as usual and then
 held to the pin; if they disagree, the error is at the pin:
 
 ```weir-error
-let n: int = "three" // this is pinned as int, but it is string
+let n: int = "three" // the type written here is int, but the value is string
 ```
 
 Pins work in scripts and modules alike. In a module, `pub let` exports
