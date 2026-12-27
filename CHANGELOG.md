@@ -25,6 +25,22 @@
 - **Importing a private member names `pub let`.** The error was "add
   `let helper : int -> int`"; it is now "write 'pub let helper …' in
   the module to export it, its pins spelling int -> int".
+- **A failed run names the diagnostic's code.** The first line of a
+  check failure at `weir script.weir` now carries the code `weir check`
+  prints: `g.weir:2:8: type error [check]:`, `parse error [parse]:`,
+  `check error [unused-binding]:`. A command that is not on PATH was
+  headed `parse error:` with a one-character caret; it is now
+  `error [cmd-not-found]:` with the whole name underlined. Anything
+  that matched the old first line exactly (`type error:`) needs the
+  code added.
+- **A type that disagrees with its value reads plainly.** "this is
+  pinned as int, but it is string — change the pin or the value" is
+  now "the type written here is int, but the value is string — change
+  one of them".
+- **No inlay hint where the type is already written.** A parameter
+  written `(n: int)`, a binding `let n: int = …` and a result
+  `: int =` no longer get a hint repeating the type, so a `pub let`
+  shows none at all.
 
 ## v0.0.117
 

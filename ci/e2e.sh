@@ -1355,7 +1355,7 @@ pp=$($BIN "$pfordir/outp.weir" | sort | tr '\n' ',') || fail "piter output probe
 echo "e2e ok: pfor arms' prints and statement commands reach stdout, as piter's do"
 printf 'let p =\n    plan\n        pfor x in [1; 2] do\n            print $"{x}"\nprint (show (Plan.isEmpty p))\n' > "$pfordir/pl.weir"
 out=$(cd "$pfordir" && $BIN pl.weir 2>&1) && fail "pfor inside a plan must refuse: $out"
-echo "$out" | grep -qF "pl.weir:3:9: type error:" || fail "the pfor plan refusal is a check error located at the pfor [D:plan-refuses-fanout]: $out"
+echo "$out" | grep -qF "pl.weir:3:9: type error [check]:" || fail "the pfor plan refusal is a check error located at the pfor [D:plan-refuses-fanout]: $out"
 echo "$out" | grep -qF "'pfor' is refused inside 'plan'" || fail "the pfor plan refusal names pfor: $out"
 out=$(cd "$pfordir" && $BIN check pl.weir 2>&1) && fail "check must refuse pfor inside a plan: $out"
 echo "$out" | grep -qF "pl.weir:3:9: error [check]: 'pfor' is refused inside 'plan'" || fail "check and run agree on the pfor plan refusal: $out"
@@ -10705,7 +10705,7 @@ out=$($BIN check "$mdir/sig_orph.weir" 2>&1 || true)
 expect "a module refuses a signature line, naming the pub let it becomes" "sig_orph.weir:2:5: error [check]: 'let f : …' exports nothing — a member exports with 'pub let', its pins spelling the type: write 'pub let f (a1: int) : int = …' where 'f' is defined" "$out"
 printf 'module Mm\npub let f (x: int) : int = "s"\n' > "$mdir/sig_mis.weir"
 out=$($BIN check "$mdir/sig_mis.weir" 2>&1 || true)
-expect "a body off its pinned result names both types" "sig_mis.weir:2:22: error [check]: this is pinned as int, but it is string" "$out"
+expect "a body off its pinned result names both types" "sig_mis.weir:2:22: error [check]: the type written here is int, but the value is string" "$out"
 echo "e2e ok: module exports (pub let, private teaching, signature line refused in a script and a module, mismatch)"
 
 rm -rf "$mdir"
@@ -12361,7 +12361,7 @@ printf 'print "ok"\nprint "\303\251t\303\251 \377 x"\n' | cmp -s - "$u8dir/bad.w
 printf 'module M\n\npub let x : int = 1 // \376\n' > "$u8dir/m.weir"
 printf 'import "./m.weir"\nprint (show M.x)\n' > "$u8dir/main.weir"
 out=$($BIN "$u8dir/main.weir" 2>&1) || true
-expect "invalid UTF-8 in a module is located in the module" "m.weir:3:24: error: invalid UTF-8" "$out"
+expect "invalid UTF-8 in a module is located in the module" "m.weir:3:24: error [check]: invalid UTF-8" "$out"
 printf '\357\273\277print "bom"\r\nprint "crlf"\r\n' > "$u8dir/bom.weir"
 out=$($BIN "$u8dir/bom.weir" 2>&1)
 [ "$out" = "bom

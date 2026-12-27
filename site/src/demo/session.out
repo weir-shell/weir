@@ -90,7 +90,7 @@ let label h =
 
 print (label (Hot 0.95))
 $ weir health.weir
-health.weir:7:5: type error:
+health.weir:7:5: type error [non-exhaustive]:
     match h with
     ^
 match is not exhaustive; missing: Down

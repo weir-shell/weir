@@ -9520,8 +9520,8 @@ let moduleSignatureTests =
                     for f in [ "c.weir"; "p.weir" ] do
                         match diagsOf td f with
                         | d :: _ ->
-                            Expect.stringContains d.Message "this is pinned as unit" f
-                            Expect.stringContains d.Message "its last line is a command" f
+                            Expect.stringContains d.Message "the type written here is unit" f
+                            Expect.stringContains d.Message "the last line is a command" f
                             Expect.stringContains d.Message "end the body with `()`" f
                         | [] -> failtest $"{f}: the mismatch must refuse"
 
@@ -10619,7 +10619,7 @@ let reflexTeachingTests =
 
             Expect.stringContains
                 (only [ "let x: int = \"a\""; "print $\"{x}\"" ])
-                "this is pinned as int, but it is string"
+                "the type written here is int, but the value is string"
                 "a pin the value disagrees with, said at the pin"
 
             Expect.stringContains

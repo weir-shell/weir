@@ -2475,11 +2475,22 @@ let lspPolishTests =
                 [ (1, 11, ": unit", 1); (2, 11, ": seq<FileRow>", 1); (3, 26, ": FileRow", 2) ]
                 ""
         }
-        test "inlay hints: an exported module member gets no hint at all [D:pub-let]" {
+        test "inlay hints: a pin takes the hint's place — an exported member gets none at all [D:type-pins]" {
             Expect.equal
                 (hints [ "module M"; "pub let double (n: int) : int = n * 2"; "pub let v : int = 1" ])
                 []
                 "the pins are the annotation"
+
+            Expect.equal
+                (hints [
+                    "let f (n: int) y : int = n + y"
+                    "let g (n: int) y = n + y"
+                    "let k: int = f 1 2 + g 1 2"
+                    "print (show k)"
+                 ]
+                 |> List.map brief)
+                [ (1, 17, ": int", 2); (2, 17, ": int", 2); (2, 18, ": int", 1) ]
+                "only the unpinned parameter and the unpinned result"
         }
         test "inlay hints: a broken statement hints nothing, its neighbours still do (partial truth)" {
             Expect.equal
