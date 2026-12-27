@@ -182,10 +182,22 @@ These warnings are expected and don't mean the download is malware.
 
 ## Versioning
 
-weir is `0.x`, which in semver means **anything can break between
-releases.** The release notes say what changed and what broke. `1.0`
-will come when the language stops changing under its users, not on a
-set date.
+weir is `0.0.x`, and until `0.1.0` **anything can break between
+releases.** The release notes say what changed and what broke.
+
+From `0.1.0` on, three rules hold:
+
+- **A breaking change lands only in a minor release** (`0.1` to
+  `0.2`). A patch release (`0.1.0` to `0.1.1`) runs every script the
+  one before it ran.
+- **A removal is announced one release ahead.** The form still works
+  in that release, with a warning that names its replacement.
+- **A diagnostic's code is stable; its message is not.** Match on the
+  code in brackets (`error [unused-binding]`), never on the wording.
+
+`0.1.0` does not freeze the language: features are still added and
+removed, under these rules. `1.0` will come when the language stops
+changing under its users, not on a set date.
 
 ## Building from source
 
