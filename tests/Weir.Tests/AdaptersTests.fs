@@ -1707,6 +1707,18 @@ let boundaryTests =
 
             Expect.isEmpty (errs "run-ok.weir" (body 300)) "a long block checks"
 
+            // the checker walks the run as a loop: a thread with the 1.5 MiB
+            // stack .NET gives a macOS worker checks a long block, where
+            // recursion a statement deep ends the process
+            let mutable small: (int * string) list = [ 0, "not run" ]
+
+            let t =
+                System.Threading.Thread((fun () -> small <- errs "run-small.weir" (body 300)), 1536 * 1024)
+
+            t.Start()
+            t.Join()
+            Expect.equal small [] "a long block checks on a small stack"
+
             match errs "run-long.weir" (body 21000) with
             | (line, m) :: _ ->
                 Expect.equal line 20002 "at the statement past the limit"

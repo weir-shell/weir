@@ -149,6 +149,11 @@
 - **A test file sees a vendored module's exports only, however it
   imports it.** `import "weir:name"` already did; importing the same
   file by its path under `.weir/modules/` showed its private members.
+- **A long block no longer overflows the checker's stack.** Each
+  statement of a block cost a level of recursion, so a function body
+  of a few hundred lines could end `weir lsp` or a check on a thread
+  with a small stack (a macOS worker thread has 1.5 MiB) with a stack
+  overflow. A block's statements are now checked in a loop.
 - **`function` works inside `pure` and `plan`.** `Seq.map (function
   | Regex @"…" n -> n | x -> x)` in a `pure` block was refused as
   "runs a command", and in a `plan` as a command the plan cannot

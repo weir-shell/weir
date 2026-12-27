@@ -5169,21 +5169,10 @@ let rec private infer (ctx: Ctx) (env: TypeEnv) (expr: Expr) : Result<TypedExpr,
             | None -> return tsubject
             | Some rest -> return! infer ctx env rest
         }
-    | ESeq(first, rest) ->
+    | ESeq _ ->
         // a sequenced element is a statement — its block's command tail
         // runs, as at top level [D:seq-arming]
-        let first = armTail first
-
-        result {
-            let! tfirst = seqHead ctx env first
-            let! trest = infer ctx env rest
-
-            return {
-                Kind = TESeq(tfirst, trest)
-                Ty = trest.Ty
-                Span = expr.Span
-            }
-        }
+        seqRun ctx env expr (infer ctx env)
     | EVar(("print" | "printerr" | "|print") as pname) when isPrintFamily env pname ->
         // Bare-value position (e.g. Seq.iter print): defer like a splice
         // — the use site decides the type, the boundary validates it,
@@ -8452,6 +8441,47 @@ and private checkSpineOn
                 return applied
     }
 
+// a block's run of statements, walked as a loop [D:block-run]: each
+// statement is checked in turn and the last by `tail`, so a run's length
+// costs no stack — a thread with a small one checks a long block too
+and private seqRun
+    (ctx: Ctx)
+    (env: TypeEnv)
+    (expr: Expr)
+    (tail: Expr -> Result<TypedExpr, TypeError>)
+    : Result<TypedExpr, TypeError> =
+    let rec spine (e: Expr) (acc: (Expr * Span) list) =
+        match e.Kind with
+        | ESeq(first, rest) -> spine rest ((armTail first, e.Span) :: acc)
+        | _ -> List.rev acc, e
+
+    let heads, last = spine expr []
+
+    let rec headsOf (hs: (Expr * Span) list) (acc: (TypedExpr * Span) list) =
+        match hs with
+        | [] -> Ok acc
+        | (h, span) :: tl ->
+            match seqHead ctx env h with
+            | Error e -> Error e
+            | Ok th -> headsOf tl ((th, span) :: acc)
+
+    match headsOf heads [] with
+    | Error e -> Error e
+    | Ok innermostFirst ->
+        match tail last with
+        | Error e -> Error e
+        | Ok tlast ->
+            Ok(
+                innermostFirst
+                |> List.fold
+                    (fun trest (th, span) -> {
+                        Kind = TESeq(th, trest)
+                        Ty = trest.Ty
+                        Span = span
+                    })
+                    tlast
+            )
+
 and private seqHead (ctx: Ctx) (env: TypeEnv) (first: Expr) : Result<TypedExpr, TypeError> =
     result {
         let! tfirst =
@@ -8823,20 +8853,9 @@ and private check (ctx: Ctx) (env: TypeEnv) (expr: Expr) (expected: Ty) : Result
     // the check direction rides through a sequence to its final
     // expression [D:interior-arming] — F#'s rule, and what lets a
     // final command in a unit-demanded block arm
-    | ESeq(first, rest), _ ->
+    | ESeq _, _ ->
         // the infer twin's statement arming [D:seq-arming]
-        let first = armTail first
-
-        result {
-            let! tfirst = seqHead ctx env first
-            let! trest = check ctx env rest expected
-
-            return {
-                Kind = TESeq(tfirst, trest)
-                Ty = trest.Ty
-                Span = expr.Span
-            }
-        }
+        seqRun ctx env expr (fun last -> check ctx env last expected)
     | EOpValue op, expected ->
         // the check-mode twin [D:operator-values]: the pushed domain
         // reaches the desugared lambda's params — `Seq.reduce (+)` pins
