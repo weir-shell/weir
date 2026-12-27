@@ -6147,7 +6147,7 @@ out=$($BIN check "$ckdir/clean.weir"); rc=$?
 echo "e2e ok: clean file exits 0 silently"
 
 cat > "$ckdir/warn.weir" <<'WEOF'
-git add -A ; git push
+git add -A && git push
 WEOF
 rc=0; out=$($BIN check "$ckdir/warn.weir") || rc=$?
 [ $rc -eq 0 ] || fail "warnings-only must exit 0 (rc=$rc)"
@@ -6878,9 +6878,9 @@ expect "zip + tuple match in a script" "a1" "$out"
 expect "multi-payload constructor round-trip" "gw:2" "$out"
 expect "pairwise re-typed migration shape" "3" "$out"
 
-errout=$($BIN -e '[(1, 2)] |> Seq.sortBy (fun x -> x)' 2>&1 || true)
-echo "$errout" | grep -qF "cannot be ordered" || fail "tuple sort keys must reject: $errout"
-echo "e2e ok: no tuple ordering (divergence-pinned)"
+out=$($BIN -e '[(2, "b"); (1, "z"); (1, "a")] |> Seq.sortBy (fun x -> x)' 2>&1 || true)
+[ "$out" = '[(1, "a"); (1, "z"); (2, "b")] : seq<int * string>' ] || fail "a tuple sort key must order part by part: $out"
+echo "e2e ok: tuples order part by part [D:tuple-ord]"
 
 rm -rf "$tudir"
 
@@ -6937,9 +6937,9 @@ errout=$($BIN -e '[<Ord>] type R = { a: int }' 2>&1) && fail "Ord on a declarati
 echo "$errout" | grep -qF "'Ord' attaches to a record field or a union case, not a record declaration" || fail "the declaration position teaches the homes: $errout"
 echo "e2e ok: derived Ord — the key laws refuse: shared position, half-numbered union, declaration position"
 
-errout=$($BIN -e '[(1, 2)] |> Seq.sortBy (fun x -> x)' 2>&1 || true)
-echo "$errout" | grep -qF "tuples have no order; sort by one part with" || fail "the tuple teaching: $errout"
-echo "e2e ok: derived Ord — the tuple refusal names the record spelling"
+out=$($BIN -e '(1, "b") < (1, "c")' 2>&1 || true)
+[ "$out" = "true : bool" ] || fail "tuples compare part by part: $out"
+echo "e2e ok: derived Ord — a tuple compares part by part"
 
 printf 'type R = { [<Ord 1>] a: int }\nls |> Seq.sort |> Seq.length |> print\n' > "$oddir/code.weir"
 out=$($BIN check --json "$oddir/code.weir" || true)
@@ -10183,8 +10183,11 @@ errout=$(printf 'let root = "r"
 echo $root/*
 ' | checkPiped 2>&1) && fail "glued tail must reject"
 echo "$errout" | grep -qF "argv words do not concatenate" || fail "glued-tail teaching: $errout"
-errout=$(printf 'echo --flag="quoted v"
-' | checkPiped 2>&1) && fail "glued quote must reject"
+out=$(printf 'printf "%%s\\n" --flag="quoted v"
+' | runPiped 2>&1) || fail "a glued double-quoted literal must join: $out"
+[ "$out" = "--flag=quoted v" ] || fail "the glued literal is one argument: $out"
+errout=$(printf 'echo --flag="quoted $v"
+' | checkPiped 2>&1) && fail "a glued quote a shell would expand must reject"
 echo "$errout" | grep -qF "argv words do not concatenate" || fail "glued-quote teaching: $errout"
 # typed Regex groups [D:regex-typed-groups]: a group read as its type, a
 # validated type from a module, and a failed read that raises at the match
@@ -13252,8 +13255,8 @@ out=$($BIN -e '0.5 + 0.5')
 [ "$out" = "1.0 : float" ] || fail "float arithmetic on AOT: $out"
 out=$($BIN -e '3 / 2.0' 2>&1) && fail "mixed arithmetic must reject" || true
 echo "$out" | grep -qF "wrap the int: Float.ofInt" || fail "mixed teaching names ofInt: $out"
-out=$($BIN -e '0.1 == 0.2' 2>&1) && fail "float == must reject" || true
-echo "$out" | grep -qF "use Float.near a b eps" || fail "Eq teaching names near: $out"
+out=$($BIN -e '0.1 + 0.2 == 0.3' 2>&1) || fail "float == must check: $out"
+[ "$out" = "false : bool" ] || fail "float == compares exactly: $out"
 out=$($BIN -e '1.0 / 0.0' 2>&1) && fail "float div by zero must raise" || true
 echo "$out" | grep -qF "float division by zero" || fail "div-zero named: $out"
 out=$($BIN -e 'Duration.toSeconds 2500ms')
