@@ -12362,6 +12362,16 @@ printf 'module M\n\npub let x : int = 1 // \376\n' > "$u8dir/m.weir"
 printf 'import "./m.weir"\nprint (show M.x)\n' > "$u8dir/main.weir"
 out=$($BIN "$u8dir/main.weir" 2>&1) || true
 expect "invalid UTF-8 in a module is located in the module" "m.weir:3:24: error [check]: invalid UTF-8" "$out"
+if [ "$IS_WINDOWS" != "1" ] && command -v truncate >/dev/null 2>&1; then
+    truncate -s 3G "$u8dir/big.weir"
+    out=$($BIN check "$u8dir/big.weir" 2>&1) && fail "a 3 GiB source must refuse: $out"
+    expect "a source past the size ceiling is refused by name" "the file is larger than 64 MiB" "$out"
+    printf 'import "./big.weir" as Big\nprint "x"\n' > "$u8dir/usebig.weir"
+    out=$($BIN "$u8dir/usebig.weir" 2>&1) && fail "an import of a 3 GiB source must refuse: $out"
+    expect "and so is an import of one" "the file is larger than 64 MiB" "$out"
+    rm -f "$u8dir/big.weir"
+    echo "e2e ok: a source file past 64 MiB is refused, as the entry and as an import"
+fi
 printf '\357\273\277print "bom"\r\nprint "crlf"\r\n' > "$u8dir/bom.weir"
 out=$($BIN "$u8dir/bom.weir" 2>&1)
 [ "$out" = "bom

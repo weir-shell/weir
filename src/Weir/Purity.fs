@@ -44,13 +44,49 @@ let private isCtorName (n: string) =
     (not (n.Contains ".") && n.Length > 0 && System.Char.IsUpper n[0])
     || n.StartsWith Weir.Types.createVarPrefix
 
-let rec tyHasFun (t: Ty) =
+// the declarations a named type's members are read from, for the span of
+// one judgement: a record or union that holds a function carries a
+// callable as surely as a bare function does
+let private typeDefs =
+    new System.Threading.ThreadLocal<Map<string, TypeDef>>(fun () -> Map.empty)
+
+/// run a judgement with the type declarations in scope
+let withTypes (types: Map<string, TypeDef>) (f: unit -> 'a) : 'a =
+    let prev = typeDefs.Value
+    typeDefs.Value <- types
+
+    try
+        f ()
+    finally
+        typeDefs.Value <- prev
+
+let tyHasFun (t: Ty) =
+    let defs = typeDefs.Value
+    let seen = System.Collections.Generic.HashSet<string>()
+
+    let rec go (t: Ty) =
+        match t with
+        | TFun _ -> true
+        | TSeq i -> go i
+        | TTuple ts -> ts |> List.exists go
+        | TRowVar(_, fields) -> fields |> List.exists (snd >> go)
+        | TNamed(n, args) ->
+            args |> List.exists go
+            || (seen.Add n
+                && (match Map.tryFind n defs with
+                    | Some(Record d) -> d.Fields |> List.exists (snd >> go)
+                    | Some(Union u) -> u.Cases |> List.exists (snd >> Option.exists go)
+                    | None -> false))
+        | _ -> false
+
+    go t
+
+// how an unproven name carries its callable: as the function it is, or
+// inside the record, union or seq it is
+let private unknownCallable (t: Ty) =
     match t with
-    | TFun _ -> true
-    | TSeq i -> tyHasFun i
-    | TTuple ts -> ts |> List.exists tyHasFun
-    | TNamed(_, args) -> args |> List.exists tyHasFun
-    | _ -> false
+    | TFun _ -> "is an unknown callable"
+    | _ -> "holds an unknown callable"
 
 // Pattern-bound names shadow: a binder from a pattern is an unknown
 // to this judgement (data passes, an unknown callable forfeits).
@@ -119,6 +155,8 @@ let rec isPureExpr (env: Map<string, bool>) (te: TypedExpr) : bool =
                     // a data-typed unknown is inert; an unknown callable
                     // could do anything, so no purity claim
                     not (tyHasFun te.Ty))))
+    // a field that holds a function is a callable nothing here has seen
+    | TEField _ when tyHasFun te.Ty -> false
     | TELet(n, _, v, b) ->
         let pv = isPureExpr env v
         pv && isPureExpr (Map.add n pv env) b
@@ -238,9 +276,11 @@ let rec firstEffect (env: Map<string, bool>) (te: TypedExpr) : (Span * string) o
             | Some false -> Some(te.Span, $"'{n}' reaches an effect")
             | None ->
                 if tyHasFun te.Ty then
-                    Some(te.Span, $"'{n}' is an unknown callable, and an unknown callable forfeits purity")
+                    Some(te.Span, $"'{n}' {unknownCallable te.Ty}, and an unknown callable forfeits purity")
                 else
                     None
+    | TEField(_, field) when tyHasFun te.Ty ->
+        Some(te.Span, $"the field '{field}' holds an unknown callable, and an unknown callable forfeits purity")
     | TELet(n, _, v, b) ->
         firstEffect env v
         |> Option.orElseWith (fun () -> firstEffect (Map.add n true env) b)
@@ -298,9 +338,8 @@ let rec private httpSendMethod (arg: TypedExpr) : string option =
         // binding, whose value this cannot see
         | TEVar("Get" | "Post" | "Put" | "Delete" | "Patch" | "Head" | "Options" | "Query" as case) ->
             Some(case.ToUpperInvariant())
-        // the verb goes to the wire as written, so only its exact
-        // spelling is classed
-        | TEApp({ Kind = TEVar "Other" }, { Kind = TEStr verb }) when verb = verb.ToUpperInvariant() -> Some verb
+        // a literal verb is classed in any casing, as the run classes it
+        | TEApp({ Kind = TEVar "Other" }, { Kind = TEStr verb }) -> Some verb
         | _ -> None
 
     match arg.Kind with
@@ -363,6 +402,7 @@ let private httpSendIsKnownMutation (arg: TypedExpr) : bool =
 let private planCaptures (n: string) : bool =
     match n with
     | "File.write"
+    | "File.writeText"
     | "File.writeAtomic"
     | "File.delete"
     | "File.copy"
@@ -457,7 +497,9 @@ let rec private firstMutationWith (captured: bool) (env: Map<string, bool>) (te:
             match Map.tryFind n env with
             | Some true -> None // proven pure ⊂ mutation-free
             | Some false -> Some(te.Span, $"'{n}' may reach an effect — a function not proven pure forfeits read-only")
-            | None -> Some(te.Span, $"'{n}' is an unknown callable, and an unknown callable forfeits read-only")
+            | None -> Some(te.Span, $"'{n}' {unknownCallable te.Ty}, and an unknown callable forfeits read-only")
+    | TEField(_, field) when tyHasFun te.Ty ->
+        Some(te.Span, $"the field '{field}' holds an unknown callable, and an unknown callable forfeits read-only")
     | TELet(n, _, v, b) ->
         firstMutationWith captured env v
         |> Option.orElseWith (fun () -> firstMutationWith captured (Map.add n true env) b)

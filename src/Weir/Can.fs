@@ -852,6 +852,7 @@ let pureTopBindings (stmts: (Assemble.LogicalLine * Statements.CheckedStatement)
     |> List.fold
         (fun (env: Map<string, bool>) (_, st) ->
             match st.Kind with
-            | Statements.KLet(n, _, te) -> Map.add n (Purity.isPureExpr env te) env
+            | Statements.KLet(n, _, te) ->
+                Map.add n (Purity.withTypes st.Env.Types (fun () -> Purity.isPureExpr env te)) env
             | _ -> env)
         Map.empty

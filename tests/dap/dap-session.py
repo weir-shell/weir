@@ -332,6 +332,36 @@ check("nope" in s.output("stderr"), f"the check error arrives as stderr output: 
 s.request("disconnect")
 s.p.wait(timeout=10)
 
+# a request that is not the protocol's shape is answered as failed and the
+# session goes on; the script paused at entry stays paused, and ends with
+# the adapter
+side = os.path.join(d, "side.weir")
+mark = os.path.join(d, "ran.txt")
+with open(side, "w") as f:
+    f.write(f'["ran"] |> File.write "{mark}"\n')
+s = Session(d)
+s.request("initialize", {"adapterID": "weir"})
+s.request("launch", {"program": side, "cwd": d, "stopOnEntry": True})
+s.wait_event("initialized")
+s.request("configurationDone")
+s.wait_event("stopped")
+for shape in (b"null", b"[1]", b"7", b'"x"'):
+    s.p.stdin.write(b"Content-Length: %d\r\n\r\n" % len(shape) + shape)
+s.p.stdin.flush()
+for command, arguments in (("scopes", None), ("variables", 7), ("setBreakpoints", {"source": 7}),
+                           ("setBreakpoints", {"source": {"path": side}, "breakpoints": [None]}), ("launch", None)):
+    s.seq += 1
+    msg = {"seq": s.seq, "type": "request", "command": command, "arguments": arguments}
+    body = json.dumps(msg).encode()
+    s.p.stdin.write(b"Content-Length: %d\r\n\r\n" % len(body) + body)
+    s.p.stdin.flush()
+r = s.request("threads")
+check(r["success"], f"the adapter still answers after malformed requests: {r}")
+s.p.stdin.close()
+check(s.p.wait(timeout=10) == 0, "the adapter ends cleanly when its input closes")
+time.sleep(0.5)
+check(not os.path.exists(mark), "a script paused at entry never runs once its adapter is gone")
+
 if failures:
     for f in failures:
         print("FAIL:", f)

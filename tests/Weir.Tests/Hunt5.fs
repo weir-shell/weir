@@ -50,11 +50,56 @@ let hunt5Tests =
                     "        | { cb = _ } -> f ()"
                 ]
             with
-            | [ (7, a); (12, b); (17, c) ] ->
-                Expect.stringContains a "'f' is an unknown callable" "pure"
-                Expect.stringContains b "'f' is an unknown callable" "readonly"
+            | [ (6, a); (11, b); (17, c) ] ->
+                Expect.stringContains a "'b' holds an unknown callable" "pure"
+                Expect.stringContains b "'b' holds an unknown callable" "readonly"
                 Expect.stringContains c "'f' is an unknown callable" "a pure inside the arm"
             | other -> failtest $"{other}"
+        }
+
+        test "a function held in a record forfeits pure, readonly and validate, however it is reached [D:pure-stage1]" {
+            let refused (label: string) (lines: string list) (want: string) =
+                match errorsOf "held.weir" ([ "type Cfg = { cb: string -> unit; name: string }" ] @ lines) with
+                | (_, m) :: _ -> Expect.stringContains m want label
+                | [] -> failtest $"{label}: must refuse"
+
+            for region, word in [ "pure", "purity"; "readonly", "read-only" ] do
+                for body in
+                    [
+                        "\"hi\" |> c.cb"
+                        "Seq.iter c.cb [\"hi\"]"
+                        "let f = c.cb in f \"hi\""
+                        "get c \"hi\""
+                    ] do
+                    refused
+                        $"{region}: {body}"
+                        [
+                            "let get r = r.cb"
+                            "let _run (c: Cfg) ="
+                            $"    {region}"
+                            $"        {body}"
+                        ]
+                        $"an unknown callable forfeits {word}"
+
+            refused
+                "validate"
+                [ "type Checked = V of Cfg"; "    validate v = \"hi\" |> v.cb" ]
+                "'validate' must be pure"
+
+            // a record of plain data stays inert, and a proven-pure one passes
+            Expect.isEmpty
+                (errorsOf "ok.weir" [
+                    "type Cfg = { cb: string -> string; name: string }"
+                    "type P = { name: string }"
+                    "let known = { cb = Str.trim; name = \"k\" }"
+                    "let _a (p: P) ="
+                    "    pure"
+                    "        p.name"
+                    "let _b () ="
+                    "    pure"
+                    "        known.name"
+                ])
+                "data and proven bindings"
         }
 
         test "a stream's id is drawn, not counted: a guessed one takes nothing [D:http-stream-handle]" {
@@ -421,12 +466,12 @@ let hunt5Tests =
                 "print (show get)"
             ]
 
-            for m in [ "get"; "Other \"get\""; "Post"; "Other \"DELETE\"" ] do
+            for m in [ "get"; "Post"; "Other \"DELETE\"" ] do
                 let line, msg = first (send m)
                 Expect.equal line 4 m
                 Expect.stringContains msg "'Http.send' talks to the network" m
 
-            for m in [ "Get"; "Head"; "Other \"QUERY\"" ] do
+            for m in [ "Get"; "Head"; "Other \"QUERY\""; "Other \"get\"" ] do
                 Expect.equal (first (send m)) (0, "") m
 
             let piped (f: string) (sink: string) = [

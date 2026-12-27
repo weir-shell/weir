@@ -101,33 +101,44 @@ let jfields = FieldsBuilder()
 
 // ---- reading ---------------------------------------------------------------
 
+// a property is read off an object only: any other JSON value has none,
+// and asking it raises
+let private get (name: string) (el: JsonElement) : bool * JsonElement =
+    if el.ValueKind = JsonValueKind.Object then
+        el.TryGetProperty name
+    else
+        false, Unchecked.defaultof<JsonElement>
+
 let tryProp (name: string) (el: JsonElement) : JsonElement option =
-    match el.TryGetProperty name with
+    match get name el with
     | true, v -> Some v
     | _ -> None
 
 /// the property as a string, or `d` when it is absent or no string
 let strOr (d: string) (name: string) (el: JsonElement) : string =
-    match el.TryGetProperty name with
+    match get name el with
     | true, v when v.ValueKind = JsonValueKind.String -> v.GetString()
     | _ -> d
 
 /// the property as an int, or `d` when it is absent or no number
 let intOr (d: int) (name: string) (el: JsonElement) : int =
-    match el.TryGetProperty name with
-    | true, v when v.ValueKind = JsonValueKind.Number -> v.GetInt32()
+    match get name el with
+    | true, v when v.ValueKind = JsonValueKind.Number ->
+        match v.TryGetInt32() with
+        | true, n -> n
+        | _ -> d
     | _ -> d
 
 /// the property as a bool, or `d` when it is absent or no bool
 let boolOr (d: bool) (name: string) (el: JsonElement) : bool =
-    match el.TryGetProperty name with
+    match get name el with
     | true, v when v.ValueKind = JsonValueKind.True -> true
     | true, v when v.ValueKind = JsonValueKind.False -> false
     | _ -> d
 
 /// the property's string elements, or `d` when it is absent or no array
 let strListOr (d: string list) (name: string) (el: JsonElement) : string list =
-    match el.TryGetProperty name with
+    match get name el with
     | true, v when v.ValueKind = JsonValueKind.Array -> [
         for e in v.EnumerateArray() do
             if e.ValueKind = JsonValueKind.String then

@@ -219,6 +219,12 @@ type SourceFault =
 // ceiling, so /dev/zero refuses instead of filling memory
 let private unsizedCap = 16 * 1024 * 1024
 
+// no source file is this large: past it the read refuses, whatever the
+// stat said
+let private sourceCap = 64L * 1024L * 1024L
+
+exception private SourceTooLarge
+
 let private readSourceBytes (path: string) : byte[] =
     use fs =
         new IO.FileStream(path, IO.FileMode.Open, IO.FileAccess.Read, IO.FileShare.ReadWrite)
@@ -229,23 +235,25 @@ let private readSourceBytes (path: string) : byte[] =
         with _ ->
             0L
 
-    if sized > 0L then
-        use ms = new IO.MemoryStream(int sized)
-        fs.CopyTo ms
-        ms.ToArray()
-    else
-        use ms = new IO.MemoryStream()
-        let buf = Array.zeroCreate<byte> 65536
-        let mutable n = fs.Read(buf, 0, buf.Length)
+    if sized > sourceCap then
+        raise SourceTooLarge
 
-        while n > 0 do
-            if ms.Length + int64 n > int64 unsizedCap then
+    let cap = if sized > 0L then sourceCap else int64 unsizedCap
+    use ms = new IO.MemoryStream(int (max 0L sized))
+    let buf = Array.zeroCreate<byte> 65536
+    let mutable n = fs.Read(buf, 0, buf.Length)
+
+    while n > 0 do
+        if ms.Length + int64 n > cap then
+            if sized > 0L then
+                raise SourceTooLarge
+            else
                 raise (IO.InvalidDataException "unsized")
 
-            ms.Write(buf, 0, n)
-            n <- fs.Read(buf, 0, buf.Length)
+        ms.Write(buf, 0, n)
+        n <- fs.Read(buf, 0, buf.Length)
 
-        ms.ToArray()
+    ms.ToArray()
 
 // a source file is UTF-8 [D:source-utf8]: strict decoding, so the first
 // invalid byte is a located refusal, never a silent U+FFFD. One leading
@@ -332,6 +340,7 @@ let readSourceFile (path: string) : Result<string list, SourceFault> =
         | :? IO.DirectoryNotFoundException -> Error NotFound
         | :? UnauthorizedAccessException -> Error PermissionDenied
         | :? IO.InvalidDataException -> Error NotRegular
+        | SourceTooLarge -> Error(IoFault "the file is larger than 64 MiB, and no weir source is")
         | BadUtf8(l, c) -> Error(InvalidUtf8(l, c))
         | :? IO.IOException as ex -> Error(IoFault ex.Message)
 
