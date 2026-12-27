@@ -46,7 +46,7 @@ Five reasons, most important first:
    literally; a name computed at runtime (`^$tool`) is reported as opaque. Interpreters like `sh -c` show up as opaque, with a clear
    warning. And `pure` marks a block that the checker guarantees has
    no side effects.
-5. **It starts in about 6ms** for a one-line expression. It's a single
+5. **It starts in about 15ms** for a one-line expression. It's a single
    native binary, so it's fine in a shebang.
 
 ## Running weir

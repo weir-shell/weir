@@ -1,8 +1,8 @@
 # Installing weir
 
-weir is a single native binary with nothing else to install. Each
-release has one binary per platform, plus a `SHA256SUMS` file with
-their checksums.
+weir is a single native binary of about 22 MB with nothing else to
+install. Each release has one binary per platform, plus a `SHA256SUMS`
+file with their checksums.
 
 Linux has two builds: one for glibc distributions and one for musl
 (Alpine 3.20 or newer). The installer picks the right one.
@@ -123,8 +123,8 @@ Worth knowing:
 - `:latest` is the latest published release. It never points at a
   prerelease; the release flow enforces this.
 - The same image works on amd64 and arm64, so there's nothing to
-  choose. The whole download is about 17 MB compressed: the ~13 MB
-  binary plus the distroless base.
+  choose. The whole download is about 22 MB compressed: the binary
+  (about 22 MB on disk, 11 MB compressed) plus the distroless base.
 - The image runs as a non-root user (uid 65532). Writing to a
   mounted volume follows the volume's normal permissions for that
   user.
