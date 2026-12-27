@@ -2856,22 +2856,22 @@ let hunt5Tests =
         |> Weir.Can.renderHuman "hunt5.weir"
 
     testList "hunt 5 findings" [
-        test "--can reports the file | into writes [D:can-report] [D:into-file]" {
+        test "--can reports the file the redirect writes [D:can-report] [D:into-file]" {
             let out =
                 caps [
-                    "printf \"x\" | into \"/x/out.txt\""
-                    "printf \"y\" | into append \"/x/log.txt\""
-                    "printf \"z\" | tr a b | into \"/x/chain.txt\""
+                    "printf \"x\" > \"/x/out.txt\""
+                    "printf \"y\" >> \"/x/log.txt\""
+                    "printf \"z\" | tr a b > \"/x/chain.txt\""
                     "let p = \"/x/q\""
-                    "printf \"w\" | into p"
+                    "printf \"w\" > $p"
                 ]
 
             for needle in
                 [
-                    "| into /x/out.txt  hunt5.weir:1:14"
-                    "| into append /x/log.txt  hunt5.weir:2:14"
-                    "| into /x/chain.txt"
-                    "| into (path not statically known)  hunt5.weir:5:14"
+                    "> /x/out.txt  hunt5.weir:1:12"
+                    ">> /x/log.txt  hunt5.weir:2:12"
+                    "> /x/chain.txt"
+                    "> (path not statically known)  hunt5.weir:5:12"
                 ] do
                 Expect.stringContains out needle "the sink is a write"
         }
@@ -3017,18 +3017,23 @@ let jsonBuilderTests =
 
 let hunt5CheckerTests =
     testList "hunt 5 findings (checker and eval)" [
-        test "the into hints never show `| into` with no path (H5-A4)" {
+        test "`| into` is refused with the redirect's spelling, after a value head and in a block (H5-A4)" {
             mustSayIn
                 "a4.weir"
                 [ "let xs = [\"a\"]"; "xs | into \"f\"" ]
-                "a weir value goes to a file"
-                "a value head names the value's own way to a file"
+                "'| into' is written with '>' in weir: `cmd > out.txt` replaces the file"
+                "a value head gets the retirement message"
 
             mustSayIn
                 "a4b.weir"
                 [ "let p = \"o.txt\""; "if 1 == 1 then"; "    printf \"x\" | into $p" ]
-                "takes its path as one expression"
-                "the block-level splice gets the path teaching"
+                "'| into' is written with '>' in weir: `cmd > out.txt` replaces the file"
+                "the block-level splice gets the retirement message"
+
+            errorsCleanIn
+                "a4c.weir"
+                [ "let p = \"o.txt\""; "if 1 == 1 then"; "    printf \"x\" > $p" ]
+                "the block-level redirect to a spliced path checks clean"
         }
         test "a compound loop-head value is told to parenthesize (H5-B2)" {
             mustSayIn

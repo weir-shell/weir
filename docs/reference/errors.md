@@ -285,6 +285,6 @@ within env e
 ## Warnings
 
 Warnings never stop a run; they point out a likely mistake and carry
-on. Examples are a missing command at check time, `>` passed as a
-literal argv word, and `;` in a command line. A warning about a
-spelling says what to write instead.
+on. Examples are a missing command at check time and `&&` passed as
+a literal argv word. A warning about a spelling says what to write
+instead.

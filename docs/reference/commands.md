@@ -68,7 +68,7 @@ What command lines don't do:
 | `$var` | splice a weir binding |
 | `$VAR` | the environment variable (first letter uppercase); raises when unset |
 | `&&` | two statements, or [`\| and` / `\| or`](#chaining) |
-| `>` / `>>` redirects | passed as a literal argument, with a warning; a command's output goes to a file with [`\| into path` / `\| into append path`](#bytes-and-into), a weir value with `File.write` / `File.append` |
+| `>` / `>>` redirects | the same, for standard output: [`cmd > path` / `cmd >> path`](#bytes-and-the-redirect). Nothing else redirects: `2>`, `&>` and `<` are not weir. A weir value goes to a file with `File.write` / `File.append` |
 
 The one expansion is `~`, written in the line itself. An unquoted word that is `~`
 or starts with `~/` is your home directory, resolved when the line
@@ -171,8 +171,9 @@ if 2 > 1 then
 command can't go: an interpolation hole, a record, a splice (as
 above).
 
-A command line runs to the end of the line; `;` there is just an argv
-word. One command per line.
+A command line runs to the end of the line. One command per line: an
+unquoted `;` there is a check error, and a quoted `";"` is an
+ordinary argument.
 
 A capture holds the whole output in memory and stops with an error
 past about 2 GiB. Stream bigger output instead: iterate its lines, or
@@ -255,7 +256,7 @@ get the exit status, and is discarded by `succeeds`:
 | `cmd \| line` | captured | the one trimmed stdout line, a `string`; raises on nonzero or 0-or-2+ lines |
 | `cmd \| text` | captured | the whole stdout as one `string`, trailing blank lines dropped; raises on nonzero |
 | `cmd \| bytes` | captured | the whole stdout as `Bytes`, undecoded; raises on nonzero |
-| `cmd \| into path` | to the file | unit; the file holds stdout byte for byte (`into append path` adds to it); raises on nonzero |
+| `cmd > path` | to the file | unit; the file holds stdout byte for byte (`>> path` adds to it); raises on nonzero |
 | `cmd \| exec` | the child's | never returns — the command replaces the weir process |
 
 ```weir
@@ -308,10 +309,9 @@ what to do:
 sh -c "exit 3" | exitCode // a bare statement discards the code — bind or match it
 ```
 
-### `line`, `text`, `bytes`, `into` and `exec`
+### `line`, `text`, `bytes`, the redirect and `exec`
 
-The last five rows use the same `|` spelling but aren't about the exit
-code:
+The last five rows aren't about the exit code:
 
 - `cmd | line` — the single stdout line, trimmed, as a `string`. It
   raises on a nonzero exit, or if there are no lines or more than one:
@@ -322,7 +322,7 @@ code:
 - `cmd | bytes` — all of stdout as `Bytes`, exactly as written: no
   decoding, no line split, no dropped newline. It raises on a nonzero
   exit: `let key = openssl rand 32 | bytes`.
-- `cmd | into path` — the last program's stdout goes to the file, as
+- `cmd > path` — the last program's stdout goes to the file, as
   a shell's `>`. It is a statement, not a value. See below.
 - `cmd | exec` — replaces the weir process with the command (`execve`;
   on Windows weir runs it, waits, and exits with its code). See below.
@@ -330,37 +330,40 @@ code:
 All five accept an env overlay (`$e(cmd | line)`), and all but `exec`
 accept piped input (`xs | grep foo | line`).
 
-#### `bytes` and `into`
+#### `bytes` and the redirect
 
 `bytes` holds the output in memory, under the capture cap, so it
 suits a small binary or encoding-sensitive result
 (`curl -s $url | bytes |> Bytes.sha256`). A large output belongs in a
-file: `cmd | into path` creates or replaces the file and the program
+file: `cmd > path` creates or replaces the file and the program
 writes into it directly, so the bytes land exactly as produced, at
 any size, with nothing decoded or split into lines
-(`curl -s $url | gunzip | into "data.bin"`,
-`tar c src | gzip | into "src.tgz"`). `| into append path` adds to the
-file, as `>>` does. The path is one atom: a string, a `$"…"`, a name
-or a parenthesized expression. It raises on a nonzero exit, with the
+(`curl -s $url | gunzip > "data.bin"`,
+`tar c src | gzip > "src.tgz"`). `>> path` adds to the
+file. The path is one word, like any argument: bare (`out.txt`),
+quoted, a splice (`$path`), a `$"…"` or a parenthesized expression.
+The redirect ends the line and belongs to the last command of a
+pipeline; a literal `>` argument is quoted (`">"`). It raises on a
+nonzero exit, with the
 file holding what was written, and is refused inside `plan`. A weir
 value goes to a file with `|> File.write` (lines), `File.writeText` (a
-string exactly as it is) or `File.writeBytes`; `| into` is for a
+string exactly as it is) or `File.writeBytes`; the redirect is for a
 command's bytes.
 
 ```weir
 within tmp d
-    printf "a\\0b" | into $"{d}/raw.bin"
-    printf "c" | into append $"{d}/raw.bin"
+    printf "a\\0b" > $"{d}/raw.bin"
+    printf "c" >> $"{d}/raw.bin"
     print (File.readBytes $"{d}/raw.bin" |> Bytes.toHex)
-    sh -c "printf 'x\ny\n'" | tr a-z A-Z | into $"{d}/up.txt"
+    sh -c "printf 'x\ny\n'" | tr a-z A-Z > $"{d}/up.txt"
     File.read $"{d}/up.txt" |> Seq.iter print
     let raw = printf "ab" | bytes
     print (Bytes.toHex raw)
 ```
 
 ```weir-error
-// the sink needs its file
-echo hi | into
+// the redirect needs its file
+echo hi >
 print "unreached"
 ```
 

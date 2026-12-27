@@ -289,7 +289,7 @@ let rec private walkExpr
         match dest with
         | Some {
                    Kind = TETuple [ { Kind = TEBool append }; pathE ]
-               } -> add (FsWrite((if append then "| into append" else "| into"), literalStr pathE)) span
+               } -> add (FsWrite((if append then ">>" else ">"), literalStr pathE)) span
         | _ -> ()
 
     let mutable skipChildren = false

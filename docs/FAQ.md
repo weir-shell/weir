@@ -30,7 +30,7 @@ for the whole output as one string. `| line` is a check as well as a
 conversion: no output, or more than one line, is an error ("expected
 exactly one line of output, got 2"), so a surprise never slips through
 as the wrong string. Binary output is `| bytes` (a `Bytes` value), and
-output that belongs in a file goes there directly with `| into path`.
+output that belongs in a file goes there directly with `> path`.
 
 ```weir
 let branch = git branch --show-current | line

@@ -10693,16 +10693,7 @@ let builtinDocs: Lazy<Map<string, BuiltinDoc>> =
             bd
                 "Run the command and return its output as Bytes, exactly as the program wrote it — nothing is decoded as text or split into lines. For a binary or encoding-sensitive result small enough to hold in memory: a digest, a key, an image. Raises on a nonzero exit."
                 None
-                (Some "A large output belongs in a file: `<command> | into path`. For text use `| text` or `| line`.")
-            "into",
-            bd
-                "Send a command's output to a file, as a shell's `>` does: `<command> | into path` creates or replaces the file, `<command> | into append path` adds to it. The file is the last program's own standard output, so the bytes are written exactly as produced, whatever their size, and nothing is decoded or split into lines. Raises on a nonzero exit; the file then holds what was written up to there."
-                None
-                (Some
-                    "It ends a command chain and returns nothing, so it is a statement: `tar c src | gzip | into \"src.tgz\"`. To write a weir value to a file use File.write. Not allowed inside `plan`.")
-
-            // ---- types: a hover renders the structure; the value here is
-            // when you get one ----
+                (Some "A large output belongs in a file: `<command> > path`. For text use `| text` or `| line`.")
             "Completed",
             bd
                 "A finished command: ok, exitCode, stdout, stderr, elapsed. ok is exitCode == 0; elapsed is the time from starting the command to its exit with the output captured, in whole milliseconds on a monotonic clock; a tool whose nonzero codes mean something (grep's 1) reads the code. You get one from `| complete`, and only from there: it is a receipt of a run, so a literal or `{ r with … }` is refused."
@@ -11186,7 +11177,7 @@ let private chainTextedImpl =
 let private intoRun (destV: Value) (specs: Proc.Spec list) : Value =
     match destV with
     | VTuple [ VBool append; VStr path ] ->
-        let op = if append then "| into append" else "| into"
+        let op = if append then ">>" else ">"
         let r = Session.resolveFs path
 
         if PlanMode.active () then

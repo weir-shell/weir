@@ -2,8 +2,25 @@
 
 ## v0.0.118
 
+### Added
+
+- **`>` and `>>` send a command's output to a file.**
+  `git log > out.txt` replaces the file and `echo done >> log.txt`
+  adds to it, as in a shell. The path is one word like any argument:
+  bare, quoted, `$path`, or `$"{dir}/out.txt"`. The redirect ends the
+  line and belongs to the last command of a pipeline
+  (`tar c src | gzip > src.tgz`); the bytes are written exactly as
+  the program produced them. Nothing else redirects: `2>`, `&>` and
+  `<` are still not weir. Before, `>` was passed to the program as an
+  argument, with a warning.
+
 ### Removed
 
+- **`| into` is gone; write `>`.** `cmd | into "out.txt"` is `cmd >
+  out.txt`, and `cmd | into append "out.txt"` is `cmd >> out.txt`.
+  The old spelling is an error that says so. One difference: `| into
+  path` took an expression, so a binding was written bare; after `>`
+  it is a word, so a binding is spliced: `> $path`.
 - **Signature lines are gone; `pub let` is the one way to export a
   member.** `let helper : int -> int` followed by `let helper n = …`
   is now an error at the first line, and the message spells the
@@ -16,6 +33,11 @@
 
 ### Changed
 
+- **`;` on a command line is an error.** `make ; make install` ran
+  `make` with `;`, `make` and `install` as arguments, and a warning.
+  It is refused before anything runs: one command per line. A
+  program that takes a literal `;` (as `find -exec` does) takes it
+  quoted, `";"`; quoted `">"` and `";"` arguments no longer warn.
 - **Floats compare with `==`.** `x == 0.0` was a check error naming
   `Float.near`. A weir float is always finite and has one zero, so
   equality is exact and well defined; it is allowed now, on floats

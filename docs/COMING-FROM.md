@@ -19,7 +19,7 @@ happen.
 | `out=$(git branch)` | `let out = git branch` gives a `seq<string>`, one element per line |
 | `for f in *.txt; do … done` | `for f in Path.glob "*.txt" do …` |
 | `if grep -q pat f; then` | `if grep -q pat f \| succeeds then` |
-| `cmd > out.txt` | `cmd \| into "out.txt"` |
+| `cmd > out.txt` | `cmd \> "out.txt"` |
 | `$?` | `cmd \| exitCode` (the output still prints; you get the code as an `int`) |
 | `a && b` / `a \|\| b` | `a \| and b` / `a \| or b` |
 | `FOO=1 cmd` | `FOO=1 cmd`, same as bash |
@@ -82,13 +82,13 @@ print "unreached"
 - Glob expansion in commands. `Path.glob "src/**/*.c"` is a function
   that returns a seq. To pass the matches as arguments, splat them:
   `git add $@(Path.glob "*.txt" |> Seq.freeze)`. (`~` does expand.)
-- Redirects. `>` and `>>` are passed to the command as plain
-  arguments, with a warning. A command's output goes to a file with
-  `cmd | into "out.txt"` (`>`) or `cmd | into append "out.txt"` (`>>`):
-  the bytes land as the program wrote them. A weir value goes with
+- Redirects other than standard output to a file. `cmd > out.txt`
+  and `cmd >> out.txt` work as in a shell, at the end of the line,
+  and the bytes land as the program wrote them. There is no `2>`,
+  `&>` or `<`. A weir value goes with
   `|> File.write` or `File.append`.
 - `;` chaining. Write one command per line; a `;` in a command line is
-  passed as a plain argument (with a warning). A failure already stops
+  a check error (quote it, `";"`, to pass one as an argument). A failure already stops
   the script, so consecutive lines behave like an `&&` chain.
 - `&&` and `||` in a one-liner: `cmd | and next` and `cmd | or next`.
   A chain repeats one word (`a | and b | and c`, `a | or b | or c`).

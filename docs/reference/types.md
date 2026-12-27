@@ -120,7 +120,8 @@ the read: `let top = ls`, then `cd "src"`, and `top` lists `src`.
 These run at once instead:
 
 - the reifiers: `| line`, `| text`, `| bytes`, `| complete`,
-  `| succeeds`, `| exitCode`, `| orFail`, `| into`, `| exec`
+  `| succeeds`, `| exitCode`, `| orFail`, `| exec`
+- a redirect, `cmd > path`
 - the chains `| and` and `| or`
 - `Seq.freeze`, and any function that reads the whole sequence
 - `$(…)` or `$@xs` in a command argument (argv is built immediately)

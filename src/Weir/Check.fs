@@ -2012,7 +2012,7 @@ let rec private typeBinOp
             err
                 l.Span
                 ($"'>>' composes functions, and this expression has type {formatTy ty}; "
-                 + "to append command output to a file, pipe it: cmd |> File.append \"out.txt\"")
+                 + "after a command `>> out.txt` adds its output to a file; a value is added with `|> File.append \"out.txt\"`")
         | _, ty -> err l.Span $"'<<' composes functions, and this expression has type {formatTy ty}"
     | ("*" | "/" | "%" | "-" | ">" | "<" | ">=" | "<="), TVar _, TVar _ ->
         retryAfter (
@@ -2219,6 +2219,12 @@ let rec private typeBinOp
     // no mismatch to report
     | _, TVar _, ((TNamed _ | TSeq _ | TTuple _ | TUnit) as b) ->
         err opSpan $"operator '{op}' is not defined for {formatTy b}"
+    // a value on the left of `>` with a string on the right is the
+    // redirect written after a value [D:redirect]
+    | ">", (TSeq TStr as a), TStr ->
+        err
+            opSpan
+            $"operator '>' is not defined for {formatTy a} — `>` writes a command's output to a file; a value goes with `|> File.write \"out.txt\"` (lines) or `|> File.writeText`"
     // no operator here is defined for these on the left, whatever the
     // right side is — say so before any operand mismatch
     | _, ((TNamed _ | TSeq _ | TTuple _ | TUnit) as a), _ ->
@@ -6909,7 +6915,7 @@ let rec private infer (ctx: Ctx) (env: TypeEnv) (expr: Expr) : Result<TypedExpr,
                         err
                             left.Span
                             ($"'>>' composes functions, and this expression has type {formatTy ty}; "
-                             + "to append command output to a file, pipe it: cmd |> File.append \"out.txt\"")
+                             + "after a command `>> out.txt` adds its output to a file; a value is added with `|> File.append \"out.txt\"`")
                 | _ -> Ok()
 
             // `cd /work` in an expression parses as `cd / work`: the path
@@ -11432,30 +11438,11 @@ let warnings (te: TypedExpr) : Warning list =
                  Message = $"{aid} is a debugging aid — take it out before the script ships"
              }
          | TECmd(_, args, _) ->
-             // the bash prior-bleed family: ; does not chain, > / >>
-             // do not redirect — warn, never block (a quoted literal
-             // argument is legitimate)
+             // the bash chaining glyphs pass as arguments, with a warning
+             // (a quoted literal argument is legitimate)
              for a in args do
                  let message =
                      match a.Kind with
-                     | TEStr ";" ->
-                         Some(
-                             "';' does not chain commands in weir — put commands on separate lines "
-                             + "(sequence unit expressions with ';' in expression position; "
-                             + "if you meant a literal ';' argument, ignore this)"
-                         )
-                     | TEStr ">" ->
-                         Some(
-                             "'>' does not redirect in weir — send the output to a file with "
-                             + "`cmd | into \"out.txt\"`, which writes the bytes as they are "
-                             + "(if you meant a literal '>' argument, ignore this)"
-                         )
-                     | TEStr ">>" ->
-                         Some(
-                             "'>>' does not redirect in weir — add the output to a file with "
-                             + "`cmd | into append \"out.txt\"`, which writes the bytes as they are "
-                             + "(if you meant a literal '>>' argument, ignore this)"
-                         )
                      // the two commonest bash chaining glyphs
                      // (PLAN-dx-review D2): the pass-through is deliberate;
                      // staying silent about it would be the defect

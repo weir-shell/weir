@@ -95,8 +95,8 @@ print (show 1)
   unit) — `if clean then` + indented `run`/`print`/`fail` lines works.
   Explicit form: `e1 ; e2`. `;` binds into if/match bodies (block-
   shaped): to sequence after an if, parenthesize it.
-- `;` does not chain commands: in a command line it is a literal argv
-  word (you get a warning). One command per line.
+- `;` does not chain commands: an unquoted `;` in a command line is a
+  check error (`";"` passes one as an argument). One command per line.
 - `print` takes string, int, float, bool, `Uuid`, or `seq<string>`. For
   records, unions, options: an interpolation hole renders any value
   but a function — `print $"{row}"` (a string hole stays unquoted).
@@ -635,7 +635,7 @@ print cfg
   mock-free test; one op: `(pl |> Plan.ops |> Seq.exactlyOne) ==
   WriteFile(p, c)` (a recorded op holds the absolute path). Refused
   inside a plan: commands, `cd`, the parallel combinators and `pfor`,
-  `within serve`, `repeat`, `until stopped`, `| into`,
+  `within serve`, `repeat`, `until stopped`, a redirect (`>`),
   `File.append`/`appendText`, `Plan.apply`, and a read of a path
   an earlier captured op changes. Its own head — never `within
   plan`. See docs/GUIDE.md, "Dry-run as a primitive".
@@ -1003,14 +1003,17 @@ print "abcdef"[1..3]
   or join a word mid-construction
   (`--flag=$@xs` — map the prefix on, or separate args).
 - No glob expansion (`Path.glob` is the typed spelling — a
-  function, not argv magic), no redirects, no `&&`. `$NAME` with an
+  function, not argv magic), no `&&`. `cmd > out.txt` and
+  `cmd >> out.txt` send stdout to a file (the path is one word: bare,
+  quoted, `$p`, `$"…"`; it ends the line; a literal `>` is quoted);
+  nothing else redirects (no `2>`, `&>`, `<`). `$NAME` with an
   uppercase first letter is the environment variable —
   `echo $HOME` is `echo (Env.need "HOME")`; lowercase is a weir
   splice, and no binder starts uppercase, so the two never meet — the other
   characters pass through as literal argv (`echo a && b` prints
-  "a && b", warning with `| and`; `||` refuses, naming `| or`);
-  `>`/`>>` warn with the File spelling
-  (redirection is the fenced block below / `File.append`).
+  "a && b", warning with `| and`; `||` refuses, naming `| or`).
+  A weir value goes to a file with `|> File.write` (the fenced block
+  below).
   For bash semantics: `sh -c "the bash line"` (a command
   line; streams, completes, pipes like any command). Inside that
   quoted line `$w` is sh's variable, not weir's binding — silently
@@ -1028,10 +1031,10 @@ within tmp d
 // the byte-exact redirect: the file is the last program's
 // stdout — no decode, no line law, no added newline
 within tmp d
-    printf "a\\0b" | into $"{d}/raw.bin"
-    printf "c" | into append $"{d}/raw.bin"
+    printf "a\\0b" > $"{d}/raw.bin"
+    printf "c" >> $"{d}/raw.bin"
     print (File.readBytes $"{d}/raw.bin" |> Bytes.toHex)
-    sh -c "printf 'x\ny\n'" | tr a-z A-Z | into $"{d}/up.txt"
+    sh -c "printf 'x\ny\n'" | tr a-z A-Z > $"{d}/up.txt"
     File.read $"{d}/up.txt" |> Seq.iter print
 ```
 ```weir
@@ -1060,8 +1063,8 @@ within tmp d
     (`git rev-parse HEAD | line`); raises on nonzero or on 0 or 2+
     lines. `cmd | text` — the whole stdout as one string.
   - `cmd | bytes` — stdout as `Bytes`, exactly as written.
-  - `cmd | into path` — the file sink, a shell's `>`: bytes exactly as
-    produced, any size (`curl -s $url | into "a.bin"`); `| into append
+  - `cmd > path` — the file sink, a shell's `>`: bytes exactly as
+    produced, any size (`curl -s $url > "a.bin"`); `> append
     path` is `>>`. Unit; the path is one atom; refused in `plan`.
   - `cmd | exec` — replaces the weir process (execve; the container
     entrypoint spelling); never returns; a check error inside any
@@ -1090,7 +1093,7 @@ sh -c "exit 1" | or echo "fell back"
 echo built | and echo linked
 ```
 - Capture is in memory (`| complete`, `$()`, `Seq.freeze`): for
-  gigabyte or endless output stream it (`|> Seq.iter`, `| into`); a
+  gigabyte or endless output stream it (`|> Seq.iter`, `> file`); a
   single capture past ~2 GiB is a located error, never a truncation.
 - Typed output: `... |> from json T` needs `type T = { field: ty; ...
   }` declared first — or the shape written inline: `from json {| ip:
@@ -1351,7 +1354,7 @@ conf |> Seq.iter print
 
 - Commands are ordinary statements inside any block (`if clean then`
   + indented `git checkout main` / `git pull` lines; a match arm
-  body too), one command per line — `;` is argv there. An
+  body too), one command per line. An
   `else`/`elif` ends a then-body's command (`if ok then git pull
   else git fetch`); quote `"else"` to pass the word.
 - Modules & imports: a file that starts with `module` (or `module

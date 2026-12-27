@@ -232,13 +232,18 @@ print "unreached"
 WEOF
 out=$($BIN "$pwdir/x.weir" 2>&1) && fail "nonzero exit must raise" || true
 echo "$out" | grep -qF "command failed with exit code 3" || fail "the exit-raise names code+command: $out"
-# the '>' redirect warning names the into spelling
+# an unquoted '>' is the redirect and checks silently; the retired
+# `| into` spelling is refused with the '>' spelling in its message
 cat > "$pwdir/r.weir" <<'WEOF'
 echo hi > out.txt
 WEOF
-out=$($BIN check "$pwdir/r.weir" 2>&1) || fail "a literal > is a warning, not an error: $out"
-echo "$out" | grep -qF "'>' does not redirect in weir" || fail "redirect warning: $out"
-echo "$out" | grep -qF '| into "out.txt"' || fail "redirect warning names the spelling: $out"
+out=$($BIN check "$pwdir/r.weir" 2>&1) || fail "an unquoted > is the redirect, and checks clean: $out"
+[ -z "$out" ] || fail "the redirect checks with no warning: $out"
+cat > "$pwdir/ri.weir" <<'WEOF'
+echo hi | into "out.txt"
+WEOF
+out=$($BIN check "$pwdir/ri.weir" 2>&1) && fail "| into must be refused: $out" || true
+echo "$out" | grep -qF "'| into' is written with '>' in weir" || fail "the | into refusal names the redirect: $out"
 # permission denied is weir-shaped (the read-guard's residual wrapper)
 printf 'locked\n' > "$pwdir/locked.txt" && chmod 000 "$pwdir/locked.txt"
 mkdir -p "$pwdir/lockdir" && chmod 000 "$pwdir/lockdir"
@@ -249,9 +254,9 @@ if [ ! -r "$pwdir/locked.txt" ]; then  # root ignores modes; skip there
     # leaked UnauthorizedAccessException's text until the wider sweep
     out=$($BIN -e 'Dir.list "'"$pwdir"'/lockdir"' 2>&1) && fail "denied listing must raise" || true
     echo "$out" | grep -qF "Dir.list: permission denied:" || fail "Dir.list permission shape: $out"
-    echo "e2e ok: pins-walk messages (exit-raise words, redirect warning, permission shape files+dirs)"
+    echo "e2e ok: pins-walk messages (exit-raise words, redirect checks silently and | into is refused, permission shape files+dirs)"
 else
-    echo "e2e ok: pins-walk messages (exit-raise words, redirect warning; permission skipped — running as root)"
+    echo "e2e ok: pins-walk messages (exit-raise words, redirect checks silently and | into is refused; permission skipped — running as root)"
 fi
 chmod 755 "$pwdir/lockdir"
 
@@ -956,42 +961,42 @@ print (Bytes.toHex b)' 2>&1) && fail "| bytes must raise on nonzero" || true
 echo "$berr" | grep -qF "exit code 7" || fail "| bytes lost the nonzero raise: $berr"
 echo "e2e ok: | bytes — stdout as Bytes, undecoded (NUL, invalid UTF-8, newlines kept), nonzero raises [D:reify-bytes]"
 
-# ---- the file sink reifier [D:into-file] ------------------------------
-# `cmd | into path`: the file is the tail's own stdout — byte-exact (NUL,
-# no trailing newline, invalid UTF-8), replaced whole; `into append` adds;
+# ---- the redirect [D:into-file] ------------------------------
+# `cmd > path`: the file is the tail's own stdout — byte-exact (NUL,
+# no trailing newline, invalid UTF-8), replaced whole; `cmd >> path` adds;
 # after a chain, with a value head and an env prefix; nonzero raises with
 # what was written kept; refused in a plan
 intodir=$(mkweirtmp)
-( cd "$intodir" && $BIN -e 'printf "a\\0b\\377" | into "raw.bin"
-print "done"' > into.out 2>&1 ) || fail "| into must run: $(cat "$intodir/into.out")"
-[ "$(od -An -tx1 "$intodir/raw.bin" | tr -d ' \n')" = "610062ff" ] || fail "| into must write the bytes as produced: $(od -An -tx1 "$intodir/raw.bin")"
-[ "$(cat "$intodir/into.out")" = "done" ] || fail "| into prints nothing of its own: $(cat "$intodir/into.out")"
-( cd "$intodir" && $BIN -e 'printf "xy" | into "raw.bin"
-printf "z" | into append "raw.bin"
-print "ok"' > into.out 2>&1 ) || fail "| into append must run: $(cat "$intodir/into.out")"
-[ "$(cat "$intodir/raw.bin")" = "xyz" ] || fail "| into replaces, | into append adds: $(od -An -c "$intodir/raw.bin")"
-( cd "$intodir" && $BIN -e 'sh -c "printf \"b\na\n\"" | sort | tr a-z A-Z | into "chain.txt"
-["q"; "r"] | grep r | into "head.txt"
+( cd "$intodir" && $BIN -e 'printf "a\\0b\\377" > "raw.bin"
+print "done"' > into.out 2>&1 ) || fail "the redirect must run: $(cat "$intodir/into.out")"
+[ "$(od -An -tx1 "$intodir/raw.bin" | tr -d ' \n')" = "610062ff" ] || fail "the redirect must write the bytes as produced: $(od -An -tx1 "$intodir/raw.bin")"
+[ "$(cat "$intodir/into.out")" = "done" ] || fail "the redirect prints nothing of its own: $(cat "$intodir/into.out")"
+( cd "$intodir" && $BIN -e 'printf "xy" > "raw.bin"
+printf "z" >> "raw.bin"
+print "ok"' > into.out 2>&1 ) || fail "the appending redirect must run: $(cat "$intodir/into.out")"
+[ "$(cat "$intodir/raw.bin")" = "xyz" ] || fail "the redirect replaces, the appending redirect adds: $(od -An -c "$intodir/raw.bin")"
+( cd "$intodir" && $BIN -e 'sh -c "printf \"b\na\n\"" | sort | tr a-z A-Z > "chain.txt"
+["q"; "r"] | grep r > "head.txt"
 let p = "env.txt"
-INTO_E2E=seen printenv INTO_E2E | into p
-print "ok"' > into.out 2>&1 ) || fail "| into after a chain, a value head and an env prefix must run: $(cat "$intodir/into.out")"
+INTO_E2E=seen printenv INTO_E2E > $p
+print "ok"' > into.out 2>&1 ) || fail "the redirect after a chain, a value head and an env prefix must run: $(cat "$intodir/into.out")"
 [ "$(cat "$intodir/chain.txt")" = "A
-B" ] || fail "| into after a chain: $(cat "$intodir/chain.txt")"
-[ "$(cat "$intodir/head.txt")" = "r" ] || fail "| into with a value head: $(cat "$intodir/head.txt")"
-[ "$(cat "$intodir/env.txt")" = "seen" ] || fail "| into with an env prefix: $(cat "$intodir/env.txt")"
-ierr=$( cd "$intodir" && $BIN -e 'sh -c "echo partial; exit 6" | into "fail.txt"
-print "unreached"' 2>&1 ) && fail "| into must raise on nonzero" || true
-echo "$ierr" | grep -qF "exit code 6" || fail "| into lost the nonzero raise: $ierr"
-echo "$ierr" | grep -qF "unreached" && fail "| into's raise must stop the script: $ierr" || true
-[ "$(cat "$intodir/fail.txt")" = "partial" ] || fail "| into keeps what was written before the failure: $(cat "$intodir/fail.txt")"
-ierr=$( cd "$intodir" && $BIN -e 'echo hi | into "no/such/dir/o.txt"' 2>&1 ) && fail "| into must refuse a missing directory" || true
-echo "$ierr" | grep -qF "| into" || fail "| into's file error must be its own: $ierr"
+B" ] || fail "the redirect after a chain: $(cat "$intodir/chain.txt")"
+[ "$(cat "$intodir/head.txt")" = "r" ] || fail "the redirect with a value head: $(cat "$intodir/head.txt")"
+[ "$(cat "$intodir/env.txt")" = "seen" ] || fail "the redirect with an env prefix: $(cat "$intodir/env.txt")"
+ierr=$( cd "$intodir" && $BIN -e 'sh -c "echo partial; exit 6" > "fail.txt"
+print "unreached"' 2>&1 ) && fail "the redirect must raise on nonzero" || true
+echo "$ierr" | grep -qF "exit code 6" || fail "the redirect lost the nonzero raise: $ierr"
+echo "$ierr" | grep -qF "unreached" && fail "the redirect's raise must stop the script: $ierr" || true
+[ "$(cat "$intodir/fail.txt")" = "partial" ] || fail "the redirect keeps what was written before the failure: $(cat "$intodir/fail.txt")"
+ierr=$( cd "$intodir" && $BIN -e 'echo hi > "no/such/dir/o.txt"' 2>&1 ) && fail "the redirect must refuse a missing directory" || true
+echo "$ierr" | grep -qF ">: no such directory" || fail "the redirect's file error must be its own: $ierr"
 ierr=$( cd "$intodir" && $BIN -e 'let ops = plan
-    echo hi | into "planned.txt"
-print (show (Plan.isEmpty ops))' 2>&1 ) && fail "| into must be refused inside a plan" || true
-echo "$ierr" | grep -qF "refused inside 'plan'" || fail "| into in a plan must say why: $ierr"
-[ -e "$intodir/planned.txt" ] && fail "| into inside a plan must not write" || true
-echo "e2e ok: | into — the tail's stdout is the file: byte-exact, replace and append, chain / value head / env prefix, nonzero raises, refused in a plan [D:into-file]"
+    echo hi > "planned.txt"
+print (show (Plan.isEmpty ops))' 2>&1 ) && fail "the redirect must be refused inside a plan" || true
+echo "$ierr" | grep -qF "refused inside 'plan'" || fail "the redirect in a plan must say why: $ierr"
+[ -e "$intodir/planned.txt" ] && fail "the redirect inside a plan must not write" || true
+echo "e2e ok: > — the tail's stdout is the file: byte-exact, replace and append, chain / value head / env prefix, nonzero raises, refused in a plan [D:into-file]"
 
 # ---- pipe chains [D:pipe-early-exit] [D:chain-reifiers] --------------------
 # a consumer that exits early ends the chain (statement, capture, let) with
@@ -1453,9 +1458,9 @@ done
 if echo "$out" | grep -qF "never"; then fail "false branch must not run its block"; fi
 echo "e2e ok: false branch skips the whole sequenced block"
 
-errout=$($BIN -e 'git add -A ; git push' 2>&1 >/dev/null || true)
-echo "$errout" | grep -qF "does not chain" || fail "semicolon boundary warning missing: $errout"
-echo "e2e ok: bash-semicolon prior-bleed warned"
+errout=$($BIN -e 'git add -A ; git push' 2>&1 >/dev/null) && fail "an unquoted ';' on a command line must be refused: $errout" || true
+echo "$errout" | grep -qF "';' does not separate commands in weir" || fail "semicolon refusal missing: $errout"
+echo "e2e ok: bash-semicolon prior-bleed refused"
 rm -rf "$seqdir"
 
 sigdir=$(mkweirtmp)
@@ -1643,7 +1648,7 @@ echo "$errout" | grep -qF "scrutinee" && fail "messages must not say 'scrutinee'
 echo "e2e ok: tuple/cons precedence did-you-mean names the repair; no 'scrutinee' jargon"
 
 cat > "$scriptdir/warn.weir" <<'WEOF'
-echo one ; two
+echo one && two
 print "ran"
 WEOF
 errout=$($BIN "$scriptdir/warn.weir" 2>&1 >/dev/null)
@@ -1669,9 +1674,9 @@ errout=$($BIN "$scriptdir/noelse.weir" 2>&1) && fail "non-unit no-else should be
 echo "$errout" | grep -qF "add an else" || fail "tailored no-else error missing: $errout"
 echo "e2e ok: non-unit no-else rejected with the tailored fix"
 
-errout=$($BIN -e 'echo a ; b' 2>&1 >/dev/null)
+errout=$($BIN -e 'echo a && b' 2>&1 >/dev/null)
 echo "$errout" | grep -qF "does not chain commands" || fail "-e must surface warnings: $errout"
-echo "e2e ok: -e surfaces warnings (';' argv nudge)"
+echo "e2e ok: -e surfaces warnings ('&&' argv nudge)"
 
 if $BIN -e 'match 1 == 1 with | true -> 1' 2>/dev/null; then
     fail "-e must hard-reject a non-exhaustive match"
@@ -3460,7 +3465,7 @@ echo "$rout" | grep -qF "intwin=amb"       || fail "stdin twin sees ambient env 
 echo "$rout" | grep -qF "vpipe=amb"        || fail "value-headed pipe sees ambient env: $rout"
 echo "$rout" | grep -qF "nested=in-keep"   || fail "reifier nesting: inner wins, outer key survives: $rout"
 echo "$rout" | grep -qF "sigil=sig-keep"   || fail "explicit sigil wins over ambient, ambient underlay survives: $rout"
-echo "e2e ok: ambient env reaches every spawn — reifier family, In/Env twins, into; nesting outer-first"
+echo "e2e ok: ambient env reaches every spawn — reifier family, In/Env twins; nesting outer-first"
 
 # the observed-count loop [D:observed-report]: the driver must report
 # what the harness measured, not what it was asked — a tiny run, the
@@ -6765,12 +6770,16 @@ cat > "$rdir/redir.weir" <<'WEOF'
 echo hi > out.txt
 echo hi >> out.txt
 WEOF
-errout=$(cd "$rdir" && $BIN redir.weir 2>&1 >/dev/null)
-echo "$errout" | grep -qF '| into "out.txt"' || fail "command > must hint into: $errout"
-echo "$errout" | grep -qF '| into append "out.txt"' || fail "command >> must hint into append: $errout"
-out=$(cd "$rdir" && $BIN redir.weir 2>/dev/null)
-expect "> stays a literal argv word (safety pin unchanged)" "hi > out.txt" "$out"
-expect ">> stays a literal argv word (safety pin unchanged)" "hi >> out.txt" "$out"
+out=$(cd "$rdir" && $BIN redir.weir 2>&1) || fail "command > and >> must redirect: $out"
+[ -z "$out" ] || fail "a redirected command prints nothing and warns nothing: $out"
+[ "$(cat "$rdir/out.txt")" = "hi
+hi" ] || fail "> replaces the file and >> adds to it: $(cat "$rdir/out.txt")"
+cat > "$rdir/quoted.weir" <<'WEOF'
+echo hi ">" out.txt ">>" ";"
+WEOF
+out=$(cd "$rdir" && $BIN quoted.weir 2>&1) || fail "quoted > >> ; must run as arguments: $out"
+[ "$out" = "hi > out.txt >> ;" ] || fail "a quoted > >> ; is a literal argv word, with no warning: $out"
+echo "e2e ok: an unquoted > / >> redirects with no warning; a quoted > >> ; is a literal argv word"
 rm -rf "$rdir"
 
 errout=$($BIN -e 'echo (Str.trim >> Str.length)' 2>&1 || true)
