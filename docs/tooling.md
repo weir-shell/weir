@@ -17,7 +17,7 @@ usage: weir                                    the REPL
        weir <script> [args...]                 run a script
        weir --trace <script> [args...]         run it, each command shown on stderr
        weir -e <program>                       evaluate a program; the result is its last expression
-       weir -e --raw <program>                 the result as print writes it: a string or a number bare, a seq of strings one per line
+       weir -r <program>                       the same, the result as print writes it: a string or a number bare, a seq of strings one per line
 
        weir check [--json] <script>...         diagnostics only (no evaluation)
        weir check --can [--strict] [--json] <script>  the static capability report
@@ -70,10 +70,11 @@ usage: weir                                    the REPL
     `let`, a `type`, …), the error says which kind.
   - Directives are refused: `-e` takes weir code only (the REPL's
     directives work at the prompt).
-  - `--raw` prints the result as `print` would, for a shell to capture:
-    a string with no quotes or type, a number, a bool or a Uuid bare
-    (`weir -e --raw '1 + 1'` prints `2`), a seq of strings one per
-    line. `version=$(weir -e --raw 'File.read "VERSION" |> Seq.head')`.
+  - `weir -r '<program>'` is `-e` for a shell to capture: it prints the
+    result as `print` would. A string comes with no quotes or type, a
+    number, a bool or a Uuid bare (`weir -r '1 + 1'` prints `2`), a
+    seq of strings one per line.
+    `version=$(weir -r 'File.read "VERSION" |> Seq.head')`.
     Any other result is refused before anything runs, naming `show`
     and `to json`.
 

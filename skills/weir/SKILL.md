@@ -15,10 +15,10 @@ stops being true fails the build.
 - `weir -e '<program>'` evaluates a program (newlines are statement
   boundaries, exactly as in a file) and echoes its last statement's
   value — so declarations may precede the expression, but a lone
-  declaration is refused. `-e --raw` prints
-  the result as `print` would, for shell capture: a string, int,
-  float, bool or Uuid bare (`weir -e --raw '1 + 1'` is `2`), a
-  seq<string> one per line. A session piped into `weir` exits 1 if
+  declaration is refused. `weir -r '<program>'`
+  is the same for shell capture, printing the result as `print`
+  would: a string, int, float, bool or Uuid bare (`weir -r '1 + 1'`
+  is `2`), a seq<string> one per line; any other result is refused. A session piped into `weir` exits 1 if
   any line failed.
 - `weir doc <name>` is the member manual: the signature, edge cases
   and an example for a member (`weir doc Seq.fold`), a module's list

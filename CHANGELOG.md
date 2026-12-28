@@ -46,6 +46,9 @@
 
 ### Removed
 
+- **`weir -e --raw` is `weir -r`.** `v=$(weir -r 'File.read "VERSION"
+  |> Seq.head')` prints the result as `print` writes it, for a shell
+  to capture. The old spelling is an error that names the new one.
 - **`| into` is gone; write `>`.** `cmd | into "out.txt"` is `cmd >
   out.txt`, and `cmd | into append "out.txt"` is `cmd >> out.txt`.
   The old spelling is an error that says so. One difference: `| into
