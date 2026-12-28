@@ -804,7 +804,6 @@ module Monitor =
     // cannot see `==` on a float, which answers a well-typed bool
     let rec private eqOffender (v: Value) : string option =
         match v with
-        | VFloat _
         | VSeq _
         | VMap _
         | VClosure _
