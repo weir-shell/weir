@@ -209,6 +209,9 @@ Str.trim "  x  "
 
 - A member (`Str.trim`, or a bare name like `map`) gives its signature,
   what it does and an example.
+  A bare member only one module holds answers as that member
+  (`weir doc glob` is `weir doc Path.glob`); one several hold
+  (`parse`) lists them and is a miss.
 - A module (`Str`) lists its members, one line each.
 - A type (`HttpRequest`) gives its fields or cases.
 - A form or a keyword (`within`, `plan`, `match`, `from json`) gives

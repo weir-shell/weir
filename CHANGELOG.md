@@ -1,5 +1,14 @@
 # Changelog
 
+## v0.0.119
+
+### Changed
+
+- **`weir doc dir` answers as `Path.dir`.** A bare member name that
+  lives in exactly one module prints that member's docs, in `weir doc`
+  and `#help` alike; before it was a miss that named the module. A
+  name several modules hold (`parse`) still lists them and exits 1.
+
 ## v0.0.118
 
 ### Added

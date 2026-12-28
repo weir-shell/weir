@@ -15276,6 +15276,7 @@ echo "e2e ok: -r prints a string, a scalar or a seq of strings as print does, an
 "$BIN" doc plan | grep -qF "dry run" || fail "weir doc answers for a keyword"
 [ "$("$BIN" doc else)" = "$("$BIN" doc if)" ] || fail "a word inside a form answers as the form"
 "$BIN" doc from json | grep -qF "JSON document" || fail "weir doc takes a two-word form unquoted"
+[ "$("$BIN" doc glob)" = "$("$BIN" doc Path.glob)" ] || fail "weir doc answers a bare member with one home as that member"
 "$BIN" doc | grep -qF "Forms and keywords:" || fail "weir doc alone lists the modules and the forms"
 "$BIN" doc --find base64 | grep -qF "Str.toBase64" || fail "weir doc --find searches"
 "$BIN" doc --json Str.trim | grep -qF '"kind":"member","signature":"Str.trim (s: string) : string"' || fail "weir doc --json is the name as data"

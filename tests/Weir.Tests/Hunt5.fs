@@ -450,7 +450,13 @@ let hunt5Tests =
                 Expect.stringContains (text name) said name
 
             Expect.stringContains (miss "Seq.filter") "'Seq.where'" "a retired name teaches as the checker does"
-            Expect.stringContains (miss "apply") "it is a member: Plan.apply" "a bare member names its module"
+            Expect.stringContains (text "apply") "Plan.apply (plan: Plan)" "a bare member with one home answers as it"
+
+            Expect.stringContains
+                (miss "parse")
+                "it is a member: Duration.parse, Float.parse"
+                "a bare member with several homes names them"
+
             Expect.isFalse ((miss "=>").Contains "Did you mean") "a symbol is no near-miss of a word"
 
             for q, first in

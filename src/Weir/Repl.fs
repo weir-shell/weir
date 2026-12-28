@@ -3803,7 +3803,7 @@ let private bareAliasHome (te: TypeEnv) (name: string) : string option =
         | _ -> None
     | _ -> None
 
-let private helpDirective (color: bool) (te: TypeEnv) (arg: string) : string =
+let rec private helpDirective (color: bool) (te: TypeEnv) (arg: string) : string =
     match (let word = arg.Trim() in Map.tryFind word Builtins.keywordHeads |> Option.defaultValue word) with
     | "" ->
         // the directives alone, so the list stays on one screen; the
@@ -3948,6 +3948,7 @@ let private helpDirective (color: bool) (te: TypeEnv) (arg: string) : string =
                                 ". #help operators lists the operators"
 
                         $"#help: unknown name '{name}'{hint}"
+                    | [ home ] -> helpDirective color te home
                     | homes ->
                         let listed = homes |> String.concat ", "
                         $"#help: unknown name '{name}' — it is a member: {listed}"
