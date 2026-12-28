@@ -31,19 +31,6 @@
   `Result<int, ParseError>` no longer needs `Result.mapError` first. A
   function or a `Secret` as the error is still refused.
 
-### Changed
-
-- **A named regex group is read by position.** `(?<year>\d+)` and
-  Python's `(?P<year>\d+)` were errors; they are now groups like any
-  other, counted by opening paren, with the name as a label. The
-  binder still names the capture, and nothing refers to a group by
-  name: `\k<name>`, a name used twice and `${name}` in
-  `Str.rreplace` stay errors.
-- **A binding that hides a program says so.** With `let id = …` in
-  scope, `id -u` and `… | id` are errors as before; where the name is
-  also a program on PATH the message now says the name is the
-  binding and that `^id` runs the program.
-
 ### Removed
 
 - **`weir -e --raw` is `weir -r`.** `v=$(weir -r 'File.read "VERSION"
@@ -66,6 +53,16 @@
 
 ### Changed
 
+- **A named regex group is read by position.** `(?<year>\d+)` and
+  Python's `(?P<year>\d+)` were errors; they are now groups like any
+  other, counted by opening paren, with the name as a label. The
+  binder still names the capture, and nothing refers to a group by
+  name: `\k<name>`, a name used twice and `${name}` in
+  `Str.rreplace` stay errors.
+- **A binding that hides a program says so.** With `let id = …` in
+  scope, `id -u` and `… | id` are errors as before; where the name is
+  also a program on PATH the message now says the name is the
+  binding and that `^id` runs the program.
 - **`;` on a command line is an error.** `make ; make install` ran
   `make` with `;`, `make` and `install` as arguments, and a warning.
   It is refused before anything runs: one command per line. A
