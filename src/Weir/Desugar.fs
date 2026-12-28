@@ -299,6 +299,11 @@ let takesGluedLiteral (w: string) =
 let gluesOn (c: char) =
     not (System.Char.IsWhiteSpace c || c = '|' || c = ')' || c = sibSep || c = fieldSep)
 
+// a double-quoted literal joins a word the same way when a shell
+// would read its text as written [D:glued-double-quote]: `$` and a
+// backtick expand there and never here
+let shellInert (body: string) = body.IndexOfAny [| '$'; '`' |] < 0
+
 let tildeExpr (w: string) (span: Span) : Expr =
     let at k = { Kind = k; Span = span }
     let home = at (EApp(at (EVar "|home"), at EUnit))
@@ -424,6 +429,10 @@ let pipeOpError (got: string) : string =
     else
         "'|>' applies functions; feed a program with '|'"
 
+// whether a name is a program on PATH, for the note on a name that
+// hides one [D:shadow-note]; set by the statement checker, which can ask
+let programOnPath: (string -> bool) ref = ref (fun _ -> false)
+
 // shared by foldChain's arms [D:cmd-chaining]: a command streams through
 // the armed |print (stream + raise); a builtin command (cd) or a nested
 // and/or returns a value or unit, so it runs for effect and is discarded
@@ -505,7 +514,7 @@ let captureReifierMsg (inner: Expr) (stageName: string) =
 
     $"'{stageName}' must directly follow a single external command segment — the capture sigil closes its chain at the ')'; the reifier composes inside the parens: {sigil}(cmd | {stageName})"
 
-let rec foldChain
+let rec private foldChainCore
     (bareHome: string -> string option)
     (h: Expr)
     (rest: ((string * Span) * Seg) list)
@@ -533,7 +542,24 @@ let rec foldChain
                         e.Span
                     )
                 | _ -> Result.Error(pipeOpError op, opSpan)
-            | Result.Ok _ when op <> requiredPipeOp seg -> Result.Error(pipeOpError op, opSpan)
+            | Result.Ok _ when op <> requiredPipeOp seg ->
+                // a name bound in the script stands where a program
+                // would [D:shadow-note]
+                let rec headName (e: Expr) =
+                    match e.Kind with
+                    | EVar n when n <> "" && System.Char.IsLower n[0] -> Some n
+                    | EApp(f, _) -> headName f
+                    | _ -> None
+
+                match op, seg with
+                | "|", Stage e when headName e |> Option.exists programOnPath.Value ->
+                    let n = (headName e).Value
+
+                    Result.Error(
+                        $"{pipeOpError op} — '{n}' here is the weir name, not the {n} program; `| ^{n}` runs the program",
+                        opSpan
+                    )
+                | _ -> Result.Error(pipeOpError op, opSpan)
             | Result.Ok acc when
                 (match seg with
                  | AndMarker _
@@ -605,7 +631,7 @@ let rec foldChain
                         match acc.Kind with
                         | ECmd _
                         | EPipe _ ->
-                            foldChain bareHome acc [ ("|", sp), ExitCodeMarker sp ]
+                            foldChainCore bareHome acc [ ("|", sp), ExitCodeMarker sp ]
                             |> Result.mapError (fun _ -> orLeftMsg, sp)
                         | _ -> Result.Error(orLeftMsg, sp)
 
@@ -853,6 +879,130 @@ let rec foldChain
                     | _ -> Result.Error($"'{stageName}' must directly follow a command or a command chain", mspan))
         (Result.Ok h)
 
+
+// `cmd … > path` and `cmd … >> path` [D:redirect]: an unquoted `>` or `>>`
+// word sends the command's stdout to the file the next word names, and
+// ends the line. Only an unquoted glyph is one: `">"` is an argument.
+let private bareWord (word: string) (a: Expr) : bool =
+    match a.Kind with
+    | EStr s when s = word ->
+        a.Span.Start.Line = a.Span.End.Line
+        && a.Span.End.Col - a.Span.Start.Col = word.Length
+    | _ -> false
+
+// the command without its redirect, and the redirect's (append, path) pair
+let private redirectOf (e: Expr) : Result<Expr * (Expr * Span) option, string * Span> =
+    match e.Kind with
+    | ECmd(head, args, env) ->
+        match args |> List.tryFind (bareWord ";") with
+        | Some semi ->
+            Result.Error(
+                "';' does not separate commands in weir — put each command on its own line (a literal ';' argument, as `find -exec` takes, is quoted: \";\")",
+                semi.Span
+            )
+        | None ->
+            match args |> List.tryFindIndex (fun a -> bareWord ">" a || bareWord ">>" a) with
+            | None -> Result.Ok(e, None)
+            | Some i ->
+                let glyph = args[i]
+                let word = if bareWord ">>" glyph then ">>" else ">"
+
+                match List.skip (i + 1) args with
+                | [] ->
+                    Result.Error(
+                        $"'{word}' needs the file to write — `cmd {word} out.txt` (a literal '{word}' argument is quoted: \"{word}\")",
+                        glyph.Span
+                    )
+                | [ { Kind = ESplat _ } as path ] ->
+                    Result.Error($"'{word}' writes one file, and a splat is any number of words", path.Span)
+                | [ path ] ->
+                    let dest = {
+                        Kind =
+                            ETuple [
+                                {
+                                    Kind = EBool(word = ">>")
+                                    Span = glyph.Span
+                                }
+                                path
+                            ]
+                        Span = Span.union glyph.Span path.Span
+                    }
+
+                    Result.Ok(
+                        {
+                            e with
+                                Kind = ECmd(head, List.take i args, env)
+                        },
+                        Some(dest, glyph.Span)
+                    )
+                | _ :: extra :: _ ->
+                    Result.Error(
+                        $"'{word}' takes one file and ends the command — put the arguments before it: `cmd args {word} out.txt`",
+                        extra.Span
+                    )
+    | _ -> Result.Ok(e, None)
+
+let foldChain
+    (bareHome: string -> string option)
+    (h: Expr)
+    (rest: ((string * Span) * Seg) list)
+    : Result<Expr, string * Span> =
+    // each command of the chain, in order: the head, then every stage
+    let stages =
+        h
+        :: (rest
+            |> List.choose (fun (_, seg) ->
+                match seg with
+                | Stage e -> Some e
+                | _ -> None))
+
+    let rec scan (es: Expr list) (acc: (Expr * (Expr * Span) option) list) =
+        match es with
+        | [] -> Result.Ok(List.rev acc)
+        | e :: tl ->
+            match redirectOf e with
+            | Result.Error m -> Result.Error m
+            | Result.Ok r -> scan tl (r :: acc)
+
+    match scan stages [] with
+    | Result.Error m -> Result.Error m
+    | Result.Ok scanned ->
+        let redirects = scanned |> List.choose snd
+
+        match redirects with
+        | [] -> foldChainCore bareHome h rest
+        | [ (dest, span) ] ->
+            // the redirect belongs to the chain's last segment, and nothing
+            // follows it
+            let lastIsRedirected =
+                match List.tryLast rest with
+                | None -> true
+                | Some(_, Stage _) -> (scanned |> List.last |> snd).IsSome
+                | Some _ -> false
+
+            if not lastIsRedirected then
+                Result.Error(
+                    "a redirect ends the line — it writes the output of the last command of the pipeline, and nothing follows it",
+                    span
+                )
+            else
+                let stripped = scanned |> List.map fst
+
+                let rest' =
+                    let mutable remaining = List.tail stripped
+
+                    rest
+                    |> List.map (fun (op, seg) ->
+                        match seg with
+                        | Stage _ ->
+                            let e = List.head remaining
+                            remaining <- List.tail remaining
+                            op, Stage e
+                        | other -> op, other)
+
+                foldChainCore bareHome (List.head stripped) (rest' @ [ ("|", span), IntoMarker(dest, span) ])
+        | _ :: (_, span) :: _ ->
+            Result.Error("a line has one redirect — the last command of the pipeline writes one file", span)
 
 // cd (the one command-callable builtin) is APPLIED, not spawned —
 // `EApp(EVar "cd", arg)`, defaulting to the home path with no arg

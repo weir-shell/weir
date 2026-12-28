@@ -2,8 +2,55 @@
 
 ## v0.0.118
 
+### Added
+
+- **`>` and `>>` send a command's output to a file.**
+  `git log > out.txt` replaces the file and `echo done >> log.txt`
+  adds to it, as in a shell. The path is one word like any argument:
+  bare, quoted, `$path`, or `$"{dir}/out.txt"`. The redirect ends the
+  line and belongs to the last command of a pipeline
+  (`tar c src | gzip > src.tgz`); the bytes are written exactly as
+  the program produced them. Nothing else redirects: `2>`, `&>` and
+  `<` are still not weir. Before, `>` was passed to the program as an
+  argument, with a warning.
+- **`Path.has name`, and a command a statement tests for is not
+  required up front.** `Path.has "apt-get"` is `true` when the name
+  would run, the bool of `Path.which`. A command whose name its own
+  statement passes to `Path.has` or `Path.which` as a literal is no
+  longer resolved before the run, so `if Path.has "apt-get" then` with
+  `apt-get install …` under it starts on a machine with no `apt-get`.
+  The test and the command must be one statement; every other command
+  is resolved before anything runs, as before.
+- **A double-quoted literal joins the word it ends.** `--name="a b"`
+  is the one argument `--name=a b`, as `--name='a b'` already was.
+  The exception is a string holding `$` or a backtick: a shell would
+  expand those and weir passes them as written, so `--flag="$v"` stays
+  an error, and its message now shows both repairs.
+- **`|> orFail` takes a `Result` with any error type.** The `Error`
+  is raised as the text an interpolation hole would give it, so a
+  `Result<int, ParseError>` no longer needs `Result.mapError` first. A
+  function or a `Secret` as the error is still refused.
+
+### Changed
+
+- **A named regex group is read by position.** `(?<year>\d+)` and
+  Python's `(?P<year>\d+)` were errors; they are now groups like any
+  other, counted by opening paren, with the name as a label. The
+  binder still names the capture, and nothing refers to a group by
+  name: `\k<name>`, a name used twice and `${name}` in
+  `Str.rreplace` stay errors.
+- **A binding that hides a program says so.** With `let id = …` in
+  scope, `id -u` and `… | id` are errors as before; where the name is
+  also a program on PATH the message now says the name is the
+  binding and that `^id` runs the program.
+
 ### Removed
 
+- **`| into` is gone; write `>`.** `cmd | into "out.txt"` is `cmd >
+  out.txt`, and `cmd | into append "out.txt"` is `cmd >> out.txt`.
+  The old spelling is an error that says so. One difference: `| into
+  path` took an expression, so a binding was written bare; after `>`
+  it is a word, so a binding is spliced: `> $path`.
 - **Signature lines are gone; `pub let` is the one way to export a
   member.** `let helper : int -> int` followed by `let helper n = …`
   is now an error at the first line, and the message spells the
@@ -16,6 +63,26 @@
 
 ### Changed
 
+- **`;` on a command line is an error.** `make ; make install` ran
+  `make` with `;`, `make` and `install` as arguments, and a warning.
+  It is refused before anything runs: one command per line. A
+  program that takes a literal `;` (as `find -exec` does) takes it
+  quoted, `";"`; quoted `">"` and `";"` arguments no longer warn.
+- **Floats compare with `==`.** `x == 0.0` was a check error naming
+  `Float.near`. A weir float is always finite and has one zero, so
+  equality is exact and well defined; it is allowed now, on floats
+  and on records, unions and tuples that hold one, and a float can
+  key a `Map`. `0.1 + 0.2 == 0.3` is `false`, as in every language:
+  for computed values `Float.near a b eps` is still the tool.
+- **Tuples order.** `(1, "b") < (1, "c")`, `Seq.sort` over pairs and
+  `Seq.sortBy (fun r -> (r.zone, r.name))` all work: a tuple compares
+  part by part from the left when every part orders. Before, a
+  two-part sort key needed a record with `[<Ord n>]` fields.
+- **A `Map` orders its keys the way `<` orders them.** A record or
+  union numbered with `[<Ord n>]` sorted one way under `Seq.sort` and
+  another as a `Map` key (by field name, or by case name). The key
+  order now follows the numbers; a record's unnumbered fields only
+  break a tie. Types with no `[<Ord n>]` keep their order.
 - **A body that ends in a command under a `unit` result says so.**
   `pub let tag (v: string) : unit =` over a last line `git tag $v` is
   refused with "its last line is a command, so it returns the

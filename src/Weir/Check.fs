@@ -598,40 +598,6 @@ type private Pending = {
     Describe: TypeEnv -> Ty -> string
 }
 
-// == on floats compares representations, which weir does not vouch
-// for [D:floats]; the Eq exclusion's message names the idiom
-let rec private tyHasFloat (ty: Ty) : bool =
-    match ty with
-    | TFloat -> true
-    | TSeq t -> tyHasFloat t
-    | TFun(a, b) -> tyHasFloat a || tyHasFloat b
-    | TTuple ts -> ts |> List.exists tyHasFloat
-    | TNamed(_, targs) -> targs |> List.exists tyHasFloat
-    | _ -> false
-
-let private floatEqTeaching =
-    "floats do not join '==' (0.1 + 0.2 is not 0.3); use Float.near a b eps, or compare after Float.round"
-
-// a float reached through a declared record/union [D:floats]: the type
-// names no float itself, so the teaching names the field it holds
-let private floatInsideNamed (env: TypeEnv) (ty: Ty) : bool =
-    let rec go (seen: Set<string>) (t: Ty) =
-        tyHasFloat t
-        || (match t with
-            | TSeq t -> go seen t
-            | TTuple ts -> ts |> List.exists (go seen)
-            | TNamed(n, targs) when not (seen.Contains n) ->
-                let seen = seen.Add n
-
-                targs |> List.exists (go seen)
-                || (match typeDefFor env n with
-                    | Some(Record d) -> d.Fields |> List.exists (snd >> go seen)
-                    | Some(Union u) -> u.Cases |> List.exists (snd >> Option.exists (go seen))
-                    | _ -> false)
-            | _ -> false)
-
-    go Set.empty ty
-
 type private Ctx = {
     mutable Fresh: int
     // grow-only, read by key, never snapshotted: dictionaries, so a
@@ -1040,6 +1006,7 @@ let rec private ordOffender (env: TypeEnv) (seen: Set<string>) (ty: Ty) : Ty opt
     | TUuid
     | TVar _ -> None
     | TNamed("Option", [ t ]) -> ordOffender env seen t
+    | TTuple ts -> ts |> List.tryPick (ordOffender env seen)
     | TNamed(n, targs) ->
         let key = formatTy ty
 
@@ -1079,13 +1046,11 @@ let private ordTail (env: TypeEnv) (atUse: bool) (offender: Ty) : string =
             $"number its {(authorDeclared env n).Value} with [<Ord n>] to order it"
         else
             $"number its {(authorDeclared env n).Value} with [<Ord n>] to order it too"
-    | TTuple _ ->
-        "tuples have no order; sort by one part with `Seq.sortBy (fun (a, _) -> a)`, or name the parts in a record and number them with [<Ord n>]"
     | _ ->
         if atUse then
-            "keys are int, float, string, bool, Duration, Size, Instant, Uuid, an Option of those, or a record or union numbered with [<Ord n>]"
+            "keys are int, float, string, bool, Duration, Size, Instant, Uuid, an Option or a tuple of those, or a record or union numbered with [<Ord n>]"
         else
-            "only int, float, string, bool, Duration, Size, Instant, Uuid, an Option of those, and records or unions numbered with [<Ord n>] order"
+            "only int, float, string, bool, Duration, Size, Instant, Uuid, an Option or a tuple of those, and records or unions numbered with [<Ord n>] order"
 
 // the comparison operators' refusal [D:uuid-unordered-generic]: one text
 // for the operator site and a Cmp constraint met at instantiation (`op`
@@ -1095,6 +1060,7 @@ let private cmpDescribe (op: string option) (env: TypeEnv) (t: Ty) : string =
         match t with
         | TUuid -> true
         | TNamed("Option", [ inner ]) -> holdsUuid inner
+        | TTuple parts -> parts |> List.exists holdsUuid
         | _ -> false
 
     let subject =
@@ -1197,11 +1163,7 @@ let private instantiate (ctx: Ctx) (span: Span) (sch: Scheme) : Ty =
                             match cls with
                             | Cls.Eq ->
                                 fun env t ->
-                                    if tyHasFloat t then
-                                        floatEqTeaching
-                                    elif floatInsideNamed env t then
-                                        $"this use requires equatable values, got {formatTy t} — it holds a float, and floats cannot be compared with '==' (0.1 + 0.2 is not 0.3)"
-                                    elif (opaqueNominal t).IsSome then
+                                    if (opaqueNominal t).IsSome then
                                         $"this use requires equatable values, got {formatTy t} — an opaque value cannot be compared with '=='"
                                     else
                                         (match t with
@@ -1298,6 +1260,7 @@ let private demand (ctx: Ctx) (env: TypeEnv) (p0: Pending) (ty0: Ty) : Result<un
         // one (the declaration orders, not the Uuid)
         | TUuid when p.Cls = Cls.Cmp -> false
         | TNamed("Option", [ inner ]) when p.Cls = Cls.Cmp -> okAs p seen inner
+        | TTuple parts when p.Cls = Cls.Cmp -> parts |> List.forall (okAs p seen)
         | t when p.Cls = Cls.Cmp -> okAs { p with Cls = Cls.Ord } seen t
         | t ->
             let decompose (n: string) (targs: Ty list) =
@@ -1320,11 +1283,10 @@ let private demand (ctx: Ctx) (env: TypeEnv) (p0: Pending) (ty0: Ty) : Result<un
             // Secret admits Eq [D:secret] (did the token change?) but
             // not Ord — sorting secrets is meaningless; constant-time is
             // not claimed (weir is not a crypto library)
-            | Cls.Eq, (TInt | TStr | TBool | TUnit | TDur | TSize | TInstant | TUuid | TBytes | TSecret) -> true
-            // floats are excluded from Eq [D:floats] — finite-only kept
-            // equality reflexive; representation (0.1 + 0.2) is the trap
-            // that remains, and weir does not vouch for it
-            | Cls.Eq, TFloat -> false
+            // a float is always finite and -0.0 is normalised, so its
+            // equality is reflexive like any scalar's [D:floats]
+            | Cls.Eq, (TInt | TFloat | TStr | TBool | TUnit | TDur | TSize | TInstant | TUuid | TBytes | TSecret) ->
+                true
             | Cls.Eq, (TFun _ | TSeq _) -> false
             | Cls.Eq, TTuple ts -> ts |> List.forall (ok seen)
             // plan/apply's Op and Plan are Eq-admitted by design
@@ -1365,6 +1327,8 @@ let private demand (ctx: Ctx) (env: TypeEnv) (p0: Pending) (ty0: Ty) : Result<un
             // record or union only through its `[<Ord n>]` key — the
             // numbered members, never the declaration [D:derived-ord]
             | Cls.Ord, TNamed("Option", [ t ]) -> ok seen t
+            // a tuple orders part by part when every part does [D:tuple-ord]
+            | Cls.Ord, TTuple ts -> ts |> List.forall (ok seen)
             | Cls.Ord, TNamed(n, targs) when ordDeclared env n ->
                 let key = formatTy t
 
@@ -2048,7 +2012,7 @@ let rec private typeBinOp
             err
                 l.Span
                 ($"'>>' composes functions, and this expression has type {formatTy ty}; "
-                 + "to append command output to a file, pipe it: cmd |> File.append \"out.txt\"")
+                 + "after a command `>> out.txt` adds its output to a file; a value is added with `|> File.append \"out.txt\"`")
         | _, ty -> err l.Span $"'<<' composes functions, and this expression has type {formatTy ty}"
     | ("*" | "/" | "%" | "-" | ">" | "<" | ">=" | "<="), TVar _, TVar _ ->
         retryAfter (
@@ -2084,11 +2048,7 @@ let rec private typeBinOp
                 Span = opSpan
                 Describe =
                     fun _ t ->
-                        if tyHasFloat t then
-                            floatEqTeaching
-                        elif floatInsideNamed env t then
-                            $"'{op}' is not defined for {formatTy t}: it holds a float, and floats cannot be compared with '==' (0.1 + 0.2 is not 0.3) — compare the float fields with Float.near a b eps, or after Float.round"
-                        elif (opaqueNominal t).IsSome then
+                        if (opaqueNominal t).IsSome then
                             $"'{op}' is not defined for {formatTy t}; an opaque value cannot be compared"
                         else
                             match t with
@@ -2240,6 +2200,14 @@ let rec private typeBinOp
         |> Result.bind (fun () -> cmpDemand a)
         |> Result.map (fun () -> TBool)
     | (">" | "<" | ">=" | "<="), (TNamed(n, _) as a), b when ordDeclared env n -> mismatch r.Span a b
+    // a tuple compares with a tuple of its shape, part by part
+    // [D:tuple-ord]; an unknown other side is one
+    | (">" | "<" | ">=" | "<="), (TTuple _ as a), TVar _ -> retryAfter (bind ctx env r.Span a r.Ty)
+    | (">" | "<" | ">=" | "<="), TVar _, (TTuple _ as b) -> retryAfter (bind ctx env l.Span b l.Ty)
+    | (">" | "<" | ">=" | "<="), (TTuple _ as a), (TTuple _ as b) ->
+        bind ctx env r.Span a b
+        |> Result.bind (fun () -> cmpDemand a)
+        |> Result.map (fun () -> TBool)
     // the author's own record or union without a key names the
     // repair; the prelude's (Option) and anonymous shapes keep the bare
     // refusal
@@ -2251,6 +2219,12 @@ let rec private typeBinOp
     // no mismatch to report
     | _, TVar _, ((TNamed _ | TSeq _ | TTuple _ | TUnit) as b) ->
         err opSpan $"operator '{op}' is not defined for {formatTy b}"
+    // a value on the left of `>` with a string on the right is the
+    // redirect written after a value [D:redirect]
+    | ">", (TSeq TStr as a), TStr ->
+        err
+            opSpan
+            $"operator '>' is not defined for {formatTy a} — `>` writes a command's output to a file; a value goes with `|> File.write \"out.txt\"` (lines) or `|> File.writeText`"
     // no operator here is defined for these on the left, whatever the
     // right side is — say so before any operand mismatch
     | _, ((TNamed _ | TSeq _ | TTuple _ | TUnit) as a), _ ->
@@ -2418,9 +2392,8 @@ let private wireMono (ctx: Ctx) (env: TypeEnv) (ty: Ty) : Ty * TypeEnv =
 let private mapKeyTeach (k: Ty) =
     $"JSON object keys are strings — a Map<{formatTy k}, …> can't cross; convert with Map.pairs |> Seq.map (fun (k, v) -> (show k, v)) |> Map.ofPairs"
 
-// a written Map key needs equality [D:map-keys] — the class `==` asks,
-// so a float key (or a record holding one) refuses as `==` would; a
-// type variable passes here and meets the class at the use site
+// a written Map key needs equality [D:map-keys] — the class `==` asks;
+// a type variable passes here and meets the class at the use site
 let private mapKeyEq (env: TypeEnv) (span: Span) (k: Ty) : Result<unit, TypeError> =
     demand
         (newCtx ())
@@ -2431,11 +2404,7 @@ let private mapKeyEq (env: TypeEnv) (span: Span) (k: Ty) : Result<unit, TypeErro
             Describe =
                 fun env t ->
                     let why =
-                        if t = TFloat then
-                            "floats cannot be compared with '==' (0.1 + 0.2 is not 0.3)"
-                        elif tyHasFloat t || floatInsideNamed env t then
-                            "it holds a float, and floats cannot be compared with '==' (0.1 + 0.2 is not 0.3)"
-                        elif (opaqueNominal t).IsSome then
+                        if (opaqueNominal t).IsSome then
                             "an opaque value cannot be compared"
                         else
                             "sequences, functions and Maps cannot be compared"
@@ -3103,7 +3072,12 @@ let regexGuarded (pat: string) (input: string) (f: unit -> 'a) : 'a =
                 $"{ran} — the pattern backtracks catastrophically on this input (nested repetition like (a+)+ or (a|a)*); rewrite it so each character can match only one way"
 
 let private namedGroupMsg (opener: string) =
-    $"named group '{opener}' — weir names captures at the binder, not in the pattern: use a plain (…) group and name it in the binder list"
+    $"named group '{opener}' cannot be read by position here (a name used twice, a group numbered by hand, a reference to the group by its name, or the same text inside a [class]) — use a plain (…) group; the binder names the capture"
+
+let private namedOpener =
+    System.Text.RegularExpressions.Regex(
+        @"(?<!\\)((?:\\\\)*)\(\?(?:P?<[A-Za-z_][A-Za-z0-9_]*>|'[A-Za-z_][A-Za-z0-9_]*')"
+    )
 
 // the first unescaped `(?P<name>` opener, if any
 let private pythonNamedGroup (pat: string) : string option =
@@ -3112,14 +3086,14 @@ let private pythonNamedGroup (pat: string) : string option =
 
     if m.Success then Some $"(?P<{m.Groups[1].Value}>" else None
 
-let compileRegex (pat: string) : Result<System.Text.RegularExpressions.Regex, string> =
+let rec compileRegex (pat: string) : Result<System.Text.RegularExpressions.Regex, string> =
     match regexCache.TryGetValue pat with
     | true, rx -> Ok rx
     | _ ->
         try
             // the engine runs the pattern's code-point form
             // [D:regex-code-points]
-            let codePointForm () =
+            let codePointForm (pat: string) =
                 try
                     Some(
                         System.Text.RegularExpressions.Regex(
@@ -3134,7 +3108,7 @@ let compileRegex (pat: string) : Result<System.Text.RegularExpressions.Regex, st
             // the user's own pattern is validated first, so an error quotes
             // what they wrote — except where the engine misreads it: a class
             // range ending in an emoji is two halves to it
-            let rx =
+            let build (pat: string) =
                 try
                     let rx =
                         System.Text.RegularExpressions.Regex(
@@ -3143,21 +3117,46 @@ let compileRegex (pat: string) : Result<System.Text.RegularExpressions.Regex, st
                             regexTimeout
                         )
 
-                    codePointForm () |> Option.defaultValue rx
+                    codePointForm pat |> Option.defaultValue rx
                 with _ when pat |> Seq.exists System.Char.IsSurrogate ->
-                    match codePointForm () with
+                    match codePointForm pat with
                     | Some rx -> rx
                     | None -> reraise ()
 
-            // named groups are rejected [D:no-named-groups]: .NET
-            // numbers positional groups first and named ones after —
-            // the outlier among engines, so binders would follow
-            // neither the pattern's reading order nor the user's
-            // Perl/Python experience. Weir names captures at the
-            // binder instead. Detection uses the engine's own group
-            // table — lookbehind (?<= (?<! and non-capturing (?:
-            // create no groups, so they cannot false-positive here
-            // (the one place a hand-rolled scan could go wrong).
+            let rx = build pat
+
+            let wordNames (rx: System.Text.RegularExpressions.Regex) =
+                rx.GetGroupNames()
+                |> Array.filter (fun n -> not (n |> Seq.forall System.Char.IsDigit))
+
+            // a named group is read by position, its name a label
+            // [D:no-named-groups]: .NET numbers plain groups first and
+            // named ones after, so the pattern runs with the names
+            // taken off — every group then counts by its opening paren,
+            // as other engines count. The engine's own group tables
+            // judge the rewrite: it stands only when each name it took
+            // off was one group and the group count is unchanged, so an
+            // opener inside a class or after an escape changes nothing
+            let positional () =
+                let hits = namedOpener.Matches(pat).Count
+                let names = wordNames rx
+
+                if hits = 0 || hits <> names.Length then
+                    None
+                else
+                    try
+                        let plain = build (namedOpener.Replace(pat, "$1("))
+
+                        if
+                            (wordNames plain).Length = 0
+                            && plain.GetGroupNumbers().Length = rx.GetGroupNumbers().Length
+                        then
+                            Some plain
+                        else
+                            None
+                    with _ ->
+                        None
+
             let named =
                 rx.GetGroupNames()
                 |> Array.tryFind (fun n -> not (n |> Seq.forall System.Char.IsDigit))
@@ -3174,16 +3173,33 @@ let compileRegex (pat: string) : Result<System.Text.RegularExpressions.Regex, st
                         None)
 
             match named with
-            | Some n -> Error(namedGroupMsg $"(?<{n}>")
+            | Some n ->
+                match positional () with
+                | Some plain ->
+                    regexCache[pat] <- plain
+                    Ok plain
+                | None -> Error(namedGroupMsg $"(?<{n}>")
             | None ->
                 regexCache[pat] <- rx
                 Ok rx
         with ex ->
             // Python's `(?P<name>…)` is a named group too
-            // [D:no-named-groups]: .NET cannot parse it, so its raw
-            // "unrecognized grouping construct" would hide the teaching
+            // [D:no-named-groups]: .NET cannot parse it, so it is read
+            // in .NET's spelling
             match pythonNamedGroup pat with
-            | Some opener -> Error(namedGroupMsg opener)
+            | Some opener ->
+                let dotnet =
+                    System.Text.RegularExpressions.Regex.Replace(
+                        pat,
+                        @"(?<!\\)((?:\\\\)*)\(\?P<([A-Za-z_][A-Za-z0-9_]*)>",
+                        "$1(?<$2>"
+                    )
+
+                match compileRegex dotnet with
+                | Ok rx ->
+                    regexCache[pat] <- rx
+                    Ok rx
+                | Error _ -> Error(namedGroupMsg opener)
             | None -> Error ex.Message
 
 let casingError (span: Span) (name: string) : Result<'a, TypeError> =
@@ -4872,16 +4888,30 @@ let rec private infer (ctx: Ctx) (env: TypeEnv) (expr: Expr) : Result<TypedExpr,
                         | TVar _ as v -> bind ctx env m.Span TStr v |> Result.map (fun () -> Some tm)
                         | t -> err m.Span $"orFail's message is a string; this is {formatTy (finalTy ctx t)}")
 
-            let shapes = "orFail takes a Result<'T, string> or an Option<'T>"
+            let shapes = "orFail takes a Result or an Option"
 
             let! ty =
                 match resolve ctx tb.Ty with
                 | TNamed("Option", [ t ]) -> Ok t
                 | TNamed("Result", [ t; e ]) ->
+                    // the Error is raised as text: a string as it is, any
+                    // other value as a hole renders it [D:orfail-any-error]
                     (match resolve ctx e with
                      | TStr -> Ok t
                      | TVar _ as v -> bind ctx env body.Span TStr v |> Result.map (fun () -> t)
-                     | _ -> err site $"{shapes}; this is {formatTy (finalTy ctx tb.Ty)} — its Error must carry a string")
+                     | e ->
+                         demand
+                             ctx
+                             env
+                             {
+                                 Cls = Cls.Render
+                                 Span = site
+                                 Describe =
+                                     fun _ bad ->
+                                         $"orFail raises the Error as text, and {formatTy (finalTy ctx bad)} has no text form — `Result.mapError` it to a string first"
+                             }
+                             e
+                         |> Result.map (fun () -> t))
                 | TVar _ ->
                     err
                         site
@@ -6946,7 +6976,7 @@ let rec private infer (ctx: Ctx) (env: TypeEnv) (expr: Expr) : Result<TypedExpr,
                         err
                             left.Span
                             ($"'>>' composes functions, and this expression has type {formatTy ty}; "
-                             + "to append command output to a file, pipe it: cmd |> File.append \"out.txt\"")
+                             + "after a command `>> out.txt` adds its output to a file; a value is added with `|> File.append \"out.txt\"`")
                 | _ -> Ok()
 
             // `cd /work` in an expression parses as `cd / work`: the path
@@ -8327,6 +8357,13 @@ and private checkSpineOn
                                 err
                                     head.Span
                                     $"'{name}' is bound here to a {formatTy (finalTy ctx thead.Ty)} value, not the {name} program — run that with ^{name}"
+                    // a binding that hides a program, used the way the
+                    // program is [D:shadow-note]
+                    | TEVar name, _ when Desugar.programOnPath.Value name ->
+                        return!
+                            err
+                                head.Span
+                                $"'{name}' is bound here to a {formatTy (finalTy ctx thead.Ty)} value, not the {name} program — run that with ^{name}"
                     | _ ->
                         return!
                             err
@@ -11469,30 +11506,11 @@ let warnings (te: TypedExpr) : Warning list =
                  Message = $"{aid} is a debugging aid — take it out before the script ships"
              }
          | TECmd(_, args, _) ->
-             // the bash prior-bleed family: ; does not chain, > / >>
-             // do not redirect — warn, never block (a quoted literal
-             // argument is legitimate)
+             // the bash chaining glyphs pass as arguments, with a warning
+             // (a quoted literal argument is legitimate)
              for a in args do
                  let message =
                      match a.Kind with
-                     | TEStr ";" ->
-                         Some(
-                             "';' does not chain commands in weir — put commands on separate lines "
-                             + "(sequence unit expressions with ';' in expression position; "
-                             + "if you meant a literal ';' argument, ignore this)"
-                         )
-                     | TEStr ">" ->
-                         Some(
-                             "'>' does not redirect in weir — send the output to a file with "
-                             + "`cmd | into \"out.txt\"`, which writes the bytes as they are "
-                             + "(if you meant a literal '>' argument, ignore this)"
-                         )
-                     | TEStr ">>" ->
-                         Some(
-                             "'>>' does not redirect in weir — add the output to a file with "
-                             + "`cmd | into append \"out.txt\"`, which writes the bytes as they are "
-                             + "(if you meant a literal '>>' argument, ignore this)"
-                         )
                      // the two commonest bash chaining glyphs
                      // (PLAN-dx-review D2): the pass-through is deliberate;
                      // staying silent about it would be the defect

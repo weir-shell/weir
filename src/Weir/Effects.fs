@@ -63,6 +63,7 @@ let effectfulQualified =
         "Path.globPattern"
         // reads PATH and the filesystem [D:path-which]
         "Path.which"
+        "Path.has"
         "Path.tempRoot"
         "Path.newTempDir"
         // the home/XDG dirs read the environment [D:purity-ambient]
@@ -243,7 +244,8 @@ let effectClass (n: string) : EffectClass option =
         | "glob"
         | "Path.glob"
         | "Path.globPattern" -> Some Ambient // reads the filesystem
-        | "Path.which" -> Some Ambient // reads PATH and the filesystem [D:path-which]
+        | "Path.which"
+        | "Path.has" -> Some Ambient // reads PATH and the filesystem [D:path-which]
         // Path.tempRoot is a pure query (the tmp root path); Path.newTempDir
         // creates a directory — a filesystem write, external mutation
         | "Path.tempRoot" -> Some Ambient

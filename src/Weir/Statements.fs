@@ -2072,6 +2072,13 @@ let private twinTypeNote (tenv: TypeEnv) (message: string) : string =
             $" — two types named {a}: one declared in {quoteData fileA}, the other in {quoteData fileB}; two copies of a module that differ are two modules"
         | _ -> ""
 
+/// the programs a statement tests for with a literal `Path.has "name"` or
+/// `Path.which "name"` [D:path-has]
+let guardedPrograms (text: string) : Set<string> =
+    Text.RegularExpressions.Regex.Matches(text, @"\bPath\.(?:has|which)\s+""([^""\\\s]+)""")
+    |> Seq.map (fun m -> m.Groups[1].Value)
+    |> Set.ofSeq
+
 let checkStatement
     (gateExprs: bool)
     (sigCtx: SigContext option)
@@ -2080,6 +2087,12 @@ let checkStatement
     (tenv: TypeEnv)
     (ll: LogicalLine)
     : Result<CheckedStatement, StmtDiag> =
+    // a statement that tests for a program may name it [D:path-has]: the
+    // set stands until the next statement's replaces it, so what a
+    // consumer reads off this statement afterwards sees it too
+    Extern.assume (guardedPrograms ll.Text)
+    Desugar.programOnPath.Value <- Extern.exists
+
     checkStatementCore gateExprs sigCtx mkR loadImport tenv ll
     // no checker var reaches the author [D:user-language-messages]
     |> Result.mapError (fun d -> {

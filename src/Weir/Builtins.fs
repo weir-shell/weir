@@ -1255,7 +1255,7 @@ let private parseReplacement (groups: int) (rep: string) : ReplPart list =
                     | _ -> group System.Int32.MaxValue $"${{{name}}}"
                 else
                     failwith
-                        $"rreplace: '${{{quoteData name}}}' names a group, but weir patterns have no named groups — refer to it by position, ${{1}} for the first"
+                        $"rreplace: '${{{quoteData name}}}' names a group, and weir reads groups by position only — refer to it by position, ${{1}} for the first"
 
                 i <- close + 1
         else
@@ -4639,6 +4639,14 @@ let private pathMembers: (string * Ty * Value) list = [
         match v with
         | VStr prog -> Extern.which (Proc.spawnPairs None []) prog |> Option.map VStr |> vOpt
         | v -> unreachable $"the checker rejects 'Path.which' on {formatValue v}")
+    // is the program there [D:path-has]: `Path.which` as a bool, and the
+    // test that lets a statement name a program the machine may lack
+    "has",
+    TFun(TStr, TBool),
+    VBuiltin(fun v ->
+        match v with
+        | VStr prog -> VBool((Extern.which (Proc.spawnPairs None []) prog).IsSome)
+        | v -> unreachable $"the checker rejects 'Path.has' on {formatValue v}")
     // home + XDG dirs [D:path-home] — the typed replacement for `~`/`$HOME`
     // (weir expands nothing in argv): `cat $"{Path.home ()}/.bashrc"`
     "home", TFun(TUnit, TStr), VBuiltin(fun _ -> VStr(homeDir ()))
@@ -9737,7 +9745,7 @@ let builtinDocs: Lazy<Map<string, BuiltinDoc>> =
             |> named [ "pattern"; "subject" ]
             "Str.rmatch",
             bd
-                "The groups of the first regex match as Some sequence, or None when there is no match. Groups are positional: named groups `(?<x>...)` are rejected, because in weir you name captures when you bind them."
+                "The groups of the first regex match as Some sequence, or None when there is no match. Groups are positional, counted by opening paren: a named group `(?<x>...)` is read by its position like any other, and its name is only a label."
                 (Some "Str.rmatch \"([0-9]+)\" \"x42\"")
                 None
             |> named [ "pattern"; "s" ]
@@ -9835,6 +9843,13 @@ let builtinDocs: Lazy<Map<string, BuiltinDoc>> =
                 "The full path of the program a command name would run, as Some path, or None when there is none. It looks the name up the way weir does when it runs a command: on the PATH the command would run with, including one set by `within env PATH=…`, and through PATHEXT on Windows. A name with a / in it is checked as a path."
                 (Some "Path.which \"sh\"")
                 None
+            |> named [ "name" ]
+            "Path.has",
+            bd
+                "True when a command name would run a program: `Path.which` as a bool. A statement that tests a literal name with it may run that program: `if Path.has \"apt\" then apt install -y jq` checks and runs on a machine with no apt, where a command weir cannot find otherwise stops the script before its first line."
+                (Some "Path.has \"sh\"")
+                (Some
+                    "The test and the command it guards are one statement: an `if`, a `match`, or a function body. A name held in a binding is not a test of it.")
             |> named [ "name" ]
             "Path.home",
             (bd
@@ -10693,16 +10708,7 @@ let builtinDocs: Lazy<Map<string, BuiltinDoc>> =
             bd
                 "Run the command and return its output as Bytes, exactly as the program wrote it — nothing is decoded as text or split into lines. For a binary or encoding-sensitive result small enough to hold in memory: a digest, a key, an image. Raises on a nonzero exit."
                 None
-                (Some "A large output belongs in a file: `<command> | into path`. For text use `| text` or `| line`.")
-            "into",
-            bd
-                "Send a command's output to a file, as a shell's `>` does: `<command> | into path` creates or replaces the file, `<command> | into append path` adds to it. The file is the last program's own standard output, so the bytes are written exactly as produced, whatever their size, and nothing is decoded or split into lines. Raises on a nonzero exit; the file then holds what was written up to there."
-                None
-                (Some
-                    "It ends a command chain and returns nothing, so it is a statement: `tar c src | gzip | into \"src.tgz\"`. To write a weir value to a file use File.write. Not allowed inside `plan`.")
-
-            // ---- types: a hover renders the structure; the value here is
-            // when you get one ----
+                (Some "A large output belongs in a file: `<command> > path`. For text use `| text` or `| line`.")
             "Completed",
             bd
                 "A finished command: ok, exitCode, stdout, stderr, elapsed. ok is exitCode == 0; elapsed is the time from starting the command to its exit with the output captured, in whole milliseconds on a monotonic clock; a tool whose nonzero codes mean something (grep's 1) reads the code. You get one from `| complete`, and only from there: it is a receipt of a run, so a literal or `{ r with … }` is refused."
@@ -11186,7 +11192,7 @@ let private chainTextedImpl =
 let private intoRun (destV: Value) (specs: Proc.Spec list) : Value =
     match destV with
     | VTuple [ VBool append; VStr path ] ->
-        let op = if append then "| into append" else "| into"
+        let op = if append then ">>" else ">"
         let r = Session.resolveFs path
 
         if PlanMode.active () then

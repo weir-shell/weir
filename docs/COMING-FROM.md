@@ -19,7 +19,7 @@ happen.
 | `out=$(git branch)` | `let out = git branch` gives a `seq<string>`, one element per line |
 | `for f in *.txt; do … done` | `for f in Path.glob "*.txt" do …` |
 | `if grep -q pat f; then` | `if grep -q pat f \| succeeds then` |
-| `cmd > out.txt` | `cmd \| into "out.txt"` |
+| `cmd > out.txt` | `cmd \> "out.txt"` |
 | `$?` | `cmd \| exitCode` (the output still prints; you get the code as an `int`) |
 | `a && b` / `a \|\| b` | `a \| and b` / `a \| or b` |
 | `FOO=1 cmd` | `FOO=1 cmd`, same as bash |
@@ -28,7 +28,8 @@ happen.
 | `# comment` | `// comment`, on its own line or after code (with a space before it) |
 | `cmd a \` + newline | indent the next line instead; a trailing `\` is an error that tells you so |
 | `find … -exec cmd {} \;` | `find … -exec cmd {} ";"` (no backslash escapes in commands, so quote the word) |
-| `--format='a b'`, `-o jsonpath='{.items[0]}'` | the same: a single-quoted piece that ends a word joins it, and nothing inside is read. A double-quoted piece does not join (`--flag="v"` is an error); quote the whole word, `"--flag=v"` |
+| `--format='a b'`, `-o jsonpath='{.items[0]}'` | the same: a single-quoted piece that ends a word joins it, and nothing inside is read |
+| `--flag="a b"` | the same, while the quoted text holds no `$` or backtick. `--flag="$v"` is an error, because a shell would expand it and weir would pass it as written: write `$"--flag={v}"` |
 | `\ls` (skip the alias) | `^ls` runs the program from PATH |
 | `[ "$a" != "$b" ]` | `a <> b` (`!=` is an error that points you to `<>`) |
 | `cp "$f" "$f.bak"` | `cp $f $"{f}.bak"` |
@@ -82,13 +83,13 @@ print "unreached"
 - Glob expansion in commands. `Path.glob "src/**/*.c"` is a function
   that returns a seq. To pass the matches as arguments, splat them:
   `git add $@(Path.glob "*.txt" |> Seq.freeze)`. (`~` does expand.)
-- Redirects. `>` and `>>` are passed to the command as plain
-  arguments, with a warning. A command's output goes to a file with
-  `cmd | into "out.txt"` (`>`) or `cmd | into append "out.txt"` (`>>`):
-  the bytes land as the program wrote them. A weir value goes with
+- Redirects other than standard output to a file. `cmd > out.txt`
+  and `cmd >> out.txt` work as in a shell, at the end of the line,
+  and the bytes land as the program wrote them. There is no `2>`,
+  `&>` or `<`. A weir value goes with
   `|> File.write` or `File.append`.
 - `;` chaining. Write one command per line; a `;` in a command line is
-  passed as a plain argument (with a warning). A failure already stops
+  a check error (quote it, `";"`, to pass one as an argument). A failure already stops
   the script, so consecutive lines behave like an `&&` chain.
 - `&&` and `||` in a one-liner: `cmd | and next` and `cmd | or next`.
   A chain repeats one word (`a | and b | and c`, `a | or b | or c`).
@@ -208,7 +209,8 @@ weir looks like F# on purpose (pipelines, records, unions, `match`
 including `function`, indentation-based blocks), but it is not F#.
 Every difference is listed in
 [tests/fidelity/divergences.md](../tests/fidelity/divergences.md).
-The short version: no mutation, no exceptions, no classes or objects,
+The short version: no mutation, no catch blocks (a failure is raised and
+turned into a value with `|> try`), no classes or objects,
 no async (parallelism is `Seq.pmap`/`piter`; the TypeScript section
 shows how), no computation expressions, no `let rec`, and no implicit
 widening.
@@ -267,9 +269,8 @@ can't define your own type classes.
 
 **The one thing that will catch you out:** `==` versus `=`, from the
 first minute. `==` is weir's equality and an error in F#; `=` is F#'s
-equality and weir's binding. (In weir, `0.1 == 0.2` is a check error
-either way: floats can't be compared with `==`, because they're
-finite-only here. Use `Float.near a b eps`. See
+equality and weir's binding. (Floats compare exactly with `==`; for
+computed values `Float.near a b eps` allows a tolerance. See
 [GUIDE.md](GUIDE.md#rates-and-percentages-floats-finite-only).)
 
 Equality on collections surprises you the other way: weir's `==`
@@ -656,10 +657,12 @@ print $"version {ver}"
 
 `Str.rmatch` returns an `Option`, and `Str.rmatchAll` returns every
 match (lazily; no matches gives an empty seq). The inline flags `(?s)`
-and `(?m)` turn on DOTALL and MULTILINE. **Named groups `(?<name>…)`
-are rejected**: you name captures in the binder instead
-(`Regex @"(\w+)=(\d+)" (k, v)`), so the name sits next to the pattern
-rather than inside it. Lookbehind (`(?<=`, `(?<!`) works.
+and `(?m)` turn on DOTALL and MULTILINE. **A named group `(?<name>…)` (or
+Python's `(?P<name>…)`) is a group like any other**: it is read by its
+position, counted by opening paren, and its name is only a label. The
+binder is what names a capture (`Regex @"(\w+)=(\d+)" (k, v)`), and
+nothing refers to a group by name: `\k<name>` and `${name}` are
+errors. Lookbehind (`(?<=`, `(?<!`) works.
 
 **The one thing that will catch you out:** sigils. In Perl, `$`/`@`/`%`
 mark what kind of variable you have. In weir, `$` splices a value into
@@ -778,8 +781,7 @@ print $"typed rows: {rows}"
   Infinity raises, so floats always sort consistently and `show` never
   prints a special value.\
   *Cost:* `1.0 / 0.0` is a run-time error, code that used NaN as a
-  "missing" marker must use `Option`, and floats can't be compared with
-  `==` at all (use `Float.near`).
+  "missing" marker must use `Option`.
 - **Time is stored as integers.** A `Duration` is whole milliseconds;
   decimals appear only when parsing and printing (`show 90500ms` is
   `"1m30.5s"`).\

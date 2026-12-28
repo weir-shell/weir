@@ -715,7 +715,6 @@ let hunt5Tests =
                     [ "print (show (Int.parse \"42\"))" ], "`Str.toInt`"
                     [ "let xs = 1 :: [2]"; "print (show xs)" ], "`Seq.append [x] xs`"
                     [ "print (show (\"abc\".Length))" ], "`Str.length s`"
-                    [ "print (show (Seq.sort [(2, \"b\"); (1, \"a\")]))" ], "`Seq.sortBy"
                     [ "let double x = x + x"; "print $\"{double 3}\"" ], "it adds ints, floats and strings"
                     [ "print (string 1)" ], "`show x`"
                     [ "[1] |> Seq.length |> ignore" ], "weir has no ignore"

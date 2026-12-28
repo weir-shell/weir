@@ -269,7 +269,8 @@ print $"{log |> Seq.length} {snapshot |> Seq.length}"
 These forms run right away instead:
 
 - the reifiers: `| line`, `| text`, `| bytes`, `| complete`,
-  `| succeeds`, `| exitCode`, `| orFail`, `| into`, and `| and`/`| or`
+  `| succeeds`, `| exitCode`, `| orFail`, a redirect (`> path`), and
+  `| and`/`| or`
 - `Seq.freeze`, and anything else that reads the whole sequence
   (`Seq.length`, `Seq.iter`, a `for` loop, `$@xs` in a command)
 - `$(…)` when something reads it at once, such as a command argument;
@@ -736,7 +737,7 @@ To pass a value as an argument, write `$name`, `$rec.field` or
 `(expr)`. A value
 always becomes exactly one argument and is never split on spaces,
 which is why there's no injection to defend against. Arguments also
-never join together: `$root/*` and `--flag="value"` are errors,
+never join together: `$root/*` and `--flag=$value` are errors,
 because the two halves would otherwise end up as separate arguments.
 To build one word from several parts, use interpolation:
 
@@ -763,10 +764,10 @@ Things weir command lines don't do:
   expanded when the line runs (`cat ~/.bashrc`). Quoted strings and
   spliced values are never expanded, so data is never treated as
   syntax. See below for home in an expression.
-- No redirects. `>` and `>>` are passed to the program as plain
-  arguments, with a warning telling you what to use instead. A
-  command's output goes to a file with `cmd | into "out.txt"` (`>`)
-  or `cmd | into append "out.txt"` (`>>`); a weir value goes with
+- One redirect. `cmd > out.txt` sends a command's standard output to
+  a file and `cmd >> out.txt` adds to one, at the end of the line.
+  Nothing else redirects: there is no `2>`, `&>` or `<`. A weir value
+  goes with
   `|> File.write` or `File.append`. Those take lines and end each
   with a newline; `File.writeText` and `File.appendText` take one
   string and write it exactly as it is.
@@ -780,10 +781,10 @@ that use the platform's native locations.
 When you need bash behavior, run bash: `sh -c "the bash line"`.
 
 ```weir
-// redirection: a command's bytes go through | into; a value through |> File.write
+// redirection: a command's bytes go through > ; a value through |> File.write
 within tmp d
-    echo redirected | into $"{d}/out.txt"
-    echo again | into append $"{d}/out.txt"
+    echo redirected > $"{d}/out.txt"
+    echo again >> $"{d}/out.txt"
     File.read $"{d}/out.txt" |> Seq.iter print
     ["a value"] |> File.write $"{d}/val.txt"
     File.read $"{d}/val.txt" |> Seq.iter print
@@ -1090,7 +1091,7 @@ Each one decides where the command's output goes:
   others stderr still reaches your terminal.
 - you only get the exit status (`exitCode`, `orFail`): the output
   streams to your terminal while the command runs.
-- `into` sends it to a file, as a shell's `>` does.
+- `> path` sends it to a file, and `>> path` adds to one.
 - `succeeds`, a plain yes/no, discards it.
 
 | form | output | result |
@@ -1102,7 +1103,7 @@ Each one decides where the command's output goes:
 | `cmd \| line` | captured | the one trimmed stdout line, a `string`; raises on nonzero or 0-or-2+ lines |
 | `cmd \| text` | captured | the whole stdout as one `string`, trailing blank lines dropped; raises on nonzero |
 | `cmd \| bytes` | captured | the whole stdout as `Bytes`, undecoded; raises on nonzero |
-| `cmd \| into path` | to the file | unit; the file holds stdout byte for byte (`into append path` adds to it); raises on nonzero |
+| `cmd > path` | to the file | unit; the file holds stdout byte for byte (`>> path` adds to it); raises on nonzero |
 | `cmd \| exec` | the child's | never returns — the command replaces the weir process |
 
 The rule of thumb: if you're asking a question about the command
@@ -1162,16 +1163,16 @@ print notes
 When the output isn't text, `| bytes` captures it as `Bytes`, exactly
 as written: `let key = openssl rand 32 | bytes`. It's held in memory,
 so it suits small results. A large or binary output belongs in a file:
-`cmd | into path` writes the last program's stdout to the file byte for
-byte, with nothing decoded or split into lines (`curl -s $url | gunzip
-| into "data.bin"`, `tar c src | gzip | into "src.tgz"`), and
-`| into append path` adds to it. It's a statement, not a value, and
+`cmd > path` writes the last program's stdout to the file byte for
+byte, with nothing decoded or split into lines
+(`curl -s $url | gunzip > data.bin`, `tar c src | gzip > src.tgz`),
+and `>> path` adds to it. It's a statement, not a value, and
 raises on a nonzero exit, with the file holding what was written:
 
 ```weir
 within tmp d
-    printf "a\\0b" | into $"{d}/raw.bin"
-    printf "c" | into append $"{d}/raw.bin"
+    printf "a\\0b" > $"{d}/raw.bin"
+    printf "c" >> $"{d}/raw.bin"
     print (File.readBytes $"{d}/raw.bin" |> Bytes.toHex)
     let digest = printf "ab" | bytes |> Bytes.sha256
     print digest
@@ -1661,9 +1662,9 @@ Floats work everywhere data comes in or goes out:
 
 Floats print in their shortest form, and `Float.parse` reads that
 back exactly. A whole-number float keeps its decimal point
-(`show 1.0` is `"1.0"`). The one thing floats can't do is `==`: it's
-an error, because 0.1 + 0.2 isn't exactly 0.3. The error suggests
-`Float.near a b 1e-9`, or comparing after `Float.round`. Sorting
+(`show 1.0` is `"1.0"`). `==` compares floats exactly, and 0.1 + 0.2
+isn't exactly 0.3, so compare computed values with
+`Float.near a b 1e-9`, or after `Float.round`. Sorting
 works (`Seq.sortBy` accepts float keys), and `Duration.toSeconds`
 makes timing ratios easy:
 
@@ -1696,7 +1697,7 @@ To get `Bytes`:
 To get data back out:
 
 - `File.writeBytes` writes a file. A command's output goes straight to
-  a file with `cmd | into path`, never passing through a value.
+  a file with `cmd > path`, never passing through a value.
 - `Bytes.toBase64` encodes as base64.
 - `Str.fromUtf8` and `tryFromUtf8` turn bytes back into text. If the
   bytes aren't valid UTF-8, or contain a NUL, they raise or return
@@ -2014,8 +2015,8 @@ are strings. A `Map<int, …>` field or `from json Map<int, …>` is an
 error that shows how to convert the keys with `show`.
 
 Inside a program a `Map` takes any key with equality (an `int`, a
-union, a tuple, a record) but not a `float`. Pairs come out sorted by
-key (union cases by case name, not declaration order), if a key
+union, a tuple, a record). Pairs come out sorted by
+key (a union by its `[<Ord n>]` positions, or by case name without them), if a key
 appears twice the last one wins, and `to json` writes the object
 back. The `Map` functions:
 
@@ -3125,7 +3126,7 @@ Where the guarantee stops:
   are followed as the kernel will follow them (a write through a link
   lands where it points; a delete or move acts on the link). So a plan
   never holds a change certain to fail.
-- **`within serve`, `repeat`, `until stopped` and `| into` aren't
+- **`within serve`, `repeat`, `until stopped` and a redirect aren't
   allowed in a plan** either.
 - **A recorded change inside a `within tmp` directory opened in the
   plan is an error**: that directory is deleted when the block ends,
@@ -3414,7 +3415,7 @@ and checked against the real F# compiler. In short, weir has:
   walks a tree for its effects, and `Tree.fold` computes a value over
   a tree from the leaves up, which is what a recursive function would
   do ([reference](reference/loops.md#walking-trees-and-graphs)).
-- no exceptions and no try/with; `fail` raises, `|> try` and
+- no catch blocks: there is no try/with; `fail` raises, `|> try` and
   `| complete` turn a failure into a value, and `within … always`
   does cleanup
 - no OO

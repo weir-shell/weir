@@ -171,8 +171,8 @@ let commandModeTests =
         }
         test "real exec: argv verbatim, no shell interpretation" {
             skipOnWindows ()
-            Expect.equal (runReal "echo ; rm -rf x") (runReal "echo ; rm -rf x") "deterministic"
-            Expect.equal (runReal "echo ; rm -rf x" |> forceSeq) [ VStr "; rm -rf x" ] ""
+            Expect.equal (runReal "echo \";\" rm -rf x") (runReal "echo \";\" rm -rf x") "deterministic"
+            Expect.equal (runReal "echo \";\" rm -rf x" |> forceSeq) [ VStr "; rm -rf x" ] ""
         }
     ]
 
@@ -5134,8 +5134,14 @@ let agentFindingsTests =
                 let got = errorMsgsIn "rs.weir" [ src ]
                 Expect.exists got (fun (m: string) -> m.Contains needle) $"{src}: got {got}"
 
-            says "echo z | into /dev/null" "takes its path as one expression"
-            says "echo z | into" "needs the file to write"
+            says "echo z | into /dev/null" "'| into' is written with '>' in weir"
+            says "echo z | into append \"o.txt\"" "'| into' is written with '>' in weir"
+            says "echo z | into" "'| into' is written with '>' in weir"
+            says "echo z >" "'>' needs the file to write"
+            says "echo z >>" "'>>' needs the file to write"
+            says "echo z > f.txt extra" "'>' takes one file and ends the command"
+            says "echo z > f.txt | sort" "a redirect ends the line"
+            says "echo z > f.txt | text" "a redirect ends the line"
             says "echo z | text extra" "'text' takes nothing after it"
             says "let x = printf @\"a\\n\" | text" "is not an argv word"
             says "printf @\"a\\n\" | text" "is not an argv word"
@@ -5288,7 +5294,7 @@ let agentFindingsTests =
                     "echo $x/tail"
                     "echo (x)/tail"
                     "echo \"A\"/tail"
-                    "echo --flag=\"quoted v\""
+                    "echo --flag=\"quoted $v\""
                     "echo pre(x)"
                     "echo pre$\"i-{x}\""
                 ] do
@@ -5328,11 +5334,16 @@ let agentFindingsTests =
                 "argv words do not concatenate — the glued piece would be its own argument; build one word (`$\"{root}/*\"`, or `Path.under dir name` for a path) or quote the whole word"
                 "the general refusal"
 
-            // a double quote is not joined: bash would expand inside it
+            // a double quote a shell would expand is not joined
             Expect.stringEnds
-                (refusal "echo --flag=\"quoted v\"")
-                "argv words do not concatenate — quote the whole word: \"--flag=quoted v\""
+                (refusal "echo --flag=\"quoted $v\"")
+                "argv words do not concatenate — a shell would expand the '$' inside these quotes, and weir passes it as written: quote the whole word for that text (\"--flag=quoted $v\"), or interpolate a binding (`$\"--flag={x}\"`)"
                 "the repaired word"
+
+            Expect.stringEnds
+                (refusal "echo a='b'\"c\"")
+                "the glued piece would be its own argument; build one word (`$\"{root}/*\"`, or `Path.under dir name` for a path) or quote the whole word"
+                "a second literal does not join"
 
             // glued on the far side too, unterminated, or a prefix that
             // is not plain text: the general refusal
@@ -5341,7 +5352,6 @@ let agentFindingsTests =
                     "echo a='b'c"
                     "echo a='b''c'"
                     "echo k='open"
-                    "echo x\\y=\"v\""
                     "echo \"A\"/tail"
                     "echo ~/x='y'"
                     "echo 'a'='b'"
@@ -5382,6 +5392,40 @@ let agentFindingsTests =
                 Expect.equal g.Kind w.Kind "the same argument as the whole-quoted word"
                 Expect.equal (g.Span.Start.Col, g.Span.End.Col) (6, 13) "the span covers prefix and literal"
             | other -> failtest $"both spellings must parse: {other}"
+        }
+        test "a double-quoted literal a shell would not expand joins its word too [D:glued-double-quote]" {
+            let args (src: string) =
+                match Weir.Parser.parseLine cmdResolver src with
+                | Ok(Weir.Ast.SCmd { Kind = Weir.Ast.ECmd(_, args, _) }) ->
+                    args
+                    |> List.map (fun a ->
+                        match a.Kind with
+                        | Weir.Ast.EStr s -> s
+                        | k -> failtest $"a literal word expected, got {k}")
+                | other -> failtest $"expected a command, got {other}"
+
+            Expect.equal
+                (args "echo --flag=\"quoted v\" k=\"\" x=\"q\\\"r\\tz\" end")
+                [ "--flag=quoted v"; "k="; "x=q\"r\tz"; "end" ]
+                "the string's value joins its word; escapes are the string's own"
+
+            match Weir.Parser.parseLine cmdResolver "echo a=\"b\"|cat" with
+            | Ok s -> Expect.stringContains (sprintf "%A" s) "EStr \"a=b\"" "a pipe ends the word"
+            | Error msg -> failtest msg
+
+            for src in
+                [
+                    "echo a=\"$x\""
+                    "echo a=\"`id`\""
+                    "echo a=\"b\"c"
+                    "echo a=\"b\"\"c\""
+                    "echo a=\"\"\"b\"\"\""
+                    "echo ~/x=\"y\""
+                    "echo \"a\"=\"b\""
+                ] do
+                match Weir.Parser.parseLine cmdResolver src with
+                | Error msg -> Expect.stringContains msg "do not concatenate" src
+                | Ok _ -> failtest $"must refuse: {src}"
         }
         test "the path-splice refusal text is pinned EXACTLY [D:splice-path-hint]" {
             // byte-equality on a shipped teaching message (the hero
@@ -5498,30 +5542,32 @@ let agentFindingsTests =
 
             mustSayDiagIn "bytes.weir" [ "let b = echo hi | bytes"; "print (Str.trim b)" ] "Bytes" "not a string"
         }
-        test "into desugars to the intoed application, unit-typed, with its (append, path) pair [D:into-file]" {
+        test "a redirect desugars to the intoed application, unit-typed, with its (append, path) pair [D:into-file]" {
             let shape (src: string) =
                 match Weir.Parser.parseLine cmdResolver src with
                 | Ok(SCmd e)
                 | Ok(SExpr e) -> Weir.Ast.sexpr e
                 | other -> failtest (sprintf "%s: expected a command statement, got %A" src other)
 
-            Expect.stringContains (shape "echo hi | into \"o.txt\"") "|intoed" "the plain twin"
-            Expect.stringContains (shape "echo hi | into \"o.txt\"") "false" "replace"
-            Expect.stringContains (shape "echo hi | into append \"o.txt\"") "true" "append"
-            Expect.stringContains (shape "echo hi | cat | into \"o.txt\"") "|chainIntoed" "after a chain"
-            Expect.stringContains (shape "[\"a\"] | grep a | into \"o.txt\"") "|intoedIn" "a value head"
-            Expect.stringContains (shape "X=1 echo hi | into \"o.txt\"") "|intoedEnv" "an env prefix"
+            Expect.stringContains (shape "echo hi > \"o.txt\"") "|intoed" "the plain twin"
+            Expect.stringContains (shape "echo hi > \"o.txt\"") "false" "replace"
+            Expect.stringContains (shape "echo hi >> \"o.txt\"") "true" "append"
+            Expect.stringContains (shape "echo hi | cat > \"o.txt\"") "|chainIntoed" "after a chain"
+            Expect.stringContains (shape "[\"a\"] | grep a > \"o.txt\"") "|intoedIn" "a value head"
+            Expect.stringContains (shape "X=1 echo hi > \"o.txt\"") "|intoedEnv" "an env prefix"
 
             let clean = errorsCleanIn "into.weir"
-            clean [ "echo hi | into \"o.txt\"" ] "a statement"
-            clean [ "let p = \"o.txt\""; "echo hi | into p" ] "a name is a path"
-            clean [ "let append = \"o.txt\""; "echo hi | into append" ] "a lone 'append' is the path's name"
-            clean [ "let d = \"out\""; "echo hi | cat | into append $\"{d}/o.txt\"" ] "an interpolated path"
-            clean [ "if true then"; "    echo hi | into \"o.txt\"" ] "in a block"
+            clean [ "echo hi > \"o.txt\"" ] "a statement"
+            clean [ "let p = \"o.txt\""; "echo hi > $p" ] "a spliced name is the path"
+            clean [ "echo hi > append" ] "a bare 'append' is a file name"
+            clean [ "echo hi > 5" ] "a bare word is a file name, digits too"
+            clean [ "let d = \"out\""; "echo hi > (Path.combine d \"o.txt\")" ] "a parenthesised path"
+            clean [ "let d = \"out\""; "echo hi | cat >> $\"{d}/o.txt\"" ] "an interpolated path"
+            clean [ "if true then"; "    echo hi > \"o.txt\"" ] "in a block"
 
             let says = mustSayDiagIn "into.weir"
-            says [ "echo hi | into 5" ] "string" "the path is a string"
-            says [ "let n = echo hi | into \"o.txt\""; "print (show (n + 1))" ] "unit" "unit, not a value"
+            says [ "echo hi > (5)" ] "string" "the path is a string"
+            says [ "let n = echo hi > \"o.txt\""; "print (show (n + 1))" ] "unit" "unit, not a value"
         }
         test "the fifth refusal cell: refused-context reifiers TEACH, never PATH-resolve [D:reifier-family-complete]" {
             // [D:statement-lets] moved the boundary: if-body and
@@ -7058,13 +7104,15 @@ let sequencingTests =
             | Ok [ ll ] -> Expect.equal ll.Text "let x = ls |> Seq.length" ""
             | other -> failtest $"unexpected: {other}"
         }
-        test "command-mode semicolon argv warns (bash prior-bleed)" {
+        test "a command-mode semicolon is refused; a quoted one is a silent argument (bash prior-bleed)" {
             match Weir.Parser.parseLine cmdResolver "git add -A ; git push" with
+            | Error e -> Expect.stringContains e "';' does not separate commands in weir" "refused"
+            | other -> failtest $"unexpected: {other}"
+
+            match Weir.Parser.parseLine cmdResolver "git add -A \";\" \">\" \">>\"" with
             | Ok(SCmd e) ->
                 match Weir.Check.typecheck env e with
-                | Ok te ->
-                    let ws = Weir.Check.warnings te
-                    Expect.exists ws (fun w -> w.Message.Contains "does not chain") "warned"
+                | Ok te -> Expect.isEmpty (Weir.Check.warnings te) "quoted ';', '>' and '>>' pass silently"
                 | Error terr -> failtest (formatError terr)
             | other -> failtest $"unexpected: {other}"
         }
@@ -7127,14 +7175,16 @@ let siblingSentinelTests =
                 Expect.isFalse (d.Message.Contains "end of the input stream") "no EOF note"
             | other -> failtest $"expected ONE error at the head, got {other}"
         }
-        test "user ';' is byte-identical: one command, a bareword arg, the prior-bleed warning" {
-            // the whole reason B beat A — a user-typed ';' on one line
-            // is still a command with a ';' argv word that warns
+        test "user ';' never separates: unquoted it is refused, quoted it is one command's argument" {
+            // a user-typed ';' on one line is not the sibling boundary:
+            // unquoted it is a parse error, quoted it is a ';' argv word
             match Weir.Parser.parseLine cmdResolver "git status ; echo hi" with
+            | Error e -> Expect.stringContains e "';' does not separate commands in weir" "refused, not split"
+            | other -> failtest $"expected the ';' refusal, got: {other}"
+
+            match Weir.Parser.parseLine cmdResolver "git status \";\" echo hi" with
             | Ok(SCmd({ Kind = ECmd(HeadLit "git", args, _) })) ->
-                Expect.isTrue
-                    (args |> List.exists (fun a -> a.Kind = EStr ";"))
-                    "the ';' is a bareword arg, not a separator"
+                Expect.isTrue (args |> List.exists (fun a -> a.Kind = EStr ";")) "the ';' is an arg, not a separator"
             | other -> failtest $"expected one command swallowing ';', got: {other}"
         }
         test "unproduceable: the sentinel in SOURCE is rejected at assembly" {
@@ -9980,8 +10030,8 @@ let cmdChainTests =
             Expect.isEmpty diags "the splat reaches argv, no internal error"
         }
         test "every reifier name after a command teaches, never resolves on PATH [D:reifier-term]" {
-            // orFail takes its message as the next word, and into its path, so
-            // `extra` is legal there
+            // orFail takes its message as the next word, so `extra` is legal
+            // there; `| into` is refused with its own message
             for name in Weir.Ast.reifierNames |> List.filter (fun n -> n <> "orFail" && n <> "into") do
                 match Weir.Parser.parseLine realResolver $"git status | {name} extra" with
                 | Error e -> Expect.stringContains e $"'{name}' takes nothing after it" name

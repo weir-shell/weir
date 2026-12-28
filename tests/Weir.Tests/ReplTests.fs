@@ -681,7 +681,6 @@ let completionTests =
                     "complete"
                     "exec"
                     "exitCode"
-                    "into"
                     "line"
                     "or"
                     "orFail"
@@ -1993,15 +1992,15 @@ let replColorTests =
             Expect.isFalse ((none "nosuch-a succeeds text").Contains "\x1b[34m") "as an argument it is argv"
             Expect.isFalse ((none "xs |> complete").Contains(kw "complete")) "after |> it is an expression"
         }
-        test "into append is one form; the path after it is untouched [D:reifier-term]" {
+        test "a redirect word paints as an operator; the path after it is untouched [D:reifier-term]" {
             let none = Weir.ReplColor.colorizeRepl (fun _ -> false)
-            let c = none "nosuch-a x | into append out.txt"
-            Expect.stringContains c "\x1b[34minto\x1b[0m \x1b[34mappend\x1b[0m out.txt" "into and append as form"
-            Expect.stringContains (none "nosuch-a x | into out.txt") "\x1b[34minto\x1b[0m out.txt" "the plain form"
+            Expect.stringContains (none "nosuch-a x >> out.txt") "\x1b[1m>>\x1b[0m out.txt" "the appending redirect"
+            Expect.stringContains (none "nosuch-a x > out.txt") "\x1b[1m>\x1b[0m out.txt" "the replacing redirect"
+            Expect.isTrue ((none "nosuch-a x >> append").EndsWith " append") "a file named append is a plain word"
 
             Expect.isFalse
-                ((none "nosuch-a x | into append append").EndsWith "\x1b[34mappend\x1b[0m")
-                "only the first append"
+                ((none "nosuch-a x | into append out.txt").Contains "\x1b[34mappend\x1b[0m")
+                "append is no form word"
 
             Expect.isFalse ((none "nosuch-a into append").Contains "\x1b[34m") "into as an argument has no form"
         }

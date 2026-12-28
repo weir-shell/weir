@@ -5,8 +5,9 @@
 - `int`: 64-bit. Overflow raises instead of wrapping. A range stops at
   the type's limit, so every value it yields is correct.
 - `float`: always finite. An operation that would give `NaN` or
-  `Infinity` raises. `==` on floats is a check error suggesting
-  `Float.near`.
+  `Infinity` raises. `==` compares floats exactly; for computed
+  values `Float.near a b eps` allows a tolerance (`0.1 + 0.2 == 0.3`
+  is `false`).
 - `string`: positions and lengths count Unicode code points
   (`Str.length`, `Str.sub`, slices, `Str.padLeft`, and regex
   positions, lengths and captures). `Str.width` counts terminal
@@ -119,7 +120,8 @@ the read: `let top = ls`, then `cd "src"`, and `top` lists `src`.
 These run at once instead:
 
 - the reifiers: `| line`, `| text`, `| bytes`, `| complete`,
-  `| succeeds`, `| exitCode`, `| orFail`, `| into`, `| exec`
+  `| succeeds`, `| exitCode`, `| orFail`, `| exec`
+- a redirect, `cmd > path`
 - the chains `| and` and `| or`
 - `Seq.freeze`, and any function that reads the whole sequence
 - `$(…)` or `$@xs` in a command argument (argv is built immediately)
@@ -252,8 +254,7 @@ match v with
 
 `[<Ord n>]` on every case orders values by case position, then by
 payload: `Pre "alpha" < Release` below. A union numbers every case or
-none. A tuple payload (`C of int * string`) can't order; name the
-parts in a record.
+none. A tuple payload (`C of int * string`) orders part by part.
 
 ```weir
 type Pre = [<Ord 1>] Pre of string | [<Ord 2>] Release
@@ -386,13 +387,15 @@ The same keys always give the same order:
 
 - scalars as `Seq.sort` sorts them
 - tuples element by element
-- records field by field, in field-name order
-- union cases by case name (ordinal), then payload
+- a record or union numbered with `[<Ord n>]` as `<` orders it; a
+  record's unnumbered fields break a tie
+- any other record field by field, in field-name order
+- any other union by case name (ordinal), then payload
 - `Bytes` and `Secret` by content
 
-Union keys order by case name, not by the order the cases were
-declared in. So `Large` sorts before `Small` below, and `Error` before
-`Ok` in a `Map<Result<int, string>, V>`.
+A union with no `[<Ord n>]` orders by case name, not by the order the
+cases were declared in. So `Large` sorts before `Small` below, and
+`Error` before `Ok` in a `Map<Result<int, string>, V>`.
 
 ```weir
 type Tier = Small | Medium | Large
@@ -508,8 +511,7 @@ constraint. Constraints are inferred, never written, and you can't
 define your own (no user type classes).
 
 `let same x y = x == y` works on any type with equality; any other
-type is an error at the call. Functions and seqs can't be compared;
-for floats the error suggests `Float.near`.
+type is an error at the call. Functions and seqs can't be compared.
 
 ```weir
 let same x y = x == y
@@ -529,16 +531,12 @@ What orders, both for `Seq.sort` and the operators:
   BMP character), `bool`, `Duration`,
   `Size`, `Instant`
 - `Option` of them
+- a tuple of them, part by part from the left
 - numbered types
-
-Tuples don't. Name the parts in a record and number them with
-`[<Ord n>]`:
 
 ```weir
 print ("a" < "b")
 print (None < Some "x")
-```
-
-```weir-error
-[(1, "b"); (2, "a")] |> Seq.sort |> Seq.iter (fun p -> print (show p)) // tuples have no order
+print ((1, "b") < (1, "c"))
+[(2, "a"); (1, "z"); (1, "b")] |> Seq.sort |> Seq.iter (fun p -> print (show p))
 ```

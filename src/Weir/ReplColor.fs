@@ -261,14 +261,6 @@ let colorizeReplWith (isAlias: string -> bool) (isKnown: string -> bool) (line: 
                             // the chain words and the reifiers read as
                             // keywords [D:cmd-chaining] [D:reifier-term]
                             Some "34"
-                        elif
-                            word = "append"
-                            && prevWord = "into"
-                            && (match Complete.lastStage (line.Substring(0, start)) with
-                                | Some(stage, _) -> stage.Trim() = "into"
-                                | None -> false)
-                        then
-                            Some "34" // `into append` is one form [D:reifier-term]
                         elif Weir.Parser.keywords.Contains word then
                             // keywords: blue — the red family (31/35 render
                             // near-identically in some themes) is reserved for

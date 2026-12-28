@@ -106,8 +106,8 @@ print "after"
 ```
 
 To run something after an `if`, put it on its own line (or wrap the
-`if` in parentheses). In a command line, `;` is a literal argument; it
-does not chain commands, so put one command per line.
+`if` in parentheses). A command line takes no `;`: put one command per
+line (an unquoted `;` there is a check error; `";"` is an argument).
 
 ## `match` arms and a trailing `|>`
 

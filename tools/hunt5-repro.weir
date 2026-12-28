@@ -58,11 +58,6 @@ let checkSays dir name needle lines =
     let r = weirIn dir ["check"; put dir name lines]
     if r.exitCode <> 0 && (textOf r |> Str.contains needle) then [] else [$"{name}: check exit {r.exitCode}, no '{needle}'"]
 
-// `weir check` refuses, and its text does NOT contain `needle`
-let checkLacks dir name needle lines =
-    let r = weirIn dir ["check"; put dir name lines]
-    if r.exitCode <> 0 && not (textOf r |> Str.contains needle) then [] else [$"{name}: check exit {r.exitCode}, says '{needle}'"]
-
 // `weir check` reports no error
 let checkClean dir name lines =
     let r = weirIn dir ["check"; put dir name lines]
@@ -102,8 +97,8 @@ let b1SumTry = <<<
     | _ -> exit 7
 
 let a1IntoCan = <<<
-    printf "x" | into "/x/into-a.bin"
-    printf "x" | into append "/x/into-b.bin"
+    printf "x" > "/x/into-a.bin"
+    printf "x" >> "/x/into-b.bin"
 
 let a2PathLast = <<<
     let h = File.readBytesAt 0B 1B "/etc/hostname"
@@ -287,7 +282,7 @@ let ctlCsvDupRead = <<<
     if (blank |> Seq.length) <> 1 then exit 4
 
 let ctlIntoNoPath = <<<
-    echo hi | into
+    echo hi >
 
 let ctlServeAnswers = <<<
     let route = fun rq -> Reply.text 200 "ok"
@@ -302,7 +297,7 @@ type Item = { id: string; what: string; run: string -> seq<string> }
 let controls = [
     { id = "control-sum-plain"; what = "a typed sum outside try, and an int sum inside, still work (H5-B1)"; run = fun d -> runs0 d "c1.weir" ctlSumPlain }
     { id = "control-csv-strict"; what = "a duplicate header a field reads still refuses; an empty line is still skipped (H5-C2/C4)"; run = fun d -> runs0 d "c2.weir" ctlCsvDupRead }
-    { id = "control-into-no-path"; what = "a bare | into still names the missing file (H5-A4)"; run = fun d -> checkSays d "c3.weir" "needs the file" ctlIntoNoPath }
+    { id = "control-into-no-path"; what = "a bare > still names the missing file (H5-A4)"; run = fun d -> checkSays d "c3.weir" "needs the file" ctlIntoNoPath }
     { id = "control-serve-answers"; what = "an uncut handler still answers (H5-D1)"; run = fun d -> runs0 d "c4.weir" ctlServeAnswers }
 ]
 
@@ -311,10 +306,10 @@ let probes = [
     { id = "H5-D1"; what = "a handler cut by a signal leaves its client unanswered, never a synthetic 200"; run = fun d ->
         let _srv = put d "d1srv.weir" d1Server
         runs0With d "d1.weir" [cli.bin] d1CutHandler }
-    { id = "H5-A1"; what = "--can reports the file | into writes"; run = fun d -> canSays d "a1.weir" ["/x/into-a.bin"; "/x/into-b.bin"] a1IntoCan }
+    { id = "H5-A1"; what = "--can reports the file the redirect writes"; run = fun d -> canSays d "a1.weir" ["/x/into-a.bin"; "/x/into-b.bin"] a1IntoCan }
     { id = "H5-A2"; what = "--can names the literal path of readBytesAt and readFrom"; run = fun d -> canSays d "a2.weir" ["File.readBytesAt /etc/hostname"; "File.readFrom /etc/hostname"] a2PathLast }
     { id = "H5-A3"; what = "File.readFrom reads a /proc file"; run = fun d -> runs0 d "a3.weir" a3ProcRead }
-    { id = "H5-A4"; what = "the | into hints never show `| into` with no path"; run = fun d -> Seq.append (checkLacks d "a4.weir" "| into`" a4IntoValueHead) (checkSays d "a4b.weir" "path" a4IntoBlockSplice) }
+    { id = "H5-A4"; what = "`| into` is refused with the redirect's spelling, after a value head and in a block"; run = fun d -> Seq.append (checkSays d "a4.weir" "is written with '>'" a4IntoValueHead) (checkSays d "a4b.weir" "is written with '>'" a4IntoBlockSplice) }
     { id = "H5-B2"; what = "a compound loop-head value is told to parenthesize"; run = fun d -> checkSays d "b2.weir" "parenthes" b2LoopCompound }
     { id = "H5-C1"; what = "to csv of an empty seq writes the header"; run = fun d -> runs0 d "c1p.weir" c1EmptyHeader }
     { id = "H5-C2"; what = "a whitespace-only line is a record"; run = fun d -> runs0 d "c2p.weir" c2WhitespaceRows }

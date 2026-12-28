@@ -386,33 +386,32 @@ let warningTests =
         test "Regex pattern: non-capturing groups do not count" {
             expectValue "match \"a-1\" with | Regex @\"(?:\\w+)-(\\d+)\" n -> n | _ -> \"?\"" (VStr "1")
         }
-        test "named groups REJECT with the binder teaching [D:no-named-groups]" {
-            // .NET numbers positionals first, named after — the outlier
-            // among engines; weir names captures at the binder
-            let terr =
-                checkErr "match \"ab\" with | Regex @\"(?<x>a)(b)\" (p, q) -> p | _ -> \"?\""
+        test "a named group is read by its position, counted by opening paren [D:no-named-groups]" {
+            // .NET numbers plain groups first and named ones after; weir
+            // counts every group by its paren, the name a label
+            expectValue "match \"ab\" with | Regex @\"(?<x>a)(b)\" (p, q) -> p + q | _ -> \"?\"" (VStr "ab")
+            expectValue "match \"abc\" with | Regex @\"(a)(?<x>b)(c)\" (p, q, r) -> q + r | _ -> \"?\"" (VStr "bc")
+            expectValue "match \"abc\" with | Regex @\"(a)(?'x'b)(c)\" (_, q, _) -> q | _ -> \"?\"" (VStr "b")
+            expectValue "Str.rreplace @\"(?<x>a)(b)\" \"$2$1\" \"ab\"" (VStr "ba")
+            // an opener inside a class or after an escape is no group
+            expectValue "Str.isMatch @\"[(?<x>]+b\" \"<b\"" (VBool true)
+            expectValue "Str.isMatch @\"\\(?<x>\" \"<x>\"" (VBool true)
 
-            Expect.stringContains terr.Message "named group '(?<x>'" "names the group"
-            Expect.stringContains terr.Message "names captures at the binder" "the design statement"
-
-            // the (?'name') spelling rejects through the same table
-            let m2 =
-                (checkErr "match \"a\" with | Regex @\"(?'y'a)\" p -> p | _ -> \"?\"").Message
-
-            Expect.stringContains m2 "named group '(?<y>'" "the quote spelling, same refusal"
+            // what a position cannot stand for refuses: a name used
+            // twice, a reference by name, and a
+            // pattern whose class holds an opener's text beside one
+            for pat in [ "(?<x>a)|(?<x>b)"; "(?<x>a)\\k<x>"; "[(?<x>]+(?<y>b)" ] do
+                Expect.stringContains (msgOf $"Str.isMatch @\"{pat}\" \"a\"") "cannot be read by position here" pat
         }
-        test "a Python (?P<name>) group gets the named-group teaching [D:no-named-groups]" {
-            let terr =
-                checkErr "match \"a=1\" with | Regex @\"(?P<k>\\w+)=(\\d+)\" (k, v) -> k + v | _ -> \"\""
+        test "a Python (?P<name>) group reads the same way [D:no-named-groups]" {
+            expectValue "match \"a=1\" with | Regex @\"(?P<k>\\w+)=(\\d+)\" (k, v) -> k + v | _ -> \"\"" (VStr "a1")
 
-            Expect.stringContains terr.Message "named group '(?P<k>'" "at check time"
-            Expect.stringContains terr.Message "names captures at the binder" "the teaching"
-            Expect.isFalse (terr.Message.Contains "Unrecognized grouping") "never .NET's raw message"
+            expectValue "Str.isMatch @\"(?P<k>\\w+)\" \"abc\"" (VBool true)
 
             Expect.stringContains
-                (msgOf "Str.isMatch @\"(?P<k>\\w+)\" \"abc\"")
-                "named group '(?P<k>'"
-                "expression side"
+                (msgOf "Str.isMatch @\"(?P<k>a)(?P=k)\" \"aa\"")
+                "named group '(?P<k>' cannot be read by position here"
+                "a reference by name"
             // an escaped paren is no group: a literal `(`, `?` on it
             expectValue "Str.isMatch @\"\\(?P<k>\" \"P<k>\"" (VBool true)
         }
@@ -1281,12 +1280,12 @@ let stringTests =
 
             Expect.stringContains
                 (msgOf "Str.rreplace \"(a)\" \"${x}\" \"a\"")
-                "weir patterns have no named groups"
+                "weir reads groups by position only"
                 "${name} teaches"
 
             Expect.stringContains (msgOf "Str.rreplace \"(a)\" \"${1\" \"a\"") "needs its closing '}'" "an open ${"
             Expect.stringStarts (msgOf "Str.rreplace \"(\" \"x\" \"a\"") "invalid regex:" "the r-family's error class"
-            Expect.stringContains (msgOf "Str.rreplace \"(?P<n>a)\" \"x\" \"a\"") "named" "the (?P<name>) teaching"
+            expectValue "Str.rreplace \"(?P<n>a)\" \"x\" \"a\"" (VStr "x")
         }
         // the r-family counts code points [D:regex-code-points]: `.`, a
         // negated class and \S take a whole pair; no match or capture
@@ -1481,8 +1480,12 @@ let stringTests =
                 ""
         }
         test "Seq.sortByDescending shares sortBy's Ord constraint" {
-            let terr = checkErr "[(1, 2)] |> Seq.sortByDescending (fun x -> x)"
+            let terr = checkErr "[[1]] |> Seq.sortByDescending (fun x -> x)"
             Expect.stringContains terr.Message "cannot be ordered" ""
+
+            expectValue
+                "show ([(1, \"a\"); (2, \"b\"); (1, \"c\")] |> Seq.sortByDescending (fun x -> x))"
+                (VStr "[(2, \"b\"); (1, \"c\"); (1, \"a\")]")
         }
         test "the git-branch idiom composes point-free" {
             expectValue
@@ -2600,11 +2603,13 @@ let tupleTests =
             let terr = checkErr "(1, print) == (1, print)"
             Expect.stringContains (formatError terr) "not defined for" ""
         }
-        test "tuples x classes: Show renders, Ord rejects" {
+        test "tuples x classes: Show renders; Ord orders part by part, refusing a part that does not order" {
             expectValue "show (1, (2, \"x\"))" (VStr "(1, (2, \"x\"))")
+            expectValue "show ([(2, 1); (1, 9); (1, 3)] |> Seq.sortBy (fun x -> x))" (VStr "[(1, 3); (1, 9); (2, 1)]")
+            expectValue "(1, (2, \"x\")) < (1, (2, \"y\"))" (VBool true)
 
-            let terr = checkErr "[(1, 2)] |> Seq.sortBy (fun x -> x)"
-            Expect.stringContains (formatError terr) "cannot sort by this key" ""
+            let terr = checkErr "[(1, [2])] |> Seq.sortBy (fun x -> x)"
+            Expect.stringContains (formatError terr) "cannot sort by this key: int * seq<int>" ""
         }
         test "tuples x generalization: fun x -> (x, x) freshens" {
             expectValue
@@ -4861,21 +4866,16 @@ let floatTests =
             Expect.stringContains (checkErr "0.5 < 1").Message "Float.ofInt" ""
             Expect.equal (run "Float.ofInt 3 / 2.0") (VFloat 1.5) "the named spelling works"
         }
-        test "Eq excluded: == and its riders teach Float.near" {
-            Expect.stringContains
-                (checkErr "0.1 == 0.2").Message
-                "floats do not join '==' (0.1 + 0.2 is not 0.3); use Float.near a b eps"
-                ""
-
-            Expect.stringContains
-                (checkErr "[0.5] |> Seq.distinct").Message
-                "Float.near"
-                "distinct rides the same teaching"
-
-            Expect.stringContains (checkErr "[0.5] |> Seq.contains 0.5").Message "Float.near" ""
-            Expect.equal (run "Float.near (0.1 + 0.2) 0.3 1e-9") (VBool true) "the idiom"
+        test "Eq admitted: == and <> compare floats exactly, and so do their riders; Float.near stays" {
+            Expect.equal (run "1.5 == 1.5") (VBool true) "=="
+            Expect.equal (run "0.1 == 0.2") (VBool false) "== on unequal floats"
+            Expect.equal (run "1.5 <> 1.5") (VBool false) "<>"
+            Expect.equal (run "0.1 + 0.2 == 0.3") (VBool false) "exact, not within an epsilon"
+            Expect.equal (run "show ([0.5; 0.5; 1.5] |> Seq.distinct)") (VStr "[0.5; 1.5]") "distinct"
+            Expect.equal (run "[0.5] |> Seq.contains 0.5") (VBool true) "contains"
+            Expect.equal (run "Float.near (0.1 + 0.2) 0.3 1e-9") (VBool true) "the epsilon comparison"
         }
-        test "a record or union holding a float names Float.near at ==, not 'sequences and functions'" {
+        test "a record or union holding a float is equatable" {
             for decl in
                 [
                     "type P = { x: float }"
@@ -4887,12 +4887,19 @@ let floatTests =
                     elif decl.Contains "Q" then "{ inner = { y = 1.0 } }"
                     else "{ x = 1.0 }"
 
-                let e =
-                    firstErrorIn "feq.weir" [ "type Q = { y: float }"; decl; $"let a = {lit}"; "print $\"{a == a}\"" ]
+                Expect.isEmpty
+                    (errorMsgsIn "feq.weir" [ "type Q = { y: float }"; decl; $"let a = {lit}"; "print $\"{a == a}\"" ])
+                    decl
 
-                Expect.stringContains e.Message "Float.near" decl
-                Expect.isFalse (e.Message.Contains "sequences and functions") decl
-                Expect.equal e.Code "not-equatable" "the eq diagnostic code"
+            Expect.equal
+                (firstErrorIn "feq.weir" [
+                    "type P = { f: int -> int }"
+                    "let a = { f = fun x -> x }"
+                    "print $\"{a == a}\""
+                ])
+                    .Code
+                "not-equatable"
+                "a record holding a function still refuses"
         }
         test "Ord admitted: total because finite" {
             Expect.equal (run "[3.5; 1.5; 2.5] |> Seq.sortBy (fun x -> x) |> Seq.head") (VFloat 1.5) ""
@@ -5852,10 +5859,8 @@ let portMembersTests =
             let terr = checkErr "Seq.equal [fun x -> x] [fun y -> y]"
             Expect.stringContains terr.Message "==" "functions never compare"
 
-            Expect.stringContains
-                (checkErr "[0.5] |> Seq.equal [0.5]").Message
-                "Float.near"
-                "floats name the epsilon door"
+            expectValue "[0.5] |> Seq.equal [0.5]" (VBool true)
+            expectValue "[0.5] |> Seq.equal [1.5]" (VBool false)
         }
         test "Bytes.fromHex/toHex: lowercase out, either case in, round-trips" {
             expectValue "Bytes.fromHex \"0a1B\" |> Bytes.toHex" (VStr "0a1b")
@@ -7153,8 +7158,17 @@ let pendingMonoTests =
         }
         test "a constraint on a var two destructured names share rides both" {
             let pair = [ "let mk cmp = (cmp, fun a b -> not (cmp a b))"; "let (eq, ne) = mk (==)" ]
-            says (pair @ [ "print (ne 0.1 0.1)" ]) "floats do not join" "the second name, at the top level"
-            says (pair @ [ "print (eq 0.1 0.1)" ]) "floats do not join" "the first name"
+
+            says
+                (pair @ [ "print (ne [1] [1])"; "print (eq 1 1)" ])
+                "requires equatable values, got seq<int>"
+                "the second name, at the top level"
+
+            says
+                (pair @ [ "print (eq [1] [1])"; "print (ne 1 1)" ])
+                "requires equatable values, got seq<int>"
+                "the first name"
+
             Expect.isEmpty (run (pair @ [ "print (eq 1 1)"; "print (ne \"a\" \"b\")" ])) "both stay generic over Eq"
 
             says
@@ -7162,7 +7176,7 @@ let pendingMonoTests =
                     "let both f = (f, f)"
                     "let (asc, also) = both Seq.sort"
                     "print $\"{asc [2; 1]}\""
-                    "print $\"{also [(2, 1)]}\""
+                    "print $\"{also [[2]]}\""
                 ]
                 "cannot be ordered"
                 "Ord"
@@ -7171,10 +7185,10 @@ let pendingMonoTests =
                 [
                     "let main () ="
                     "    let (eq, ne) = ((==), (<>))"
-                    "    eq 1 1 && ne 0.1 0.2"
+                    "    eq 1 1 && ne [1] [2]"
                     "print (main ())"
                 ]
-                "floats do not join"
+                "requires equatable values, got seq<int>"
                 "the block form"
         }
     ]

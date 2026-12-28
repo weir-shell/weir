@@ -1051,11 +1051,11 @@ let h50 d =
     let rTry = runAt d "30" (put d "h50-t.weir" ["let s = \"6ba7b810-9dad-11d1-80b4-00c04fd430c8 \""; "print $\"{Uuid.tryParse s}\""])
     failing [ ("Uuid.parse \" …\"", cleanRaise "h50-p.weir" rParse); ("Uuid.tryParse \"… \"", prints "None" rTry) ]
 
-// ---- H51: float-field record == message -------------------------------------------
+// ---- H51: a float-field record compares with == -----------------------------------
 
 let h51 d =
     let r = checkW (put d "h51.weir" ["type P = { x: float }"; "let a = { x = 1.0 }"; "print $\"{a == a}\""])
-    failing [ ("names Float.near", codeOf r == 1 && (diagOf r |> Str.contains "Float.near")) ]
+    failing [ ("a float field compares", codeOf r == 0) ]
 
 // ---- H52: union-only Args.load: `build --help` -------------------------------------
 

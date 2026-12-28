@@ -95,8 +95,8 @@ print (show 1)
   unit) — `if clean then` + indented `run`/`print`/`fail` lines works.
   Explicit form: `e1 ; e2`. `;` binds into if/match bodies (block-
   shaped): to sequence after an if, parenthesize it.
-- `;` does not chain commands: in a command line it is a literal argv
-  word (you get a warning). One command per line.
+- `;` does not chain commands: an unquoted `;` in a command line is a
+  check error (`";"` passes one as an argument). One command per line.
 - `print` takes string, int, float, bool, `Uuid`, or `seq<string>`. For
   records, unions, options: an interpolation hole renders any value
   but a function — `print $"{row}"` (a string hole stays unquoted).
@@ -226,8 +226,8 @@ q.items |> Seq.iter print
   union by case position, then payload). Unnumbered record fields
   take no part; a union numbers every case or none; a numbered member
   must itself order (scalars, `Duration`/`Size`/`Instant`/`Uuid`,
-  `Option` of those, other numbered types) or the declaration
-  refuses. Tuples never order. See docs/reference/types.md#ordering.
+  `Option` or a tuple of those, other numbered types) or the
+  declaration refuses. See docs/reference/types.md#ordering.
 ```weir
 type Pre =
     | [<Ord 1>] Pre of string
@@ -321,10 +321,21 @@ print $"{w}"
   Seq.exactlyOne`): params shadow PATH inside their own RHS (`^x`
   still forces the binary).
 - Splices are whole argv entries, and argv pieces do not concatenate:
-  `--file=$f`, `./dir/$f`, `$root/*`, `--flag="v"`, `"x"y` all
+  `--file=$f`, `./dir/$f`, `$root/*`, `"x"y`, `pre(x)` all
   refuse. Spell `--file $f`, an interp arg `$"--file={f}"`, or
-  `Path.under` for a path. One piece joins: a `'…'` literal ending a
-  plain word — `--format='a b'` is the one argument `--format=a b`.
+  `Path.under` for a path. One piece joins: a quoted literal ending a
+  plain word — `--format='a b'` and `--format="a b"` are both the one
+  argument `--format=a b`. A double-quoted one holding `$` or a
+  backtick refuses (`--flag="$v"`: a shell would expand it, weir
+  would not), and `$"…"` never joins.
+
+```weir
+printf "%s\n" --name="a b" key=''
+```
+
+```weir-error
+echo --flag="$HOME/x" // a shell would expand the $; write $"--flag={home}/x"
+```
 
 ```weir-error
 let f = "x"
@@ -362,8 +373,9 @@ print $"""say "{v}" with a \ backslash"""
   `| Regex @"(\w+)=(\d+)" (k, v) ->`. The literal is raw-only
   (`@"..."` or `"""..."""`), compiled at check time, and the binder
   arity must equal the capture count — `()` for 0, one name for 1, a
-  tuple for n. Named groups `(?<x>...)` reject (the binder names
-  them). It is a search: anchor with `^…$` for a whole match. Groups
+  tuple for n. A named group `(?<x>...)` (or `(?P<x>...)`) is read by
+  position like any other — the name is a label, the binder names the
+  capture, and `\k<x>`/`${x}` refuse. It is a search: anchor with `^…$` for a whole match. Groups
   bind as strings, or a binder carries a type: `| Regex @"(\d+)
   (\S+)" (n: int, wait: Duration) ->` (`string` `int` `float` `bool`
   `Duration` `Size` `Instant`, an enum, a validated type); text that
@@ -404,9 +416,9 @@ print $"""say "{v}" with a \ backslash"""
   required on both sides of a point — `1.` and `.5` are errors).
   A non-finite result raises (`1.0 / 0.0`, overflow). No implicit
   widening: `3 / 2` is int division `1`, `3 / 2.0` is a type error —
-  wrap with `Float.ofInt`. Floats do not join
-  `==`/`Seq.distinct`/`Seq.contains` (check error naming `Float.near
-  a b eps`); they do sort, print, and interpolate. `show 1.0` =
+  wrap with `Float.ofInt`. `==` compares floats exactly (`0.1 + 0.2
+  == 0.3` is false): for computed values use `Float.near a b eps`.
+  They sort, print, and interpolate. `show 1.0` =
   `"1.0"`; `Float.parse`/`tryParse` read what show writes. Module:
   `Float.ofInt/toInt/round/abs/near/parse/tryParse` (qualified only).
   `Duration.toSeconds` gives float seconds losslessly. Float fields
@@ -635,7 +647,7 @@ print cfg
   mock-free test; one op: `(pl |> Plan.ops |> Seq.exactlyOne) ==
   WriteFile(p, c)` (a recorded op holds the absolute path). Refused
   inside a plan: commands, `cd`, the parallel combinators and `pfor`,
-  `within serve`, `repeat`, `until stopped`, `| into`,
+  `within serve`, `repeat`, `until stopped`, a redirect (`>`),
   `File.append`/`appendText`, `Plan.apply`, and a read of a path
   an earlier captured op changes. Its own head — never `within
   plan`. See docs/GUIDE.md, "Dry-run as a primitive".
@@ -1003,14 +1015,17 @@ print "abcdef"[1..3]
   or join a word mid-construction
   (`--flag=$@xs` — map the prefix on, or separate args).
 - No glob expansion (`Path.glob` is the typed spelling — a
-  function, not argv magic), no redirects, no `&&`. `$NAME` with an
+  function, not argv magic), no `&&`. `cmd > out.txt` and
+  `cmd >> out.txt` send stdout to a file (the path is one word: bare,
+  quoted, `$p`, `$"…"`; it ends the line; a literal `>` is quoted);
+  nothing else redirects (no `2>`, `&>`, `<`). `$NAME` with an
   uppercase first letter is the environment variable —
   `echo $HOME` is `echo (Env.need "HOME")`; lowercase is a weir
   splice, and no binder starts uppercase, so the two never meet — the other
   characters pass through as literal argv (`echo a && b` prints
-  "a && b", warning with `| and`; `||` refuses, naming `| or`);
-  `>`/`>>` warn with the File spelling
-  (redirection is the fenced block below / `File.append`).
+  "a && b", warning with `| and`; `||` refuses, naming `| or`).
+  A weir value goes to a file with `|> File.write` (the fenced block
+  below).
   For bash semantics: `sh -c "the bash line"` (a command
   line; streams, completes, pipes like any command). Inside that
   quoted line `$w` is sh's variable, not weir's binding — silently
@@ -1028,10 +1043,10 @@ within tmp d
 // the byte-exact redirect: the file is the last program's
 // stdout — no decode, no line law, no added newline
 within tmp d
-    printf "a\\0b" | into $"{d}/raw.bin"
-    printf "c" | into append $"{d}/raw.bin"
+    printf "a\\0b" > $"{d}/raw.bin"
+    printf "c" >> $"{d}/raw.bin"
     print (File.readBytes $"{d}/raw.bin" |> Bytes.toHex)
-    sh -c "printf 'x\ny\n'" | tr a-z A-Z | into $"{d}/up.txt"
+    sh -c "printf 'x\ny\n'" | tr a-z A-Z > $"{d}/up.txt"
     File.read $"{d}/up.txt" |> Seq.iter print
 ```
 ```weir
@@ -1060,8 +1075,8 @@ within tmp d
     (`git rev-parse HEAD | line`); raises on nonzero or on 0 or 2+
     lines. `cmd | text` — the whole stdout as one string.
   - `cmd | bytes` — stdout as `Bytes`, exactly as written.
-  - `cmd | into path` — the file sink, a shell's `>`: bytes exactly as
-    produced, any size (`curl -s $url | into "a.bin"`); `| into append
+  - `cmd > path` — the file sink, a shell's `>`: bytes exactly as
+    produced, any size (`curl -s $url > "a.bin"`); `> append
     path` is `>>`. Unit; the path is one atom; refused in `plan`.
   - `cmd | exec` — replaces the weir process (execve; the container
     entrypoint spelling); never returns; a check error inside any
@@ -1090,7 +1105,7 @@ sh -c "exit 1" | or echo "fell back"
 echo built | and echo linked
 ```
 - Capture is in memory (`| complete`, `$()`, `Seq.freeze`): for
-  gigabyte or endless output stream it (`|> Seq.iter`, `| into`); a
+  gigabyte or endless output stream it (`|> Seq.iter`, `> file`); a
   single capture past ~2 GiB is a located error, never a truncation.
 - Typed output: `... |> from json T` needs `type T = { field: ty; ...
   }` declared first — or the shape written inline: `from json {| ip:
@@ -1351,7 +1366,7 @@ conf |> Seq.iter print
 
 - Commands are ordinary statements inside any block (`if clean then`
   + indented `git checkout main` / `git pull` lines; a match arm
-  body too), one command per line — `;` is argv there. An
+  body too), one command per line. An
   `else`/`elif` ends a then-body's command (`if ok then git pull
   else git fetch`); quote `"else"` to pass the word.
 - Modules & imports: a file that starts with `module` (or `module
@@ -1453,7 +1468,13 @@ for { names = n } in [{ names = "a"; size = 1 }] do print n
   `weir check --json file.weir` (structured: file/line/col/code/
   severity) before running — no evaluation happens, by construction.
   check warns on commands missing from PATH (cmd-not-found, exit 0)
-  where run errors — scripts for uninstalled tools stay editable. A head
+  where run errors — scripts for uninstalled tools stay editable. An
+  optional tool is tested for in the statement that runs it: `if
+  Path.has "apt-get" then` + an indented `apt-get …` line (or `match
+  Path.which "brew" with | Some _ -> brew …`) starts on a machine
+  without it — a command whose literal name its own statement passes
+  to `Path.has`/`Path.which` skips the preflight. A test kept in a
+  binding (`let ok = Path.has "x"`) excuses nothing. A head
   only a program can be named warns the same way whether or not it is
   installed (`python3.12 -V`, `g++ -c x.c`). A path
   head (`./gen.sh`) that does not exist yet warns the same way;
@@ -1462,8 +1483,8 @@ for { names = n } in [{ names = "a"; size = 1 }] do print n
   Stranded-script reports should cite the error codes.
 - Casing law: binding names start lowercase (`let foo`, `fun x ->`);
   uppercase is types/modules/constructors. Record fields keep their
-  names: `let level = cfg.LOG_LEVEL`. No tuple ordering (a tuple sort
-  key refuses) — a record with `[<Ord n>]`. Prefix minus follows F#'s
+  names: `let level = cfg.LOG_LEVEL`. A tuple orders part by part
+  (`Seq.sortBy (fun r -> (r.zone, r.name))`, `(1, "a") < (1, "b")`). Prefix minus follows F#'s
   adjacency rule: `f -1` passes -1 as the argument, `x - 1` and
   `x-1` subtract (with `x` bound), `-f x` is `-(f x)`.
 - Element access: `xs[0]` (raises out of range; = `Seq.item 0 xs`;
@@ -1754,7 +1775,7 @@ are `weir doc Module.member`.
 - `Reply`: `empty` `events` `header` `html` `json` `lines` `rawJson` `redirect` `text` — a handler's responses, each an `HttpServerResponse`: `Reply.text 200 "ok"`, `Reply.json 200 {| ok = true |}`, `Reply.redirect 302 "/login"`, `resp |> Reply.header "k" "v"`
 - `Result`: `bind` `defaultValue` `isOk` `map` `mapError` `toOption` — what `e |> try result` gives (`Ok v` / `Error msg`)
 - `Option`: `bind` `defaultValue` `defaultWith` `flatten` `isNone` `isSome` `iter` `map` `orElse` `orElseWith`
-- `Path`: `cacheHome` `combine` `configHome` `dir` `extension` `fileName` `glob` `globPattern` `home` `isName` `newTempDir` `normalize` `relativeTo` `stateHome` `stem` `tempRoot` `toName` `under` `which` — `which name : Option<string>` is the full path of the program a command head would run, found as the spawn finds it (a `within env` PATH overlay included); `home`/`configHome`/`stateHome`/`cacheHome` (each `unit -> string`) are home in an expression (`File.read $"{Path.home ()}/.bashrc"`); in a command line an unquoted word-leading `~`/`~/…` expands to home at run time (`cat ~/.bashrc`, `~/bin/tool`) — quoted `"~/x"`, `$"…"` and spliced values stay literal, `~user` too. The working directory is `pwd`, a `string` read where it is used; `cd dir` returns the absolute directory it moved to (a bare `cd` statement in a script prints nothing, at top level and in every block — an if/for/function/lambda/`within` body or a match arm; inside a block write its argument as an expression: `cd "/tmp"`, `cd dir`)
+- `Path`: `cacheHome` `combine` `configHome` `dir` `extension` `fileName` `glob` `globPattern` `has` `home` `isName` `newTempDir` `normalize` `relativeTo` `stateHome` `stem` `tempRoot` `toName` `under` `which` `which` — `which name : Option<string>` is the full path of the program a command head would run, found as the spawn finds it (a `within env` PATH overlay included); `home`/`configHome`/`stateHome`/`cacheHome` (each `unit -> string`) are home in an expression (`File.read $"{Path.home ()}/.bashrc"`); in a command line an unquoted word-leading `~`/`~/…` expands to home at run time (`cat ~/.bashrc`, `~/bin/tool`) — quoted `"~/x"`, `$"…"` and spliced values stay literal, `~user` too. The working directory is `pwd`, a `string` read where it is used; `cd dir` returns the absolute directory it moved to (a bare `cd` statement in a script prints nothing, at top level and in every block — an if/for/function/lambda/`within` body or a match arm; inside a block write its argument as an expression: `cd "/tmp"`, `cd dir`)
 - `Poll`: `defaults`
 - `Plan`: `apply` `isEmpty` `ops` `preview`
 - `Proc`: `pid` `running` `stop` `tail` `wait`

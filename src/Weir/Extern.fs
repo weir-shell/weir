@@ -133,6 +133,15 @@ let isPathy (prog: string) = isPathyName prog
 let resolveFile (prog: string) : string option =
     PathLookup.find shellRule (pathExts ()) (pathDirs ()) prog
 
+// the programs a statement tests for itself [D:path-has]: a statement
+// that asks `Path.has "apt"` may name `apt`, wherever it is not installed
+let private assumed =
+    new System.Threading.ThreadLocal<Set<string>>(fun () -> Set.empty)
+
+/// the programs the statement being checked tests for with `Path.has` or
+/// `Path.which`; until the next statement's set replaces it
+let assume (names: Set<string>) : unit = assumed.Value <- names
+
 let exists (prog: string) : bool =
     // parse-time NUL guard [D:nul-path]: a NUL-bearing head is not a real
     // program, so it is not-found — this returns before Session.resolve,
@@ -142,6 +151,8 @@ let exists (prog: string) : bool =
     // run-time raise still guards every other Session.resolve caller.
     if prog.Contains '\000' then
         false
+    elif assumed.Value.Contains prog then
+        true
     elif isPathy prog then
         (PathLookup.fileOrExt shellRule (pathExts ()) (Session.resolve prog)).IsSome
     else

@@ -1107,6 +1107,13 @@
           "pointer": null
         },
         {
+          "name": "has",
+          "signature": "Path.has (name: string) : bool",
+          "summary": "True when a command name would run a program: \u0060Path.which\u0060 as a bool. A statement that tests a literal name with it may run that program: \u0060if Path.has \u0022apt\u0022 then apt install -y jq\u0060 checks and runs on a machine with no apt, where a command weir cannot find otherwise stops the script before its first line.",
+          "example": "Path.has \u0022sh\u0022",
+          "pointer": "The test and the command it guards are one statement: an \u0060if\u0060, a \u0060match\u0060, or a function body. A name held in a binding is not a test of it."
+        },
+        {
           "name": "home",
           "signature": "Path.home () : string",
           "summary": "The user\u0027s home directory: \u0060$HOME\u0060 as set (even if that directory is missing), the OS lookup when it is unset; raises when there is none (an empty \u0060$HOME\u0060). Has no side effects. In a command line, a typed \u0060~\u0060 means this path; in an expression, build paths with \u0060$\u0022{Path.home ()}/.bashrc\u0022\u0060.",
@@ -2114,7 +2121,7 @@
         {
           "name": "rmatch",
           "signature": "Str.rmatch (pattern: string) (s: string) : Option\u003Cseq\u003Cstring\u003E\u003E",
-          "summary": "The groups of the first regex match as Some sequence, or None when there is no match. Groups are positional: named groups \u0060(?\u003Cx\u003E...)\u0060 are rejected, because in weir you name captures when you bind them.",
+          "summary": "The groups of the first regex match as Some sequence, or None when there is no match. Groups are positional, counted by opening paren: a named group \u0060(?\u003Cx\u003E...)\u0060 is read by its position like any other, and its name is only a label.",
           "example": "Str.rmatch \u0022([0-9]\u002B)\u0022 \u0022x42\u0022",
           "pointer": null
         },
@@ -2516,7 +2523,7 @@
       "signature": null,
       "summary": "Run the command and return its output as Bytes, exactly as the program wrote it \u2014 nothing is decoded as text or split into lines. For a binary or encoding-sensitive result small enough to hold in memory: a digest, a key, an image. Raises on a nonzero exit.",
       "example": null,
-      "pointer": "A large output belongs in a file: \u0060\u003Ccommand\u003E | into path\u0060. For text use \u0060| text\u0060 or \u0060| line\u0060."
+      "pointer": "A large output belongs in a file: \u0060\u003Ccommand\u003E \u003E path\u0060. For text use \u0060| text\u0060 or \u0060| line\u0060."
     },
     {
       "name": "cd",
@@ -2678,13 +2685,6 @@
       "summary": "Bring a module into scope: \u0060import \u0022./lib/x.weir\u0022\u0060 or \u0060import \u0022./lib/x.weir\u0022 as X\u0060. The path is a literal, relative to the importing file. Members are always reached qualified, \u0060X.helper\u0060; the alias defaults to the module\u0027s declared name. \u0060import \u0022weir:\u003Cname\u003E\u0022 as M\u0060 imports a module vendored with \u0060weir module add\u0060.",
       "example": null,
       "pointer": null
-    },
-    {
-      "name": "into",
-      "signature": null,
-      "summary": "Send a command\u0027s output to a file, as a shell\u0027s \u0060\u003E\u0060 does: \u0060\u003Ccommand\u003E | into path\u0060 creates or replaces the file, \u0060\u003Ccommand\u003E | into append path\u0060 adds to it. The file is the last program\u0027s own standard output, so the bytes are written exactly as produced, whatever their size, and nothing is decoded or split into lines. Raises on a nonzero exit; the file then holds what was written up to there.",
-      "example": null,
-      "pointer": "It ends a command chain and returns nothing, so it is a statement: \u0060tar c src | gzip | into \u0022src.tgz\u0022\u0060. To write a weir value to a file use File.write. Not allowed inside \u0060plan\u0060."
     },
     {
       "name": "let",

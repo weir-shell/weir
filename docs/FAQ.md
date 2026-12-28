@@ -30,7 +30,7 @@ for the whole output as one string. `| line` is a check as well as a
 conversion: no output, or more than one line, is an error ("expected
 exactly one line of output, got 2"), so a surprise never slips through
 as the wrong string. Binary output is `| bytes` (a `Bytes` value), and
-output that belongs in a file goes there directly with `| into path`.
+output that belongs in a file goes there directly with `> path`.
 
 ```weir
 let branch = git branch --show-current | line
@@ -243,9 +243,9 @@ has no equality. Only JSON is limited to string keys: `to json` and
 `from json` take a `Map<string, V>`, so turn other keys into strings
 with `show` first.
 
-Union keys sort by case name, then payload, unlike F#'s declaration
-order: a union value carries only its case name, and name order needs
-no hidden state. `Error` sorts before `Ok`.
+Union keys sort by case name, then payload, unless the union numbers
+its cases with `[<Ord n>]`; then they sort by those positions, as `<`
+does. `Error` sorts before `Ok`.
 
 ```weir
 let byLength =

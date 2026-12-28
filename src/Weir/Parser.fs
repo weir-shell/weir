@@ -565,10 +565,9 @@ let private reifierHereMsg (name: string) =
         else
             ""
 
-    // `into` is a statement, not a value: its example takes the file, and
-    // a weir value's way to a file is named [D:into-file]
+    // `| into` is the redirect's former spelling [D:redirect]
     if name = "into" then
-        "'into' writes a command's output to a file — it goes right after a command, as in `<command> | into \"out.txt\"`; a weir value goes to a file with `|> File.write \"out.txt\"`; to run a program called 'into', write ^into"
+        "'| into' is written with '>' in weir: `cmd > out.txt` replaces the file, `cmd >> out.txt` adds to it; a weir value goes to a file with `|> File.write \"out.txt\"`; to run a program called 'into', write ^into"
     else
         $"'{name}' is a reifier, not a PATH program — it goes right after a command, as in `let r = <command> | {name}`{exprHint}; to run a program called '{name}', write ^{name}"
 
@@ -612,10 +611,10 @@ let private barePipeHint: Parser<unit, unit> =
               // guard: the same path teaching [D:reifier-stage-teach]
               let rest = rest.Trim()
 
-              if name = "into" && rest.StartsWith "$" then
+              if name = "into" then
                   failFatallyAt
                       at
-                      "'into' takes its path as one expression — a quoted string (`| into \"/dev/null\"`), a name (`| into path`) or a parenthesised expression (`| into (Path.combine dir \"out.txt\")`); a bare path is not one"
+                      "'| into' is written with '>' in weir: `cmd > out.txt` replaces the file, `cmd >> out.txt` adds to it"
               else
                   failFatallyAt at (reifierHereMsg name))
          // `<value> | and`/`| or` [D:value-chain-word]: and/or branch on an
@@ -4981,6 +4980,13 @@ let private notGluedPiece: Parser<unit, unit> =
      >>= fun at ->
          gluedQuoteRepair
          >>= function
+             // only a double quote a shell would expand is left to
+             // refuse [D:glued-double-quote]
+             | Some word when word.StartsWith "\"" ->
+                 anyChar
+                 >>. failFatallyAt
+                         at
+                         $"argv words do not concatenate — a shell would expand the '$' inside these quotes, and weir passes it as written: quote the whole word for that text ({word}), or interpolate a binding (`$\"--flag={{x}}\"`)"
              | Some word ->
                  anyChar
                  >>. failFatallyAt at $"argv words do not concatenate — quote the whole word: {word}"
@@ -5096,6 +5102,18 @@ let private cmdArgStops (stopAtIn: bool) (stopAtThen: bool) (stopAtElse: bool) =
                 .>> pchar '\''
                 .>> notFollowedBy (satisfy Desugar.gluesOn)
             )
+
+        // and a double-quoted one a shell would not expand
+        // [D:glued-double-quote]
+        let gluedDouble =
+            attempt (
+                notFollowedBy (pstring "\"\"\"") >>. pchar '"' >>. manyStrings stringChar
+                .>> pchar '"'
+                .>> notFollowedBy (satisfy Desugar.gluesOn)
+                >>= fun body -> if Desugar.shellInert body then preturn body else pzero
+            )
+
+        let gluedLiteral = gluedLiteral <|> gluedDouble
 
         let core =
             spanned (
@@ -5565,32 +5583,14 @@ let private orFailMarker =
     )
     |>> fun ((_, span), msg) -> Desugar.OrFailMarker(msg, span)
 
-// `cmd | into path` / `| into append path` [D:into-file]: the word, an
-// optional `append`, then the path as one atom (orFail's message shape).
-// A lone `append` after `into` is the path's own name
-let private intoMarker =
-    let dest (append: bool) (path: Expr) : Expr = {
-        Kind =
-            ETuple [
-                {
-                    Kind = EBool append
-                    Span = path.Span
-                }
-                path
-            ]
-        Span = path.Span
-    }
-
-    attempt (
-        spanned (pstring "into" .>> notFollowedBy (satisfy cmdWordChar)) .>> ws
-        .>>. (attempt (
-                  pstring "append" >>. notFollowedBy (satisfy cmdWordChar) >>. ws >>. postfixAtom
-                  |>> dest true
-              )
-              <|> (postfixAtom |>> dest false))
-        .>> reifierEnd
-    )
-    |>> fun ((_, span), d) -> Desugar.IntoMarker(d, span)
+// `| into` is refused where a reifier may stand [D:redirect]: the file
+// sink is the redirect now
+let private intoMarker: Parser<Desugar.Seg, unit> =
+    getPosition .>> attempt (pstring "into" .>> notFollowedBy (satisfy cmdWordChar))
+    >>= fun at ->
+        failFatallyAt
+            at
+            "'| into' is written with '>' in weir: `cmd > out.txt` replaces the file, `cmd >> out.txt` adds to it"
 
 let private exitCodeMarker = reifierMarker "exitCode" Desugar.ExitCodeMarker
 let private execMarker = reifierMarker "exec" Desugar.ExecMarker
@@ -5694,10 +5694,8 @@ let private reifierStageGuard: Parser<Seg, unit> =
                 rest = "" || rest.StartsWith "|" || rest.StartsWith ")" || rest.StartsWith ";"
 
             let msg =
-                if name = "into" && ends then
-                    "'into' needs the file to write — `<command> | into \"out.txt\"` replaces it, `| into append \"out.txt\"` adds to it"
-                elif name = "into" then
-                    "'into' takes its path as one expression — a quoted string (`| into \"/dev/null\"`), a name (`| into path`) or a parenthesised expression (`| into (Path.combine dir \"out.txt\")`); a bare path is not one"
+                if name = "into" then
+                    "'| into' is written with '>' in weir: `cmd > out.txt` replaces the file, `cmd >> out.txt` adds to it"
                 elif not ends then
                     $"'{name}' takes nothing after it — it turns the command before it into a value; put arguments on the command, before the '|'"
                 else

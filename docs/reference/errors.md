@@ -131,10 +131,12 @@ The inverse: a failed value becomes an error. A helper raises with
 `|> orFail`, and the caller that can act on the failure turns it back
 into a value with `|> try result`.
 
-- `e |> orFail` takes a `Result<'T, string>` or an `Option<'T>`: `Ok v`
-  and `Some v` give `v`. Anything else is a check error naming both
-  shapes.
+- `e |> orFail` takes a `Result` or an `Option`: `Ok v` and `Some v`
+  give `v`. Anything else is a check error naming both shapes.
 - `Error msg` raises `msg`; `None` raises `orFail: no value (None)`.
+  The `Error` may hold any value an interpolation hole renders (a
+  union of failure cases, a record, an int) and raises as that text;
+  a function or a `Secret` there is a check error.
 - `e |> orFail "no port"` adds a message (any string expression in the
   atom position `| orFail "msg"` takes): `Error msg` raises
   `no port: msg`, `None` raises `no port`. Control characters in an
@@ -154,7 +156,7 @@ print $"{port} {host}"
 ```
 
 ```weir-error
-let n = 3 |> orFail // orFail takes a Result<'T, string> or an Option<'T>
+let n = 3 |> orFail // orFail takes a Result or an Option
 ```
 
 A script's own union cases take precedence over the prelude's: a
@@ -285,6 +287,6 @@ within env e
 ## Warnings
 
 Warnings never stop a run; they point out a likely mistake and carry
-on. Examples are a missing command at check time, `>` passed as a
-literal argv word, and `;` in a command line. A warning about a
-spelling says what to write instead.
+on. Examples are a missing command at check time and `&&` passed as
+a literal argv word. A warning about a spelling says what to write
+instead.

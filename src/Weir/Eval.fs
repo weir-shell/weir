@@ -187,6 +187,26 @@ type ProcHandle = {
 [<Literal>]
 let private hashDepth = 4
 
+/// case -> (ordered union, position): a runtime union value carries
+/// only its case name, so an ordered union's `[<Ord n>]` positions live
+/// here, filled when its `type` statement runs (the validators
+/// precedent) and seeded with Option's F# order, `None` first. The
+/// checker's collision law keeps two visible ordered unions from
+/// sharing a case name; the one pair it cannot see (two modules with
+/// no import between them) trips the registration below, never a
+/// silent misorder
+let private ordCases =
+    System.Collections.Concurrent.ConcurrentDictionary<string, string * int64>(
+        dict [ "None", ("Option", 0L); "Some", ("Option", 1L) ]
+    )
+
+/// record name -> the `[<Ord n>]` fields by ascending n: a record value
+/// carries its fields in declaration order and its name, never the
+/// key, so the key lives here under the same law as the cases; two
+/// records of one name with different keys trip, never misorder
+let private ordFields =
+    System.Collections.Concurrent.ConcurrentDictionary<string, string list>()
+
 // comparison exists for Map keys only [D:map-keys]: the checker admits
 // an equatable key, and CompareTo is the total order a VMap rides
 [<CustomEquality; CustomComparison>]
@@ -371,8 +391,9 @@ type Value =
     // zero exactly where Equals holds: scalars as Seq.sort orders them,
     // Bytes and Secret by content, tuples and seqs element by element,
     // records field by field in field-name order (field order is never
-    // semantic [D:record-order]), union cases by case name (ordinal),
-    // then payload. Iterative like Equals [D:eq-depth]: pairs queue in
+    // semantic [D:record-order]) — a record's `[<Ord n>]` key first when it
+    // has one — union cases by `[<Ord n>]` position or else by case name
+    // (ordinal), then payload. Iterative like Equals [D:eq-depth]: pairs queue in
     // lexicographic order, the first nonzero answer ends the walk.
     interface System.IComparable with
         member this.CompareTo(other) =
@@ -443,9 +464,24 @@ type Value =
                             result <- compare (List.map fst s1) (List.map fst s2)
 
                         if result = 0 then
-                            queue (List.map snd s1) (List.map snd s2)
+                            // a record with an `[<Ord n>]` key orders by it
+                            // first, as `<` does [D:derived-ord]; the other
+                            // fields break a tie, so zero still means equal
+                            match ordFields.TryGetValue n1 with
+                            | true, key ->
+                                let keyed (fs: (string * Value) list) =
+                                    key
+                                    |> List.choose (fun f -> fs |> List.tryFind (fst >> (=) f) |> Option.map snd)
+
+                                queue (keyed f1 @ List.map snd s1) (keyed f2 @ List.map snd s2)
+                            | _ -> queue (List.map snd s1) (List.map snd s2)
                     | VUnion(c1, p1), VUnion(c2, p2) ->
-                        result <- System.String.CompareOrdinal(c1, c2)
+                        // a numbered union by case position, as `<` does;
+                        // any other by case name
+                        result <-
+                            (match ordCases.TryGetValue c1, ordCases.TryGetValue c2 with
+                             | (true, (o1, i1)), (true, (o2, i2)) when o1 = o2 -> compare i1 i2
+                             | _ -> System.String.CompareOrdinal(c1, c2))
 
                         if result = 0 then
                             match p1, p2 with
@@ -2888,26 +2924,6 @@ let private instantShift (a: int64) (d: int64) : Value =
 
 // ---- the derived ordering [D:derived-ord] ---------------------------------
 
-/// case -> (ordered union, position): a runtime union value carries
-/// only its case name, so an ordered union's `[<Ord n>]` positions live
-/// here, filled when its `type` statement runs (the validators
-/// precedent) and seeded with Option's F# order, `None` first. The
-/// checker's collision law keeps two visible ordered unions from
-/// sharing a case name; the one pair it cannot see (two modules with
-/// no import between them) trips the registration below, never a
-/// silent misorder
-let private ordCases =
-    System.Collections.Concurrent.ConcurrentDictionary<string, string * int64>(
-        dict [ "None", ("Option", 0L); "Some", ("Option", 1L) ]
-    )
-
-/// record name -> the `[<Ord n>]` fields by ascending n: a record value
-/// carries its fields in declaration order and its name, never the
-/// key, so the key lives here under the same law as the cases; two
-/// records of one name with different keys trip, never misorder
-let private ordFields =
-    System.Collections.Concurrent.ConcurrentDictionary<string, string list>()
-
 let registerOrdCases (typeName: string) (cases: (string * int64) list) : unit =
     for (c, n) in cases do
         match ordCases.TryGetValue c with
@@ -2997,6 +3013,8 @@ let orderCompare (name: string) (a: Value) (b: Value) : int =
                         | Some px, Some py -> pending.Push(px, py)
                         | None, None -> ()
                         | _ -> unreachable $"'{name}': case '{c1}' both carries and does not carry a payload"
+                // a tuple part by part, left to right [D:tuple-ord]
+                | VTuple xs, VTuple ys -> List.zip xs ys |> List.rev |> List.iter pending.Push
                 | v, _ -> unreachable $"the checker rejects '{name}' keys of {formatValue v}"
 
         result
@@ -3127,10 +3145,10 @@ and private binOpTable (op: string) (l: Value) (r: Value) : Value =
     // an ordered record or union compares by its `[<Ord n>]` key
     // [D:derived-ord]; string, bool and Option by the sort's own order
     // [D:ord-scalar-operators]
-    | ">", ((VRecord _ | VUnion _ | VStr _ | VBool _) as a), b -> VBool(orderCompare op a b > 0)
-    | "<", ((VRecord _ | VUnion _ | VStr _ | VBool _) as a), b -> VBool(orderCompare op a b < 0)
-    | ">=", ((VRecord _ | VUnion _ | VStr _ | VBool _) as a), b -> VBool(orderCompare op a b >= 0)
-    | "<=", ((VRecord _ | VUnion _ | VStr _ | VBool _) as a), b -> VBool(orderCompare op a b <= 0)
+    | ">", ((VRecord _ | VUnion _ | VStr _ | VBool _ | VTuple _) as a), b -> VBool(orderCompare op a b > 0)
+    | "<", ((VRecord _ | VUnion _ | VStr _ | VBool _ | VTuple _) as a), b -> VBool(orderCompare op a b < 0)
+    | ">=", ((VRecord _ | VUnion _ | VStr _ | VBool _ | VTuple _) as a), b -> VBool(orderCompare op a b >= 0)
+    | "<=", ((VRecord _ | VUnion _ | VStr _ | VBool _ | VTuple _) as a), b -> VBool(orderCompare op a b <= 0)
     | "==", a, b ->
 #if WEIR_MONITOR
         Monitor.eqCheck op a b
@@ -9261,6 +9279,8 @@ and private orFailValue (env: Scope) (msg: TypedExpr option) (site: TypedExpr) (
     | VUnion(("Ok" | "Some"), Some x), _ -> x
     | VUnion("Error", Some(VStr e)), Some l -> raiseAtSite $"{l}: {quoteData e}"
     | VUnion("Error", Some(VStr e)), None -> raiseAtSite (quoteData e)
+    | VUnion("Error", Some e), Some l -> raiseAtSite $"{l}: {interpPiece e}"
+    | VUnion("Error", Some e), None -> raiseAtSite (interpPiece e)
     | VUnion("None", None), Some l -> raiseAtSite l
     | VUnion("None", None), None -> raiseAtSite "orFail: no value (None)"
     | other, _ -> unreachable $"the checker types orFail's left side as a Result or an Option, got {formatValue other}"

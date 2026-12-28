@@ -1675,7 +1675,7 @@ let rec suggestScopedWith
                     // just those, never the whole PATH
                     let direct =
                         match lastStage before with
-                        | Some(_, true) -> Ast.reifierNames @ [ "and"; "or" ]
+                        | Some(_, true) -> (Ast.reifierNames |> List.filter ((<>) "into")) @ [ "and"; "or" ]
                         | _ -> []
 
                     let programs =
