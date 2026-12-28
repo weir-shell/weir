@@ -15259,17 +15259,18 @@ wtcode=0
 (cd "$wtdir/empty" && "$BIN" fmt a.weir d.weir > /dev/null 2>&1) || wtcode=$?
 [ "$wtcode" = "3" ] || fail "fmt exits 3 for a script it cannot parse (got $wtcode)"
 rm "$wtdir/empty"/*.weir
-# -e --raw is print of the result [D:e-raw]
-[ "$("$BIN" -e --raw '"a b"')" = "a b" ] || fail "-e --raw prints a string bare"
-[ "$("$BIN" -e --raw '["a"; "b"]')" = "$(printf 'a\nb')" ] || fail "-e --raw prints a seq of strings one per line"
-[ "$("$BIN" -e '"a b"' --raw)" = "a b" ] || fail "--raw may follow the program"
+# -r is print of the result [D:e-raw]
+[ "$("$BIN" -r '"a b"')" = "a b" ] || fail "-r prints a string bare"
+[ "$("$BIN" -r '["a"; "b"]')" = "$(printf 'a\nb')" ] || fail "-r prints a seq of strings one per line"
+wtout=$("$BIN" -e --raw '"a b"' 2>&1) && fail "-e --raw is retired: $wtout"
+echo "$wtout" | grep -qF "weir -e --raw is written weir -r" || fail "the retired spelling names -r: $wtout"
 wtcode=0
-wtout=$("$BIN" -e --raw 'print "ran"
+wtout=$("$BIN" -r 'print "ran"
 {| a = 1 |}' 2>&1) || wtcode=$?
-[ "$wtcode" = "1" ] || fail "-e --raw refuses another type (got $wtcode)"
-echo "$wtout" | grep -qF "this result is {| a: int |}" || fail "-e --raw names the type: $wtout"
-echo "$wtout" | grep -qF "ran" && fail "-e --raw refuses before anything runs: $wtout"
-echo "e2e ok: -e --raw prints a string, a scalar or a seq of strings as print does, and refuses the rest before running [D:e-raw]"
+[ "$wtcode" = "1" ] || fail "-r refuses another type (got $wtcode)"
+echo "$wtout" | grep -qF "this result is {| a: int |}" || fail "-r names the type: $wtout"
+echo "$wtout" | grep -qF "ran" && fail "-r refuses before anything runs: $wtout"
+echo "e2e ok: -r prints a string, a scalar or a seq of strings as print does, and refuses the rest before running [D:e-raw]"
 # weir doc is #help without a session [D:weir-doc]
 [ "$("$BIN" doc Str.trim)" = "$("$BIN" --repl-doc Str.trim)" ] || fail "weir doc answers as #help does"
 "$BIN" doc plan | grep -qF "dry run" || fail "weir doc answers for a keyword"
@@ -19390,9 +19391,9 @@ rc=0; printf 'print 1\nfail "x"\nprint 2\n' | $BIN > "$dxdir/piped.out" 2>&1 || 
 grep -q "2" "$dxdir/piped.out" || fail "the lines after the failure still run: $(cat "$dxdir/piped.out")"
 rc=0; printf 'print 1\n' | $BIN > /dev/null 2>&1 || rc=$?
 [ "$rc" = "0" ] || fail "a clean piped session exits 0, got $rc"
-[ "$($BIN -e --raw '1 + 1')" = "2" ] || fail "-e --raw prints an int bare"
-[ "$($BIN -e --raw '1 > 0')" = "true" ] || fail "-e --raw prints a bool bare"
-out=$($BIN -e --raw '{| a = 1 |}' 2>&1) && fail "-e --raw still refuses a record: $out"
+[ "$($BIN -r '1 + 1')" = "2" ] || fail "-r prints an int bare"
+[ "$($BIN -r '1 > 0')" = "true" ] || fail "-r prints a bool bare"
+out=$($BIN -r '{| a = 1 |}' 2>&1) && fail "-r still refuses a record: $out"
 expect "weir doc answers an operator" "boolean and, in an expression" "$($BIN doc '&&')"
 out=$($BIN doc Seq.filter 2>&1) && fail "a retired name is a miss: $out"
 expect "weir doc teaches a retired name as check does" "'Seq.where'" "$out"
@@ -19426,5 +19427,5 @@ expect "a vendored module keeps its privates from a test file that imports it by
 expect "weir doc lists a vendored module" "shown  one more" "$(cd "$dxdir/proj" && $BIN doc weir:v)"
 expect "weir doc shows one member of a module file" "V.shown" "$(cd "$dxdir/proj" && $BIN doc ./.weir/modules/v.weir shown)"
 rm -rf "$dxdir"
-echo "e2e ok: a piped session's exit code, -e --raw scalars, weir doc operators / retired names / --find, a plan's append at check, weir test failures last and the --only warning [D:dx-review-batch]"
+echo "e2e ok: a piped session's exit code, -r scalars, weir doc operators / retired names / --find, a plan's append at check, weir test failures last and the --only warning [D:dx-review-batch]"
 echo "e2e battery: all green"

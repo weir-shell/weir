@@ -156,7 +156,7 @@ let private evalOnce (raw: bool) (input: string) : int =
                         | Statements.KExpr _
                         | Statements.KCmd _ -> None)
 
-                // --raw is `print` of the result [D:e-raw]: only what print
+                // -r is `print` of the result [D:e-raw]: only what print
                 // writes as it is, decided before anything runs
                 let lastKindError =
                     lastKindError
@@ -170,7 +170,7 @@ let private evalOnce (raw: bool) (input: string) : int =
                             | Statements.KCmd _ -> None
                             | Statements.KExpr te ->
                                 Some
-                                    $"weir -e --raw prints a string, a number, a bool or a Uuid, or a seq of strings one per line, as they are; this result is {formatEchoTy te.Ty} — end with `|> show` for its text or `|> to json` for data"
+                                    $"weir -r prints a string, a number, a bool or a Uuid, or a seq of strings one per line, as they are; this result is {formatEchoTy te.Ty} — end with `|> show` for its text or `|> to json` for data"
                             | _ -> None
                         | _ -> None)
 
@@ -890,7 +890,7 @@ let main argv =
         + "       weir <script> [args...]                 run a script\n"
         + "       weir --trace <script> [args...]         run it, each command shown on stderr\n"
         + "       weir -e <program>                       evaluate a program; the result is its last expression\n"
-        + "       weir -e --raw <program>                 the result as print writes it: a string or a number bare, a seq of strings one per line\n"
+        + "       weir -r <program>                       the same, the result as print writes it: a string or a number bare, a seq of strings one per line\n"
         + "\n"
         + "       weir check [--json] <script>...         diagnostics only (no evaluation)\n"
         + "       weir check --can [--strict] [--json] <script>  the static capability report\n"
@@ -1004,14 +1004,15 @@ let main argv =
 
     let dispatch () =
         match Array.toList argv with
-        | [ "-e"; "--raw" ]
-        | [ "--raw"; "-e" ] ->
-            Console.Error.WriteLine "weir -e --raw takes exactly one argument: the program"
+        // `--raw` on -e is retired for -r [D:e-raw]
+        | "-e" :: rest when List.contains "--raw" rest ->
+            Console.Error.WriteLine "weir -e --raw is written weir -r: `weir -r '<program>'`"
+            2
+        | "--raw" :: _ ->
+            Console.Error.WriteLine "weir -e --raw is written weir -r: `weir -r '<program>'`"
             2
         | [ "-e"; input ] -> runOnMain (fun () -> evalOnce false input)
-        | [ "-e"; "--raw"; input ]
-        | [ "-e"; input; "--raw" ]
-        | [ "--raw"; "-e"; input ] -> runOnMain (fun () -> evalOnce true input)
+        | [ "-r"; input ] -> runOnMain (fun () -> evalOnce true input)
         // asked for: stdout, exit 0; `weir test` prints its own
         | cmd :: rest when
             cmd <> "test"
@@ -1574,12 +1575,12 @@ let main argv =
         // teaching arms, not dumps [D:windows-v1]: a mistyped option gets a
         // did-you-mean; a mis-quoted -e gets its arity named (on Windows a
         // one-expression intent often arrives shell-split into many argv)
-        | [ "-e" ] ->
-            Console.Error.WriteLine "weir -e takes exactly one argument: the program"
+        | [ ("-e" | "-r" as flag) ] ->
+            Console.Error.WriteLine $"weir {flag} takes exactly one argument: the program"
             2
-        | "-e" :: rest ->
+        | ("-e" | "-r" as flag) :: rest ->
             Console.Error.WriteLine
-                $"weir -e takes ONE program argument, got {List.length rest} — quote the program so the shell passes it whole"
+                $"weir {flag} takes ONE program argument, got {List.length rest} — quote the program so the shell passes it whole"
 
             2
         | "--version" :: _ ->
@@ -1588,6 +1589,7 @@ let main argv =
         | opt :: _ when opt.StartsWith "-" && opt <> "--help" && opt <> "-h" ->
             let spellings = [
                 "-e"
+                "-r"
                 "--help"
                 "--version"
                 "--trace"
