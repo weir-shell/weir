@@ -153,7 +153,7 @@ let reap mark =
 let basePort = 28800 + (Self.pid % 13) * 300
 
 let portCandidates off =
-    [0..19] |> Seq.map (fun i -> basePort + off * 20 + i) |> Seq.where (fun p -> not (Net.portOpen p))
+    [0..19] |> Seq.ofList |> Seq.map (fun i -> basePort + off * 20 + i) |> Seq.where (fun p -> not (Net.portOpen p))
 
 let lostBind msg = (msg |> Str.contains "cannot listen") || (msg |> Str.contains "Address already in use")
 
