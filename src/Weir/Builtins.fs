@@ -1804,7 +1804,7 @@ let private splitImpl: Value =
     VBuiltin(fun sep ->
         VBuiltin(fun subject ->
             match sep, subject with
-            | VStr sep, VStr s -> VSeq(s.Split sep |> Seq.map VStr)
+            | VStr sep, VStr s -> VSeq(s.Split sep |> Array.map VStr)
             | _ -> unreachable "the checker rejects 'split' on these arguments"))
 
 // field splitting [D:str-fields]: whitespace runs delimit and empties
@@ -1817,7 +1817,7 @@ let private fieldsImpl: Value =
         | VStr s ->
             VSeq(
                 s.Split((null: char array), System.StringSplitOptions.RemoveEmptyEntries)
-                |> Seq.map VStr
+                |> Array.map VStr
             )
         | v -> unreachable $"the checker rejects 'fields' on {formatValue v}")
 
@@ -4403,8 +4403,8 @@ let private strMembers: (string * Ty * Value) list = [
     "trimEnd", TFun(TStr, TStr), str1 "trimEnd" (fun s -> s.TrimEnd())
     "toLower", TFun(TStr, TStr), str1 "toLower" (fun s -> s.ToLowerInvariant())
     "toUpper", TFun(TStr, TStr), str1 "toUpper" (fun s -> s.ToUpperInvariant())
-    "split", TFun(TStr, TFun(TStr, listTy TStr)), lists 2 splitImpl
-    "fields", TFun(TStr, listTy TStr), lists 1 fieldsImpl
+    "split", TFun(TStr, TFun(TStr, listTy TStr)), splitImpl
+    "fields", TFun(TStr, listTy TStr), fieldsImpl
     "splitOnce", TFun(TStr, TFun(TStr, TTuple [ TStr; TStr ])), splitOnceImpl
     "trySplitOnce", TFun(TStr, TFun(TStr, TNamed("Option", [ TTuple [ TStr; TStr ] ]))), trySplitOnceImpl
     "rsplitOnce", TFun(TStr, TFun(TStr, TTuple [ TStr; TStr ])), rsplitOnceImpl
@@ -5729,14 +5729,13 @@ let private overwriteKeepingBom (r: string) (lines: Value seq) : unit =
 let private fileMembers: (string * Ty * Value) list = [
     "read",
     TFun(TStr, listTy TStr),
-    lists 1
-    <| VBuiltin(fun v ->
+    VBuiltin(fun v ->
         match v with
         | VStr path ->
             let r = Session.resolveFs path
             PlanMode.checkRead "File.read" r
             readGuard "File.read" r
-            VSeq(ioGuarded "File.read" r (fun () -> readLinesShared r) |> Seq.map VStr)
+            VSeq(ioGuarded "File.read" r (fun () -> readLinesShared r) |> Array.map VStr)
         | v -> unreachable $"the checker rejects 'File.read' on {formatValue v}")
     // the polling reader of an append-only file [D:file-readfrom]: eager
     // like File.read, so `next` is exact when the call returns
@@ -6276,8 +6275,7 @@ let private dirMembers: (string * Ty * Value) list = [
     "deleteAll", TFun(TStr, TUnit), fsStr1 "Dir.deleteAll" "DeleteTree" requireDirIn doDirDeleteAll
     "list",
     TFun(TStr, listTy TStr),
-    lists 1
-    <| VBuiltin(fun v ->
+    VBuiltin(fun v ->
         match v with
         | VStr p ->
             let r = Session.resolveFs p
@@ -6293,8 +6291,8 @@ let private dirMembers: (string * Ty * Value) list = [
                 ioGuarded "Dir.list" r (fun () ->
                     System.IO.Directory.EnumerateFileSystemEntries r
                     |> Seq.sortWith CodePoints.compare
-                    |> List.ofSeq)
-                |> Seq.map VStr
+                    |> Array.ofSeq)
+                |> Array.map VStr
             )
         | v -> unreachable $"the checker rejects 'Dir.list' on {formatValue v}")
     "stat",
@@ -8199,9 +8197,14 @@ let private mapMembers: (string * Ty * Value) list = [
         | v -> unreachable $"the checker rejects 'Map.ofPairs' on {formatValue v}")
     "pairs",
     TFun(mapTy tA, listTy (TTuple [ tK; tA ])),
-    lists 1 (VBuiltin(fun v -> (asMap "Map.pairs" v) |> Seq.map (fun kv -> VTuple [ kv.Key; kv.Value ]) |> VSeq))
-    "keys", TFun(mapTy tA, listTy tK), lists 1 (VBuiltin(fun v -> (asMap "Map.keys" v) |> Seq.map _.Key |> VSeq))
-    "values", TFun(mapTy tA, listTy tA), lists 1 (VBuiltin(fun v -> (asMap "Map.values" v) |> Seq.map _.Value |> VSeq))
+    VBuiltin(fun v ->
+        VSeq(
+            asMap "Map.pairs" v
+            |> Seq.map (fun kv -> VTuple [ kv.Key; kv.Value ])
+            |> Seq.toArray
+        ))
+    "keys", TFun(mapTy tA, listTy tK), VBuiltin(fun v -> VSeq(asMap "Map.keys" v |> Seq.map _.Key |> Seq.toArray))
+    "values", TFun(mapTy tA, listTy tA), VBuiltin(fun v -> VSeq(asMap "Map.values" v |> Seq.map _.Value |> Seq.toArray))
     "get",
     TFun(tK, TFun(mapTy tA, tA)),
     VBuiltin(fun k ->
