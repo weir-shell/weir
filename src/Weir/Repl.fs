@@ -911,10 +911,10 @@ let noteCommandSeq (name: string) (te: Check.TypedExpr) (v: Eval.Value) =
 /// command-backed one never reaches the echo [D:repl-let-echo-lazy].
 /// Display only, tty-only — the piped meta bytes are pinned surface and
 /// never carry it.
-let letSeqState (v: Eval.Value) : string option =
-    match v with
-    | Eval.VSeq items when (Eval.forcedItems items).IsSome -> Some "frozen"
-    | _ -> None
+let letSeqState (_: Eval.Value) : string option =
+    // a materialized binding's type reads `list<…>` [D:list-type]; the
+    // meta has nothing to add
+    None
 
 /// the echo of a command-backed `let`: the type and how to run it, never
 /// the enumeration (a `let` binds, as in a script) [D:repl-let-echo-lazy]

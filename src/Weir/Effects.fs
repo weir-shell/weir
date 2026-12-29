@@ -112,11 +112,14 @@ let libraryDesugars: (string * string * string) list = [
     // `pfor` [D:pfor]
     "|seqPiter", "Seq", "piter"
     "|seqMap", "Seq", "map"
-    "|seqFreeze", "Seq", "freeze"
+    "|seqToList", "Seq", "toList"
     "|seqAppend", "Seq", "append"
     // `$*xs` [D:join-splice]
     "|strJoin", "Str", "join"
     "|seqRange", "Seq", "range"
+    // `[a..b]` [D:list-type]: classified as the range it is; its value is
+    // the list (Builtins.internalAliases)
+    "|listRange", "Seq", "range"
     "|seqItem", "Seq", "item"
     // `xs[^n]` [D:range-slicing]: classified as Seq.item; its value is
     // the from-end twin (Builtins.internalAliases)

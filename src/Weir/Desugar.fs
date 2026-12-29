@@ -274,12 +274,30 @@ let indexDesugar (target: Expr) (idx: Expr) (endPos: Pos) : Expr =
 let fromEndIndexDesugar (target: Expr) (idx: Expr) (endPos: Pos) : Expr =
     itemDesugar "|seqItemFromEnd" target idx endPos
 
-// [a..s..b] is pure sugar for Seq.range a s b; [a; b; c] stays an eager list.
+// [a..s..b] is a list, as every bracket form is [D:list-type]: the
+// range's elements, in memory. `Seq.range a s b` is the lazy spelling.
 let rangeExpr (span: Span) (start: Expr) (step: Expr) (stop: Expr) : Expr =
-    let rangeFn = { Kind = EVar "|seqRange"; Span = span }
+    let rangeFn = { Kind = EVar "|listRange"; Span = span }
 
     let app f a = { Kind = EApp(f, a); Span = span }
     app (app (app rangeFn start) step) stop
+
+// a bracket range that is only walked — a `for` source, a comprehension's
+// — needs no list first: its lazy twin gives the same elements
+let walkedSource (source: Expr) : Expr =
+    match source.Kind with
+    | EApp({
+               Kind = EApp({
+                               Kind = EApp({ Kind = EVar "|listRange" } as head, start)
+                           } as inner,
+                           step)
+           } as outer,
+           stop) ->
+        let head = { head with Kind = EVar "|seqRange" }
+        let inner = { inner with Kind = EApp(head, start) }
+        let outer = { outer with Kind = EApp(inner, step) }
+        { source with Kind = EApp(outer, stop) }
+    | _ -> source
 
 // a typed `~` is the home directory [D:tilde]: an unquoted word-leading
 // `~` or `~/…` in a command line desugars to the run-time home plus the

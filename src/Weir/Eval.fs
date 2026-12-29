@@ -660,6 +660,7 @@ module Monitor =
     let private head (ty: Ty) : string =
         match ty with
         | TFun _ -> "fun"
+        | TSeqK(_, k) when isDataKind k -> "list"
         | TSeq _ -> "seq"
         | TTuple es -> $"tuple{es.Length}"
         | TNamed(n, _) -> n
@@ -699,7 +700,17 @@ module Monitor =
             | TUuid, VUuid _
             | TSize, VSize _
             | TBytes, VBytes _
-            | TSecret, VSecret _
+            | TSecret, VSecret _ -> Fits
+            // a list is in memory [D:list-type]: a lazy sequence under a
+            // list's type is a value that does not fit its node
+            | TSeqK(_, k), VSeq items when
+                isDataKind k
+                && (match box items with
+                    | :? (Value list)
+                    | :? System.Collections.Generic.ICollection<Value> -> false
+                    | _ -> true)
+                ->
+                Bad "a lazy seq"
             | TSeq _, VSeq _
             | TFun _, (VClosure _ | VClosurePat _ | VBuiltin _)
             | TNamed("Map", _), VMap _
@@ -893,6 +904,7 @@ module Monitor =
                 | TSeq elem, VSeq items ->
                     match box items with
                     | :? (Value list) as l -> probeFrozen te elem l
+                    | :? (Value[]) as a when a.Length <= 4096 -> probeFrozen te elem (List.ofArray a)
                     | _ -> ()
                 | _ -> ()
             with _ ->
@@ -2371,7 +2383,7 @@ let procTailLine (h: ProcHandle) : string =
 
 // the echo rule [D:echo-rule]: a forced seq echoes in full (the user
 // forced it; the ceiling is their own scrollback); an unforced one
-// shows the first N and names Seq.freeze — the lever that works and
+// shows the first N and names Seq.toList — the lever that works and
 // renders identically. Forced-ness is the materialized-collection
 // probe; the REPL's map-key completion peeks through the same probe,
 // so echo and completion agree about what "forced" means
@@ -2385,7 +2397,7 @@ let forcedItems (items: seq<Value>) : Value list option =
 /// the footer names the cap in effect [D:echo-cap] — a hardcoded
 /// count beside a configurable cap could misstate it
 let unforcedHint (cap: int) =
-    $"first {cap} of an unforced seq — Seq.freeze to echo everything"
+    $"first {cap} of an unforced seq — Seq.toList to echo everything"
 
 // the -e echo cap [D:echo-cap-100]: the REPL's default (100) — one cap
 // everywhere, so `-e` echoes as the REPL does and `#echo` tells the truth

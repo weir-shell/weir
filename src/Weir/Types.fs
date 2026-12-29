@@ -992,26 +992,32 @@ type Ty =
     // plain string) — flow control at the boundaries weir owns
     | TSecret
     | TFun of domain: Ty * codomain: Ty
-    // SPIKE [list-kind]: a sequence carries its kind — data, lazy, or a
-    // variable — so `list<'a>` and `seq<'a>` are one constructor
+    // one constructor for both sequence types [D:list-type]: the kind
+    // is `TData` (a list: materialized), `TLazy` (a seq that may be
+    // lazy) or a variable, so `list<'a>` is `seq<'a>` with its kind
+    // known and a function over sequences can keep whichever it is given
     | TSeqK of element: Ty * kind: Ty
+    // the two kind constants — they appear in a TSeqK's kind slot only
+    | TData
+    | TLazy
     | TTuple of elements: Ty list // arity 2+ [D:tuples-reversal]
     | TNamed of name: string * args: Ty list
     | TVar of name: string
     | TRowVar of name: string * fields: (string * Ty) list
 
-// SPIKE [list-kind]: the two kind constants, and the names a kind
-// variable carries ("d!" was born data — a literal, a freeze — and
-// reads as a list until it meets a lazy sequence)
-let kLazy: Ty = TNamed("lazy!", [])
-let kData: Ty = TNamed("data!", [])
+// a kind variable's name [D:list-type]: "d!" was born data (a literal,
+// a `Seq.toList`) and reads as a list until it meets a lazy sequence;
+// "k!" is a parameter's, the caller's to decide. The name is display
+// only — unification treats both as plain variables
+let kLazy: Ty = TLazy
+let kData: Ty = TData
 
 let isKindVar (v: string) : bool =
     v.StartsWith "k!" || v.StartsWith "d!"
 
 let isDataKind (k: Ty) : bool =
     match k with
-    | TNamed("data!", []) -> true
+    | TData -> true
     | TVar v -> v.StartsWith "d!"
     | _ -> false
 
@@ -1081,7 +1087,7 @@ let scalarTypes: Map<string, Ty> =
 /// every built-in name a type position takes: the scalars, `int` and
 /// `seq<…>` (their own grammar arms), and `Map<…>` (a named type)
 let builtinTypeNames: string list =
-    [ "int"; "seq"; "Map" ] @ (Map.keys scalarTypes |> List.ofSeq)
+    [ "int"; "seq"; "list"; "Map" ] @ (Map.keys scalarTypes |> List.ofSeq)
 
 /// the most arrows one function type takes [D:arrow-chain-bound]
 let maxTypeArrows = 256
@@ -1125,6 +1131,9 @@ let formatTy (ty: Ty) : string =
         | TStr -> add "string"
         | TBool -> add "bool"
         | TUnit -> add "unit"
+        // a kind is read through its sequence, never alone
+        | TData
+        | TLazy -> ()
         | TFun(domain, codomain) ->
             (match domain with
              | TFun _ ->
@@ -1440,7 +1449,9 @@ let rec tyVars (ty: Ty) : Set<string> =
     | TUuid
     | TSize
     | TBytes
-    | TSecret -> Set.empty
+    | TSecret
+    | TData
+    | TLazy -> Set.empty
 
 // The closed class family [D:inferred-type-classes] — fully erased
 // after checking: a constraint never reaches the value domain.

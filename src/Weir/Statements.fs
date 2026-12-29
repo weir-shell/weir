@@ -204,7 +204,7 @@ and ImportLoader = string -> Span -> string option -> Result<LoadedModule, Impor
 let selfMembers: Map<string, Scheme> =
     Map [
         "pid", generalize TInt
-        "args", generalize (TSeq TStr)
+        "args", generalize (TSeqK(TStr, TData))
         "stdin", generalize (TSeq TStr)
         // scriptPath = the file's own path (a module sees its own);
         // entryPath = the invoked script's, a process fact like args/stdin
@@ -271,7 +271,7 @@ let internal baseEnvs (scriptArgs: string list) (scriptPath: string) =
             Seq.delay (fun () ->
                 if System.Threading.Interlocked.CompareExchange(&consumed.contents, 1, 0) <> 0 then
                     failwith
-                        "Self.stdin is a live stream and was already consumed — bind ONE enumeration (let lines = Self.stdin |> Seq.freeze), or read a line per interaction with `Self.prompt`"
+                        "Self.stdin is a live stream and was already consumed — bind ONE enumeration (let lines = Self.stdin |> Seq.toList), or read a line per interaction with `Self.prompt`"
 
                 // weir's one stdin reader [D:stdin-reader]
                 seq {
@@ -2376,7 +2376,7 @@ type ReenumTracker() =
                 // a block-local binder has no clean one-line source to
                 // ride the repair — the generic spelling instead
                 if not (info.ContainsKey id) then
-                    info[id] <- (cmd, "add '|> Seq.freeze' at the binding")
+                    info[id] <- (cmd, "add '|> Seq.toList' at the binding")
 
                 counts[id] <- 0
             | Check.ReenumUse(id, name, note, span) ->
@@ -2422,9 +2422,9 @@ type ReenumTracker() =
 
                  let repair =
                      if src.StartsWith "let " && not (src |> Seq.exists System.Char.IsControl) then
-                         $"{src} |> Seq.freeze"
+                         $"{src} |> Seq.toList"
                      else
-                         "add '|> Seq.freeze' at the binding"
+                         "add '|> Seq.toList' at the binding"
 
                  info[id] <- (cmd, repair)
              | _ -> ())

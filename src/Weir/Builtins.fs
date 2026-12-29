@@ -563,39 +563,23 @@ let private stageCalling (fnOf: unit -> Value) (k: Value -> Value -> Step) : Sta
 let private stagedCalling (f: Value) (items: seq<Value>) (k: Value -> Value -> Step) : Value =
     stagedWith true items (fun () -> stageCalling (fun () -> f) k)
 
-// SPIKE [list-kind]: a transformer keeps the kind — over materialized
-// input it runs now and returns an array; over a lazy one it stays lazy
-let private isMaterialized (items: seq<Value>) : bool =
-    match items with
-    | :? (Value list) -> true
-    | :? System.Collections.Generic.ICollection<Value> -> true
-    | _ -> false
-
-let private whereLazy (pred: Value) (items: seq<Value>) : Value =
-    if maySuspend pred then
-        stagedCalling pred items (fun item r ->
-            match r with
-            | VBool true -> Emit item
-            | VBool false -> Skip
-            | v -> unreachable $"the checker rejects a non-bool predicate result: {formatValue v}")
-    else
-        staged items (fun () ->
-            stage (fun item ->
-                match apply pred item with
-                | VBool true -> Emit item
-                | VBool false -> Skip
-                | v -> unreachable $"the checker rejects a non-bool predicate result: {formatValue v}"))
-
-let private nowIfData (items: seq<Value>) (v: Value) : Value =
-    match v with
-    | VSeq l when isMaterialized items -> VSeq(Seq.toArray l :> seq<Value>)
-    | v -> v
-
 let private whereImpl: Value =
     VBuiltin(fun pred ->
         VBuiltin(fun s ->
             match s with
-            | VSeq items -> nowIfData items (whereLazy pred items)
+            | VSeq items when maySuspend pred ->
+                stagedCalling pred items (fun item r ->
+                    match r with
+                    | VBool true -> Emit item
+                    | VBool false -> Skip
+                    | v -> unreachable $"the checker rejects a non-bool predicate result: {formatValue v}")
+            | VSeq items ->
+                staged items (fun () ->
+                    stage (fun item ->
+                        match apply pred item with
+                        | VBool true -> Emit item
+                        | VBool false -> Skip
+                        | v -> unreachable $"the checker rejects a non-bool predicate result: {formatValue v}"))
             | v -> unreachable $"the checker rejects 'where' on {formatValue v}"))
 
 let private truncateImpl: Value =
@@ -618,17 +602,12 @@ let private truncateImpl: Value =
                             if taken.Value >= n then EmitStop x else Emit x))
             | _ -> unreachable "the checker rejects truncation on these arguments"))
 
-let private mapLazy (f: Value) (items: seq<Value>) : Value =
-    if maySuspend f then
-        stagedCalling f items (fun _ r -> Emit r)
-    else
-        staged items (fun () -> stage (fun x -> Emit(apply f x)))
-
 let private mapImpl: Value =
     VBuiltin(fun f ->
         VBuiltin(fun s ->
             match s with
-            | VSeq items -> nowIfData items (mapLazy f items)
+            | VSeq items when maySuspend f -> stagedCalling f items (fun _ r -> Emit r)
+            | VSeq items -> staged items (fun () -> stage (fun x -> Emit(apply f x)))
             | v -> unreachable $"the checker rejects 'map' on {formatValue v}"))
 
 // the match-or-skip member [D:seq-choose]: lazy, constraint-free
@@ -762,7 +741,7 @@ let private windowedImpl: Value =
                     VSeq(
                         items
                         |> Seq.windowed (toIntArg "windowed" Amount n)
-                        |> Seq.map (fun w -> VSeq(Seq.ofArray w))
+                        |> Seq.map (fun w -> VSeq(w :> seq<Value>))
                     )
             | _ -> unreachable "the checker rejects 'windowed' on these arguments"))
 
@@ -809,12 +788,33 @@ let private tryLastImpl: Value =
             | None -> VUnion("None", None)
         | v -> unreachable $"the checker rejects 'tryLast' on {formatValue v}")
 
+// what "a list" is at run time [D:list-type]: a sequence already in
+// memory — an F# list (a literal) or a collection (an array, mostly)
+let private isMaterialized (items: seq<Value>) : bool =
+    match items with
+    | :? (Value list) -> true
+    | :? System.Collections.Generic.ICollection<Value> -> true
+    | _ -> false
+
 let private toListImpl: Value =
     VBuiltin(fun v ->
         match v with
+        // an array already is the snapshot
+        | VSeq(:? (Value[])) -> v
         // an array, so the snapshot indexes in O(1) [D:seq-index-o1]
         | VSeq items -> VSeq(Seq.toArray items :> seq<Value>)
-        | v -> unreachable $"the checker rejects 'freeze' on {formatValue v}")
+        | v -> unreachable $"the checker rejects 'toList' on {formatValue v}")
+
+// the other door [D:list-type]: a lazy view of a list, for a pipeline
+// that should stop early instead of running over every element
+let private ofListImpl: Value =
+    VBuiltin(fun v ->
+        match v with
+        | VSeq items -> VSeq(Seq.delay (fun () -> items))
+        | v -> unreachable $"the checker rejects 'ofList' on {formatValue v}")
+
+/// a result or a field that is a list whatever went in [D:list-type]
+let private listTy (element: Ty) : Ty = TSeqK(element, TData)
 
 let completedDef: RecordDef = {
     Name = "Completed"
@@ -825,8 +825,8 @@ let completedDef: RecordDef = {
     Fields = [
         "ok", TBool
         "exitCode", TInt
-        "stdout", TSeq TStr
-        "stderr", TSeq TStr
+        "stdout", listTy TStr
+        "stderr", listTy TStr
         "elapsed", TDur
     ]
     Attrs = Map [ "elapsed", [ "Millis", None ] ]
@@ -1335,7 +1335,7 @@ let private codePointsOf (s: string) : int[] =
 // `**` cross-segment, `?`, `[abc]`/`[!abc]`), bash's laws: `*` never
 // matches dotfiles (a `.`-leading segment does); sorted per level
 // (deterministic output); lazy against the cwd at enumeration (the
-// cd seam — `|> Seq.freeze` pins the answer now); `**` does not
+// cd seam — `|> Seq.toList` pins the answer now); `**` does not
 // traverse symlinked dirs (bash ≥4.3 globstar parity — loop-immune;
 // explicit segments still follow links); unreadable dirs skipped (a
 // pattern is discovery, not assertion); no matches = the empty seq.
@@ -2207,6 +2207,58 @@ let private lengthSuspended (flow: Flow) (items: seq<Value>) : Task<Value> =
         VInt n
     )
 
+// ---- the kind a sequence function gives back [D:list-type] --------------
+// "a list in, a list out": when every sequence a transformer reads is
+// materialized its result is pulled now, into an array; given a lazy one
+// it is the lazy form untouched. The type says the same thing with one
+// kind variable shared between the sequences it reads and its result.
+
+let private isList (v: Value) : bool =
+    match v with
+    | VSeq items -> isMaterialized items
+    | _ -> false
+
+let private pulledNow (v: Value) : Value =
+    match v with
+    | VSeq items when not (isMaterialized items) -> VSeq(Seq.toArray items :> seq<Value>)
+    | v -> v
+
+/// `ready args`: every sequence the member reads is a list
+let private keepsWhen (arity: int) (ready: Value list -> bool) (lazyForm: Value) : Value =
+    let run (args: Value list) : Value = args |> List.fold apply lazyForm
+
+    let rec take (left: int) (got: Value list) : Value =
+        VBuiltin(fun v ->
+            let got = v :: got
+
+            if left = 1 then
+                let args = List.rev got
+                let r = run args
+                if ready args then pulledNow r else r
+            else
+                take (left - 1) got)
+
+    let b = take arity []
+
+    // a function that waits is awaited on the flow, not blocked on
+    registerAsyncN b arity (fun flow args ->
+        if ready args then
+            match run args with
+            | VSeq items when seqSusp items -> drainedSuspended flow items id
+            | _ -> null
+        else
+            null)
+
+    b
+
+/// the sequence arguments sit at `seqArgs`
+let private keeps (arity: int) (seqArgs: int list) (lazyForm: Value) : Value =
+    keepsWhen arity (fun args -> seqArgs |> List.forall (fun i -> isList (List.item i args))) lazyForm
+
+/// a member whose result is a list whatever it reads
+let private lists (arity: int) (lazyForm: Value) : Value =
+    keepsWhen arity (fun _ -> true) lazyForm
+
 let private drainValue (flow: Flow) (items: seq<Value>) : Task<Value> =
     Microsoft.FSharp.Core.CompilerServices.StateMachineHelpers.__runtimeAsyncReturn (
         let all = awaitFrame flow (drainSuspended flow items)
@@ -2233,22 +2285,6 @@ do
     registerAsyncN seqLengthImpl 1 (fun flow args ->
         match args with
         | [ VSeq items ] when seqSusp items && (knownCount items).IsNone -> lengthSuspended flow items
-        | _ -> null)
-
-    registerAsyncN mapImpl 2 (fun flow args ->
-        match args with
-        | [ f; VSeq items ] when isMaterialized items && maySuspend f ->
-            (match mapLazy f items with
-             | VSeq l -> drainedSuspended flow l id
-             | _ -> null)
-        | _ -> null)
-
-    registerAsyncN whereImpl 2 (fun flow args ->
-        match args with
-        | [ pred; VSeq items ] when isMaterialized items && maySuspend pred ->
-            (match whereLazy pred items with
-             | VSeq l -> drainedSuspended flow l id
-             | _ -> null)
         | _ -> null)
 
     registerAsyncN toListImpl 1 (fun flow args ->
@@ -3607,16 +3643,58 @@ do
                 apply (apply containsImpl needle) got)
         | _ -> null)
 
+// the kind a transformer keeps [D:list-type]: one variable shared by the
+// sequences it reads and its result — `kept` on both sides of the arrow —
+// so a list gives a list and a seq gives a seq
+let private tKind = TVar "k!"
+let private kept (element: Ty) : Ty = TSeqK(element, tKind)
+// collect is map then concat: over a list the function runs now on every
+// element, and the result is a list when every sequence it gave is one
+let private collectKeeps: Value =
+    let finish (parts: Value) : Value =
+        match parts with
+        | VSeq inner when inner |> Seq.forall isList -> pulledNow (apply concatImpl parts)
+        | parts -> apply concatImpl parts
+
+    let b =
+        VBuiltin(fun f ->
+            VBuiltin(fun s ->
+                if isList s then
+                    finish (pulledNow (apply (apply mapImpl f) s))
+                else
+                    apply (apply collectImpl f) s))
+
+    registerAsyncN b 2 (fun flow args ->
+        match args with
+        | [ f; VSeq items ] when isMaterialized items && maySuspend f ->
+            match apply (apply mapImpl f) (VSeq items) with
+            | VSeq mapped -> drainedSuspended flow mapped finish
+            | _ -> null
+        | _ -> null)
+
+    b
+
+// concat reads the outer sequence and each one in it
+let private concatKeeps: Value =
+    keepsWhen
+        1
+        (fun args ->
+            match args with
+            | [ VSeq outer ] -> isMaterialized outer && outer |> Seq.forall isList
+            | _ -> false)
+        concatImpl
+
 let private seqMembers: (string * Ty * Value) list = [
-    // SPIKE [list-kind]: the two kind-keeping transformers
-    "map", TFun(TFun(tA, tB), TFun(TSeqK(tA, TVar "k!"), TSeqK(tB, TVar "k!"))), mapImpl
-    "where", TFun(TFun(tA, TBool), TFun(TSeqK(tA, TVar "k!"), TSeqK(tA, TVar "k!"))), whereImpl
-    "take", TFun(TInt, TFun(TSeq tA, TSeq tA)), truncateImpl
+    "map", TFun(TFun(tA, tB), TFun(kept tA, kept tB)), keeps 2 [ 1 ] mapImpl
+    "where", TFun(TFun(tA, TBool), TFun(kept tA, kept tA)), keeps 2 [ 1 ] whereImpl
+    "take", TFun(TInt, TFun(kept tA, kept tA)), keeps 2 [ 1 ] truncateImpl
     "head", TFun(TSeq tA, tA), headImpl
     "exactlyOne", TFun(TSeq tA, tA), exactlyOneImpl
     "tryExactlyOne", TFun(TSeq tA, TNamed("Option", [ tA ])), tryExactlyOneImpl
     "sum", TFun(seqInt, TInt), sumImpl
-    "freeze", TFun(TSeq tA, TSeqK(tA, TVar "d!")), toListImpl
+    // the two doors between the kinds [D:list-type]
+    "toList", TFun(TSeq tA, listTy tA), toListImpl
+    "ofList", TFun(TSeq tA, TSeq tA), ofListImpl
     "tryHead", TFun(TSeq tA, TNamed("Option", [ tA ])), tryHeadImpl
     "tryFind", TFun(TFun(tA, TBool), TFun(TSeq tA, TNamed("Option", [ tA ]))), tryFindImpl
     "isEmpty", TFun(TSeq tA, TBool), isEmptyImpl
@@ -3624,60 +3702,61 @@ let private seqMembers: (string * Ty * Value) list = [
     // fold [D:seq-fold]: strict (an infinite source does not
     // return); state-first folder; constraint-free by construction
     "fold", TFun(TFun(tA, TFun(tB, tA)), TFun(tA, TFun(TSeq tB, tA))), foldImpl
-    "choose", TFun(TFun(tA, TNamed("Option", [ tB ])), TFun(TSeq tA, TSeq tB)), chooseImpl
-    "append", TFun(TSeq tA, TFun(TSeq tA, TSeq tA)), appendImpl
-    "sortBy", TFun(TFun(tA, tB), TFun(TSeq tA, TSeq tA)), sortByImpl
-    "sortByDescending", TFun(TFun(tA, tB), TFun(TSeq tA, TSeq tA)), sortByDescImpl
+    "choose", TFun(TFun(tA, TNamed("Option", [ tB ])), TFun(kept tA, kept tB)), keeps 2 [ 1 ] chooseImpl
+    // two sequences read: a list only when both are
+    "append", TFun(kept tA, TFun(kept tA, kept tA)), keeps 2 [ 0; 1 ] appendImpl
+    "sortBy", TFun(TFun(tA, tB), TFun(kept tA, kept tA)), keeps 2 [ 1 ] sortByImpl
+    "sortByDescending", TFun(TFun(tA, tB), TFun(kept tA, kept tA)), keeps 2 [ 1 ] sortByDescImpl
     "iter", TFun(TFun(tA, TUnit), TFun(TSeq tA, TUnit)), iterImpl
-    "pmap", TFun(TFun(tA, tB), TFun(TSeq tA, TSeq tB)), pmapImpl
+    "pmap", TFun(TFun(tA, tB), TFun(kept tA, kept tB)), keeps 2 [ 1 ] pmapImpl
     "piter", TFun(TFun(tA, TUnit), TFun(TSeq tA, TUnit)), piterImpl
-    "pmapWith", TFun(TInt, TFun(TFun(tA, tB), TFun(TSeq tA, TSeq tB))), pmapWithImpl
+    "pmapWith", TFun(TInt, TFun(TFun(tA, tB), TFun(kept tA, kept tB))), keeps 3 [ 2 ] pmapWithImpl
     "pfirst", TFun(TFun(tA, tB), TFun(TSeq tA, tB)), pfirstImpl
     "pfirstWith", TFun(TInt, TFun(TFun(tA, tB), TFun(TSeq tA, tB))), pfirstWithImpl
     "piterWith", TFun(TInt, TFun(TFun(tA, TUnit), TFun(TSeq tA, TUnit))), piterWithImpl
     "range", TFun(TInt, TFun(TInt, TFun(TInt, seqInt))), rangeImpl
-    "windowed", TFun(TInt, TFun(TSeq tA, TSeq(TSeq tA))), windowedImpl
+    "windowed", TFun(TInt, TFun(kept tA, kept (listTy tA))), keeps 2 [ 1 ] windowedImpl
     "last", TFun(TSeq tA, tA), lastImpl
     "tryLast", TFun(TSeq tA, TNamed("Option", [ tA ])), tryLastImpl
-    "pairwise", TFun(TSeq tA, TSeq(TTuple [ tA; tA ])), pairwiseImpl
-    "zip", TFun(TSeq tA, TFun(TSeq tB, TSeq(TTuple [ tA; tB ]))), zipImpl
+    "pairwise", TFun(kept tA, kept (TTuple [ tA; tA ])), keeps 1 [ 0 ] pairwiseImpl
+    "zip", TFun(kept tA, TFun(kept tB, kept (TTuple [ tA; tB ]))), keeps 2 [ 0; 1 ] zipImpl
     "exists", TFun(TFun(tA, TBool), TFun(TSeq tA, TBool)), existsImpl
     "forall", TFun(TFun(tA, TBool), TFun(TSeq tA, TBool)), forallImpl
     "item", TFun(TInt, TFun(TSeq tA, tA)), itemImpl
     "tryItem", TFun(TInt, TFun(TSeq tA, TNamed("Option", [ tA ]))), tryItemImpl
-    "skip", TFun(TInt, TFun(TSeq tA, TSeq tA)), skipImpl
+    "skip", TFun(TInt, TFun(kept tA, kept tA)), keeps 2 [ 1 ] skipImpl
     "contains", TFun(tA, TFun(TSeq tA, TBool)), containsImpl
     "equal", TFun(TSeq tA, TFun(TSeq tA, TBool)), seqEqualImpl
-    "distinct", TFun(TSeq tA, TSeq tA), distinctImpl
+    "distinct", TFun(kept tA, kept tA), keeps 1 [ 0 ] distinctImpl
     // pairs, F#'s own shape [D:groupby-pairs] — countBy/zip/pairwise
     // already speak tuples; the record was the lone deviation
-    "groupBy", TFun(TFun(tA, tB), TFun(TSeq tA, TSeq(TTuple [ tB; TSeq tA ]))), groupByImpl
+    "groupBy", TFun(TFun(tA, tB), TFun(kept tA, kept (TTuple [ tB; listTy tA ]))), keeps 2 [ 1 ] groupByImpl
     // ---- the Seq-gaps cohort [D:seq-gaps] ----------------------
-    "collect", TFun(TFun(tA, TSeq tB), TFun(TSeq tA, TSeq tB)), collectImpl
-    "concat", TFun(TSeq(TSeq tA), TSeq tA), concatImpl
+    "collect", TFun(TFun(tA, kept tB), TFun(kept tA, kept tB)), collectKeeps
+    "concat", TFun(kept (kept tA), kept tA), concatKeeps
     "find", TFun(TFun(tA, TBool), TFun(TSeq tA, tA)), findImpl
-    "indexed", TFun(TSeq tA, TSeq(TTuple [ TInt; tA ])), indexedImpl
-    "rev", TFun(TSeq tA, TSeq tA), revImpl
-    "chunkBySize", TFun(TInt, TFun(TSeq tA, TSeq(TSeq tA))), chunkImpl
-    "splitWhen", TFun(TFun(tA, TBool), TFun(TSeq tA, TSeq(TSeq tA))), splitWhenImpl
-    "takeWhile", TFun(TFun(tA, TBool), TFun(TSeq tA, TSeq tA)), takeWhileImpl
-    "skipWhile", TFun(TFun(tA, TBool), TFun(TSeq tA, TSeq tA)), skipWhileImpl
-    "countBy", TFun(TFun(tA, tB), TFun(TSeq tA, TSeq(TTuple [ tB; TInt ]))), countByImpl
-    "distinctBy", TFun(TFun(tA, tB), TFun(TSeq tA, TSeq tA)), distinctByImpl
+    "indexed", TFun(kept tA, kept (TTuple [ TInt; tA ])), keeps 1 [ 0 ] indexedImpl
+    "rev", TFun(kept tA, kept tA), keeps 1 [ 0 ] revImpl
+    "chunkBySize", TFun(TInt, TFun(kept tA, kept (listTy tA))), keeps 2 [ 1 ] chunkImpl
+    "splitWhen", TFun(TFun(tA, TBool), TFun(kept tA, kept (listTy tA))), keeps 2 [ 1 ] splitWhenImpl
+    "takeWhile", TFun(TFun(tA, TBool), TFun(kept tA, kept tA)), keeps 2 [ 1 ] takeWhileImpl
+    "skipWhile", TFun(TFun(tA, TBool), TFun(kept tA, kept tA)), keeps 2 [ 1 ] skipWhileImpl
+    "countBy", TFun(TFun(tA, tB), TFun(kept tA, kept (TTuple [ tB; TInt ]))), keeps 2 [ 1 ] countByImpl
+    "distinctBy", TFun(TFun(tA, tB), TFun(kept tA, kept tA)), keeps 2 [ 1 ] distinctByImpl
     "reduce", TFun(TFun(tA, TFun(tA, tA)), TFun(TSeq tA, tA)), reduceImpl
     "tryReduce", TFun(TFun(tA, TFun(tA, tA)), TFun(TSeq tA, TNamed("Option", [ tA ]))), tryReduceImpl
-    "scan", TFun(TFun(tA, TFun(tB, tA)), TFun(tA, TFun(TSeq tB, TSeq tA))), scanImpl
+    "scan", TFun(TFun(tA, TFun(tB, tA)), TFun(tA, TFun(kept tB, kept tA))), keeps 3 [ 2 ] scanImpl
     "tryPick", TFun(TFun(tA, TNamed("Option", [ tB ])), TFun(TSeq tA, TNamed("Option", [ tB ]))), tryPickImpl
     "pick", TFun(TFun(tA, TNamed("Option", [ tB ])), TFun(TSeq tA, tB)), pickImpl
-    "except", TFun(TSeq tA, TFun(TSeq tA, TSeq tA)), exceptImpl
-    "replicate", TFun(TInt, TFun(tA, TSeq tA)), replicateImpl
+    "except", TFun(kept tA, TFun(kept tA, kept tA)), keeps 2 [ 0; 1 ] exceptImpl
+    "replicate", TFun(TInt, TFun(tA, listTy tA)), lists 2 replicateImpl
     "initInfinite", TFun(TFun(TInt, tA), TSeq tA), initInfiniteImpl
     "max", TFun(TSeq tA, tA), folds carryWhole (extremumImpl "max" (fun c -> c > 0))
     "min", TFun(TSeq tA, tA), folds carryWhole (extremumImpl "min" (fun c -> c < 0))
     "maxBy", TFun(TFun(tA, tB), TFun(TSeq tA, tA)), extremumByImpl "maxBy" (fun c -> c > 0)
     "minBy", TFun(TFun(tA, tB), TFun(TSeq tA, tA)), extremumByImpl "minBy" (fun c -> c < 0)
-    "sort", TFun(TSeq tA, TSeq tA), sortPlainImpl "sort" false
-    "sortDescending", TFun(TSeq tA, TSeq tA), sortPlainImpl "sortDescending" true
+    "sort", TFun(kept tA, kept tA), keeps 1 [ 0 ] (sortPlainImpl "sort" false)
+    "sortDescending", TFun(kept tA, kept tA), keeps 1 [ 0 ] (sortPlainImpl "sortDescending" true)
     "average", TFun(seqInt, TFloat), averageImpl
 ]
 
@@ -4236,8 +4315,8 @@ let private strMembers: (string * Ty * Value) list = [
     "trimEnd", TFun(TStr, TStr), str1 "trimEnd" (fun s -> s.TrimEnd())
     "toLower", TFun(TStr, TStr), str1 "toLower" (fun s -> s.ToLowerInvariant())
     "toUpper", TFun(TStr, TStr), str1 "toUpper" (fun s -> s.ToUpperInvariant())
-    "split", TFun(TStr, TFun(TStr, TSeq TStr)), splitImpl
-    "fields", TFun(TStr, TSeq TStr), fieldsImpl
+    "split", TFun(TStr, TFun(TStr, listTy TStr)), lists 2 splitImpl
+    "fields", TFun(TStr, listTy TStr), lists 1 fieldsImpl
     "splitOnce", TFun(TStr, TFun(TStr, TTuple [ TStr; TStr ])), splitOnceImpl
     "trySplitOnce", TFun(TStr, TFun(TStr, TNamed("Option", [ TTuple [ TStr; TStr ] ]))), trySplitOnceImpl
     "rsplitOnce", TFun(TStr, TFun(TStr, TTuple [ TStr; TStr ])), rsplitOnceImpl
@@ -4328,9 +4407,9 @@ let private strMembers: (string * Ty * Value) list = [
         | v -> unreachable $"the checker rejects 'Str.tryFromUtf8' on {formatValue v}")
     "tryIndexOf", TFun(TStr, TFun(TStr, TNamed("Option", [ TInt ]))), tryIndexOfImpl
     "isMatch", TFun(TStr, TFun(TStr, TBool)), isMatchImpl
-    "rmatch", TFun(TStr, TFun(TStr, TNamed("Option", [ TSeq TStr ]))), rmatchImpl
-    "rmatchAll", TFun(TStr, TFun(TStr, TSeq(TSeq TStr))), rmatchAllImpl
-    "rsplit", TFun(TStr, TFun(TStr, TSeq TStr)), rsplitImpl
+    "rmatch", TFun(TStr, TFun(TStr, TNamed("Option", [ listTy TStr ]))), rmatchImpl
+    "rmatchAll", TFun(TStr, TFun(TStr, listTy (listTy TStr))), lists 2 rmatchAllImpl
+    "rsplit", TFun(TStr, TFun(TStr, listTy TStr)), lists 2 rsplitImpl
     "rreplace", TFun(TStr, TFun(TStr, TFun(TStr, TStr))), rreplaceImpl
 ]
 
@@ -5033,7 +5112,7 @@ let private envVarsImpl: Value = envVarsFor None
 // Env — process environment [D:typed-env]
 let private envMembers: (string * Ty * Value) list = [
     "pair", TFun(TStr, TFun(TStr, TNamed("EnvVar", []))), envPairImpl
-    "ofPairs", TFun(TSeq(TTuple [ TStr; TStr ]), TSeq(TNamed("EnvVar", []))), envOfPairsImpl
+    "ofPairs", TFun(TSeq(TTuple [ TStr; TStr ]), listTy (TNamed("EnvVar", []))), lists 1 envOfPairsImpl
     "get",
     TFun(TStr, TNamed("Option", [ TStr ])),
     VBuiltin(fun v ->
@@ -5061,7 +5140,7 @@ let private envMembers: (string * Ty * Value) list = [
             | VStr name, VStr dflt -> VStr(Session.getEnv name |> Option.defaultValue dflt)
             | _ -> unreachable "the checker rejects 'Env.getOr' on these arguments"))
     "vars", TSeq(TNamed(envVarDef.Name, [])), envVarsImpl
-    "fromFile", TFun(TStr, TSeq(TNamed(envVarDef.Name, []))), envFromFileImpl
+    "fromFile", TFun(TStr, listTy (TNamed(envVarDef.Name, []))), lists 1 envFromFileImpl
 ]
 
 // the read-side guards [D:sized-findings]: reads must give the same
@@ -5561,8 +5640,9 @@ let private overwriteKeepingBom (r: string) (lines: Value seq) : unit =
 
 let private fileMembers: (string * Ty * Value) list = [
     "read",
-    TFun(TStr, TSeq TStr),
-    VBuiltin(fun v ->
+    TFun(TStr, listTy TStr),
+    lists 1
+    <| VBuiltin(fun v ->
         match v with
         | VStr path ->
             let r = Session.resolveFs path
@@ -6106,8 +6186,9 @@ let private dirMembers: (string * Ty * Value) list = [
     "delete", TFun(TStr, TUnit), fsStr1 "Dir.delete" "DeleteDir" preDirDelete doDirDelete
     "deleteAll", TFun(TStr, TUnit), fsStr1 "Dir.deleteAll" "DeleteTree" requireDirIn doDirDeleteAll
     "list",
-    TFun(TStr, TSeq TStr),
-    VBuiltin(fun v ->
+    TFun(TStr, listTy TStr),
+    lists 1
+    <| VBuiltin(fun v ->
         match v with
         | VStr p ->
             let r = Session.resolveFs p
@@ -6128,7 +6209,7 @@ let private dirMembers: (string * Ty * Value) list = [
             )
         | v -> unreachable $"the checker rejects 'Dir.list' on {formatValue v}")
     "stat",
-    TFun(TStr, seqFileRow),
+    TFun(TStr, listTy (TNamed(fileRow.Name, []))),
     VBuiltin(fun v ->
         match v with
         | VStr p ->
@@ -7308,7 +7389,9 @@ let private httpHeaderImpl (all: bool) : Value =
             | v, _ -> unreachable $"the checker rejects 'Http.header' on {formatValue v}"))
 
 // a record with a `headers` field of name/value pairs
-let private headersRow = TRowVar("h", [ "headers", TSeq(TTuple [ TStr; TStr ]) ])
+// the row takes headers of either kind [D:list-type]
+let private headersRow =
+    TRowVar("h", [ "headers", TSeqK(TTuple [ TStr; TStr ], TVar "k!h") ])
 
 let private httpMembers: (string * Ty * Value) list =
     let ctorTy = TFun(TStr, TNamed("HttpRequest", []))
@@ -7316,7 +7399,7 @@ let private httpMembers: (string * Ty * Value) list =
     [
         "defaults", TNamed("HttpRequest", []), httpDefaults
         "send", TFun(TNamed("HttpRequest", []), TNamed("HttpResponse", [])), httpSendImpl
-        "expect", TFun(TNamed("HttpRequest", []), TSeq TStr), httpExpectImpl
+        "expect", TFun(TNamed("HttpRequest", []), listTy TStr), httpExpectImpl
         // the open-then-read pair [D:http-stream]
         "stream", TFun(TNamed("HttpRequest", []), TNamed("HttpStream", [])), httpStreamImpl
         "lines", TFun(TNamed("HttpStream", []), TSeq TStr), httpLinesImpl
@@ -7324,7 +7407,7 @@ let private httpMembers: (string * Ty * Value) list =
         // anything that carries headers [D:header-any-record]: a client's
         // response, a handler's request, a response being built
         "header", TFun(TStr, TFun(headersRow, TNamed("Option", [ TStr ]))), httpHeaderImpl false
-        "headerAll", TFun(TStr, TFun(headersRow, TSeq TStr)), httpHeaderImpl true
+        "headerAll", TFun(TStr, TFun(headersRow, listTy TStr)), lists 2 (httpHeaderImpl true)
         "get", ctorTy, httpCtor "Get"
         "post", ctorTy, httpCtor "Post"
         "put", ctorTy, httpCtor "Put"
@@ -7426,8 +7509,10 @@ let private planMembers: (string * Ty * Value) list =
     let planTy = TNamed("Plan", [])
 
     [
-        "ops", TFun(planTy, TSeq(TNamed("Op", []))), VBuiltin(fun v -> VSeq(planOps v))
-        "preview", TFun(planTy, TSeq TStr), VBuiltin(fun v -> VSeq(planOps v |> Seq.map (previewOp >> VStr)))
+        "ops", TFun(planTy, listTy (TNamed("Op", []))), lists 1 (VBuiltin(fun v -> VSeq(planOps v)))
+        "preview",
+        TFun(planTy, listTy TStr),
+        lists 1 (VBuiltin(fun v -> VSeq(planOps v |> Seq.map (previewOp >> VStr))))
         "apply", TFun(planTy, TUnit), planApplyImpl
         "isEmpty", TFun(planTy, TBool), VBuiltin(fun v -> VBool(planOps v |> Seq.isEmpty))
     ]
@@ -7529,8 +7614,8 @@ let private diffValues (expected: Value) (actual: Value) : string list =
 
 let private diffMembers: (string * Ty * Value) list = [
     "of",
-    TFun(tA, TFun(tA, TSeq TStr)),
-    VBuiltin(fun expected -> VBuiltin(fun actual -> VSeq(diffValues expected actual |> List.map VStr |> Seq.ofList)))
+    TFun(tA, TFun(tA, listTy TStr)),
+    VBuiltin(fun expected -> VBuiltin(fun actual -> VSeq(diffValues expected actual |> List.map VStr)))
 ]
 
 // ---- Map<K, V> [D:map-keys]: any equatable key ---------------------
@@ -7585,7 +7670,7 @@ let private procMembers: (string * Ty * Value) list = [
     VBuiltin(fun v ->
         Proc.stopTree (asProc "Proc.stop" v).Proc
         VUnit)
-    "tail", TFun(procTy, TSeq TStr), VBuiltin(fun v -> VSeq(procTail (asProc "Proc.tail" v) |> List.map VStr))
+    "tail", TFun(procTy, listTy TStr), VBuiltin(fun v -> VSeq(procTail (asProc "Proc.tail" v) |> List.map VStr))
 ]
 
 // the scoped-listener surface [D:http-serve]: the handle is data — port
@@ -7664,7 +7749,7 @@ let private serverMembers: (string * Ty * Value) list = [
     // truncated stream from a clean one. Occurrence order; empty until a
     // producer fails.
     "streamErrors",
-    TFun(serverTy, TSeq TStr),
+    TFun(serverTy, listTy TStr),
     VBuiltin(fun v -> VSeq(Serve.streamErrors (asServer "Server.streamErrors" v) |> List.map VStr))
 ]
 
@@ -8024,10 +8109,12 @@ let private mapMembers: (string * Ty * Value) list = [
             |> VMap
         | v -> unreachable $"the checker rejects 'Map.ofPairs' on {formatValue v}")
     "pairs",
-    TFun(mapTy tA, TSeq(TTuple [ tK; tA ])),
-    VBuiltin(fun v -> (asMap "Map.pairs" v) |> Seq.map (fun kv -> VTuple [ kv.Key; kv.Value ]) |> VSeq)
-    "keys", TFun(mapTy tA, TSeq tK), VBuiltin(fun v -> (asMap "Map.keys" v) |> Seq.map _.Key |> VSeq)
-    "values", TFun(mapTy tA, TSeq tA), VBuiltin(fun v -> (asMap "Map.values" v) |> Seq.map _.Value |> VSeq)
+    TFun(mapTy tA, listTy (TTuple [ tK; tA ])),
+    lists 1 (VBuiltin(fun v -> (asMap "Map.pairs" v) |> Seq.map (fun kv -> VTuple [ kv.Key; kv.Value ]) |> VSeq))
+    "keys", TFun(mapTy tA, listTy tK), lists 1 (VBuiltin(fun v -> (asMap "Map.keys" v) |> Seq.map _.Key |> VSeq))
+    "values",
+    TFun(mapTy tA, listTy tA),
+    lists 1 (VBuiltin(fun v -> (asMap "Map.values" v) |> Seq.map _.Value |> VSeq))
     "get",
     TFun(tK, TFun(mapTy tA, tA)),
     VBuiltin(fun k ->
@@ -8218,7 +8305,7 @@ let private frontierMembers: (string * Ty * Value) list = [
 ]
 
 let private graphMembers: (string * Ty * Value) list = [
-    "reach", TFun(TFun(tA, TStr), TFun(TFun(tA, TSeq tA), TFun(tA, TSeq tA))), graphReachImpl
+    "reach", TFun(TFun(tA, TStr), TFun(TFun(tA, TSeq tA), TFun(tA, listTy tA))), graphReachImpl
 ]
 
 let private treeMembers: (string * Ty * Value) list = [
@@ -8444,8 +8531,9 @@ let private tableModuleMembers: (string * Ty * Value) list = [
     // terminal when colour is on, unclamped when piped; no tint (the
     // caller colours). A non-record seq fails with the repair.
     "render",
-    TFun(TSeq tA, TSeq TStr),
-    VBuiltin(fun v ->
+    TFun(TSeq tA, listTy TStr),
+    lists 1
+    <| VBuiltin(fun v ->
         match v with
         | VSeq items ->
             // force once — a display consumes every row anyway, and this
@@ -8913,16 +9001,16 @@ let builtinDocs: Lazy<Map<string, BuiltinDoc>> =
             "Map.pairs",
             bd
                 "The entries as (key, value) pairs, key-sorted."
-                (Some "Map.ofPairs [(\"b\", 2); (\"a\", 1)] |> Map.pairs |> Seq.freeze")
+                (Some "Map.ofPairs [(\"b\", 2); (\"a\", 1)] |> Map.pairs |> Seq.toList")
                 None
             |> named [ "m" ]
             "Map.keys",
-            bd "The keys, sorted." (Some "Map.ofPairs [(\"b\", 2); (\"a\", 1)] |> Map.keys |> Seq.freeze") None
+            bd "The keys, sorted." (Some "Map.ofPairs [(\"b\", 2); (\"a\", 1)] |> Map.keys |> Seq.toList") None
             |> named [ "m" ]
             "Map.values",
             bd
                 "The values, in key-sorted order."
-                (Some "Map.ofPairs [(\"b\", 2); (\"a\", 1)] |> Map.values |> Seq.freeze")
+                (Some "Map.ofPairs [(\"b\", 2); (\"a\", 1)] |> Map.values |> Seq.toList")
                 None
             |> named [ "m" ]
             "Map.get",
@@ -9080,19 +9168,19 @@ let builtinDocs: Lazy<Map<string, BuiltinDoc>> =
             "Seq.map",
             bd
                 "Apply a function to every element, lazily."
-                (Some "[1; 2; 3] |> Seq.map (fun x -> x + 1) |> Seq.freeze")
+                (Some "[1; 2; 3] |> Seq.map (fun x -> x + 1) |> Seq.toList")
                 None
             |> named [ "f"; "xs" ]
             "Seq.where",
             bd
                 "Keep the elements a predicate accepts, lazily."
-                (Some "[1; 2; 3] |> Seq.where (fun x -> x > 1) |> Seq.freeze")
+                (Some "[1; 2; 3] |> Seq.where (fun x -> x > 1) |> Seq.toList")
                 None
             |> named [ "pred"; "xs" ]
             "Seq.choose",
             bd
                 "Apply a function that returns an Option and keep only the Some values, lazily."
-                (Some "[1; 2; 3] |> Seq.choose (fun x -> if x > 1 then Some x else None) |> Seq.freeze")
+                (Some "[1; 2; 3] |> Seq.choose (fun x -> if x > 1 then Some x else None) |> Seq.toList")
                 None
             |> named [ "f"; "xs" ]
             "Seq.fold",
@@ -9101,12 +9189,19 @@ let builtinDocs: Lazy<Map<string, BuiltinDoc>> =
                 (Some "[1; 2; 3] |> Seq.fold (+) 0")
                 None
             |> named [ "f"; "init"; "xs" ]
-            "Seq.freeze",
+            "Seq.toList",
             bd
-                "Evaluate a lazy sequence now and keep the results."
-                (Some "[1; 2; 3] |> Seq.map (fun x -> x + 1) |> Seq.freeze")
+                "Pull a sequence now and keep the result as a list."
+                (Some "Seq.range 1 1 3 |> Seq.toList")
                 (Some
-                    "Freeze a sequence you will read more than once, or to capture its contents now (such as a command's output or a directory listing) before something changes them.")
+                    "A seq may be lazy: a command's output runs again on each read. A list is in memory, so read it as often as you like and compare it with `==`. Use this on a seq you will read more than once, or to capture its contents now (a command's output, a directory listing) before something changes them. A list is already one.")
+            |> named [ "xs" ]
+            "Seq.ofList",
+            bd
+                "A lazy view of a list."
+                (Some "[1; 2; 3] |> Seq.ofList |> Seq.map (fun x -> x * 2) |> Seq.head")
+                (Some
+                    "Sequence functions run at once over a list. Through this view they run only as far as the result is read, so a pipeline that stops early does no more work than it needs.")
             |> named [ "xs" ]
             "Seq.head",
             (bd "The first element (raises on empty)." (Some "Seq.head [1; 2; 3]") None
@@ -9139,10 +9234,10 @@ let builtinDocs: Lazy<Map<string, BuiltinDoc>> =
             (bd "The element at an index as an Option." (Some "[1; 2; 3] |> Seq.tryItem 0") None
              |> named [ "i"; "xs" ])
             "Seq.take",
-            (bd "The first n elements, lazily; pairs with Seq.skip." (Some "[1; 2; 3] |> Seq.take 2 |> Seq.freeze") None
+            (bd "The first n elements, lazily; pairs with Seq.skip." (Some "[1; 2; 3] |> Seq.take 2 |> Seq.toList") None
              |> named [ "n"; "xs" ])
             "Seq.skip",
-            (bd "Drop the first n elements, keep the rest lazily." (Some "[1; 2; 3] |> Seq.skip 1 |> Seq.freeze") None
+            (bd "Drop the first n elements, keep the rest lazily." (Some "[1; 2; 3] |> Seq.skip 1 |> Seq.toList") None
              |> named [ "n"; "xs" ])
             "Seq.length",
             (bd "Count the elements (forces the sequence)." (Some "Seq.length [1; 2; 3]") None
@@ -9172,18 +9267,18 @@ let builtinDocs: Lazy<Map<string, BuiltinDoc>> =
             (bd "True when every element satisfies a predicate." (Some "[1; 2; 3] |> Seq.forall (fun x -> x > 0)") None
              |> named [ "pred"; "xs" ])
             "Seq.distinct",
-            (bd "Drop duplicate elements, keeping first order." (Some "[1; 1; 2] |> Seq.distinct |> Seq.freeze") None
+            (bd "Drop duplicate elements, keeping first order." (Some "[1; 1; 2] |> Seq.distinct |> Seq.toList") None
              |> named [ "xs" ])
             "Seq.append",
-            (bd "Concatenate two sequences, lazily." (Some "Seq.append [1; 2] [3; 4] |> Seq.freeze") None
+            (bd "Concatenate two sequences, lazily." (Some "Seq.append [1; 2] [3; 4] |> Seq.toList") None
              |> named [ "xs"; "ys" ])
             "Seq.sortBy",
-            (bd "Order by a key projection." (Some "[3; 1; 2] |> Seq.sortBy (fun x -> x) |> Seq.freeze") None
+            (bd "Order by a key projection." (Some "[3; 1; 2] |> Seq.sortBy (fun x -> x) |> Seq.toList") None
              |> named [ "key"; "xs" ])
             "Seq.sortByDescending",
             bd
                 "Order by a key projection, descending."
-                (Some "[1; 3; 2] |> Seq.sortByDescending (fun x -> x) |> Seq.freeze")
+                (Some "[1; 3; 2] |> Seq.sortByDescending (fun x -> x) |> Seq.toList")
                 None
             |> named [ "key"; "xs" ]
             "Seq.iter",
@@ -9192,7 +9287,7 @@ let builtinDocs: Lazy<Map<string, BuiltinDoc>> =
             "Seq.windowed",
             (bd
                 "Sliding windows of n consecutive elements, produced lazily. A source shorter than n gives an empty sequence (there are no partial windows). The windows share the same cached elements. Raises when n <= 0."
-                (Some "[1; 2; 3] |> Seq.windowed 2 |> Seq.map Seq.freeze |> Seq.freeze")
+                (Some "[1; 2; 3] |> Seq.windowed 2 |> Seq.map Seq.toList |> Seq.toList")
                 None
              |> named [ "n"; "xs" ])
             "Seq.last",
@@ -9208,34 +9303,34 @@ let builtinDocs: Lazy<Map<string, BuiltinDoc>> =
                 None
              |> named [ "xs" ])
             "Seq.pairwise",
-            (bd "Adjacent pairs: (e0,e1), (e1,e2), and so on." (Some "[1; 2; 3] |> Seq.pairwise |> Seq.freeze") None
+            (bd "Adjacent pairs: (e0,e1), (e1,e2), and so on." (Some "[1; 2; 3] |> Seq.pairwise |> Seq.toList") None
              |> named [ "xs" ])
             "Seq.zip",
             bd
                 "Pair two sequences element-wise, stopping at the shorter."
-                (Some "Seq.zip [1; 2] [3; 4] |> Seq.freeze")
+                (Some "Seq.zip [1; 2] [3; 4] |> Seq.toList")
                 None
             |> named [ "xs"; "ys" ]
             "Seq.range",
-            (bd "A lazy arithmetic range: start, step, stop." (Some "Seq.range 1 1 5 |> Seq.freeze") None
+            (bd "A lazy arithmetic range: start, step, stop." (Some "Seq.range 1 1 5 |> Seq.toList") None
              |> named [ "start"; "step"; "stop" ])
             "Seq.groupBy",
             bd
                 "Group elements by a key into (key, items) pairs, as in F#."
-                (Some "[1; 2; 3] |> Seq.groupBy (fun x -> x) |> Seq.freeze")
+                (Some "[1; 2; 3] |> Seq.groupBy (fun x -> x) |> Seq.toList")
                 None
             |> named [ "key"; "xs" ]
             // ---- the Seq-gaps cohort [D:seq-gaps] ----------------------
             "Seq.collect",
             bd
                 "Map each element to a sequence and flatten the results into one, lazily (flatMap in other languages)."
-                (Some "[\"a<b\"; \"c\"] |> Seq.collect (Str.split \"<\") |> Seq.freeze")
+                (Some "[\"a<b\"; \"c\"] |> Seq.collect (Str.split \"<\") |> Seq.toList")
                 None
             |> named [ "f"; "xs" ]
             "Seq.concat",
             bd
                 "Flatten a sequence of sequences into one, lazily."
-                (Some "[[1; 2]; [3]] |> Seq.concat |> Seq.freeze")
+                (Some "[[1; 2]; [3]] |> Seq.concat |> Seq.toList")
                 None
             |> named [ "xss" ]
             "Seq.find",
@@ -9247,49 +9342,49 @@ let builtinDocs: Lazy<Map<string, BuiltinDoc>> =
             "Seq.indexed",
             bd
                 "Pair every element with its zero-based index, lazily. For F#'s mapi/iteri, use `indexed |> map`/`iter` on the pairs."
-                (Some "[\"a\"; \"b\"] |> Seq.indexed |> Seq.freeze")
+                (Some "[\"a\"; \"b\"] |> Seq.indexed |> Seq.toList")
                 None
             |> named [ "xs" ]
             "Seq.rev",
             bd
                 "Reverse the sequence. The whole input is read when the first element is requested, so it cannot be used on an infinite sequence."
-                (Some "[1; 2; 3] |> Seq.rev |> Seq.freeze")
+                (Some "[1; 2; 3] |> Seq.rev |> Seq.toList")
                 None
             |> named [ "xs" ]
             "Seq.chunkBySize",
             bd
                 "Split into consecutive batches of at most n elements, lazily. The last batch may be shorter."
-                (Some "[1; 2; 3; 4; 5] |> Seq.chunkBySize 2 |> Seq.map Seq.freeze |> Seq.freeze")
+                (Some "[1; 2; 3; 4; 5] |> Seq.chunkBySize 2 |> Seq.map Seq.toList |> Seq.toList")
                 None
             |> named [ "n"; "xs" ]
             "Seq.splitWhen",
             bd
                 "Split into blocks at each element the predicate marks, lazily: the marker is dropped and the elements between two markers are one block. Empty blocks are skipped, so repeated, leading and trailing markers add nothing. The way to read text whose records are separated by a line, such as a blank one."
-                (Some "[\"a\"; \"b\"; \"\"; \"c\"] |> Seq.splitWhen Str.isEmpty |> Seq.map Seq.freeze |> Seq.freeze")
+                (Some "[\"a\"; \"b\"; \"\"; \"c\"] |> Seq.splitWhen Str.isEmpty |> Seq.map Seq.toList |> Seq.toList")
                 None
             |> named [ "pred"; "xs" ]
             "Seq.takeWhile",
             bd
                 "The leading elements for which the predicate holds, lazily; stops at the first one that fails."
-                (Some "[1; 2; 9; 1] |> Seq.takeWhile (fun x -> x < 5) |> Seq.freeze")
+                (Some "[1; 2; 9; 1] |> Seq.takeWhile (fun x -> x < 5) |> Seq.toList")
                 None
             |> named [ "pred"; "xs" ]
             "Seq.skipWhile",
             bd
                 "Drop leading elements while the predicate holds, then return all the rest, lazily."
-                (Some "[1; 2; 9; 1] |> Seq.skipWhile (fun x -> x < 5) |> Seq.freeze")
+                (Some "[1; 2; 9; 1] |> Seq.skipWhile (fun x -> x < 5) |> Seq.toList")
                 None
             |> named [ "pred"; "xs" ]
             "Seq.countBy",
             bd
                 "Count the elements per key as (key, count) pairs, in the order each key is first seen. The whole input is read when the first pair is requested."
-                (Some "[\"a\"; \"bb\"; \"c\"] |> Seq.countBy Str.length |> Seq.freeze")
+                (Some "[\"a\"; \"bb\"; \"c\"] |> Seq.countBy Str.length |> Seq.toList")
                 None
             |> named [ "key"; "xs" ]
             "Seq.distinctBy",
             bd
                 "Keep only the first element for each key, lazily. Like distinct, but compares by a key function."
-                (Some "[\"a\"; \"bb\"; \"cc\"] |> Seq.distinctBy Str.length |> Seq.freeze")
+                (Some "[\"a\"; \"bb\"; \"cc\"] |> Seq.distinctBy Str.length |> Seq.toList")
                 None
             |> named [ "key"; "xs" ]
             "Seq.reduce",
@@ -9307,7 +9402,7 @@ let builtinDocs: Lazy<Map<string, BuiltinDoc>> =
             "Seq.scan",
             bd
                 "Like fold, but returns every intermediate accumulator, starting with the initial value, lazily."
-                (Some "[1; 2; 3] |> Seq.scan (+) 0 |> Seq.freeze")
+                (Some "[1; 2; 3] |> Seq.scan (+) 0 |> Seq.toList")
                 None
             |> named [ "f"; "init"; "xs" ]
             "Seq.tryPick",
@@ -9325,19 +9420,19 @@ let builtinDocs: Lazy<Map<string, BuiltinDoc>> =
             "Seq.except",
             bd
                 "The elements of the sequence that are not in the excluded values, each kept once (a repeat is dropped, as F#'s Seq.except does). The excluded values come first and are read in full on the first request; the sequence itself is read lazily."
-                (Some "[1; 2; 3; 4] |> Seq.except [2; 4] |> Seq.freeze")
+                (Some "[1; 2; 3; 4] |> Seq.except [2; 4] |> Seq.toList")
                 None
             |> named [ "excluded"; "xs" ]
             "Seq.replicate",
             bd
                 "A sequence of n copies of a value, lazily. Raises on a negative count."
-                (Some "Seq.replicate 3 \"x\" |> Seq.freeze")
+                (Some "Seq.replicate 3 \"x\" |> Seq.toList")
                 None
             |> named [ "n"; "x" ]
             "Seq.initInfinite",
             bd
                 "The endless sequence f 0, f 1, f 2, …, computed lazily as it is read. Bound it with take, takeWhile or a slice before forcing it."
-                (Some "Seq.initInfinite (fun i -> i * i) |> Seq.take 4 |> Seq.freeze")
+                (Some "Seq.initInfinite (fun i -> i * i) |> Seq.take 4 |> Seq.toList")
                 None
             |> named [ "f" ]
             "Seq.max",
@@ -9367,13 +9462,13 @@ let builtinDocs: Lazy<Map<string, BuiltinDoc>> =
             "Seq.sort",
             bd
                 "Sort the elements in ascending order (they must be comparable). The whole input is read when the first element is requested."
-                (Some "[\"pear\"; \"apple\"] |> Seq.sort |> Seq.freeze")
+                (Some "[\"pear\"; \"apple\"] |> Seq.sort |> Seq.toList")
                 None
             |> named [ "xs" ]
             "Seq.sortDescending",
             bd
                 "Sort the elements in descending order (they must be comparable). The whole input is read when the first element is requested."
-                (Some "[1; 3; 2] |> Seq.sortDescending |> Seq.freeze")
+                (Some "[1; 3; 2] |> Seq.sortDescending |> Seq.toList")
                 None
             |> named [ "xs" ]
             "Seq.average",
@@ -9385,7 +9480,7 @@ let builtinDocs: Lazy<Map<string, BuiltinDoc>> =
             "Seq.pmap",
             bd
                 "Map in parallel across worker threads."
-                (Some "[1; 2; 3] |> Seq.pmap (fun x -> x + 1) |> Seq.freeze")
+                (Some "[1; 2; 3] |> Seq.pmap (fun x -> x + 1) |> Seq.toList")
                 (Some
                     "Results keep the input order. It runs eagerly with up to 64 workers; if several items fail, the error from the earliest item is the one reported.")
             |> named [ "f"; "xs" ]
@@ -9399,7 +9494,7 @@ let builtinDocs: Lazy<Map<string, BuiltinDoc>> =
             "Seq.pmapWith",
             bd
                 "Seq.pmap with an explicit number of workers. Use it when the work is rate-limited or uses a lot of memory."
-                (Some "[1; 2; 3] |> Seq.pmapWith 2 (fun x -> x + 1) |> Seq.freeze")
+                (Some "[1; 2; 3] |> Seq.pmapWith 2 (fun x -> x + 1) |> Seq.toList")
                 (Some
                     "Plain `pmap` uses fewer workers when parallel calls are nested; the n you give here is always used as is.")
             |> named [ "n"; "f"; "xs" ]
@@ -9554,7 +9649,7 @@ let builtinDocs: Lazy<Map<string, BuiltinDoc>> =
             "show",
             (bd
                 "Turn any value into its text form, the same text string interpolation produces. Use it where interpolation does not fit, such as `Seq.map show`. A Secret cannot be interpolated, but `show` renders it masked. It works on every value; functions show as an opaque placeholder."
-                (Some "[1; 2; 3] |> Seq.map show |> Seq.freeze")
+                (Some "[1; 2; 3] |> Seq.map show |> Seq.toList")
                 None
              |> named [ "value" ])
             "not", (bd "Boolean negation." (Some "not true") None |> named [ "b" ])
@@ -9582,10 +9677,10 @@ let builtinDocs: Lazy<Map<string, BuiltinDoc>> =
                 (Some "cd \".\"")
                 None
              |> named [ "path" ])
-            "freeze",
+            "toList",
             (bd
-                "Evaluate a lazy sequence now and keep the results. Same as Seq.freeze."
-                (Some "[1; 2; 3] |> freeze")
+                "Pull a sequence now and keep the result as a list. Same as Seq.toList."
+                (Some "Seq.range 1 1 3 |> toList")
                 None
              |> named [ "xs" ])
             "fail",
@@ -9637,13 +9732,13 @@ let builtinDocs: Lazy<Map<string, BuiltinDoc>> =
             "Str.split",
             (bd
                 "Split on a separator into a sequence. Empty pieces are kept: adjacent separators, or a separator at either end, produce \"\"."
-                (Some "Str.split \",\" \"a,b,c\" |> Seq.freeze")
+                (Some "Str.split \",\" \"a,b,c\" |> Seq.toList")
                 None
              |> named [ "sep"; "s" ])
             "Str.fields",
             (bd
                 "Split on runs of whitespace (the same whitespace trim removes) into fields. Never produces empty pieces; a blank or empty string gives an empty sequence."
-                (Some "\"NAME   READY  1/1\" |> Str.fields |> Seq.freeze")
+                (Some "\"NAME   READY  1/1\" |> Str.fields |> Seq.toList")
                 None
              |> named [ "s" ])
             "Str.splitOnce",
@@ -9790,13 +9885,13 @@ let builtinDocs: Lazy<Map<string, BuiltinDoc>> =
             "Str.rmatchAll",
             bd
                 "Every regex match's groups, as a sequence of sequences."
-                (Some "Str.rmatchAll \"[0-9]+\" \"a1b2\" |> Seq.freeze")
+                (Some "Str.rmatchAll \"[0-9]+\" \"a1b2\" |> Seq.toList")
                 None
             |> named [ "pattern"; "s" ]
             "Str.rsplit",
             bd
                 "Split on every regex match. As with split, empty pieces are kept (adjacent matches, or a match at either end, produce \"\"). Capture groups do not add extra pieces."
-                (Some "Str.rsplit @\"\\s*,\\s*\" \"a , b,c\" |> Seq.freeze")
+                (Some "Str.rsplit @\"\\s*,\\s*\" \"a , b,c\" |> Seq.toList")
                 None
             |> named [ "pattern"; "s" ]
             "Str.rreplace",
@@ -9867,13 +9962,13 @@ let builtinDocs: Lazy<Map<string, BuiltinDoc>> =
             "Path.globPattern",
             bd
                 "Path.glob for a pattern that is data: the whole string is the pattern, so a * or [ anywhere in it is glob syntax. Use it for a pattern read from a config file or an argument; never build its argument from an untrusted value, which could widen the match. `**` does not follow symlinks."
-                (Some "Path.globPattern (Env.getOr \"NOTES_GLOB\" \"*.nope123\") |> Seq.freeze")
+                (Some "Path.globPattern (Env.getOr \"NOTES_GLOB\" \"*.nope123\") |> Seq.toList")
                 None
             |> named [ "pattern" ]
             "Path.glob",
             bd
                 "The paths matching a glob pattern, lazily. The pattern is written at the call: a string literal, or an interpolated one where a value in a hole is matched exactly as it is, so a * in a value is a star in a file name and never widens the match. `**` does not follow symlinks."
-                (Some "Path.glob \"*.nope123\" |> Seq.freeze")
+                (Some "Path.glob \"*.nope123\" |> Seq.toList")
                 None
             |> named [ "pattern" ]
             "Path.which",
@@ -10179,7 +10274,7 @@ let builtinDocs: Lazy<Map<string, BuiltinDoc>> =
                 (Some "Env.getOr \"PORT\" \"8080\"")
                 None
              |> named [ "name"; "fallback" ])
-            "Env.vars", bd "Every environment variable as EnvVar records." (Some "Env.vars |> Seq.freeze") None
+            "Env.vars", bd "Every environment variable as EnvVar records." (Some "Env.vars |> Seq.toList") None
             "Env.pair",
             (bd
                 "Build one EnvVar from a name and value. A name that is empty or contains `=` is an error."
@@ -10189,7 +10284,7 @@ let builtinDocs: Lazy<Map<string, BuiltinDoc>> =
             "Env.ofPairs",
             (bd
                 "Build EnvVar records from name/value tuples. A name that is empty or contains `=` is an error."
-                (Some "Env.ofPairs [(\"K\", \"V\")] |> Seq.freeze")
+                (Some "Env.ofPairs [(\"K\", \"V\")] |> Seq.toList")
                 None
              |> named [ "pairs" ])
             "Env.fromFile",
@@ -10579,7 +10674,7 @@ let builtinDocs: Lazy<Map<string, BuiltinDoc>> =
                 "Run the function and return its result with the time it took, in whole milliseconds on a monotonic clock (a wall-clock step does not skew it)."
                 (Some "Duration.measure (fun () -> Duration.sleep 20ms)")
                 (Some
-                    "It times what the function does. A command capture is lazy, so `fun () -> $(make)` returns at once with the command not yet run: end it with `| text`, `| complete` or `|> Seq.freeze` to time the run.")
+                    "It times what the function does. A command capture is lazy, so `fun () -> $(make)` returns at once with the command not yet run: end it with `| text`, `| complete` or `|> Seq.toList` to time the run.")
              |> named [ "f" ])
             "Duration.sleep",
             (bd
@@ -10967,8 +11062,10 @@ let primitiveDocs: Map<string, string> =
         "bool", "`true` or `false`. The operators are `&&`, `||` and the word `not`."
         "unit",
         "The value `()`: what a statement that only acts returns. Every statement that is not a command line is unit."
+        "list",
+        "`list<T>` — a sequence in memory: `[1; 2; 3]` is a `list<int>`, `[a..b]` a range, and it is what `Seq.toList` and the decoders give. A list compares with `==` and orders element by element. A `Seq` function runs at once over a list and gives a list back. There is no array type. Its members are the `Seq` module."
         "seq",
-        "`seq<T>` — the one collection: `[1; 2; 3]` is a `seq<int>`, `[a..b]` a range. It is lazy; `Seq.freeze` holds the values. There is no list and no array type. Its members are the `Seq` module."
+        "`seq<T>` — a sequence that may be lazy: a command's lines, `Path.glob`, `Seq.range`. Each read may run it again; `Seq.toList` makes it a list. A list is accepted wherever a seq is, and a `Seq` function over a seq stays lazy. Its members are the `Seq` module."
         "Regex",
         "A pattern in a `match` arm: `| Regex @\"(\\w+)=(\\d+)\" (key, count) -> …` matches a string and binds one name per group. A binder may carry a type, read as that type's `parse`: `(count: int, wait: Duration)`. A group that does not read raises naming the group; `(port: Result<int, string>)` takes the failure as data."
     ]
@@ -11509,7 +11606,15 @@ let internalAliases: (string * Ty * Value) list =
                 match key with
                 | "|seqItemFromEnd" -> itemFromEndImpl
                 | "|seqPiter" -> pforImpl
+                | "|listRange" -> lists 3 rangeImpl
                 | _ -> v
+
+            // the bracket range is a list [D:list-type]
+            let ty =
+                if key = "|listRange" then
+                    TFun(TInt, TFun(TInt, TFun(TInt, listTy TInt)))
+                else
+                    ty
 
             // the per-type sums and means [D:seq-sum-additive]
             let ty, v = Map.tryFind key additiveImpls |> Option.defaultValue (ty, v)
@@ -11558,9 +11663,9 @@ let bareTwoHome: Set<string> =
 // sortBy : Ord b => (a -> b) -> seq<a> -> seq<a> — the constraint that
 // killed the runtime scalar-key rule (sentinel-ledger customer four).
 let private sortByScheme: Scheme = {
-    Forall = Set [ "a"; "b" ]
+    Forall = Set [ "a"; "b"; "k!" ]
     Cs = Map [ "b", Set [ Cls.Ord ] ]
-    Ty = TFun(TFun(TVar "a", TVar "b"), TFun(TSeq(TVar "a"), TSeq(TVar "a")))
+    Ty = TFun(TFun(TVar "a", TVar "b"), TFun(kept (TVar "a"), kept (TVar "a")))
     RowOrigins = Map.empty
     HoleDefaults = []
 }
@@ -11578,9 +11683,9 @@ let private ordSeqToElem: Scheme = {
 }
 
 let private ordSeqToSeq: Scheme = {
-    Forall = Set.singleton "a"
+    Forall = Set [ "a"; "k!" ]
     Cs = Map [ "a", Set [ Cls.Ord ] ]
-    Ty = TFun(TSeq(TVar "a"), TSeq(TVar "a"))
+    Ty = TFun(kept (TVar "a"), kept (TVar "a"))
     RowOrigins = Map.empty
     HoleDefaults = []
 }
@@ -11594,33 +11699,33 @@ let private ordByToElem: Scheme = {
 }
 
 let private eqKeyCountBy: Scheme = {
-    Forall = Set [ "a"; "b" ]
+    Forall = Set [ "a"; "b"; "k!" ]
     Cs = Map [ "b", Set [ Cls.Eq ] ]
-    Ty = TFun(TFun(TVar "a", TVar "b"), TFun(TSeq(TVar "a"), TSeq(TTuple [ TVar "b"; TInt ])))
+    Ty = TFun(TFun(TVar "a", TVar "b"), TFun(kept (TVar "a"), kept (TTuple [ TVar "b"; TInt ])))
     RowOrigins = Map.empty
     HoleDefaults = []
 }
 
 let private eqKeyGroupBy: Scheme = {
-    Forall = Set [ "a"; "b" ]
+    Forall = Set [ "a"; "b"; "k!" ]
     Cs = Map [ "b", Set [ Cls.Eq ] ]
-    Ty = TFun(TFun(TVar "a", TVar "b"), TFun(TSeq(TVar "a"), TSeq(TTuple [ TVar "b"; TSeq(TVar "a") ])))
+    Ty = TFun(TFun(TVar "a", TVar "b"), TFun(kept (TVar "a"), kept (TTuple [ TVar "b"; listTy (TVar "a") ])))
     RowOrigins = Map.empty
     HoleDefaults = []
 }
 
 let private eqKeyDistinctBy: Scheme = {
-    Forall = Set [ "a"; "b" ]
+    Forall = Set [ "a"; "b"; "k!" ]
     Cs = Map [ "b", Set [ Cls.Eq ] ]
-    Ty = TFun(TFun(TVar "a", TVar "b"), TFun(TSeq(TVar "a"), TSeq(TVar "a")))
+    Ty = TFun(TFun(TVar "a", TVar "b"), TFun(kept (TVar "a"), kept (TVar "a")))
     RowOrigins = Map.empty
     HoleDefaults = []
 }
 
 let private eqExcept: Scheme = {
-    Forall = Set.singleton "a"
+    Forall = Set [ "a"; "k!" ]
     Cs = Map [ "a", Set [ Cls.Eq ] ]
-    Ty = TFun(TSeq(TVar "a"), TFun(TSeq(TVar "a"), TSeq(TVar "a")))
+    Ty = TFun(kept (TVar "a"), TFun(kept (TVar "a"), kept (TVar "a")))
     RowOrigins = Map.empty
     HoleDefaults = []
 }
@@ -11659,7 +11764,7 @@ let private seqSchemeOverrides: (string * Scheme) list = [
     "except", eqExcept
 ]
 
-// SPIKE [list-kind]: a hand-written scheme opens its parameters too
+// a hand-written scheme opens its parameters too [D:list-type]
 let private openScheme (sch: Scheme) : Scheme =
     // the sum family is recognized by its scheme, and typed at the use
     if sch = Check.sumScheme || sch = Check.averageScheme then

@@ -17,7 +17,7 @@ let source = [
     // rule with its own teaching text (no new rule). DMap preserves key
     // order (the user-controlled escape from record-field alphabetical
     // rendering).
-    "type DNode = DStr of string | DInt of int | DFloat of float | DBool of bool | DNull | DSeq of seq<DNode> | DMap of seq<string * DNode>"
+    "type DNode = DStr of string | DInt of int | DFloat of float | DBool of bool | DNull | DSeq of list<DNode> | DMap of list<string * DNode>"
     // the bounded-loop option records [D:retry-poll] — the types are
     // the reference: keys, shapes, and (via Retry.defaults /
     // Poll.defaults) the resting values
@@ -50,9 +50,9 @@ let source = [
     // what `try located` carries [D:try-located]: the message, where it
     // was raised and the calls that led there, innermost first
     "type RaisedAt = { file: string; line: int; col: int }"
-    "type Raised = { message: string; at: RaisedAt; callers: seq<RaisedAt> }"
+    "type Raised = { message: string; at: RaisedAt; callers: list<RaisedAt> }"
     "type FileLine = { line: string; end: Size }"
-    "type FileChunk = { lines: seq<FileLine>; next: Size }"
+    "type FileChunk = { lines: list<FileLine>; next: Size }"
     // the shared body union [D:http] [D:http-serve]: NoBody/Json/Text
     // are the client-and-server cases; Stream is the server response's
     // lazy line source — pulled and written chunked as produced
@@ -63,9 +63,9 @@ let source = [
     "type ServerEvent = { id: string; data: string }"
     "type HttpBody = NoBody | RawJson of seq<string> | Text of string | Lines of seq<string> | Events of seq<ServerEvent> | Form of seq<string * string>"
     "type HttpRequest = { method: HttpMethod; url: string; auth: Auth; headers: seq<string * string>; secretHeaders: seq<string * Secret>; body: HttpBody; timeout: Duration; insecure: bool }"
-    "type HttpResponse = { status: int; headers: seq<string * string>; body: seq<string> }"
+    "type HttpResponse = { status: int; headers: list<string * string>; body: list<string> }"
     // an open response [D:http-stream]: the body is read through Http.lines
-    "type HttpStream = { status: int; headers: seq<string * string>; id: int }"
+    "type HttpStream = { status: int; headers: list<string * string>; id: int }"
     // the server boundary [D:http-serve] — the ring protocol study's
     // minimal surface. One family: HttpMethod + header pairs + the body
     // union are shared with the client; the server records differ where
@@ -81,7 +81,7 @@ let source = [
     // way [D:serve-max-body]: optional, 16 MiB, 413 past it.
     // port is optional [D:serve-port-option]: None binds a free port,
     // which Server.port reports
-    "type HttpServerRequest = { method: HttpMethod; path: string; query: string; headers: seq<string * string>; body: string }"
+    "type HttpServerRequest = { method: HttpMethod; path: string; query: string; headers: list<string * string>; body: string }"
     "type HttpServerResponse = { status: int; headers: seq<string * string>; body: HttpBody }"
     // the handler is a field [D:serve-defaults]: one record carries the
     // whole server, so `{ Server.defaults with … }` and the key=value
