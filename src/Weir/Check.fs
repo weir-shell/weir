@@ -11756,15 +11756,31 @@ let warnings (te: TypedExpr) : Warning list =
 // `let f r = git …` is a function, not a command-backed value.
 
 /// `Seq.toList` applied to what is already a list [D:list-type]: the
-/// member's span and the value's type. The type says the value is in
-/// memory, so the call changes nothing — an advisory `weir check` and
-/// the editor give, never the runner
+/// member's span and the value's type — an advisory `weir check` and the
+/// editor give, never the runner. A bracket range and an append written
+/// right there are left alone: those are lists that are not stored, and
+/// `Seq.toList` is how one is
 let redundantToLists (te: TypedExpr) : (Span * Ty) list =
     let acc = ResizeArray<Span * Ty>()
 
+    let rec head (t: TypedExpr) =
+        match t.Kind with
+        | TEApp(f, _) -> head f
+        | TEVar name -> name
+        | _ -> ""
+
+    let notStored (t: TypedExpr) =
+        match t.Kind with
+        | TEPipe(_, f) -> head f = "Seq.append"
+        | _ ->
+            match head t with
+            | "|listRange"
+            | "Seq.append" -> true
+            | _ -> false
+
     let isList (t: TypedExpr) =
         match t.Ty with
-        | TSeqK(_, kind) -> isDataKind kind
+        | TSeqK(_, kind) -> isDataKind kind && not (notStored t)
         | _ -> false
 
     let rec walk (te: TypedExpr) =

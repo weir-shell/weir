@@ -2473,7 +2473,7 @@ type ToListTracker() =
                     RCol = c
                     REndCol = max (c + 1) ec
                     RMessage =
-                        $"this is already a {formatTy ty}, in memory — `Seq.toList` changes nothing here; drop it (a seq is what needs it)"
+                        $"this is already a {formatTy ty} — `Seq.toList` is not needed here; drop it (a seq is what needs it)"
                 }
 
     member _.Flush() : ReenumFinding list =

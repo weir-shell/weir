@@ -280,8 +280,18 @@ let listKindTests =
             Expect.equal
                 said
                 [
-                    "this is already a list<int>, in memory — `Seq.toList` changes nothing here; drop it (a seq is what needs it)"
+                    "this is already a list<int> — `Seq.toList` is not needed here; drop it (a seq is what needs it)"
                 ]
                 "the sentence"
+
+            // a list that is not stored is left alone: there `Seq.toList` makes the array
+            Expect.isEmpty
+                (hits [
+                    "let stored = [1..1000] |> Seq.toList"
+                    "let joined = Seq.append [1] [2] |> Seq.toList"
+                    "let piped = [1] |> Seq.append [2] |> Seq.toList"
+                    "print $\"{stored} {joined} {piped}\""
+                ])
+                "a bracket range and an append written there"
         }
     ]
