@@ -151,7 +151,7 @@ let listKindTests =
                 "    if Seq.length (File.read log) <> 1 then exit 4"
             ]
         }
-        test "data holds lists: a record, a node and a command's output compare" {
+        test "data holds lists: a record, a node, a list key and a decoded array compare" {
             runClean "data" [
                 "type Pod = { name: string; tags: list<string> }"
                 "let a = { name = \"x\"; tags = [\"t\"; \"u\"] }"
@@ -160,12 +160,18 @@ let listKindTests =
                 "let n1 = [\"k:\"; \"  - 1\"; \"  - 2\"] |> Yaml.parse"
                 "let n2 = [\"k:\"; \"  - 1\"; \"  - 2\"] |> Yaml.parse"
                 "if n1 <> n2 then exit 4"
-                "let r = sh -c \"echo a; echo b\" | complete"
-                "if r.stdout <> [\"a\"; \"b\"] then exit 5"
                 "let byTags = Map.ofPairs [([\"t\"], 1); ([\"u\"], 2)]"
                 "if Map.get [\"u\"] byTags <> 2 then exit 6"
                 "let decoded = [\"[{\\\"name\\\": \\\"x\\\", \\\"tags\\\": [\\\"t\\\", \\\"u\\\"]}]\"] |> from json list<Pod>"
                 "if decoded <> [a] then exit 7"
+            ]
+        }
+        test "a command's captured output is a list" {
+            skipOnWindows ()
+
+            runClean "complete" [
+                "let r = sh -c \"echo a; echo b\" | complete"
+                "if r.stdout <> [\"a\"; \"b\"] then exit 5"
             ]
         }
         test "a list that is not stored: a bracket range, and two lists appended" {
@@ -264,7 +270,7 @@ let listKindTests =
                 (hits [
                     "let lines = File.read \"x.txt\" |> Seq.toList"
                     "let names = lines |> Seq.map Str.trim |> Seq.toList"
-                    "let log = git log --oneline |> Seq.toList"
+                    "let log = Seq.range 1 1 3 |> Seq.toList"
                     "let keep (xs: list<int>) = xs |> Seq.toList"
                     "let any xs = xs |> Seq.toList"
                     "print $\"{names} {log} {keep [1]} {any [1]}\""
