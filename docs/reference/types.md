@@ -89,21 +89,67 @@ error).
 JSON and YAML write them as the lowercase string, and argv splices
 get the same text.
 
-## `seq`
+## `list` and `seq`
 
-A `seq` is lazy: pipelines compute only what they need, and ranges
-generate as they go. `[a; b; c]` literals are eager. Capturing a
-command gives a `seq<string>`, one element per line.
+There are two sequence types, and the type says which a value is.
 
-### Re-reading runs it again
+- A `list<T>` is in memory. Reading it twice costs nothing and runs
+  nothing.
+- A `seq<T>` may be lazy: each read may compute it again.
 
-Iterating a bound pipeline a second time runs its effects again,
-external commands included. `Seq.toList` computes once and keeps the
-values; it's the usual fix.
+A list is accepted wherever a seq is. A `list<T>` parameter or field
+refuses a seq: `expected list<int>, got seq<int>`. Hover and the inlay
+hint on a binding show its type, so they show which it is.
+
+What makes each:
+
+| a list | a seq |
+|---|---|
+| a bracket form: `[a; b]`, `[for x in xs -> e]`, `[a..b]` | a command's lines, `$(…)` |
+| `Seq.toList` | `Path.glob`, `ls`, `Env.vars`, `Self.stdin`, `Http.lines` |
+| a decoded array: `from json list<T>` | `Seq.range`, `Seq.initInfinite` |
+| `File.read`, `Str.split`, `Map.keys`, `Dir.list`, a `complete`'s `stdout` | the rows of `from jsonl`, `from csv`, `from table` |
+
+### A `Seq` function keeps the kind
+
+The `Seq` module serves both types. Over a list a function runs at
+once and gives a list; over a seq it is lazy and gives a seq.
+
+```
+let names = ["b"; "a"] |> Seq.sort |> Seq.map Str.toUpper      // list<string>
+let lines = git log --oneline |> Seq.map Str.toUpper            // seq<string>
+```
+
+So the function a `Seq.map` takes runs once, at the binding, when the
+input is a list, and at each read when it is a seq. One that reads two
+sequences (`Seq.append`, `Seq.zip`, what `Seq.collect`'s function
+returns) gives a list only when all of them are lists. A function you
+write keeps the kind the same way, with nothing to annotate; a written
+`seq<T>` on a parameter means either kind.
+
+Two doors lead from one to the other:
+
+- `Seq.toList` reads a seq to its end and gives the list.
+- `Seq.ofList` gives a lazy view of a list, for a pipeline that should
+  stop early: `xs |> Seq.ofList |> Seq.map slow |> Seq.head` runs
+  `slow` once.
+
+### A list is data
+
+A list compares with `==`, orders with `<` and `Seq.sort`, and keys a
+Map, element by element and the shorter first. A record compares when
+its sequence fields are `list<T>`. A seq does none of this: `Seq.toList`
+makes it a list, and `Seq.equal a b` compares two sequences.
+
+### Re-reading a seq runs it again
+
+Iterating a bound seq a second time runs its effects again, external
+commands included. `Seq.toList` runs once and keeps the values; it's
+the usual fix.
 
 The checker warns (`possible re-enumeration`; `weir check` still exits
-0) when a command-backed binding is read in a second place without a
-freeze. Indirect reads count:
+0) when a command-backed binding that is not a list is read in a
+second place. Indirect reads count:
 
 - two calls of a function that reads it
 - a read inside a `for` body or a `Seq.map` lambda
@@ -141,10 +187,12 @@ Items are separated by `;` or line breaks. A comma builds a tuple, so
 that shape and suggests `[1; 2]`, or `[(1, 2)]` if you meant the
 tuple. A list of pairs, `["a", 1; "b", 2]`, is fine.
 
-A range is a list literal of ints: `[1..5]` is 1 through 5, both ends
+A range is a list of ints: `[1..5]` is 1 through 5, both ends
 included, and `[1..2..9]` steps by 2 (`[1; 3; 5; 7; 9]`). A negative
 step counts down (`[5..-1..1]`); a start past its end with no step is
-empty. A range yields its values as they are asked for.
+empty. A range is not stored until something needs its elements, so a
+long one costs nothing by itself. `Seq.range start step stop` is the
+lazy range.
 
 ### Indexing and slicing
 
@@ -156,7 +204,8 @@ empty. A range yields its values as they are asked for.
   `[1; 2]`), and a range wholly outside the sequence, or one whose
   start is past its end, is empty. Either end can be open: `xs[..b]`,
   `xs[a..]`.
-- A slice has the type of what you slice: `seq` gives `seq`, `string`
+- A slice has the type of what you slice: `list` gives `list`, `seq`
+  gives `seq`, `string`
   gives `string` (`"weir"[1..2]` is `"ei"`, in code points), `Bytes`
   gives `Bytes`.
 - A bounded slice stops reading a lazy source, so

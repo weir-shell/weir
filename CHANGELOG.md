@@ -2,8 +2,69 @@
 
 ## v0.0.119
 
+### Added
+
+- **`list<T>`: a sequence in memory has its own type.** Until now
+  everything was a `seq<T>`, and nothing in the code said whether a
+  value was lazy or already in memory. A `list<T>` is in memory; a
+  `seq<T>` may be lazy. Hover and the inlay hint on any binding say
+  which. A list is accepted wherever a seq is; a `list<T>` parameter
+  or field refuses a seq (`expected list<int>, got seq<int>`), and
+  that demand is inferred through helpers. A written `seq<T>` on a
+  parameter still means either kind.
+- **A list compares and orders.** `==`, `<`, `Seq.sort`,
+  `Seq.distinct`, a Map key and an `[<Ord n>]` field all take a
+  list, element by element and the shorter first. So a record whose
+  sequence fields are `list<T>` compares, and so do two parsed YAML
+  documents (`DNode`). A seq that may be lazy keeps the refusal and
+  names `Seq.toList`.
+- **`Seq.ofList`** is a lazy view of a list, for a pipeline that
+  should stop early: `xs |> Seq.ofList |> Seq.map slow |> Seq.head`.
+
+### Removed
+
+- **`Seq.freeze` is `Seq.toList`.** The result is a list and the
+  name says so; `Seq.freeze` (and the bare `freeze`) is an error that
+  names the new spelling. The REPL no longer tags a binding
+  `(frozen)`: its type reads `list<…>`.
+- **`from json seq<T>` is `from json list<T>`** (`from yaml` too): a
+  decoded array is a list. `seq<` in the slot is an error that names
+  the new spelling. `from jsonl T` still gives a `seq<T>`.
+
 ### Changed
 
+- **A `Seq` function keeps the kind it is given.** Over a list it
+  runs at once and gives a list: the function it takes runs once, at
+  the binding. Over a seq it stays lazy, as before. One that reads
+  two sequences (`Seq.append`, `Seq.zip`, what `Seq.collect`'s
+  function returns) gives a list only when all of them are lists. So
+  `Seq.toList` is needed only on a seq — a command's lines,
+  `Path.glob`, `Seq.range`. Two things cost more than they did: a
+  pipeline over a list no longer stops early, and mapping the
+  accumulator inside a fold does the whole work at each step. Start
+  either from `Seq.ofList`.
+- **Every bracket form is a list**, the range included: `[1..5]` is
+  a `list<int>`. A range is not stored until something needs the
+  elements, so `[1..1000000000] |> Seq.take 2` costs what it did.
+  `Seq.range` is the lazy range.
+- **Builtins that return data return lists**: `File.read`,
+  `Str.split`, `Str.fields`, `Str.rsplit`, `Str.rmatch`,
+  `Str.rmatchAll`, `Map.keys`, `Map.values`, `Map.pairs`, `Dir.list`,
+  `Dir.stat`, `Env.fromFile`, `Env.ofPairs`, `Graph.reach`,
+  `Http.expect`, `Http.headerAll`, `Plan.ops`, `Plan.preview`,
+  `Proc.tail`, `Server.streamErrors`, `Table.render`, `Diff.of`,
+  `Seq.replicate` and `Self.args`. So do the fields of the records
+  weir builds: a `complete`'s `stdout` and `stderr`, an
+  `HttpResponse`'s `headers` and `body`, a `FileChunk`'s `lines`, a
+  `Raised`'s `callers`, a `DNode`'s sequences. A command's lines,
+  `Path.glob`, `ls`, `Env.vars`, `Self.stdin` and `Http.lines` are
+  still seqs.
+- **`#infer` and `weir schema types` draft `list<…>`** for an array
+  and for a mapping whose keys are data.
+- **The re-enumeration warning goes by the type**: a binding that is
+  a list never warns, whatever made it one.
+- A clipped echo's footer reads `first 100 shown — Seq.toList to echo
+  everything`.
 - **`weir doc dir` answers as `Path.dir`.** A bare member name that
   lives in exactly one module prints that member's docs, in `weir doc`
   and `#help` alike; before it was a miss that named the module. A

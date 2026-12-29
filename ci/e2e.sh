@@ -5310,7 +5310,7 @@ WEOF
     # PATH executable. tty-only path (redirected uses the batched form),
     # so this rides the pty instrument.
     tout=$(printf 'SLEEP 400\nSEND let xs = Seq.initInfinite show\\r\nSLEEP 1500\nSEND #quit\\r\n' | python3 "$ptyrun" 8 "$BIN")
-    echo "$tout" | grep -qF 'xs (first 100 of an unforced' \
+    echo "$tout" | grep -qF 'xs (first 100 shown' \
       || fail "the let-bound unforced seq echo lost its teaching (or it is not on the meta line): $tout"
     # the dangling ' =' is gone: the meta reads `: seq<string> (…)`, never `: seq<string> =`
     echo "$tout" | grep -qF 'seq<string> =' \
@@ -9182,7 +9182,7 @@ rm -rf "$bbdir"
 # the echo rule [D:echo-rule]: unforced caps with the lever that works;
 # forced echoes in full — Seq.toList means something at the prompt now
 out=$(printf 'let xs = [1..200]\nxs\n' | $BIN 2>&1) || true
-echo "$out" | grep -qF "100; …] : seq<int> (first 100 of an unforced seq — Seq.toList to echo everything)" || fail "the unforced echo names the honest lever: $out"
+echo "$out" | grep -qF "100; …] : seq<int> (first 100 shown — Seq.toList to echo everything)" || fail "the unforced echo names the honest lever: $out"
 out=$(printf '[1..12] |> Seq.toList\n' | $BIN 2>&1) || true
 echo "$out" | grep -qF "11; 12] : seq<int>" || fail "a forced seq echoes in full: $out"
 out=$($BIN -e '["a"; "b"; "c"; "d"; "e"; "f"; "g"; "h"; "i"; "j"; "k"]')
@@ -9190,11 +9190,11 @@ echo "$out" | grep -qF "\"k\"] : seq<string>" || fail "a literal list is forced 
 echo "e2e ok: the echo rule — unforced caps honestly, forced echoes whole"
 
 out=$($BIN -e '[1..200]')
-echo "$out" | grep -qF "100; …] : seq<int> (first 100 of an unforced seq — Seq.toList to echo everything)" || fail "-e echoes like the REPL, cap 100 (decided): $out"
+echo "$out" | grep -qF "100; …] : seq<int> (first 100 shown — Seq.toList to echo everything)" || fail "-e echoes like the REPL, cap 100 (decided): $out"
 # one cap everywhere [D:echo-cap-100]: the piped REPL clips at 100 too, and #echo moves it
 out=$(printf '[1..200]\n#echo 5\n[1..200]\n' | $BIN 2>&1) || true
-echo "$out" | grep -qF "100; …] : seq<int> (first 100 of an unforced seq" || fail "piped REPL echo cap is 100: $out"
-echo "$out" | grep -qF "5; …] : seq<int> (first 5 of an unforced seq" || fail "#echo moves the piped cap: $out"
+echo "$out" | grep -qF "100; …] : seq<int> (first 100 shown" || fail "piped REPL echo cap is 100: $out"
+echo "$out" | grep -qF "5; …] : seq<int> (first 5 shown" || fail "#echo moves the piped cap: $out"
 # one renderer for both echoes [D:echo-one-renderer]: piped, the echo is the
 # data channel (byte-faithful) in -e and the REPL alike
 out=$($BIN -e '"a\u{1b}[31mb"' | od -An -c | tr -s ' ')

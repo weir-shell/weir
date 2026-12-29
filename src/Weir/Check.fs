@@ -7037,11 +7037,12 @@ let rec private infer (ctx: Ctx) (env: TypeEnv) (expr: Expr) : Result<TypedExpr,
             match resolve ctx ttarget.Ty with
             | TStr -> return slice SliceStr TStr
             | TBytes -> return slice SliceBytes TBytes
-            | TSeq elem -> return slice SliceSeq (TSeq elem)
+            // a slice keeps the kind [D:list-type]
+            | TSeqK(elem, kind) -> return slice SliceSeq (TSeqK(elem, kind))
             | TVar _ ->
-                let elem = TVar(freshName ctx "a")
-                do! bind ctx env target.Span ttarget.Ty (TSeq elem)
-                return slice SliceSeq (TSeq elem)
+                let sliced = TSeqK(TVar(freshName ctx "a"), TVar(freshName ctx "k!"))
+                do! bind ctx env target.Span ttarget.Ty sliced
+                return slice SliceSeq sliced
             | other ->
                 return!
                     err

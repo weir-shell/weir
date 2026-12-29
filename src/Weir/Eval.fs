@@ -528,6 +528,15 @@ and Env = Map<string, Value>
 and [<Sealed>] ListView(items: seq<Value>) =
     member _.Items = items
 
+    /// what a list is at run time: a sequence in memory — an F# list (a
+    /// literal), a collection (an array, mostly) — or one of these
+    static member InMemory(items: seq<Value>) : bool =
+        match items with
+        | :? (Value list)
+        | :? ListView
+        | :? System.Collections.Generic.ICollection<Value> -> true
+        | _ -> false
+
     interface System.Collections.Generic.IEnumerable<Value> with
         member _.GetEnumerator() : System.Collections.Generic.IEnumerator<Value> = items.GetEnumerator()
 
@@ -719,15 +728,7 @@ module Monitor =
             | TSecret, VSecret _ -> Fits
             // a list is in memory [D:list-type]: a lazy sequence under a
             // list's type is a value that does not fit its node
-            | TSeqK(_, k), VSeq items when
-                isDataKind k
-                && (match box items with
-                    | :? (Value list)
-                    | :? ListView
-                    | :? System.Collections.Generic.ICollection<Value> -> false
-                    | _ -> true)
-                ->
-                Bad "a lazy seq"
+            | TSeqK(_, k), VSeq items when isDataKind k && not (ListView.InMemory items) -> Bad "a lazy seq"
             | TSeq _, VSeq _
             | TFun _, (VClosure _ | VClosurePat _ | VBuiltin _)
             | TNamed("Map", _), VMap _
@@ -835,11 +836,10 @@ module Monitor =
         // a list compares, element by element [D:list-type]; a sequence
         // that is not in memory has no business under `==`
         | VSeq items ->
-            match box items with
-            | :? (Value list)
-            | :? ListView
-            | :? System.Collections.Generic.ICollection<Value> -> items |> Seq.tryPick eqOffender
-            | _ -> Some "a lazy seq"
+            if ListView.InMemory items then
+                items |> Seq.tryPick eqOffender
+            else
+                Some "a lazy seq"
         | VMap _
         | VClosure _
         | VClosurePat _
@@ -8672,7 +8672,7 @@ and private evalNode (env: Scope) (te: TypedExpr) : Value =
                     match hiV with
                     | Some b when a > b -> VSeq []
                     | _ ->
-                        VSeq(
+                        let sliced =
                             seq {
                                 use e = items.GetEnumerator()
                                 let mutable i = 0L
@@ -8686,7 +8686,13 @@ and private evalNode (env: Scope) (te: TypedExpr) : Value =
 
                                     i <- i + 1L
                             }
-                        )
+
+                        // a slice keeps the kind [D:list-type]: of a list
+                        // it is a list — not stored when the list is not
+                        match items with
+                        | :? ListView -> VSeq(ListView sliced)
+                        | _ when ListView.InMemory items -> VSeq(Seq.toArray sliced)
+                        | _ -> VSeq sliced
             | v -> unreachable $"the checker guarantees a sequence slice target; got {formatValue v}"
     | TEBinOp("&&", l, r) -> armAnd (fun e t -> evalIn e t) env l r
     | TEBinOp("||", l, r) -> armOr (fun e t -> evalIn e t) env l r
@@ -9258,13 +9264,12 @@ and private matchView (arms: (Weir.Ast.Pattern * TypedExpr option * TypedExpr) l
 
     match v0 with
     | VSeq items when arms |> List.exists (fun (p, _, _) -> hasSeqPat p) ->
-        match items with
         // a list is read as it is [D:list-type]: nothing to cache, and
         // the rest a cons arm binds stays a list
-        | :? (Value list)
-        | :? ListView
-        | :? System.Collections.Generic.ICollection<Value> -> v0
-        | _ -> VSeq(Seq.cache items)
+        if ListView.InMemory items then
+            v0
+        else
+            VSeq(Seq.cache items)
     | _ -> v0
 
 and apply (fn: Value) (arg: Value) : Value =

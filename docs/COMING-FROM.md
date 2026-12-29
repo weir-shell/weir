@@ -226,7 +226,9 @@ widening.
 | `.fsi` / `.mli` signature files | none: `pub let f (n: int) : int = …` exports a member and states its type |
 | `\| MyMod.Case v ->` qualified cases in patterns | the same (`\| X.Case v ->`, where `X` is the import's name), or bare: `\| Case v ->` |
 | `$@"…"` / `$$"""…"""` | only `$"""…{hole}…"""`; a literal brace in `$"…"` is `{{` |
-| `[\| 1; 2 \|]` arrays, `list` | one sequence type, `seq<'a>`; `[1; 2]` literals are eager |
+| `[\| 1; 2 \|]` arrays | no arrays: `[1; 2]` is a `list<int>` |
+| `List.map`, `List.filter` | one module, `Seq`, for `list<'a>` and `seq<'a>`; it keeps the kind, so `Seq.map` over a list gives a list |
+| `Seq.toList`, `List.toSeq` | `Seq.toList` and `Seq.ofList` |
 | `{\| ip = "x" \|}` anonymous records | the same syntax and types, with a few limits (below) |
 | `(+)` and `(>) 10` | `(+)` works (`Seq.reduce (+)`), but partially applied operators don't; write the lambda. `(==) v` and `(<>) v` are the exception |
 

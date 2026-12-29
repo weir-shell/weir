@@ -186,9 +186,12 @@ printf "%s %s\n" first
 
 ## Values and pipelines
 
-Sequences are lazy: a pipeline only computes the elements it
-actually needs. Ranges like `[1..10]` are lazy too, while a list
-literal like `[a; b; c]` is an ordinary value, built up front.
+There are two kinds of sequence, and a value's type says which it
+is. A `list<T>` is in memory: a list literal like `[a; b; c]`, a range
+like `[1..10]`, a file's lines. A `seq<T>` may be lazy: a command's
+output, a directory listing. A pipeline over a seq only computes the
+elements it actually needs; a pipeline over a list runs at once and
+gives a list.
 
 ```weir
 let big =
@@ -205,8 +208,9 @@ big |> print
 `Path` helper (`extension`, `fileName`, `stem`, `dir`, `combine`) to
 work with file names inside a pipeline.
 
-The `Seq` module has the F# functions you'd expect, and they're lazy
-by default:
+The `Seq` module has the F# functions you'd expect, for lists and
+seqs alike. Each keeps the kind it is given: lazy over a seq, done at
+once over a list.
 
 - transform: `map`, `where`, `collect`, `fold`, `reduce`, `scan`
 - order: `sort`, `sortBy`, `max`, `minBy`
@@ -315,7 +319,7 @@ print $"{xs[^2..]}"   // [40; 50] — the last two
 ```
 
 You can slice **sequences, strings and `Bytes`**, and the result has
-the same type you started with. A sequence slice stays lazy, so a
+the same type you started with. A slice of a seq stays lazy, so a
 bounded slice of an infinite sequence still finishes. `Bytes` can be
 sliced (`b[1..3]`), but you can't index a single byte with `b[i]`;
 use `Bytes.sub start len` instead.
@@ -324,7 +328,8 @@ To count from the end, write `^n`, as in F#. It means length − n, so
 `xs[^1]` is the last element. It works in slices too: `xs[^3..^1]`
 counts from the end on both sides. Because `^n` needs the length, a
 slice that counts from the end has to read the whole sequence (like
-`Seq.last` does). Slices that only count from the start stay lazy.
+`Seq.last` does). Over a seq, slices that only count from the start
+stay lazy.
 
 Two things that don't exist: `xs.[i]` (weir indexes without the
 dot), and bracket indexing on a `Map` (use `Map.get k m`).

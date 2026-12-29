@@ -217,12 +217,12 @@ let pure failure l =
 /// at the failing line when the test reported one. Returns the number
 /// of failures.
 pub let annotateTests (lines: seq<string>) : int =
-    let failures =
+    let decoded =
         lines
         |> Seq.where Str.nonEmpty
         |> from jsonl TestLine
         |> Seq.choose failure
-        |> Seq.freeze
+    let failures = [for f in decoded -> f]
     for f in failures do
         match f.at with
         | Some at -> errorAt at f.what

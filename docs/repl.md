@@ -94,7 +94,7 @@ the matching keys of `d` complete inside the quotes. You type the
 closing quote.
 
 The value on the left must be a plain session binding (`it` counts)
-that is already computed: a map, or a frozen seq of pairs. Completion
+that is already computed: a map, or a list of pairs. Completion
 never evaluates anything, so a pipeline on the left
 (`cm |> from json … |> _.data |> Map.tryGet "`) completes nothing:
 finding its keys would mean running it. Bind it first (`let d = …`).
@@ -271,7 +271,7 @@ weir> pods
 …the pods…
 weir> let snap = kubectl get po -A |> Seq.toList
 …the pods…
-snap (frozen)
+snap : list<string>
 ```
 
 So `let cleanup = rm -rf build` deletes nothing until you type
@@ -280,11 +280,11 @@ So `let cleanup = rm -rf build` deletes nothing until you type
 
 An eager right-hand side (`|> Seq.toList`, `| line`, `| text` and the
 other reifiers) has already run when the `let` is evaluated, so its
-value is echoed as usual; a frozen binding shows `(frozen)`. A lazy seq
-that doesn't run commands gets no note. At a terminal, the `(frozen)`
-note and the truncation note share one pair of parentheses; piped
-output never includes them. In a script, the checker warns when a
-command-backed binding is used twice.
+value is echoed as usual, and a list's type reads `list<…>`. A lazy seq
+that doesn't run commands gets no note. At a terminal, the
+command-backed note and the truncation note share one pair of
+parentheses; piped output never includes them. In a script, the
+checker warns when a command-backed binding is used twice.
 
 ## Seeing all of the output
 
@@ -303,8 +303,9 @@ The echo is only a preview. There are three ways to see a result:
 `#echo` changes the echo's limit for the session: `#echo 25`, or
 `#echo all` for no limit (an infinite seq will then hang). `#echo` on
 its own shows the current limit, and `echoElems` in the config sets
-the starting value. A frozen seq is always echoed in full; the limit
-only applies to lazy ones. It applies to a piped session too.
+the starting value. A list is echoed in full (a range and two lists
+appended, which are not stored, are clipped like a seq); the limit
+applies to lazy ones. It applies to a piped session too.
 
 ## Help
 

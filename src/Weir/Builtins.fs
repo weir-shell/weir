@@ -792,15 +792,7 @@ let private tryLastImpl: Value =
             | None -> VUnion("None", None)
         | v -> unreachable $"the checker rejects 'tryLast' on {formatValue v}")
 
-// what "a list" is at run time [D:list-type]: a sequence already in
-// memory — an F# list (a literal) or a collection (an array, mostly) —
-// or a bracket range, a list that is not stored
-let private isMaterialized (items: seq<Value>) : bool =
-    match items with
-    | :? (Value list) -> true
-    | :? ListView -> true
-    | :? System.Collections.Generic.ICollection<Value> -> true
-    | _ -> false
+let private isMaterialized (items: seq<Value>) : bool = ListView.InMemory items
 
 let private toListImpl: Value =
     VBuiltin(fun v ->
