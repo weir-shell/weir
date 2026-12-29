@@ -563,23 +563,39 @@ let private stageCalling (fnOf: unit -> Value) (k: Value -> Value -> Step) : Sta
 let private stagedCalling (f: Value) (items: seq<Value>) (k: Value -> Value -> Step) : Value =
     stagedWith true items (fun () -> stageCalling (fun () -> f) k)
 
+// SPIKE [list-kind]: a transformer keeps the kind — over materialized
+// input it runs now and returns an array; over a lazy one it stays lazy
+let private isMaterialized (items: seq<Value>) : bool =
+    match items with
+    | :? (Value list) -> true
+    | :? System.Collections.Generic.ICollection<Value> -> true
+    | _ -> false
+
+let private whereLazy (pred: Value) (items: seq<Value>) : Value =
+    if maySuspend pred then
+        stagedCalling pred items (fun item r ->
+            match r with
+            | VBool true -> Emit item
+            | VBool false -> Skip
+            | v -> unreachable $"the checker rejects a non-bool predicate result: {formatValue v}")
+    else
+        staged items (fun () ->
+            stage (fun item ->
+                match apply pred item with
+                | VBool true -> Emit item
+                | VBool false -> Skip
+                | v -> unreachable $"the checker rejects a non-bool predicate result: {formatValue v}"))
+
+let private nowIfData (items: seq<Value>) (v: Value) : Value =
+    match v with
+    | VSeq l when isMaterialized items -> VSeq(Seq.toArray l :> seq<Value>)
+    | v -> v
+
 let private whereImpl: Value =
     VBuiltin(fun pred ->
         VBuiltin(fun s ->
             match s with
-            | VSeq items when maySuspend pred ->
-                stagedCalling pred items (fun item r ->
-                    match r with
-                    | VBool true -> Emit item
-                    | VBool false -> Skip
-                    | v -> unreachable $"the checker rejects a non-bool predicate result: {formatValue v}")
-            | VSeq items ->
-                staged items (fun () ->
-                    stage (fun item ->
-                        match apply pred item with
-                        | VBool true -> Emit item
-                        | VBool false -> Skip
-                        | v -> unreachable $"the checker rejects a non-bool predicate result: {formatValue v}"))
+            | VSeq items -> nowIfData items (whereLazy pred items)
             | v -> unreachable $"the checker rejects 'where' on {formatValue v}"))
 
 let private truncateImpl: Value =
@@ -602,12 +618,17 @@ let private truncateImpl: Value =
                             if taken.Value >= n then EmitStop x else Emit x))
             | _ -> unreachable "the checker rejects truncation on these arguments"))
 
+let private mapLazy (f: Value) (items: seq<Value>) : Value =
+    if maySuspend f then
+        stagedCalling f items (fun _ r -> Emit r)
+    else
+        staged items (fun () -> stage (fun x -> Emit(apply f x)))
+
 let private mapImpl: Value =
     VBuiltin(fun f ->
         VBuiltin(fun s ->
             match s with
-            | VSeq items when maySuspend f -> stagedCalling f items (fun _ r -> Emit r)
-            | VSeq items -> staged items (fun () -> stage (fun x -> Emit(apply f x)))
+            | VSeq items -> nowIfData items (mapLazy f items)
             | v -> unreachable $"the checker rejects 'map' on {formatValue v}"))
 
 // the match-or-skip member [D:seq-choose]: lazy, constraint-free
@@ -2212,6 +2233,22 @@ do
     registerAsyncN seqLengthImpl 1 (fun flow args ->
         match args with
         | [ VSeq items ] when seqSusp items && (knownCount items).IsNone -> lengthSuspended flow items
+        | _ -> null)
+
+    registerAsyncN mapImpl 2 (fun flow args ->
+        match args with
+        | [ f; VSeq items ] when isMaterialized items && maySuspend f ->
+            (match mapLazy f items with
+             | VSeq l -> drainedSuspended flow l id
+             | _ -> null)
+        | _ -> null)
+
+    registerAsyncN whereImpl 2 (fun flow args ->
+        match args with
+        | [ pred; VSeq items ] when isMaterialized items && maySuspend pred ->
+            (match whereLazy pred items with
+             | VSeq l -> drainedSuspended flow l id
+             | _ -> null)
         | _ -> null)
 
     registerAsyncN toListImpl 1 (fun flow args ->
