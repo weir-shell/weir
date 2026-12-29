@@ -10923,7 +10923,7 @@ let primitiveDocs: Map<string, string> =
     Map.ofList [
         "int", "A whole number, 64 bits: `42`, `-7`. An int beside a float is wrapped with `Float.ofInt`."
         "float",
-        "A number with a fraction: `1.5`. Always finite — no infinity, no NaN — and never equal-compared (`==` refuses)."
+        "A number with a fraction: `1.5`. Always finite — no infinity, no NaN — so `==` compares it as it does any number."
         "string",
         "Text: `\"plain\"`, `$\"with {holes}\"`, `@\"verbatim\\path\"`. The escapes are `\\\"`, `\\\\`, `\\n`, `\\t`, `\\e`, `\\u{…}`. Its members are the `Str` module; lengths and positions count code points."
         "bool", "`true` or `false`. The operators are `&&`, `||` and the word `not`."
