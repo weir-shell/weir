@@ -2222,8 +2222,15 @@ let private pulledNow (v: Value) : Value =
     | VSeq items when not (isMaterialized items) -> VSeq(Seq.toArray items :> seq<Value>)
     | v -> v
 
-/// `ready args`: every sequence the member reads is a list
-let private keepsWhen (arity: int) (ready: Value list -> bool) (lazyForm: Value) : Value =
+/// `ready args`: every sequence the member reads is a list. `direct` is
+/// the eager form written out, where a member has one: it answers when
+/// nothing in the call can wait, and saves draining the lazy stage
+let private keepsVia
+    (arity: int)
+    (ready: Value list -> bool)
+    (direct: Value list -> Value voption)
+    (lazyForm: Value)
+    : Value =
     let run (args: Value list) : Value = args |> List.fold apply lazyForm
 
     let rec take (left: int) (got: Value list) : Value =
@@ -2232,8 +2239,13 @@ let private keepsWhen (arity: int) (ready: Value list -> bool) (lazyForm: Value)
 
             if left = 1 then
                 let args = List.rev got
-                let r = run args
-                if ready args then pulledNow r else r
+
+                if ready args then
+                    match direct args with
+                    | ValueSome r -> r
+                    | ValueNone -> pulledNow (run args)
+                else
+                    run args
             else
                 take (left - 1) got)
 
@@ -2250,9 +2262,46 @@ let private keepsWhen (arity: int) (ready: Value list -> bool) (lazyForm: Value)
 
     b
 
+let private keepsWhen (arity: int) (ready: Value list -> bool) (lazyForm: Value) : Value =
+    keepsVia arity ready (fun _ -> ValueNone) lazyForm
+
 /// the sequence arguments sit at `seqArgs`
 let private keeps (arity: int) (seqArgs: int list) (lazyForm: Value) : Value =
     keepsWhen arity (fun args -> seqArgs |> List.forall (fun i -> isList (List.item i args))) lazyForm
+
+// one eager pass over a list: `each` gives the element to keep, if any
+let private eachNow (items: seq<Value>) (each: Value -> Value voption) : Value =
+    let out =
+        match items with
+        | :? System.Collections.Generic.ICollection<Value> as c -> ResizeArray<Value>(c.Count)
+        | _ -> ResizeArray<Value>()
+
+    let mutable n = 0
+
+    for x in items do
+        n <- n + 1
+
+        // a long list is a boundary now and then [D:repl-interrupt-compute]
+        if n &&& 0xFFF = 0 then
+            Session.checkCancels ()
+
+        match each x with
+        | ValueSome v -> out.Add v
+        | ValueNone -> ()
+
+    VSeq(out.ToArray())
+
+/// a member that takes a function and then the sequence, its eager form
+/// written as one pass — the commonest three [D:list-type]
+let private keepsEach (each: Value -> Value -> Value voption) (lazyForm: Value) : Value =
+    keepsVia
+        2
+        (fun args -> isList (List.item 1 args))
+        (fun args ->
+            match args with
+            | [ f; VSeq items ] when not (maySuspend f) -> ValueSome(eachNow items (each f))
+            | _ -> ValueNone)
+        lazyForm
 
 /// a member whose result is a list whatever it reads
 let private lists (arity: int) (lazyForm: Value) : Value =
@@ -3693,8 +3742,16 @@ let private concatKeeps: Value =
         concatImpl
 
 let private seqMembers: (string * Ty * Value) list = [
-    "map", TFun(TFun(tA, tB), TFun(kept tA, kept tB)), keeps 2 [ 1 ] mapImpl
-    "where", TFun(TFun(tA, TBool), TFun(kept tA, kept tA)), keeps 2 [ 1 ] whereImpl
+    "map", TFun(TFun(tA, tB), TFun(kept tA, kept tB)), keepsEach (fun f x -> ValueSome(apply f x)) mapImpl
+    "where",
+    TFun(TFun(tA, TBool), TFun(kept tA, kept tA)),
+    keepsEach
+        (fun pred x ->
+            match apply pred x with
+            | VBool true -> ValueSome x
+            | VBool false -> ValueNone
+            | v -> unreachable $"the checker rejects a non-bool predicate result: {formatValue v}")
+        whereImpl
     "take", TFun(TInt, TFun(kept tA, kept tA)), keeps 2 [ 1 ] truncateImpl
     "head", TFun(TSeq tA, tA), headImpl
     "exactlyOne", TFun(TSeq tA, tA), exactlyOneImpl
@@ -3710,7 +3767,15 @@ let private seqMembers: (string * Ty * Value) list = [
     // fold [D:seq-fold]: strict (an infinite source does not
     // return); state-first folder; constraint-free by construction
     "fold", TFun(TFun(tA, TFun(tB, tA)), TFun(tA, TFun(TSeq tB, tA))), foldImpl
-    "choose", TFun(TFun(tA, TNamed("Option", [ tB ])), TFun(kept tA, kept tB)), keeps 2 [ 1 ] chooseImpl
+    "choose",
+    TFun(TFun(tA, TNamed("Option", [ tB ])), TFun(kept tA, kept tB)),
+    keepsEach
+        (fun f x ->
+            match apply f x with
+            | VUnion("Some", Some v) -> ValueSome v
+            | VUnion("None", None) -> ValueNone
+            | v -> unreachable $"the checker guarantees an Option chooser, got {formatValue v}")
+        chooseImpl
     // two sequences read: a list only when both are
     "append", TFun(kept tA, TFun(kept tA, kept tA)), appendKeeps
     "sortBy", TFun(TFun(tA, tB), TFun(kept tA, kept tA)), keeps 2 [ 1 ] sortByImpl

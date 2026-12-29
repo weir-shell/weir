@@ -1007,9 +1007,20 @@ type Ty =
 
 // a kind variable's name [D:list-type]: "d!" is born data (a literal,
 // a `Seq.toList`) and reads as a list until it meets a lazy sequence;
-// "k!" is a parameter's, the caller's to decide. The name is display
-// only — unification treats both as plain variables
+// "k!" is a parameter's, the caller's to decide; "k!s" is one the
+// binding itself wrote `seq<T>`, which no use inside it may take for a
+// list
 let isKindVar (v: string) : bool = v.StartsWith "k!" || v.StartsWith "d!"
+
+/// the kind a binding's own `seq<T>` was written with: it takes either
+/// kind from a caller, and is never a list inside the binding
+let isWrittenSeq (v: string) : bool = v.StartsWith "k!s"
+
+/// of two kind variables unified, the one whose name says more stays
+let kindRank (v: string) : int =
+    if isWrittenSeq v then 2
+    elif v.StartsWith "d!" then 1
+    else 0
 
 let isDataKind (k: Ty) : bool =
     match k with
@@ -1175,6 +1186,21 @@ let formatTy (ty: Ty) : string =
     go ty
     sb.ToString()
 
+/// an anonymous record holds data [D:list-type]: a sequence in its shape
+/// is a list, whichever word wrote it — so one shape is one type, and
+/// `{| xs: seq<int> |}` names the type `{| xs: list<int> |}` does. A
+/// declared generic's argument is that type's business and stays as
+/// written
+let rec anonFieldTy (t: Ty) : Ty =
+    match t with
+    | TSeqK(e, _) -> TSeqK(anonFieldTy e, TData)
+    | TTuple ts -> TTuple(List.map anonFieldTy ts)
+    | TNamed(("Option" | "Result" | "Map") as n, args) -> TNamed(n, List.map anonFieldTy args)
+    | t -> t
+
+let anonFields (fields: (string * Ty) list) : (string * Ty) list =
+    fields |> List.map (fun (n, t) -> n, anonFieldTy t)
+
 /// An anonymous record's canonical name [D:anon-records]: fields
 /// sorted by name, rendered as the type's own spelling. The name is
 /// also the display form, so formatTy and type errors render it with
@@ -1187,7 +1213,7 @@ let anonRecordName (fields: (string * Ty) list) : string =
     let body =
         fields
         |> List.sortBy fst
-        |> List.map (fun (n, t) -> $"{n}: {formatTy t}")
+        |> List.map (fun (n, t) -> $"{n}: {formatTy (anonFieldTy t)}")
         |> String.concat "; "
 
     "{| " + body + " |}"
@@ -1204,7 +1230,8 @@ let anonRecordName (fields: (string * Ty) list) : string =
 let pendingAnonDefs: System.Threading.ThreadLocal<ResizeArray<string * (string * Ty) list>> =
     new System.Threading.ThreadLocal<_>(fun () -> ResizeArray())
 
-let pushAnonDef (name: string) (fields: (string * Ty) list) : unit = pendingAnonDefs.Value.Add(name, fields)
+let pushAnonDef (name: string) (fields: (string * Ty) list) : unit =
+    pendingAnonDefs.Value.Add(name, anonFields fields)
 
 let drainAnonDefs () : (string * (string * Ty) list) list =
     let xs = List.ofSeq pendingAnonDefs.Value

@@ -8730,8 +8730,20 @@ and private evalNode (env: Scope) (te: TypedExpr) : Value =
     | TECmd(head, args, cenvO) -> commandLines false env te head args cenvO
     | TEInterp parts ->
         armInterp (fun e t -> evalIn e t) (fun sb str -> interpAppend sb str) (fun v -> interpPiece v) env parts
-    | TEFrom(fmt, top, _, _, seqOf, mapOf, Some shape) -> jsonFromImpl fmt seqOf mapOf top shape
-    | TEFrom(fmt, top, defs, udefs, seqOf, mapOf, None) -> fromAdapter fmt seqOf mapOf top defs udefs
+    // the row adapters and the kind [D:list-type]: jsonl is a document
+    // per line and keeps the kind; csv and table read their whole input
+    // at the call, so their rows are a list
+    | TEFrom(fmt, top, _, _, seqOf, mapOf, Some shape) ->
+        let read = jsonFromImpl fmt seqOf mapOf top shape
+        if fmt = "jsonl" then keepingKind read else read
+    | TEFrom(fmt, top, defs, udefs, seqOf, mapOf, None) ->
+        let read = fromAdapter fmt seqOf mapOf top defs udefs
+
+        match fmt with
+        | "csv"
+        | "table" -> VBuiltin(fun v -> inMemoryNow (apply read v))
+        | "jsonl" -> keepingKind read
+        | _ -> read
     | TEFromYaml(_, shape, stream) -> yamlFromImpl shape stream
     | TEFromToml(_, shape) -> tomlFromImpl shape
     | TEFromNode(_, shape) -> nodeFromImpl shape
@@ -8748,21 +8760,26 @@ and private evalNode (env: Scope) (te: TypedExpr) : Value =
         // coded fields become plain values first [D:wire-codecs]
         let render = yamlToImpl renames unions stream guide
         drainsWhole (VBuiltin(fun v -> apply render (encodeTree "yaml" codecs v)))
+    // the row writers keep the kind too [D:list-type]
     | TETo("jsonl", renames, codecs, unions, _, guide) ->
-        VBuiltin(fun v ->
-            match v with
-            | VSeq items ->
-                VSeq(
-                    items
-                    |> Seq.map (encodeTree "jsonl" codecs >> jsonLine renames unions guide >> VStr)
-                )
-            | v -> unreachable $"the checker rejects 'to jsonl' on {formatValue v}")
+        keepingKind (
+            VBuiltin(fun v ->
+                match v with
+                | VSeq items ->
+                    VSeq(
+                        items
+                        |> Seq.map (encodeTree "jsonl" codecs >> jsonLine renames unions guide >> VStr)
+                    )
+                | v -> unreachable $"the checker rejects 'to jsonl' on {formatValue v}")
+        )
     | TETo("csv", renames, codecs, unions, _, _) ->
-        // a header and a record per element [D:csv-adapter], lazily
-        VBuiltin(fun v ->
-            match v with
-            | VSeq rows -> VSeq(csvLines renames codecs unions rows)
-            | v -> unreachable $"the checker rejects 'to csv' on {formatValue v}")
+        // a header and a record per element [D:csv-adapter]
+        keepingKind (
+            VBuiltin(fun v ->
+                match v with
+                | VSeq rows -> VSeq(csvLines renames codecs unions rows)
+                | v -> unreachable $"the checker rejects 'to csv' on {formatValue v}")
+        )
     | TETo(fmt, renames, codecs, unions, _, guide) ->
         // one document [D:to-jsonl] — the whole value through the same
         // renderer, once; an array document forces its seq (one line
@@ -9271,6 +9288,19 @@ and private matchView (arms: (Weir.Ast.Pattern * TypedExpr option * TypedExpr) l
         else
             VSeq(Seq.cache items)
     | _ -> v0
+
+// a sequence result held in memory [D:list-type]
+and private inMemoryNow (v: Value) : Value =
+    match v with
+    | VSeq out when not (ListView.InMemory out) -> VSeq(Seq.toArray out)
+    | v -> v
+
+// a row adapter keeps the kind: given a list it reads every row now
+and private keepingKind (f: Value) : Value =
+    VBuiltin(fun v ->
+        match v with
+        | VSeq input when ListView.InMemory input -> inMemoryNow (apply f v)
+        | v -> apply f v)
 
 and apply (fn: Value) (arg: Value) : Value =
     match fn with

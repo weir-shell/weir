@@ -907,7 +907,7 @@ let tableInferRules =
 
             Expect.exists
                 notes
-                (fun n -> n.Contains "read the value as 'seq<Pod>'")
+                (fun n -> n.Contains "read the value as 'list<Pod>'")
                 "the rows-are-plural note (the bare-top-array precedent)"
         }
         test "a reserved-word header keeps the historical landing + Wire verbatim" {

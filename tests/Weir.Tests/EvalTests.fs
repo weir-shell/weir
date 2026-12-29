@@ -1699,10 +1699,10 @@ let envSugarTests =
         }
         test "the inline form's field law matches the named form's message [D:env-inline-type]" {
             let named =
-                errorMsgsIn "en.weir" [ "type C = { xs: seq<string> }"; "let c = Env.load C"; "print (show c)" ]
+                errorMsgsIn "en.weir" [ "type C = { xs: list<string> }"; "let c = Env.load C"; "print (show c)" ]
 
             let inline' =
-                errorMsgsIn "ea.weir" [ "let c = Env.load {| xs: seq<string> |}"; "print (show c)" ]
+                errorMsgsIn "ea.weir" [ "let c = Env.load {| xs: list<string> |}"; "print (show c)" ]
 
             Expect.equal inline' named "same validation, same message"
             Expect.stringContains (List.head inline') "Env.load fields must be" ""

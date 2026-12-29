@@ -2445,6 +2445,40 @@ type ReenumTracker() =
     member _.Flush() : ReenumFinding list =
         if poisoned then [] else List.ofSeq found
 
+// ---- `Seq.toList` on a list [D:list-type]: whole-file threading ----------
+// advisory like the re-enumeration warning, and silent the same way when
+// any statement errored: the value's type says it is already in memory
+
+type ToListTracker() =
+    let found = ResizeArray<ReenumFinding>()
+    let mutable poisoned = false
+
+    member _.Poison() = poisoned <- true
+
+    member _.Feed (ll: LogicalLine) (chk: CheckedStatement) =
+        match chk.Kind with
+        | KType _
+        | KModule _
+        | KImport _ -> ()
+        | KLet(_, _, te)
+        | KLetPat(_, _, te)
+        | KCmd te
+        | KExpr te ->
+            for span, ty in Check.redundantToLists te do
+                let l, c = translate ll span.Start.Col
+                let _, ec = translate ll span.End.Col
+
+                found.Add {
+                    RLine = l
+                    RCol = c
+                    REndCol = max (c + 1) ec
+                    RMessage =
+                        $"this is already a {formatTy ty}, in memory — `Seq.toList` changes nothing here; drop it (a seq is what needs it)"
+                }
+
+    member _.Flush() : ReenumFinding list =
+        if poisoned then [] else List.ofSeq found
+
 // ---- the newTempDir footgun [D:newtempdir-lint]: whole-file threading -----
 // A newTempDir binding and its delete can sit any number of statements
 // apart (`let d = Path.newTempDir ()` … work … `Dir.deleteAll d`), so the

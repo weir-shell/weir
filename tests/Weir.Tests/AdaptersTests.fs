@@ -9464,7 +9464,7 @@ let csvTests =
             Expect.equal (Weir.Csv.line [ " pad"; "pad " ]) "\" pad\",\"pad \"" "outer space"
         }
         test "from csv reads rows by header: normalized names, Wire, extra columns, a missing Option column" {
-            Expect.equal (checkOkC "src |> from csv COrder").Ty (TSeq(TNamed("COrder", []))) "seq<T>"
+            Expect.equal (formatTy (checkOkC "src |> from csv COrder").Ty) "list<COrder>" "list<T>"
 
             Expect.equal
                 (runC
@@ -9595,7 +9595,7 @@ let csvTests =
                 "a Duration has no one CSV spelling — say which with [<Millis>] or [<Seconds>]"
 
             says "src |> from csv CUni" "'from csv' needs a row record; 'CUni' is a union"
-            says "src |> from csv list<CText>" "'from csv CText' already yields seq<CText>"
+            says "src |> from csv list<CText>" "'from csv CText' already yields list<CText>"
             says "src |> from csv" "'from csv' needs a row record name"
             says "{ a = \"1\"; b = \"2\" } |> to csv" "'to csv' needs a seq of records (a row per element), got CText"
             says "[1; 2] |> to csv" "'to csv' needs a seq of records (a row per element), got list<int>"
@@ -9772,8 +9772,8 @@ let csvTests =
             }
             test "a generic record's instance reads and writes as json's does [D:csv-hunt5]" {
                 Expect.equal
-                    (checkOkC "src |> from csv CGen<string>").Ty
-                    (TSeq(TNamed("CGen", [ TStr ])))
+                    (formatTy (checkOkC "src |> from csv CGen<string>").Ty)
+                    "list<CGen<string>>"
                     "the instance is the row type"
 
                 Expect.equal
@@ -9897,7 +9897,7 @@ let csvTests =
 
                 Expect.stringContains
                     (checkErrC "src |> from csv Map<string, int>").Message
-                    "a CSV file reads rows, not a keyed object — write from csv Row (it yields seq<Row>)"
+                    "a CSV file reads rows, not a keyed object — write from csv Row (it yields list<Row>)"
                     "a Map wrap names a row, not the value type"
             }
         ]
@@ -9954,7 +9954,7 @@ let fromTableTests =
     testList "from table [D:from-table]" [
         test "header-offset slicing reads kubectl-shaped rows; blank lines skip; the type is seq<T>" {
             let te = checkOkT "src |> from table TPod"
-            Expect.equal te.Ty (TSeq(TNamed("TPod", []))) "from table T : seq<string> -> seq<T>"
+            Expect.equal (formatTy te.Ty) "list<TPod>" "from table T : seq<string> -> list<T>"
 
             Expect.equal
                 (runT [ "src", podSample ] "src |> from table TPod")
@@ -10316,7 +10316,7 @@ let fromTableTests =
 
             Expect.stringContains
                 (checkErrT "src |> from table list<TPod>").Message
-                "'from table TPod' already yields seq<TPod> — write from table TPod"
+                "'from table TPod' already yields list<TPod> — write from table TPod"
                 "the jsonl precedent"
 
             Expect.stringContains

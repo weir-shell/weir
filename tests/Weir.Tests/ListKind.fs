@@ -200,10 +200,18 @@ let listKindTests =
                 "list<{| a: int |}>"
                 "a decoded array is a list"
 
+            // the row adapters and the kind: jsonl is a document per line and
+            // keeps it; csv and table read their whole input, so rows are a list
+            Expect.equal (ty "[\"{}\"] |> from jsonl {| a: int |}") "list<{| a: int |}>" "lines in memory"
+
             Expect.equal
-                (ty "[\"{}\"] |> from jsonl {| a: int |}")
+                (ty "Seq.ofList [\"{}\"] |> from jsonl {| a: int |}")
                 "seq<{| a: int |}>"
-                "a document per line stays a seq"
+                "lines that may be lazy"
+
+            Expect.equal (ty "Seq.ofList [\"a\"; \"1\"] |> from csv {| a: int |}") "list<{| a: int |}>" "csv rows"
+            Expect.equal (ty "[{| a = 1 |}] |> to jsonl") "list<string>" "a row writer keeps the kind"
+            Expect.equal (ty "Seq.ofList [{| a = 1 |}] |> to csv") "seq<string>" ""
 
             match Weir.Parser.parseExpr "[\"[]\"] |> from json seq<{| a: int |}>" with
             | Error m -> Expect.stringContains m "an array in the slot is written list<Name>" "the slot's teaching"
@@ -211,5 +219,69 @@ let listKindTests =
 
             Expect.stringContains (checkErr "[1] |> Seq.freeze").Message "renamed 'Seq.toList'" "freeze"
             Expect.stringContains (checkErr "[1] |> Seq.force").Message "renamed 'Seq.toList'" "force"
+        }
+        test "a sequence written seq<T> keeps the kind for its callers and is never a list inside" {
+            Expect.equal (ty "let f (xs: seq<int>) = xs |> Seq.where (fun x -> x > 0) in f [1]") "list<int>" ""
+
+            Expect.stringContains
+                (checkErr "let f (xs: seq<int>) = xs == [1] in f [1]").Message
+                "'==' is not defined for seq<int>"
+                "a comparison inside is refused, not turned into a list parameter"
+
+            Expect.equal
+                (checkErr "let total (ys: list<int>) = Seq.length ys in let f (xs: seq<int>) = total xs in f [1]")
+                    .Message
+                "expected list<int>, got seq<int>"
+                "and so is handing it to a list parameter"
+
+            Expect.equal (ty "let f xs = xs == [1] in f") "list<int> -> bool" "unwritten, the demand is inferred"
+            Expect.equal (ty "let f () : seq<int> = [1; 2] in f ()") "seq<int>" "a result written seq is one"
+        }
+        test "an anonymous record holds data: one shape is one type, and a lazy field is refused" {
+            Expect.equal (ty "{| xs = [1; 2] |}") "{| xs: list<int> |}" "the literal"
+
+            Expect.equal
+                (ty "let f (r: {| xs: seq<int> |}) = Seq.length r.xs in f {| xs = [1] |}")
+                "int"
+                "a shape written with seq names the same type"
+
+            expectValue "([\"{\\\"xs\\\": [1, 2]}\"] |> from json {| xs: seq<int> |}) == {| xs = [1; 2] |}" (VBool true)
+
+            Expect.stringContains
+                (checkErr "{| xs = Seq.range 1 1 3 |}").Message
+                "field 'xs' is seq<int>, which may be lazy — an anonymous record holds data: `Seq.toList` it"
+                "a lazy field"
+
+            Expect.equal (ty "{| xs = Seq.range 1 1 3 |> Seq.toList |}") "{| xs: list<int> |}" ""
+        }
+        test "weir check says when Seq.toList is given a list — and only then" {
+            let hits (lines: string list) =
+                diagsIn "t.weir" lines
+                |> List.filter (fun d -> d.Code = "redundant-tolist")
+                |> List.map (fun d -> d.Line, d.Col, d.Severity)
+
+            Expect.equal
+                (hits [
+                    "let lines = File.read \"x.txt\" |> Seq.toList"
+                    "let names = lines |> Seq.map Str.trim |> Seq.toList"
+                    "let log = git log --oneline |> Seq.toList"
+                    "let keep (xs: list<int>) = xs |> Seq.toList"
+                    "let any xs = xs |> Seq.toList"
+                    "print $\"{names} {log} {keep [1]} {any [1]}\""
+                ])
+                [ (1, 34, "warning"); (2, 42, "warning"); (4, 34, "warning") ]
+                "a list is flagged at the member; a seq and an undecided kind are not"
+
+            let said =
+                diagsIn "t.weir" [ "let xs = [1; 2] |> Seq.toList"; "print $\"{xs}\"" ]
+                |> List.filter (fun d -> d.Code = "redundant-tolist")
+                |> List.map _.Message
+
+            Expect.equal
+                said
+                [
+                    "this is already a list<int>, in memory — `Seq.toList` changes nothing here; drop it (a seq is what needs it)"
+                ]
+                "the sentence"
         }
     ]

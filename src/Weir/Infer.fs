@@ -891,7 +891,7 @@ let private columnDecls
     | Error e -> Error $"#infer: {e}"
     | Ok(cols, rows) ->
         let notes = ResizeArray<Note>()
-        notes.Add $"{noun} reads rows — '{topName}' names the row; read the value as 'seq<{topName}>'"
+        notes.Add $"{noun} reads rows — '{topName}' names the row; read the value as 'list<{topName}>'"
 
         if rows.IsEmpty then
             notes.Add "no data rows under the header — every column drafted string; verify against a fuller sample"

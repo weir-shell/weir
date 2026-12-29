@@ -2500,7 +2500,7 @@ let completionTypeNameTests =
         test "a field completes inside an open record literal [D:repair-anon-literal]" {
             let run, env = Weir.Repl.sessionForTest ()
             run "type Author = { name: string; born: int }" |> ignore
-            run "type Book = { title: string; authors: seq<Author> }" |> ignore
+            run "type Book = { title: string; authors: list<Author> }" |> ignore
 
             run "let books = [{ title = \"t\"; authors = [{ name = \"n\"; born = 1 }] }]"
             |> ignore
