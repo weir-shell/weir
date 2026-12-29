@@ -276,7 +276,7 @@ type Port = Port of int
     /// 1–65535
     validate p = if p < 1 || p > 65535 then fail $"{p} is not a port"
 
-let ports = [80; 0] |> Seq.map (fun p -> Port.create p |> try result) |> Seq.freeze
+let ports = [80; 0] |> Seq.map (fun p -> Port.create p |> try result) |> Seq.toList
 ports |> Seq.iter (fun r -> print $"{r}")
 ```
 

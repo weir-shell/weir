@@ -28,7 +28,7 @@ interrupted/cancelled)`.
   written unless you press `Ctrl+C` again.
 - Computation stops too: every function and builtin call is a point
   where `Ctrl+C` lands, and so is a long range, so
-  `Seq.initInfinite id |> Seq.freeze` returns to the prompt.
+  `Seq.initInfinite id |> Seq.toList` returns to the prompt.
 - A `Ctrl+C` that cuts a `within serve` handler is not a failure: its
   connection closes unanswered and nothing is recorded.
 
@@ -256,7 +256,7 @@ the name (and the type, with `#types on`) and the note about
 unevaluated seqs. The name line always comes after the value, so a
 cut-off value never looks like data silently went missing: you see
 where it was cut, then the note saying so and how to see the rest
-(`Seq.freeze`).
+(`Seq.toList`).
 
 ### Command-backed `let`s
 
@@ -269,7 +269,7 @@ weir> let pods = kubectl get po -A
 pods (command-backed — runs on each use; type pods to run it)
 weir> pods
 …the pods…
-weir> let snap = kubectl get po -A |> Seq.freeze
+weir> let snap = kubectl get po -A |> Seq.toList
 …the pods…
 snap (frozen)
 ```
@@ -278,7 +278,7 @@ So `let cleanup = rm -rf build` deletes nothing until you type
 `cleanup`. The same holds for a `let` that reads such a binding
 (`let running = pods |> Seq.where …`).
 
-An eager right-hand side (`|> Seq.freeze`, `| line`, `| text` and the
+An eager right-hand side (`|> Seq.toList`, `| line`, `| text` and the
 other reifiers) has already run when the `let` is evaluated, so its
 value is echoed as usual; a frozen binding shows `(frozen)`. A lazy seq
 that doesn't run commands gets no note. At a terminal, the `(frozen)`
@@ -293,7 +293,7 @@ The echo is only a preview. There are three ways to see a result:
 - the **echo**, for a quick look. By default it shows up to 100
   elements of a lazy seq — at a terminal, piped and in `weir -e`
   alike — which is enough for typical command output
-  without a `Seq.freeze`. A long string is cut short with `…`; print
+  without a `Seq.toList`. A long string is cut short with `…`; print
   it to see all of it.
 - **`|> print`**, which shows everything, one element per line. For a
   seq of anything other than strings, use `|> Seq.map show |> print`.
@@ -466,7 +466,7 @@ weir> po.items |> Seq.map _.⟨TAB⟩
 
 `#infer let <x> = <source> |> from <fmt> as <Name|_>` runs the source
 exactly once and uses that one sample both to infer the types and to
-bind the value. Nothing runs twice (no `Seq.freeze` needed), and you
+bind the value. Nothing runs twice (no `Seq.toList` needed), and you
 don't need a third statement repeating the name.
 
 - `as _` names the top-level type automatically (`Type1`), the way
@@ -749,7 +749,7 @@ it, every time. It runs in the directory you're in when you use it, so
 `within cd`/`within env` keeps that scope.
 
 A `let` that would run its command at load is refused with the reason:
-a reifier (`| line`, `| text`, `| succeeds`…), `|> Seq.freeze`, or
+a reifier (`| line`, `| text`, `| succeeds`…), `|> Seq.toList`, or
 passing the command to a function. Wrap those in a function, as with
 `pu` above.
 

@@ -61,7 +61,7 @@ A field is one of:
 The rule applies recursively. A self-referential record is a check
 error naming the cycle.
 
-- A top-level JSON array is spelled in the type: `from json seq<Peer>`.
+- A top-level JSON array is spelled in the type: `from json list<Peer>`.
 - `float` fields accept integer-looking numbers (JSON has one number
   type).
 - A missing or `null` array, mapping or `Map` field reads as empty,
@@ -86,7 +86,7 @@ A **tagged union** reads documents whose shape depends on one field.
 - The tag value is the case name; `[<Wire "v1">]` on a case overrides
   it.
 - Works in JSON and YAML, top level or nested: `from jsonl KDoc` reads
-  mixed NDJSON, `from json seq<KDoc>` a mixed array.
+  mixed NDJSON, `from json list<KDoc>` a mixed array.
 - One `[<Other>]` case (`of string`, or no payload) catches unknown
   tags instead of raising. Without it, an unknown tag is an error.
 - A document with no tag field is always an error: it's malformed, not
@@ -226,7 +226,7 @@ the document wrote plain is written back plain, so an untouched round
 trip keeps `200:`, `true:`, `null:` and `0644:`. A key built in weir is
 quoted by the same rule as a value.
 
-Each form reads back with its reader: `to yaml |> from yaml seq<T>`,
+Each form reads back with its reader: `to yaml |> from yaml list<T>`,
 `to yaml stream |> from yaml stream T`.
 
 In a `yaml` block the marker sits on the binding line (`let d = yaml`;
@@ -638,7 +638,7 @@ field path.
 
 This holds for record fields, seq elements, `Option` fields, `Map`
 values, anonymous shapes and the whole document (`from json Email`,
-`from json seq<Email>`), in `json`, `jsonl`, `yaml` (which also names
+`from json list<Email>`), in `json`, `jsonl`, `yaml` (which also names
 the line), `toml` and `csv` (a cell, naming the line and the column).
 `to json`/`to yaml`/`to csv` write the payload.
 

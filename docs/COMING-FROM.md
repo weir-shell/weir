@@ -82,7 +82,7 @@ print "unreached"
 
 - Glob expansion in commands. `Path.glob "src/**/*.c"` is a function
   that returns a seq. To pass the matches as arguments, splat them:
-  `git add $@(Path.glob "*.txt" |> Seq.freeze)`. (`~` does expand.)
+  `git add $@(Path.glob "*.txt" |> Seq.toList)`. (`~` does expand.)
 - Redirects other than standard output to a file. `cmd > out.txt`
   and `cmd >> out.txt` work as in a shell, at the end of the line,
   and the bytes land as the program wrote them. There is no `2>`,
@@ -201,7 +201,7 @@ echo $nope
   nothing rewrites your command lines. In the REPL, `#alias k = kubectl`
   gives you a command alias.
 - Globs expanding in argv. `Path.glob` is a function; splat a batch
-  with `git add $@(Path.glob "*.txt" |> Seq.freeze)`.
+  with `git add $@(Path.glob "*.txt" |> Seq.toList)`.
 
 ## Coming from F#
 

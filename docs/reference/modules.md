@@ -9,7 +9,7 @@ It holds only declarations: `type`, `let` and `import`. No commands,
 no bare expressions.
 
 A `let` can't run a command at import time. That rules out a reifier
-(`| line` and the others), `|> Seq.freeze`, and passing the command to
+(`| line` and the others), `|> Seq.toList`, and passing the command to
 a function. Wrap the command in a function instead; it runs when a
 script calls it.
 

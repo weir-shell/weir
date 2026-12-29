@@ -170,7 +170,7 @@ input order and every item is processed. If any fail, the earliest
 item's error (in input order) is raised once all have finished:
 
 ```weir
-[30; 10; 20] |> Seq.pmap (fun ms -> ms * 2) |> Seq.freeze |> Seq.map show |> print
+[30; 10; 20] |> Seq.pmap (fun ms -> ms * 2) |> Seq.toList |> Seq.map show |> print
 ```
 
 Each worker gets its own copy of the session: a `cd` or env change in
@@ -182,7 +182,7 @@ than matching CPU count, since the work is usually I/O-bound.
 error:
 
 ```weir-error
-let xs = [1] |> Seq.pmapWith 0 (fun x -> x) |> Seq.freeze // parallel degree must be at least 1, got 0
+let xs = [1] |> Seq.pmapWith 0 (fun x -> x) |> Seq.toList // parallel degree must be at least 1, got 0
 print $"{xs}"
 ```
 

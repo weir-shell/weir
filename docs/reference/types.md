@@ -98,7 +98,7 @@ command gives a `seq<string>`, one element per line.
 ### Re-reading runs it again
 
 Iterating a bound pipeline a second time runs its effects again,
-external commands included. `Seq.freeze` computes once and keeps the
+external commands included. `Seq.toList` computes once and keeps the
 values; it's the usual fix.
 
 The checker warns (`possible re-enumeration`; `weir check` still exits
@@ -123,7 +123,7 @@ These run at once instead:
   `| succeeds`, `| exitCode`, `| orFail`, `| exec`
 - a redirect, `cmd > path`
 - the chains `| and` and `| or`
-- `Seq.freeze`, and any function that reads the whole sequence
+- `Seq.toList`, and any function that reads the whole sequence
 - `$(…)` or `$@xs` in a command argument (argv is built immediately)
 
 By context ([guide](../GUIDE.md#lazy-values-a-let-is-a-recipe)):
