@@ -177,8 +177,8 @@ expect(read_msg()["params"]["diagnostics"] == [], "back to the clean doc")
 send({"jsonrpc": "2.0", "id": 2, "method": "textDocument/hover",
       "params": {"textDocument": {"uri": URI}, "position": {"line": 0, "character": 5}}})
 hover = read_msg()
-expect(hover["result"] and "seq<int>" in hover["result"]["contents"]["value"],
-       f"hover should show seq<int>: {hover}")
+expect(hover["result"] and "list<int>" in hover["result"]["contents"]["value"],
+       f"hover should show list<int>: {hover}")
 
 # a command-backed seq pulled twice -> the re-enumeration warning
 # arrives as a squiggle-grade diagnostic (severity 2, on the second
@@ -202,7 +202,7 @@ read_msg()  # diagnostics
 send({"jsonrpc": "2.0", "id": 22, "method": "textDocument/hover",
       "params": {"textDocument": {"uri": URI}, "position": {"line": 1, "character": 8}}})
 hover2 = read_msg()
-expect(hover2["result"] and "seq<string>" in hover2["result"]["contents"]["value"],
+expect(hover2["result"] and "list<string>" in hover2["result"]["contents"]["value"],
        f"inner binder should hover its value type: {hover2}")
 
 # completion after Seq. -> members

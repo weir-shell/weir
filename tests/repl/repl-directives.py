@@ -216,8 +216,8 @@ if "hang" not in t:
 
 # --- one cap everywhere [D:echo-cap-100]: the piped echo follows the
 # session cap, so #echo moves it and its report tells the truth
-t = piped('#echo 3\n[1; 2; 3; 4; 5; 6; 7; 8; 9; 10; 11; 12] |> Seq.map (fun x -> x)\n#quit\n')
-if "first 3 of an unforced seq" not in t:
+t = piped('#echo 3\nSeq.range 1 1 12 |> Seq.map (fun x -> x)\n#quit\n')
+if "first 3 shown" not in t:
     failures.append(f"the piped echo must follow #echo: {t[-300:]!r}")
 
 # --- the cap at a tty: default 100 covers command-sized output; #echo
@@ -284,7 +284,7 @@ segs = pty_session(
 # line never contains it)
 if "l29" not in segs[0] or "first" in segs[0]:
     failures.append(f"29 lines must echo whole under the default cap: {segs[0][-300:]!r}")
-if "l5" not in segs[2] or "l6" in segs[2] or "first 5 of an unforced seq" not in segs[2]:
+if "l5" not in segs[2] or "l6" in segs[2] or "first 5 shown" not in segs[2]:
     failures.append(f"#echo 5 must clip the tty echo at 5 with the live-cap sentence: {segs[2][-300:]!r}")
 if "l29" not in segs[4] or "first" in segs[4]:
     failures.append(f"#echo all must uncap the tty echo: {segs[4][-300:]!r}")
@@ -319,9 +319,9 @@ if last_lines(segs[1], 1) != ["2"]:
     failures.append(f"types off: a bare expression echoes the value alone: {segs[1][-200:]!r}")
 if last_lines(segs[2], 1) != ["x = 5"]:
     failures.append(f"types off: a let echoes name = value: {segs[2][-200:]!r}")
-if last_lines(segs[3], 2) != ["y3", "ys (frozen)"]:
+if last_lines(segs[3], 2) != ["y3", "ys (list)"]:
     failures.append(f"types off: a let's seq meta keeps the name and state, no type: {segs[3][-200:]!r}")
-if last_lines(segs[4], 2) != ["l99", "(first 100 of an unforced seq — Seq.toList to echo everything)"]:
+if last_lines(segs[4], 2) != ["l99", "(first 100 shown — Seq.toList to echo everything)"]:
     failures.append(f"types off: a truncated seq keeps its tail alone: {segs[4][-300:]!r}")
 if last_lines(segs[5], 1) != ["a"] or "unit" in segs[5]:
     failures.append(f"types off: a unit statement prints nothing after its output: {segs[5][-200:]!r}")
@@ -333,9 +333,9 @@ if last_lines(segs[1], 1) != ["2 : int"]:
     failures.append(f"types on: today's bare echo: {segs[1][-200:]!r}")
 if last_lines(segs[2], 1) != ["x : int = 5"]:
     failures.append(f"types on: today's let echo: {segs[2][-200:]!r}")
-if last_lines(segs[3], 2) != ["y3", "ys : seq<string> (frozen)"]:
+if last_lines(segs[3], 2) != ["y3", "ys : list<string>"]:
     failures.append(f"types on: today's let seq meta: {segs[3][-200:]!r}")
-if last_lines(segs[4], 2) != ["l99", ": seq<string> (first 100 of an unforced seq — Seq.toList to echo everything)"]:
+if last_lines(segs[4], 2) != ["l99", ": seq<string> (first 100 shown — Seq.toList to echo everything)"]:
     failures.append(f"types on: today's truncated meta: {segs[4][-300:]!r}")
 if last_lines(segs[5], 2) != ["a", "() : unit"]:
     failures.append(f"types on: today's unit echo: {segs[5][-200:]!r}")

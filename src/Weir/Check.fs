@@ -4266,19 +4266,25 @@ let private rowOriginsFor (ctx: Ctx) (vars: Set<string>) : Map<string, (string *
                 ]))
         |> Map.ofList
 
-// a kind's name tells the truth [D:list-type]: a born-data variable that
-// ends in a position the caller supplies — a parameter's own kind — is
-// the caller's to decide, so it stops reading as a list, in the
-// binding's type and in every node of its body
+// a binding's kinds settle where it generalizes [D:list-type]. A
+// born-data variable in a position the caller supplies — a parameter's
+// own kind — is the caller's to decide, so it stops reading as a list,
+// in the binding's type and in every node of its body. One the binding
+// alone supplies is a list and says so: the constant, so a value's
+// scheme quantifies nothing for it (each read opens it again, readKinds)
 let private settleKinds (ctx: Ctx) (held: Set<string>) (valueTy: Ty) : Ty =
-    let taken =
-        negativeKindVars valueTy
+    let born =
+        tyVars valueTy
         |> Set.filter (fun v -> v.StartsWith "d!" && not (held.Contains v))
 
-    if taken.IsEmpty then
+    if born.IsEmpty then
         valueTy
     else
-        taken |> Set.iter (fun v -> ctx.Subst[v] <- TVar(freshName ctx "k!"))
+        let taken = negativeKindVars valueTy
+
+        born
+        |> Set.iter (fun v -> ctx.Subst[v] <- if taken.Contains v then TVar(freshName ctx "k!") else TData)
+
         finalTy ctx valueTy
 
 // The scheme-scooping rule, one implementation: free vars beyond the
