@@ -24,8 +24,9 @@
   should stop early: `xs |> Seq.ofList |> Seq.map slow |> Seq.head`.
 - **`weir check` says when `Seq.toList` is given a list**
   (`redundant-tolist`, a warning in `check` and the editor, never at
-  run time): the value is already in memory and the call changes
-  nothing.
+  run time): the value is already a list and the call is not needed.
+  A bracket range and a `Seq.append` written right there are left
+  alone, since `Seq.toList` is how such a list gets stored.
 
 ### Removed
 
@@ -52,7 +53,9 @@
 - **The row adapters follow the same rule.** `from jsonl` and the
   writers `to jsonl` and `to csv` keep the kind: lines in memory give
   a list of rows. `from csv` and `from table` read their whole input
-  at the call, so their rows are a list.
+  at the call, so their rows are a list. One consequence: `File.read
+  p |> from jsonl T` now reads every row before the next stage sees
+  any, so a bad row fails before anything downstream has run.
 - **An anonymous record holds data.** A sequence in its shape is a
   list whichever word wrote it — `{| xs: seq<int> |}` and
   `{| xs: list<int> |}` are one type — so a literal, an annotation
