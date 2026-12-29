@@ -174,19 +174,19 @@ let b2 d =
 // ---- B3: a producer error piped into a command is swallowed ----------------
 
 let b3Hash = <<<
-    let h = [1..10] |> Seq.map (fun i -> if i == 3 then fail "boom" else $"{i}") | sha256sum | line
+    let h = [1..10] |> Seq.ofList |> Seq.map (fun i -> if i == 3 then fail "boom" else $"{i}") | sha256sum | line
     print h
 
 let b3Complete = <<<
-    let r = [1..10] |> Seq.map (fun i -> if i == 3 then fail "boom" else $"{i}") | cat | complete
+    let r = [1..10] |> Seq.ofList |> Seq.map (fun i -> if i == 3 then fail "boom" else $"{i}") | cat | complete
     print $"{r.exitCode}"
 
 let b3Exit = <<<
-    let h = [1..10] |> Seq.map (fun i -> if i == 3 then exit 5 else $"{i}") | cat | text
+    let h = [1..10] |> Seq.ofList |> Seq.map (fun i -> if i == 3 then exit 5 else $"{i}") | cat | text
     print h
 
 let b3Stmt = <<<
-    [1..10] |> Seq.map (fun i -> if i == 3 then fail "boom" else $"{i}") | cat
+    [1..10] |> Seq.ofList |> Seq.map (fun i -> if i == 3 then fail "boom" else $"{i}") | cat
     print "after"
 
 let b3 d =

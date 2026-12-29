@@ -419,6 +419,7 @@ let sigRun d sig whenKind whenArg tmo mark args =
 let firstHit runs secs run =
     let t0 = Instant.now ()
     [1..runs]
+    |> Seq.ofList
     |> Seq.takeWhile (fun _ -> Instant.now () - t0 < Duration.s secs)
     |> Seq.map run
     |> Seq.tryPick (fun h -> h)

@@ -913,6 +913,7 @@ let h3r2c5 d =
     let t0 = Instant.now ()
     let runs =
         [1..400]
+        |> Seq.ofList
         |> Seq.takeWhile (fun _ -> Instant.now () - t0 < 60s)
         |> Seq.map (fun i -> (i, c5Once d p mark i))
     let hit = runs |> Seq.tryFind (fun (_, n) -> n > 0)
