@@ -1892,7 +1892,7 @@ echo "e2e ok: the it-rebinding matrix — expr/command always (unit included), l
 # closure keeps <fun> : ty — vars normalized ('a1 -> 'a2 reads 'a -> 'b)
 out=$(printf 'Seq.map\n#quit\n' | $BIN) || true
 echo "$out" | grep -qF "Seq.map (f: 'a -> 'b) (xs: seq<'a>) : seq<'b>" || fail "Seq.map must echo the #help signature: $out"
-echo "$out" | grep -qF "Apply a function to every element, lazily." || fail "Seq.map must echo the doc's first line: $out"
+echo "$out" | grep -qF "Apply a function to every element." || fail "Seq.map must echo the doc's first line: $out"
 out=$(printf 'find\n#quit\n' | $BIN) || true
 echo "$out" | grep -qF "Seq.find (pred: 'a -> bool) (xs: seq<'a>) : 'a" || fail "a bare alias must echo its qualified home: $out"
 out=$(printf 'let f x = x + 1\nf\n#quit\n' | $BIN) || true
@@ -2081,7 +2081,7 @@ osarr=$(printf '%s\n%s\n%s\n' \
   'let ns = ["[{\"name\": \"a\"}, {\"name\": \"b\"}]"]' \
   '#infer let xs = ns |> from json as Svc' \
   '#quit' | $BIN 2>&1) || true
-echo "$osarr" | grep -qF "xs : seq<Svc>" || fail "#infer let must bind a top-level array as seq<Name>: $osarr"
+echo "$osarr" | grep -qF "xs : list<Svc>" || fail "#infer let must bind a top-level array as list<Name>: $osarr"
 echo "$osarr" | grep -qF "names the element" && fail "#infer let has done the read — no note on how to spell it: $osarr"
 # the script-side leak of the directive spelling teaches, at check
 cat > "$osdir/leak.weir" <<'WEOF'
@@ -2269,7 +2269,7 @@ rm -rf "$cmdir"
 # the flagship repro: a heredoc body of two lines, then a statement that
 # uses the binding — both must assemble, and Seq.length is 2
 out=$(printf 'let block = <<<\n    a\n    b\nblock |> Seq.length\n' | $BIN 2>&1) || true
-expect "piped heredoc assembles its body" 'block : seq<string> = ["a"; "b"]' "$out"
+expect "piped heredoc assembles its body" 'block : list<string> = ["a"; "b"]' "$out"
 expect "piped heredoc then a using-statement evaluates" "2 : int" "$out"
 
 # a multi-line record `type`, then a value that uses it — the type must
@@ -5319,7 +5319,7 @@ WEOF
 
     # ---- the binding echo states seq state [D:reenum-warning] ----------
     # a command-backed unforced bind is not run by the echo
-    # [D:repl-let-echo-lazy]; a materialized bind says frozen; the
+    # [D:repl-let-echo-lazy]; a list bind says so [D:list-type]; the
     # pure-lazy Seq.initInfinite cell above stays unannotated (its teaching grep pins
     # the meta with no state joined)
     rsout=$(printf 'SLEEP 400\nSEND let pods = sh -c "echo ran-$((40+2))"\\r\nSLEEP 1200\nSEND let snap = ["a"; "b"]\\r\nSLEEP 800\nSEND #quit\\r\n' | python3 "$ptyrun" 10 "$BIN")
@@ -5331,9 +5331,9 @@ WEOF
       || fail "the command-backed echo names how to run it: $rsout"
     echo "$rsout" | grep -qF 'ran-42' \
       && fail "the echo of a command-backed let ran the command: $rsout"
-    echo "$rsout" | grep -qF 'snap (frozen)' \
-      || fail "a materialized bind must state frozen: $rsout"
-    echo "e2e ok: the binding echo states seq state (re-runs / frozen)"
+    echo "$rsout" | grep -qF 'snap (list)' \
+      || fail "a list bind must say so where its type is not shown: $rsout"
+    echo "e2e ok: the binding echo states seq state (re-runs / list)"
 
     # ---- colour from the child [D:colour-inherit] ----------------------
     # the motivating pins: a bare statement at a tty sees isatty true
@@ -6879,7 +6879,7 @@ expect "multi-payload constructor round-trip" "gw:2" "$out"
 expect "pairwise re-typed migration shape" "3" "$out"
 
 out=$($BIN -e '[(2, "b"); (1, "z"); (1, "a")] |> Seq.sortBy (fun x -> x)' 2>&1 || true)
-[ "$out" = '[(1, "a"); (1, "z"); (2, "b")] : seq<int * string>' ] || fail "a tuple sort key must order part by part: $out"
+[ "$out" = '[(1, "a"); (1, "z"); (2, "b")] : list<int * string>' ] || fail "a tuple sort key must order part by part: $out"
 echo "e2e ok: tuples order part by part [D:tuple-ord]"
 
 rm -rf "$tudir"
@@ -9182,19 +9182,19 @@ rm -rf "$bbdir"
 # the echo rule [D:echo-rule]: unforced caps with the lever that works;
 # forced echoes in full — Seq.toList means something at the prompt now
 out=$(printf 'let xs = [1..200]\nxs\n' | $BIN 2>&1) || true
-echo "$out" | grep -qF "100; …] : seq<int> (first 100 shown — Seq.toList to echo everything)" || fail "the unforced echo names the honest lever: $out"
+echo "$out" | grep -qF "100; …] : list<int> (first 100 shown — Seq.toList to echo everything)" || fail "a range is clipped, and the footer names the lever: $out"
 out=$(printf '[1..12] |> Seq.toList\n' | $BIN 2>&1) || true
-echo "$out" | grep -qF "11; 12] : seq<int>" || fail "a forced seq echoes in full: $out"
+echo "$out" | grep -qF "11; 12] : list<int>" || fail "a list echoes in full: $out"
 out=$($BIN -e '["a"; "b"; "c"; "d"; "e"; "f"; "g"; "h"; "i"; "j"; "k"]')
-echo "$out" | grep -qF "\"k\"] : seq<string>" || fail "a literal list is forced — full echo, no hint: $out"
+echo "$out" | grep -qF "\"k\"] : list<string>" || fail "a literal list echoes in full, no hint: $out"
 echo "e2e ok: the echo rule — unforced caps honestly, forced echoes whole"
 
 out=$($BIN -e '[1..200]')
-echo "$out" | grep -qF "100; …] : seq<int> (first 100 shown — Seq.toList to echo everything)" || fail "-e echoes like the REPL, cap 100 (decided): $out"
+echo "$out" | grep -qF "100; …] : list<int> (first 100 shown — Seq.toList to echo everything)" || fail "-e echoes like the REPL, cap 100 (decided): $out"
 # one cap everywhere [D:echo-cap-100]: the piped REPL clips at 100 too, and #echo moves it
 out=$(printf '[1..200]\n#echo 5\n[1..200]\n' | $BIN 2>&1) || true
-echo "$out" | grep -qF "100; …] : seq<int> (first 100 shown" || fail "piped REPL echo cap is 100: $out"
-echo "$out" | grep -qF "5; …] : seq<int> (first 5 shown" || fail "#echo moves the piped cap: $out"
+echo "$out" | grep -qF "100; …] : list<int> (first 100 shown" || fail "piped REPL echo cap is 100: $out"
+echo "$out" | grep -qF "5; …] : list<int> (first 5 shown" || fail "#echo moves the piped cap: $out"
 # one renderer for both echoes [D:echo-one-renderer]: piped, the echo is the
 # data channel (byte-faithful) in -e and the REPL alike
 out=$($BIN -e '"a\u{1b}[31mb"' | od -An -c | tr -s ' ')
@@ -9691,7 +9691,7 @@ done
 printf 'let _r = [1..10] |> Seq.map (fun i -> if i == 3 then exit 5 else $"{i}") | cat |> Seq.length\nprint "unreached"\n' > "$fddir/prodexit.weir"
 rc=0; out=$(timeout 10 $BIN "$fddir/prodexit.weir" 2>&1) || rc=$?
 [ $rc -eq 5 ] && [ -z "$out" ] || fail "exit 5 in a producer exits 5 (rc=$rc): $out"
-printf 'let r = [1..1000000] |> Seq.map (fun i -> if i == 300000 then fail "late" else $"{i}") | head -1 | line\nprint r\n' > "$fddir/prodhead.weir"
+printf 'let r = Seq.range 1 1 1000000 |> Seq.map (fun i -> if i == 300000 then fail "late" else $"{i}") | head -1 | line\nprint r\n' > "$fddir/prodhead.weir"
 out=$(timeout 10 $BIN "$fddir/prodhead.weir" 2>&1) || fail "a child closing stdin early is not the producer's failure: $out"
 expect "producer into head -1 still succeeds" "1" "$out"
 echo "e2e ok: a producer's raise into a command fails at its line; exit keeps its code; head -1 stays clean"
@@ -11295,7 +11295,7 @@ made-b" "$out"
 
 # the comprehension is eager and evaluates
 out=$($BIN -e '[for x in [1; 2; 3] -> x * 10]')
-expect "the comprehension evaluates eagerly" "[10; 20; 30] : seq<int>" "$out"
+expect "the comprehension evaluates eagerly" "[10; 20; 30] : list<int>" "$out"
 
 # a non-unit body keeps the statement rule's teaching
 out=$($BIN -e 'for x in [1] do x + 1' 2>&1 || true)
@@ -11470,10 +11470,10 @@ out=$(cd "$ydir" && $BIN inferdecl.weir)
 # entries (the opaque-Yaml draft could not cross the json boundary),
 # and the dirty-keyed labels object drafts as the mapping — its keys
 # are data, so no [<Wire>] rides at all
-echo "$out" | grep -qF "resources: seq<string * string>" || fail "empty {} must infer as the empty open mapping: $out"
+echo "$out" | grep -qF "resources: list<string * string>" || fail "empty {} must infer as the empty open mapping: $out"
 echo "$out" | grep -qF "an empty mapping under 'resources'" || fail "empty {} must print a note: $out"
 echo "$out" | grep -qi "not valid YAML" && fail "the real kubectl List must infer clean: $out" || true
-echo "$out" | grep -qF "labels: seq<string * string>" || fail "the dirty-keyed labels must draft as a mapping: $out"
+echo "$out" | grep -qF "labels: list<string * string>" || fail "the dirty-keyed labels must draft as a mapping: $out"
 echo "$out" | grep -qF "'labels' has mostly non-identifier keys" || fail "the labels map note must print: $out"
 echo "$out" | grep -qF 'pod-template-hash' && fail "a mapping's keys are data — no label key belongs in the draft: $out" || true
 echo "$out" | grep -qF 'k8s-app: string' && fail "a non-identifier key must NOT appear bare as a field: $out" || true
@@ -11494,7 +11494,7 @@ let text = File.read "labels.yaml" |> Seq.toList
 print (Yaml.inferShape text)
 WEOF
 draft=$(cd "$ydir" && $BIN draft.weir)
-echo "$draft" | grep -qF 'labels: seq<string * string>' || fail "the dirty-keyed labels must draft as a mapping: $draft"
+echo "$draft" | grep -qF 'labels: list<string * string>' || fail "the dirty-keyed labels must draft as a mapping: $draft"
 echo "$draft" | grep -qF 'Wire' && fail "mapping keys are data — no [<Wire>] belongs in the draft: $draft" || true
 # assemble a program from the drafted decls + a pair lookup per key
 {
@@ -12647,9 +12647,9 @@ echo "$out" | grep -q "generated .*types.*pod\.weir" || fail "schema types annou
 echo "$out" | grep -qF 'import it:  import "weir:pod" as Pod' || fail "the import line teaches use: $out"
 test -f "$gtdir/proj/.weir/types/pod.weir" || fail "the generated module exists"
 grep -qF "type Pod = {" "$gtdir/proj/.weir/types/pod.weir" || fail "the root ref names the top type"
-grep -qF "env: Option<seq<" "$gtdir/proj/.weir/types/pod.weir" || fail "env is Option BY SCHEMA FACT — absent from required"
-grep -qF "labels: Option<seq<string * string>>" "$gtdir/proj/.weir/types/pod.weir" || fail "labels generate the open mapping"
-grep -qF "containers: seq<Container>" "$gtdir/proj/.weir/types/pod.weir" || fail "the required array stays plain"
+grep -qF "env: Option<list<" "$gtdir/proj/.weir/types/pod.weir" || fail "env is Option BY SCHEMA FACT — absent from required"
+grep -qF "labels: Option<list<string * string>>" "$gtdir/proj/.weir/types/pod.weir" || fail "labels generate the open mapping"
+grep -qF "containers: list<Container>" "$gtdir/proj/.weir/types/pod.weir" || fail "the required array stays plain"
 grep -qF "an enum of 'Pending', 'Running'" "$gtdir/proj/.weir/types/pod.weir" || fail "the enum note lists the values"
 echo "e2e ok: schema types — required/optional by schema fact, mappings, enum notes"
 
@@ -13275,7 +13275,7 @@ if [ "$IS_WINDOWS" != "1" ]; then
 r.elapsed >= 200ms && r.elapsed < 30s')
     [ "$out" = "true : bool" ] || fail "a chain's Completed carries elapsed: $out"
     out=$($BIN -e '[1; 2] |> Seq.pmap (fun _ -> Duration.measure (fun () -> sh -c "sleep 0.2" | complete)) |> Seq.map (fun (r, d) -> r.elapsed >= 200ms && d >= r.elapsed) |> Seq.toList')
-    [ "$out" = "[true; true] : seq<bool>" ] || fail "measure and elapsed in a suspended arm: $out"
+    [ "$out" = "[true; true] : list<bool>" ] || fail "measure and elapsed in a suspended arm: $out"
     out=$($BIN -e 'let (xs, took) = Duration.measure (fun () -> $(sh -c "sleep 2"))
 (Seq.length xs, took < 1s)')
     [ "$out" = "(0, true) : int * bool" ] || fail "measure does not force a lazy capture: $out"
@@ -15523,7 +15523,7 @@ WEOF
         | XDG_CONFIG_HOME="$initcfg" XDG_STATE_HOME="$initcfg/state" "$BIN" 2>&1)
     echo "$iout" | grep -qF "c : seq<string> (command-backed — runs on each use; type c to run it)" || fail "a command-backed let echoes its type and hint: $iout"
     echo "$iout" | grep -qF "g2 : seq<string> (command-backed" || fail "a let reading a command-backed binding is command-backed too: $iout"
-    echo "$iout" | grep -qF 'fz : seq<string> = ["lazy-out"]' || fail "an eager let echoes its value: $iout"
+    echo "$iout" | grep -qF 'fz : list<string> = ["lazy-out"]' || fail "an eager let echoes its value: $iout"
     echo "$iout" | grep -qF "d1 : seq<string> (command-backed" || fail "a destructured command-backed component echoes its type, never runs: $iout"
     echo "$iout" | grep -qF "n1 : int = 1" || fail "a destructured pure component still echoes its value: $iout"
     [ "$(tr '\n' ' ' < "$initcfg/lazymark")" = "run " ] || fail "only the frozen let ran: $(cat "$initcfg/lazymark")"
@@ -17212,7 +17212,7 @@ CAPEOF
 chmod +x "$svdir/capture.sh"
 cat > "$svdir/stream.weir" <<WEOF
 let handler = fun req ->
-    let elems = [1; 2; 3; 4; 5] |> Seq.map (fun i ->
+    let elems = [1; 2; 3; 4; 5] |> Seq.ofList |> Seq.map (fun i ->
         Duration.sleep 300ms
         \$"chunk-{i}")
     HttpServerResponse { status = 200; headers = []; body = Events (elems |> Seq.map (fun d -> { id = ""; data = d })) }
@@ -17336,7 +17336,7 @@ PYEOF
 cat > "$svdir/stream.weir" <<WEOF
 let handler = fun req ->
     match req.path with
-    | "/half" -> HttpServerResponse { status = 200; headers = []; body = Events (([1; 2] |> Seq.map (fun i -> if i == 1 then "first" else fail "producer died")) |> Seq.map (fun d -> { id = ""; data = d })) }
+    | "/half" -> HttpServerResponse { status = 200; headers = []; body = Events (([1; 2] |> Seq.ofList |> Seq.map (fun i -> if i == 1 then "first" else fail "producer died")) |> Seq.map (fun d -> { id = ""; data = d })) }
     | _ -> HttpServerResponse { status = 404; headers = []; body = Text "nf" }
 
 within serve srv = { port = Some $svport5; maxConcurrent = 2; handler = handler }
@@ -17768,7 +17768,7 @@ echo "e2e ok: within serve — pipelining (2 and 3 in order), F10 three duplicat
 # [D:serve-stream-truncate]
 svport9=8479
 cat > "$svdir/f8curl.weir" <<WEOF
-let handler = fun req -> HttpServerResponse { status = 200; headers = []; body = Events (([1; 2] |> Seq.map (fun i -> if i == 1 then "first" else fail "producer died")) |> Seq.map (fun d -> { id = ""; data = d })) }
+let handler = fun req -> HttpServerResponse { status = 200; headers = []; body = Events (([1; 2] |> Seq.ofList |> Seq.map (fun i -> if i == 1 then "first" else fail "producer died")) |> Seq.map (fun d -> { id = ""; data = d })) }
 within serve srv = { port = Some $svport9; maxConcurrent = 2; handler = handler }
     poll timeout=8s interval=100ms
         Net.portOpen $svport9

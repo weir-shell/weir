@@ -1,5 +1,5 @@
 let rs = [1; 2] |> Seq.pmap (fun i ->
-    let firsts = $(sh -c "yes") |> Seq.take 3 |> Seq.freeze
+    let firsts = $(sh -c "yes") |> Seq.take 3 |> Seq.toList
     let lazyCmd = $(sh -c "echo ran >&2; echo one; echo two")
     let n = lazyCmd |> Seq.length
     let again = lazyCmd |> Str.join "+"

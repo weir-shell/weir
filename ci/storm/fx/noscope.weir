@@ -1,5 +1,5 @@
 // no tmp/proc/serve/always scope: the foreground reaper path [D:sigint-reaps]; arms run commands
-let a = Self.args |> Seq.freeze
+let a = Self.args |> Seq.toList
 let log = a[0]
 let tag = a[1]
 let ev s = File.append log [s]

@@ -859,8 +859,8 @@ let private echoMeta (s: string) =
 // it silently dropped data (the tail is printed after the lines, so it
 // stays visible). The meta also states the bound seq's state
 // [D:reenum-warning]: a command-backed unforced seq is echoed as this
-// meta alone, never enumerated [D:repl-let-echo-lazy]; a materialized
-// one needs no word — its type reads `list<…>` [D:list-type]; a pure
+// meta alone, never enumerated [D:repl-let-echo-lazy]; a list says so
+// by its type, or by the word where types are off [D:list-type]; a pure
 // lazy seq stays unannotated. The state rides the one parenthetical,
 // joined before the truncation teaching.
 let letEchoMeta (types: bool) (name: string) (ty: Ty) (state: string option) (hint: string option) : string =
@@ -904,6 +904,14 @@ let noteCommandSeq (name: string) (te: Check.TypedExpr) (v: Eval.Value) =
             Set.add name commandSeqNames
         else
             Set.remove name commandSeqNames
+
+/// a list says so where its type is not shown [D:list-type]: with types
+/// on the meta reads `xs : list<int>`; with them off, `xs (list)`.
+/// Display only, tty-only, like the command-backed note
+let letListState (types: bool) (ty: Ty) : string option =
+    match ty with
+    | TSeqK(_, kind) when not types && isDataKind kind -> Some "list"
+    | _ -> None
 
 /// the echo of a command-backed `let`: the type and how to run it, never
 /// the enumeration (a `let` binds, as in a script) [D:repl-let-echo-lazy]
@@ -3450,7 +3458,7 @@ let private evalCheckedBody (source: string) (state: State) (chk: Statements.Che
                     // sanitized cells)
                     printPresented te.Ty lines
 
-                    echoMeta (letEchoMeta (echoTypes ()) name te.Ty None hint)
+                    echoMeta (letEchoMeta (echoTypes ()) name te.Ty (letListState (echoTypes ()) te.Ty) hint)
                 | None ->
                     let struct (rendered, tail) = Eval.echoShown Console.IsOutputRedirected cap ev
 

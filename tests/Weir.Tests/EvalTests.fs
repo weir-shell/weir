@@ -3680,7 +3680,9 @@ let accessorTeachingTests =
                     "let xs = [1; 2; 3] in xs[..2]"
                     "let xs = [1; 2; 3] in xs[1..]"
                 ] do
-                Expect.stringContains (formatTy (checkOk src).Ty) "seq" $"'{src}' slices to a seq"
+                Expect.equal (formatTy (checkOk src).Ty) "list<int>" $"'{src}': a slice keeps the kind [D:list-type]"
+
+            Expect.equal (formatTy (checkOk "(Seq.range 1 1 9)[1..2]").Ty) "seq<int>" "a seq slices to a seq"
 
             Expect.equal (formatTy (checkOk "\"abcdef\"[1..3]").Ty) "string" "a string slices to a string"
         }

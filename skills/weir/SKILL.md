@@ -1528,12 +1528,13 @@ for { names = n } in [{ names = "a"; size = 1 }] do print n
   inclusive both ends and clamping (never a raise), on strings, seqs
   and Bytes, with open ends `xs[..b]`/`xs[a..]`. From the end is
   `^n`: `xs[^1]` the last element, `xs[..^2]` all but the last (a
-  from-end seq slice forces the sequence). String positions and
+  from-end seq slice reads the whole sequence). String positions and
   widths count Unicode code points; `Str.sub start len` is the
   offset-and-length form.
 - Membership: `Seq.contains x xs`, `Seq.exists`/`Seq.forall`.
-  Whole-seq comparison is `Seq.equal xs ys` — `==` is undefined for
-  seqs. Dedupe is `Seq.distinct` (first occurrence wins).
+  Two lists compare with `==`; `Seq.equal xs ys` compares any two
+  sequences (`==` is undefined for a seq that may be lazy). Dedupe is
+  `Seq.distinct` (first occurrence wins).
 - Argv: `Args.load T` (script-only) — the typed front door. Three
   shapes: a record of flags (`bool` = presence; `string`/`int` and
   the other scalars = required valued; `Option<T>` = optional valued;
@@ -1788,7 +1789,7 @@ contract, not the teaching: a member's signature, edges and example
 are `weir doc Module.member`.
 
 - `Args`: `flag` `load` `value`
-- `Diff`: `of` — `Diff.of expected actual`: one `-`/`+` pair of lines per difference with its path, none when equal; compares seqs, which `==` refuses
+- `Diff`: `of` — `Diff.of expected actual`: one `-`/`+` pair of lines per difference with its path, none when equal; compares seqs too, which `==` refuses
 - `Dir`: `copy` `create` `delete` `deleteAll` `exists` `list` `move` `stat`
 - `Duration`: `h` `m` `measure` `ms` `parse` `s` `sleep` `toMillis` `toSeconds` `tryParse`
 - `Env`: `fromFile` `get` `getOr` `load` `need` `ofPairs` `pair` `vars`

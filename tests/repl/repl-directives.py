@@ -280,7 +280,7 @@ segs = pty_session(
     ]
 )
 # the acceptance: 29 unforced lines fit under the default cap — no
-# Seq.freeze, no clip sentence ("l29" is a result spelling; the typed
+# Seq.toList, no clip sentence ("l29" is a result spelling; the typed
 # line never contains it)
 if "l29" not in segs[0] or "first" in segs[0]:
     failures.append(f"29 lines must echo whole under the default cap: {segs[0][-300:]!r}")
@@ -303,7 +303,7 @@ def types_env(cfg):
 types_lines = [
     "2",
     "let x = 5",
-    'let ys = [1..3] |> Seq.map (fun i -> $"y{i}") |> Seq.freeze',
+    'let ys = [1..3] |> Seq.map (fun i -> $"y{i}") |> Seq.toList',
     'Seq.initInfinite (fun i -> $"l{i}")',
     'print "a"',
 ]
@@ -321,7 +321,7 @@ if last_lines(segs[2], 1) != ["x = 5"]:
     failures.append(f"types off: a let echoes name = value: {segs[2][-200:]!r}")
 if last_lines(segs[3], 2) != ["y3", "ys (frozen)"]:
     failures.append(f"types off: a let's seq meta keeps the name and state, no type: {segs[3][-200:]!r}")
-if last_lines(segs[4], 2) != ["l99", "(first 100 of an unforced seq — Seq.freeze to echo everything)"]:
+if last_lines(segs[4], 2) != ["l99", "(first 100 of an unforced seq — Seq.toList to echo everything)"]:
     failures.append(f"types off: a truncated seq keeps its tail alone: {segs[4][-300:]!r}")
 if last_lines(segs[5], 1) != ["a"] or "unit" in segs[5]:
     failures.append(f"types off: a unit statement prints nothing after its output: {segs[5][-200:]!r}")
@@ -335,7 +335,7 @@ if last_lines(segs[2], 1) != ["x : int = 5"]:
     failures.append(f"types on: today's let echo: {segs[2][-200:]!r}")
 if last_lines(segs[3], 2) != ["y3", "ys : seq<string> (frozen)"]:
     failures.append(f"types on: today's let seq meta: {segs[3][-200:]!r}")
-if last_lines(segs[4], 2) != ["l99", ": seq<string> (first 100 of an unforced seq — Seq.freeze to echo everything)"]:
+if last_lines(segs[4], 2) != ["l99", ": seq<string> (first 100 of an unforced seq — Seq.toList to echo everything)"]:
     failures.append(f"types on: today's truncated meta: {segs[4][-300:]!r}")
 if last_lines(segs[5], 2) != ["a", "() : unit"]:
     failures.append(f"types on: today's unit echo: {segs[5][-200:]!r}")

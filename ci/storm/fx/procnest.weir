@@ -1,5 +1,5 @@
 // main-thread waits under within proc > within tmp > within: foreground commands, captures, pipelines
-let a = Self.args |> Seq.freeze
+let a = Self.args |> Seq.toList
 let log = a[0]
 let tag = a[1]
 let ev s = File.append log [s]

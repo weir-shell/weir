@@ -595,7 +595,7 @@
       ]
     },
     "heredoc-district": {
-      "comment": "the plain heredoc block [D:text-block]: a line-end `<<<` marker opens a verbatim seq<string> block \u2014 every byte is content, $ and { included. The while continues on ANY indented or blank line \u2014 a renderer bound, the yaml district's charter.",
+      "comment": "the plain heredoc block [D:text-block]: a line-end `<<<` marker opens a verbatim list<string> block \u2014 every byte is content, $ and { included. The while continues on ANY indented or blank line \u2014 a renderer bound, the yaml district's charter.",
       "begin": "(?:^|(?<=[ \\t]))(?<!\\$)(<<<)[ \\t]*$",
       "while": "^(?=[ \\t])|^[ \\t]*$",
       "beginCaptures": {

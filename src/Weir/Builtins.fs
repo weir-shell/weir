@@ -7527,7 +7527,7 @@ let private planMembers: (string * Ty * Value) list =
 
 
 // ---- Diff [D:diff-of]: where two values of one type differ -----------
-// Structural, sequences included (`==` refuses those): one `-`/`+` pair
+// Structural, a lazy sequence included (`==` refuses that): one `-`/`+` pair
 // of lines per difference, each naming the path to it; no lines when
 // the two are the same
 let private diffValues (expected: Value) (actual: Value) : string list =
@@ -10481,7 +10481,7 @@ let builtinDocs: Lazy<Map<string, BuiltinDoc>> =
              |> named [ "plan" ])
             "Diff.of",
             (bd
-                "Where two values of one type differ: a `-` line (the first value) and a `+` line (the second) per difference, each naming the path to it (.field, [index], line N of a multi-line string). No lines when they are the same. It compares structurally, sequences included, which == refuses; both sides are read whole, so an endless sequence never finishes. A Secret that differs is shown as ***."
+                "Where two values of one type differ: a `-` line (the first value) and a `+` line (the second) per difference, each naming the path to it (.field, [index], line N of a multi-line string). No lines when they are the same. It compares structurally, a seq included, which == refuses (== takes a list); both sides are read whole, so an endless sequence never finishes. A Secret that differs is shown as ***."
                 (Some "Diff.of {| name = \"ada\"; tags = [\"a\"; \"b\"] |} {| name = \"ada\"; tags = [\"a\"; \"c\"] |}")
                 None
              |> named [ "expected"; "actual" ])

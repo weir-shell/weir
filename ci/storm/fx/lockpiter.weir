@@ -1,5 +1,5 @@
 // args: log tag dir.  4 piter arms inside within lock, each with its own always; outer always.
-let a = Self.args |> Seq.freeze
+let a = Self.args |> Seq.toList
 let log = a[0]
 let tag = a[1]
 let dir = a[2]

@@ -81,10 +81,10 @@ def case(label, setup, lead=None):
         failures.append(f"{label}: the value must stay bound after the echo stops: {plain(after)[-200:]!r}")
 
 
-case("lines", f'let xs = [1..{N}] |> Seq.map (fun i -> $"line {{i}} of the long echo") |> Seq.freeze')
-case("table", f'let xs = [1..{N}] |> Seq.map (fun i -> (i, i * 2, $"row {{i}}")) |> Seq.freeze')
-case("literal", f'let xs = [1..{N}] |> Seq.map (fun i -> i * 1000003) |> Seq.freeze')
-case("last of two", f'let xs = [1..{N}] |> Seq.map (fun i -> $"line {{i}} of the long echo") |> Seq.freeze', lead="let y = 1")
+case("lines", f'let xs = [1..{N}] |> Seq.map (fun i -> $"line {{i}} of the long echo") |> Seq.toList')
+case("table", f'let xs = [1..{N}] |> Seq.map (fun i -> (i, i * 2, $"row {{i}}")) |> Seq.toList')
+case("literal", f'let xs = [1..{N}] |> Seq.map (fun i -> i * 1000003) |> Seq.toList')
+case("last of two", f'let xs = [1..{N}] |> Seq.map (fun i -> $"line {{i}} of the long echo") |> Seq.toList', lead="let y = 1")
 
 if failures:
     for f in failures:
