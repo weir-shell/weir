@@ -313,4 +313,108 @@ let listKindTests =
                 ])
                 "a bracket range and an append written there"
         }
+        test "weir check says when a list pipeline no longer stops early — and only then" {
+            let hits (name: string) (lines: string list) =
+                diagsIn name lines
+                |> List.filter (fun d -> d.Code = "list-early-exit")
+                |> List.map (fun d -> d.Line, d.Col, d.Severity)
+
+            Expect.equal
+                (hits "t.weir" [
+                    "let t0 = Instant.now ()"
+                    "let probe i = File.exists $\"part{i}\""
+                    "let a = [1..3] |> Seq.map probe |> Seq.tryFind (fun hit -> hit)"
+                    "let b = [1..9] |> Seq.takeWhile (fun _ -> Instant.now () - t0 < 5s) |> Seq.map probe"
+                    "let c = Seq.head (Seq.map probe [1; 2])"
+                    "let twice f = [1; 2] |> Seq.map f |> Seq.take 1"
+                    "for i in [1..9] |> Seq.takeWhile (fun _ -> Instant.now () - t0 < 5s) do"
+                    "    print $\"{probe i}\""
+                    "let d = [1..9] |> Seq.takeWhile (fun _ -> Instant.now () - t0 < 5s) |> Seq.ofList |> Seq.map probe |> Seq.head"
+                    "let e = [1..3] |> Seq.where probe |> Seq.indexed |> Seq.isEmpty"
+                    "let f = ([1; 2] |> Seq.map probe)[0]"
+                    "print $\"{a} {b} {c} {twice probe} {d} {e} {f}\""
+                ])
+                [
+                    (3, 19, "warning")
+                    (4, 19, "warning")
+                    (5, 19, "warning")
+                    (6, 25, "warning")
+                    (7, 20, "warning")
+                    (9, 19, "warning")
+                    (10, 19, "warning")
+                    (11, 20, "warning")
+                ]
+                "one a pipeline, at the first stage that ran whole: piped, applied, a `for`, an index, a function nothing vouches for"
+
+            let said (lines: string list) =
+                diagsIn "t.weir" lines
+                |> List.filter (fun d -> d.Code = "list-early-exit")
+                |> List.map _.Message
+
+            Expect.equal
+                (said [
+                    "let a = [1..3] |> Seq.map (fun i -> File.exists $\"p{i}\") |> Seq.head"
+                    "print $\"{a}\""
+                ])
+                [
+                    "over a list `Seq.map` finishes before `Seq.head` starts: its function runs for elements `Seq.head` never reads — `Seq.ofList` before `Seq.map` reads the list lazily"
+                ]
+                "the early stop"
+
+            Expect.equal
+                (said [
+                    "let t0 = Instant.now ()"
+                    "for i in [1..9] |> Seq.takeWhile (fun _ -> Instant.now () - t0 < 5s) do"
+                    "    print $\"{File.exists $\"p{i}\"}\""
+                ])
+                [
+                    "over a list `Seq.takeWhile` finishes before the `for` body starts: its predicate has answered for every element by then, so a bound that work moves (the clock, a file) never stops it — `Seq.ofList` before `Seq.takeWhile` reads the list lazily"
+                ]
+                "the bound"
+
+            Expect.isEmpty
+                (hits "t.weir" [
+                    "let stamp = $\"{Instant.now ()}\""
+                    "let probe i = File.exists $\"part{i}\""
+                    "let double n = n * 2"
+                    "let lazyOne = [1..3] |> Seq.ofList |> Seq.map probe |> Seq.tryFind (fun hit -> hit)"
+                    "let pureOne = [1..3] |> Seq.map double |> Seq.head"
+                    "let data = [1..3] |> Seq.map (fun i -> $\"{stamp}-{i}\") |> Seq.head"
+                    "let source = Seq.range 1 1 3 |> Seq.map probe |> Seq.head"
+                    "let drained = [1..3] |> Seq.map probe |> Seq.length"
+                    "let turned = [1..3] |> Seq.map probe |> Seq.rev |> Seq.head"
+                    "let helper xs = xs |> Seq.map probe |> Seq.head"
+                    "let kept = [for i in [1..3] -> probe i] |> Seq.head"
+                    "let bound = [1..9] |> Seq.takeWhile probe |> Seq.map double"
+                    "let stops = [1..9] |> Seq.tryFind probe"
+                    "let fromEnd = ([1; 2] |> Seq.map probe)[^1]"
+                    "let mixed = (if stops == None then [1; 2] else Seq.range 1 1 3) |> Seq.map probe |> Seq.head"
+                    "print $\"{lazyOne} {pureOne} {data} {source} {drained} {turned} {helper [1]} {kept} {bound} {stops} {fromEnd} {mixed}\""
+                ])
+                "a lazy view, a pure function, data read, a seq, a reader of everything, an undecided kind, a comprehension"
+
+            // a module's pure member is vouched for by its own file
+            withTempDir "weir-earlyexit" (fun td ->
+                File.WriteAllLines(
+                    Path.Combine(td, "m.weir"),
+                    [
+                        "module"
+                        "pub let double (n: int) : int = n * 2"
+                        "pub let probe (n: int) : bool = File.exists $\"part{n}\""
+                    ]
+                )
+
+                Expect.equal
+                    (hits (Path.Combine(td, "s.weir")) [
+                        "import \"m.weir\" as M"
+                        "let a = [1; 2] |> Seq.map M.double |> Seq.head"
+                        "let b = [1; 2] |> Seq.map M.probe |> Seq.head"
+                        "print $\"{a} {b}\""
+                    ])
+                    [ (3, 19, "warning") ]
+                    "the member that reaches an effect, not the pure one")
+
+            for m in Weir.Purity.stageMembers do
+                Expect.isTrue (Weir.Builtins.valueEnv.Value.ContainsKey m) $"{m} is a member"
+        }
     ]

@@ -841,7 +841,11 @@ print first
   written. `Seq.toList` pins the data now. A splat (`$@xs`) reads it
   at spawn by necessity. `Seq.ofList` is the other door: a lazy view
   of a list, for a pipeline that should stop early
-  (`xs |> Seq.ofList |> Seq.map slow |> Seq.head`).
+  (`xs |> Seq.ofList |> Seq.map slow |> Seq.head`). `weir check`
+  warns (`list-early-exit`) where one is missing: a function that is
+  not pure runs over a whole list ahead of a stage that stops early
+  (`Seq.head`, `Seq.tryFind`, `Seq.take`…), or a `Seq.takeWhile`
+  bound is asked of every element before the work after it runs.
 - A list compares (`==`), orders (`<`, `Seq.sort`, a `[<Ord n>]`
   field) and keys a Map, element by element and the shorter first; a
   seq does none of it (`Seq.equal a b` compares two, or

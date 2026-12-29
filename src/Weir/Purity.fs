@@ -60,14 +60,14 @@ let withTypes (types: Map<string, TypeDef>) (f: unit -> 'a) : 'a =
     finally
         typeDefs.Value <- prev
 
-let tyHasFun (t: Ty) =
+let private tyHolds (lazyToo: bool) (t: Ty) =
     let defs = typeDefs.Value
     let seen = System.Collections.Generic.HashSet<string>()
 
     let rec go (t: Ty) =
         match t with
         | TFun _ -> true
-        | TSeq i -> go i
+        | TSeqK(i, kind) -> (lazyToo && not (isDataKind kind)) || go i
         | TTuple ts -> ts |> List.exists go
         | TRowVar(_, fields) -> fields |> List.exists (snd >> go)
         | TNamed(n, args) ->
@@ -80,6 +80,12 @@ let tyHasFun (t: Ty) =
         | _ -> false
 
     go t
+
+let tyHasFun (t: Ty) = tyHolds false t
+
+/// a value reading which may run something: it holds a function, or a
+/// sequence that may be lazy [D:list-type]
+let tyMayRun (t: Ty) = tyHolds true t
 
 // how an unproven name carries its callable: as the function it is, or
 // inside the record, union or seq it is
@@ -877,3 +883,219 @@ let rec pureViolation (refused: Map<string, string>) (env: Map<string, bool>) (t
             u
             |> Option.bind (fun ((n, _), body) -> pureViolation refused (shadow n env) body))
     | _ -> Check.tryPickChild (pureViolation refused env) te
+
+// ---- a list pipeline that no longer stops early [D:list-type] --------------
+// Over a list a transformer finishes where it is written, so a pipeline
+// that leaned on laziness to stop runs every element: a reader that takes
+// the first hit finds the work already done, and a `takeWhile` has asked
+// its predicate of the whole list before a later stage could change the
+// answer. Only a function that is not pure is worth the word — a pure one
+// costs time, never a different result.
+
+/// a `Seq` member as a stage of a pipeline: the arguments before its
+/// sequence, whether the first is a function it calls per element,
+/// whether a lazy one hands elements on as they are asked for, and
+/// whether it reads no further than it needs
+type private StageShape = {
+    Lead: int
+    Calls: bool
+    Streams: bool
+    Stops: bool
+}
+
+let private stageShapes: Map<string, StageShape> =
+    let shape lead calls streams stops = {
+        Lead = lead
+        Calls = calls
+        Streams = streams
+        Stops = stops
+    }
+
+    Map [
+        "Seq.map", shape 1 true true false
+        "Seq.where", shape 1 true true false
+        "Seq.choose", shape 1 true true false
+        "Seq.collect", shape 1 true true false
+        "Seq.scan", shape 2 true true false
+        "Seq.skipWhile", shape 1 true true false
+        "Seq.distinctBy", shape 1 true true false
+        "Seq.takeWhile", shape 1 true true true
+        "Seq.take", shape 1 false true true
+        "Seq.skip", shape 1 false true false
+        "Seq.distinct", shape 0 false true false
+        "Seq.indexed", shape 0 false true false
+        "Seq.pairwise", shape 0 false true false
+        "Seq.ofList", shape 0 false true false
+        "Seq.tryFind", shape 1 true false true
+        "Seq.find", shape 1 true false true
+        "Seq.tryPick", shape 1 true false true
+        "Seq.pick", shape 1 true false true
+        "Seq.exists", shape 1 true false true
+        "Seq.forall", shape 1 true false true
+        "Seq.contains", shape 1 false false true
+        "Seq.item", shape 1 false false true
+        "Seq.tryItem", shape 1 false false true
+        "Seq.head", shape 0 false false true
+        "Seq.tryHead", shape 0 false false true
+        "Seq.isEmpty", shape 0 false false true
+        "Seq.iter", shape 1 true false false
+        "Seq.fold", shape 2 true false false
+    ]
+
+/// the members the judgement reads as stages
+let stageMembers: string list = stageShapes |> Map.toList |> List.map fst
+
+type private AppliedStage = {
+    Member: string
+    // as the author wrote it: a `for` is not `Seq.iter` to them
+    Shown: string
+    At: Span
+    Shape: StageShape
+    Fn: TypedExpr option
+    Input: TypedExpr
+}
+
+// a stage member given its sequence, piped or applied
+let private appliedStage (te: TypedExpr) : AppliedStage option =
+    let rec spine (t: TypedExpr) (args: TypedExpr list) =
+        match t.Kind with
+        | TEApp(f, a) -> spine f (a :: args)
+        // `xs[^n]` reads to the end, whichever member classifies it
+        | TEVar "|seqItemFromEnd" -> None
+        | TEVar n ->
+            let name = Weir.Effects.libraryDesugarTarget n |> Option.defaultValue n
+
+            let shown =
+                match n with
+                | "|seqIter" -> "the `for` body"
+                | "|seqMap" -> "the `[for …]` element"
+                | "|seqItem" -> "the `[n]` index"
+                | _ -> $"`{name}`"
+
+            Map.tryFind name stageShapes
+            |> Option.map (fun shape -> name, shown, t.Span, shape, args)
+        | _ -> None
+
+    let stage (name, shown, at, shape, lead: TypedExpr list) (input: TypedExpr) =
+        match input.Ty with
+        | TSeq _ when lead.Length = shape.Lead ->
+            Some {
+                Member = name
+                Shown = shown
+                At = at
+                Shape = shape
+                Fn = if shape.Calls then List.tryHead lead else None
+                Input = input
+            }
+        | _ -> None
+
+    match te.Kind with
+    | TEPipe(x, f) -> spine f [] |> Option.bind (fun s -> stage s x)
+    | TEApp _ ->
+        spine te []
+        |> Option.bind (fun (name, shown, at, shape, args) ->
+            match List.rev args with
+            | x :: lead -> stage (name, shown, at, shape, List.rev lead) x
+            | [] -> None)
+    | _ -> None
+
+/// a stage that finished over its whole list before a later one could
+/// stop it: the member and where it is written, the later one as the
+/// author wrote it, and whether what is lost is the stage's own bound
+/// (a `takeWhile` whose answer the later work moves) or the later
+/// reader's early stop
+type EagerRun = {
+    Stage: string
+    At: Span
+    Later: string
+    Bound: bool
+}
+
+// the first such stage of one pipeline, reading from its source
+let private eagerRunIn (impure: TypedExpr -> bool) (chain: AppliedStage[]) : EagerRun option =
+    let isList (t: TypedExpr) =
+        match t.Ty with
+        | TSeqK(_, kind) -> isDataKind kind
+        | _ -> false
+
+    let calls (s: AppliedStage) = s.Fn |> Option.exists impure
+
+    // what follows stage i, while each stage between still hands on
+    let rec later (i: int) (j: int) : EagerRun option =
+        if j >= chain.Length then
+            None
+        else
+            let found bound =
+                Some {
+                    Stage = chain[i].Member
+                    At = chain[i].At
+                    Later = chain[j].Shown
+                    Bound = bound
+                }
+
+            if chain[i].Member = "Seq.takeWhile" && calls chain[j] then
+                found true
+            elif chain[j].Shape.Stops then
+                found false
+            elif chain[j].Shape.Streams then
+                later i (j + 1)
+            else
+                None
+
+    seq { 0 .. chain.Length - 1 }
+    |> Seq.tryPick (fun i ->
+        if chain[i].Shape.Streams && isList chain[i].Input && calls chain[i] then
+            later i (i + 1)
+        else
+            None)
+
+/// whether reading a name bound to this is pure: data in memory is,
+/// whatever computed it; a function or a lazy sequence is as pure as its
+/// expression
+let readsPure (env: Map<string, bool>) (bound: TypedExpr) : bool =
+    not (tyMayRun bound.Ty) || isPureExpr env bound
+
+/// every pipeline in a statement that runs a function that is not pure
+/// over a whole list where a lazy one would have stopped — one finding
+/// a pipeline, at its first such stage; `env` holds readsPure of the
+/// names in scope
+let eagerRuns (env: Map<string, bool>) (te: TypedExpr) : EagerRun list =
+    let acc = ResizeArray<EagerRun>()
+
+    let chainTo (te: TypedExpr) =
+        let rec go (te: TypedExpr) (below: AppliedStage list) =
+            match appliedStage te with
+            | Some s -> go s.Input (s :: below)
+            | None -> below
+
+        go te [] |> Array.ofList
+
+    // `fed` marks a stage's own sequence: its pipeline is judged where it ends
+    let rec walk (env: Map<string, bool>) (fed: bool) (te: TypedExpr) =
+        if not fed then
+            eagerRunIn (fun fn -> not (isPureExpr env fn)) (chainTo te)
+            |> Option.iter acc.Add
+
+        match te.Kind with
+        | TELet(n, _, v, b) ->
+            walk env false v
+            walk (Map.add n (readsPure env v) env) false b
+        | TELetPat(p, v, b) ->
+            walk env false v
+            walk (dropPat p env) false b
+        | TELambda(p, _, b) -> walk (shadow p env) false b
+        | TELambdaPat(p, b) -> walk (dropPat p env) false b
+        | TEMatch(s, arms) ->
+            walk env false s
+
+            for p, g, b in arms do
+                let inArm = dropPat p env
+                Option.iter (walk inArm false) g
+                walk inArm false b
+        | _ ->
+            match appliedStage te with
+            | Some s -> Check.iterChildren (fun c -> walk env (obj.ReferenceEquals(c, s.Input)) c) te
+            | None -> Check.iterChildren (walk env false) te
+
+    walk env false te
+    List.ofSeq acc

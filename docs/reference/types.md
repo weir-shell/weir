@@ -139,6 +139,15 @@ Two doors lead from one to the other:
   stop early: `xs |> Seq.ofList |> Seq.map slow |> Seq.head` runs
   `slow` once.
 
+`weir check` warns (`list-early-exit`) where a pipeline over a list no
+longer stops early. Two shapes: a function that is not pure runs over
+the whole list before a later stage reads the first element
+(`Seq.head`, `Seq.tryFind`, `Seq.take` and the like), or a
+`Seq.takeWhile` has asked its predicate of every element before the
+work after it runs, so a time bound never trips. The message names the
+stage to put `Seq.ofList` before. A pure function is left alone: it
+costs time, never a different result.
+
 ### A list is data
 
 A list compares with `==`, orders with `<` and `Seq.sort`, and keys a

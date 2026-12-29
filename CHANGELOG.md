@@ -27,6 +27,15 @@
   run time): the value is already a list and the call is not needed.
   A bracket range and a `Seq.append` written right there are left
   alone, since `Seq.toList` is how such a list gets stored.
+- **`weir check` says when a pipeline over a list no longer stops
+  early** (`list-early-exit`, a warning in `check` and the editor,
+  never at run time). `xs |> Seq.map probe |> Seq.tryFind ok` runs
+  `probe` on every element before `Seq.tryFind` reads the first, and
+  `xs |> Seq.takeWhile underBudget |> Seq.iter work` has asked
+  `underBudget` of every element before any `work` runs. The warning
+  is given where the function is not pure, and names the stage to put
+  `Seq.ofList` before; a pure function costs time, never a different
+  result, and stays quiet.
 
 ### Removed
 
@@ -49,7 +58,8 @@
   `Path.glob`, `Seq.range`. Two things cost more than they did: a
   pipeline over a list no longer stops early, and mapping the
   accumulator inside a fold does the whole work at each step. Start
-  either from `Seq.ofList`.
+  either from `Seq.ofList`; `weir check` warns on the first
+  (`list-early-exit`).
 - **The row adapters follow the same rule.** `from jsonl` and the
   writers `to jsonl` and `to csv` keep the kind: lines in memory give
   a list of rows. `from csv` and `from table` read their whole input

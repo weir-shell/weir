@@ -165,6 +165,10 @@ and LoadedModule = {
     // the module's own test file refuses the module at it
     // [D:test-sees-private]
     DeadPrivate: (int * int * string) option
+    // the members whose bodies reach no effect: a check-only run keeps no
+    // body to judge them from [D:check-drops-bodies], and the early-stop
+    // advisory stays quiet over a pure helper [D:list-type]
+    PureMembers: Set<string>
 }
 
 // a module's unexported part [D:test-sees-private]: its unsigned members
@@ -2474,6 +2478,57 @@ type ToListTracker() =
                     REndCol = max (c + 1) ec
                     RMessage =
                         $"this is already a {formatTy ty} — `Seq.toList` is not needed here; drop it (a seq is what needs it)"
+                }
+
+    member _.Flush() : ReenumFinding list =
+        if poisoned then [] else List.ofSeq found
+
+// ---- a list pipeline that no longer stops early [D:list-type] --------------
+// advisory, fed and flushed as the `Seq.toList` one is: over a list a
+// stage finishes where it is written, so a function that is not pure has
+// run for elements a later stage would have stopped short of
+
+type EagerRunTracker() =
+    let found = ResizeArray<ReenumFinding>()
+    let mutable poisoned = false
+    // whether reading each top-level name is pure (Purity.readsPure)
+    let mutable reads: Map<string, bool> = Map.empty
+
+    member _.Poison() = poisoned <- true
+
+    member _.Feed (ll: LogicalLine) (chk: CheckedStatement) =
+        match chk.Kind with
+        | KType _
+        | KModule _ -> ()
+        // a module's pure members stay pure under its alias
+        | KImport lm -> reads <- lm.PureMembers |> Set.fold (fun e n -> Map.add $"{lm.Alias}.{n}" true e) reads
+        | KLet(_, _, te)
+        | KLetPat(_, _, te)
+        | KCmd te
+        | KExpr te ->
+            let runs, after =
+                Purity.withTypes chk.Env.Types (fun () ->
+                    Purity.eagerRuns reads te,
+                    match chk.Kind with
+                    | KLet(name, _, _) -> Map.add name (Purity.readsPure reads te) reads
+                    | KLetPat(pat, _, _) -> Purity.dropPat pat reads
+                    | _ -> reads)
+
+            reads <- after
+
+            for run in runs do
+                let l, c = translate ll run.At.Start.Col
+                let _, ec = translate ll run.At.End.Col
+
+                found.Add {
+                    RLine = l
+                    RCol = c
+                    REndCol = max (c + 1) ec
+                    RMessage =
+                        if run.Bound then
+                            $"over a list `{run.Stage}` finishes before {run.Later} starts: its predicate has answered for every element by then, so a bound that work moves (the clock, a file) never stops it — `Seq.ofList` before `{run.Stage}` reads the list lazily"
+                        else
+                            $"over a list `{run.Stage}` finishes before {run.Later} starts: its function runs for elements {run.Later} never reads — `Seq.ofList` before `{run.Stage}` reads the list lazily"
                 }
 
     member _.Flush() : ReenumFinding list =
