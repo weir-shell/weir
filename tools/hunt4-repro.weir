@@ -137,7 +137,7 @@ let s7ArmFeed = <<<
 
 let m1Ord = <<<
     type K<'a> = { [<Ord 1>] f: 'a }
-    print ({ f = [1] } < { f = [2] })
+    print ({ f = Seq.ofList [1] } < { f = Seq.ofList [2] })
 
 let m2Heads = [
     "let modules = [\"a\"]"
@@ -199,7 +199,7 @@ let m7Infer = <<<
     let names = d2 |> Str.split "\n" |> Seq.where (Str.startsWith "type ") |> Seq.toList
     if (names |> Seq.distinct |> Seq.length) <> (names |> Seq.length) then exit 5
     let d3 = Json.inferShape ["{\"xs\": [1, null], \"a\": 1, \"a\": \"x\"}"]
-    if not (d3 |> Str.contains "xs: seq<Option<int>>") then exit 6
+    if not (d3 |> Str.contains "xs: list<Option<int>>") then exit 6
     if d3 |> Str.contains "a: int" then exit 7
 
 let m8Merge = <<<
