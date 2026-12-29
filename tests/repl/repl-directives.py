@@ -272,7 +272,7 @@ def pty_session(lines, settle=0.6, env=None):
 
 segs = pty_session(
     [
-        'let xs = [1..29] |> Seq.map (fun i -> $"l{i}")',
+        'let xs = Seq.range 1 1 29 |> Seq.map (fun i -> $"l{i}")',
         "#echo 5",
         "xs",
         "#echo all",

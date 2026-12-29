@@ -25,8 +25,8 @@
 
 - **`Seq.freeze` is `Seq.toList`.** The result is a list and the
   name says so; `Seq.freeze` (and the bare `freeze`) is an error that
-  names the new spelling. The REPL no longer tags a binding
-  `(frozen)`: its type reads `list<…>`.
+  names the new spelling. The REPL's `(frozen)` note is `(list)`,
+  and with `#types on` the type reads `list<…>` and needs no note.
 - **`from json seq<T>` is `from json list<T>`** (`from yaml` too): a
   decoded array is a list. `seq<` in the slot is an error that names
   the new spelling. `from jsonl T` still gives a `seq<T>`.

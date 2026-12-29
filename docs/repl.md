@@ -271,7 +271,7 @@ weir> pods
 …the pods…
 weir> let snap = kubectl get po -A |> Seq.toList
 …the pods…
-snap : list<string>
+snap (list)
 ```
 
 So `let cleanup = rm -rf build` deletes nothing until you type
@@ -280,10 +280,10 @@ So `let cleanup = rm -rf build` deletes nothing until you type
 
 An eager right-hand side (`|> Seq.toList`, `| line`, `| text` and the
 other reifiers) has already run when the `let` is evaluated, so its
-value is echoed as usual, and a list's type reads `list<…>`. A lazy seq
-that doesn't run commands gets no note. At a terminal, the
-command-backed note and the truncation note share one pair of
-parentheses; piped output never includes them. In a script, the
+value is echoed as usual, and a list says `(list)` — with `#types on`
+its type reads `list<…>` instead. A lazy seq that doesn't run commands
+gets no note. At a terminal, these notes and the truncation note share
+one pair of parentheses; piped output never includes them. In a script, the
 checker warns when a command-backed binding is used twice.
 
 ## Seeing all of the output

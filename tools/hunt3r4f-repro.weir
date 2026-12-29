@@ -1401,7 +1401,7 @@ let h3r4b3 d =
         let cases = [
             fAddGen (add, gen)
             ("anyOf [$ref, null] drafts Option<Base>", fHasField t "refOrNull" "Option<Base>")
-            ("anyOf [array, null] drafts Option<seq<string>>", fHasField t "tagsOrNull" "Option<seq<string>>")
+            ("anyOf [array, null] drafts Option<list<string>>", fHasField t "tagsOrNull" "Option<list<string>>")
             ("anyOf [null, $ref] drafts Option<Base>", fHasField t "nullOrRef" "Option<Base>")
             fReadsBack d "an" """{"refOrNull": null, "tagsOrNull": null, "nullOrRef": {"x": "a"}}""" ["\"x\":\"a\""]
             fReadsBack d "an" """{"refOrNull": {"x": "r"}, "tagsOrNull": ["t"], "nullOrRef": null}""" ["\"x\":\"r\""; "[\"t\"]"]

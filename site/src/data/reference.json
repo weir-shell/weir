@@ -201,7 +201,7 @@
         {
           "name": "of",
           "signature": "Diff.of (expected: \u0027a) (actual: \u0027a) : list\u003Cstring\u003E",
-          "summary": "Where two values of one type differ: a \u0060-\u0060 line (the first value) and a \u0060\u002B\u0060 line (the second) per difference, each naming the path to it (.field, [index], line N of a multi-line string). No lines when they are the same. It compares structurally, sequences included, which == refuses; both sides are read whole, so an endless sequence never finishes. A Secret that differs is shown as ***.",
+          "summary": "Where two values of one type differ: a \u0060-\u0060 line (the first value) and a \u0060\u002B\u0060 line (the second) per difference, each naming the path to it (.field, [index], line N of a multi-line string). No lines when they are the same. It compares structurally, a seq included, which == refuses (== takes a list); both sides are read whole, so an endless sequence never finishes. A Secret that differs is shown as ***.",
           "example": "Diff.of {| name = \u0022ada\u0022; tags = [\u0022a\u0022; \u0022b\u0022] |} {| name = \u0022ada\u0022; tags = [\u0022a\u0022; \u0022c\u0022] |}",
           "pointer": null
         }

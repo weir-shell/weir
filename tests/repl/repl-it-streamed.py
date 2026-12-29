@@ -148,7 +148,7 @@ if "() : unit" in p.stdout:
 out = session([(b"Seq.map\r", 0.8)])
 if "Seq.map (f: 'a -> 'b) (xs: seq<'a>) : seq<'b>" not in out:
     failures.append(f"(f) Seq.map must echo the #help signature: {out!r}")
-if "Apply a function to every element, lazily." not in out:
+if "Apply a function to every element." not in out:
     failures.append(f"(f) Seq.map must echo the doc's first line: {out!r}")
 if "<builtin>" in out:
     failures.append(f"(f) the opaque <builtin> line must be gone for a named builtin: {out!r}")

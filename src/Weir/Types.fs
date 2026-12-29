@@ -1005,13 +1005,10 @@ type Ty =
     | TVar of name: string
     | TRowVar of name: string * fields: (string * Ty) list
 
-// a kind variable's name [D:list-type]: "d!" was born data (a literal,
+// a kind variable's name [D:list-type]: "d!" is born data (a literal,
 // a `Seq.toList`) and reads as a list until it meets a lazy sequence;
 // "k!" is a parameter's, the caller's to decide. The name is display
 // only — unification treats both as plain variables
-let kLazy: Ty = TLazy
-let kData: Ty = TData
-
 let isKindVar (v: string) : bool = v.StartsWith "k!" || v.StartsWith "d!"
 
 let isDataKind (k: Ty) : bool =
@@ -1027,7 +1024,7 @@ let (|TSeq|_|) (t: Ty) : Ty option =
     | _ -> None
 
 /// every existing `TSeq t` construction is a lazy sequence
-let TSeq (element: Ty) : Ty = TSeqK(element, kLazy)
+let TSeq (element: Ty) : Ty = TSeqK(element, TLazy)
 
 /// the kind variables a type takes in (negative positions): one of
 /// those is the caller's to decide, so it never reads as a list
@@ -1057,7 +1054,7 @@ let kindOpenParams (ty: Ty) : Ty =
     let rec go (pos: bool) (t: Ty) : Ty =
         match t with
         | TFun(a, b) -> TFun(go (not pos) a, go pos b)
-        | TSeqK(e, k) when not pos && k = kLazy ->
+        | TSeqK(e, TLazy) when not pos ->
             n <- n + 1
             TSeqK(go pos e, TVar $"k!p{n}")
         | TSeqK(e, k) -> TSeqK(go pos e, k)
@@ -1094,7 +1091,8 @@ let maxTypeArrows = 256
 let formatTy (ty: Ty) : string =
     let sb = System.Text.StringBuilder()
     let add (s: string) = sb.Append s |> ignore
-    // SPIKE [list-kind]
+    // a kind reads as its sequence's name [D:list-type]: `list` when it
+    // is data and no caller supplies it
     let takenIn = negativeKindVars ty
 
     let reads (kind: Ty) =

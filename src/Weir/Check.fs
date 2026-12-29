@@ -41,8 +41,8 @@ type ArgsTarget =
 // serves both lookup sites
 let private retiredMember (m: string) (field: string) : string option =
     match m, field with
-    // the materializer's earlier names [D:list-type]: the result is a
-    // list, and the name says so
+    // other spellings of the materializer teach its name [D:list-type]:
+    // the result is a list, and the name says so
     | "Seq", ("freeze" | "force") -> Some "renamed 'Seq.toList' — the result is a list (pulls never re-run)"
     | "Seq", "ofSeq" -> Some "a seq becomes a list with 'Seq.toList'"
     | "Seq", "toSeq" -> Some "a list becomes a lazy seq with 'Seq.ofList'"
@@ -1544,8 +1544,9 @@ let rec private bind (ctx: Ctx) (env: TypeEnv) (span: Span) (expected: Ty) (actu
     | TSeqK(e, ek), TSeqK(a, ak) ->
         bind ctx env span e a
         |> Result.bind (fun () ->
-            // SPIKE [list-kind]: a born-data variable is the bottom — it
-            // takes the other side; data against lazy is the one refusal
+            // the kinds unify like any type [D:list-type]: a variable takes
+            // the other side — a born-data one keeps its name — and a list
+            // against a seq that may be lazy is the one refusal
             match resolve ctx ek, resolve ctx ak with
             | x, y when x = y -> Ok()
             | (TVar d as dv), TVar v
@@ -11884,10 +11885,10 @@ let private renderCommand (te: TypedExpr) : string =
     | _ -> "…"
 
 // what is materialized is a list, and the type says so [D:list-type]: a
-// binding whose type is one never re-runs anything — the closed set of
-// recognized tails [D:reenum-warning] is now every expression that
-// types as a list (a literal, a comprehension, `Seq.toList`, a
-// transformer over a list)
+// binding whose type is one never re-runs anything, so the visibly
+// materialized tails [D:reenum-warning] are every expression that types
+// as a list (a literal, a comprehension, `Seq.toList`, a transformer
+// over a list)
 let private forcedTail (te: TypedExpr) : bool =
     match te.Ty with
     | TSeqK(_, kind) -> isDataKind kind
