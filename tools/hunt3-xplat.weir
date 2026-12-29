@@ -499,7 +499,7 @@ let conRun d mode argLine ready keys noColor =
     if File.exists out then File.delete out
     let r = ^$pwshExe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $ps -Mode $mode -Exe $bin -ArgLine $argLine -Ready $ready -Keys $keys -Out $out $@extra | complete
     if File.exists out then
-        File.read out |> Seq.toList
+        File.read out
     else
         [$"instrument: pwsh helper wrote nothing (exit {r.exitCode}): {textOf r |> oneLine |> clip 300}"]
 
@@ -555,7 +555,7 @@ let x4 d =
 let x5 d =
     let base = if isWin then @"C:\safe" else "/safe"
     let shapes = ["/x"; @"\x"; "C:x"; @"C:\x"; "C:/x"; @"\\server\share\x"; "//server/share/x"]
-    let leaked = shapes |> Seq.where (fun s -> (Path.under base s |> try) <> None) |> Seq.toList
+    let leaked = shapes |> Seq.where (fun s -> (Path.under base s |> try) <> None)
     let dotdot = Path.under base @"..\..\etc" |> try
     let dotOk = if isWin then dotdot == None else dotdot <> None
     allOf [
@@ -579,7 +579,7 @@ let x6 d =
 let x7 d =
     let fx = fixture d "args.weir" argsFixture
     let r = ^$bin $fx ~/x ~ "~/q" | complete
-    let got = r.stdout |> from jsonl {| v: string |} |> Seq.map (fun x -> x.v) |> Seq.toList
+    let got = r.stdout |> from jsonl {| v: string |} |> Seq.map (fun x -> x.v)
     let h = Path.home ()
     let want = [h + "/x"; h; "~/q"]
     check (Seq.equal got want) $"argv = {show got}, want {show want}"
@@ -644,7 +644,7 @@ let x11 d =
     let a = Path.combine d "mv.txt"
     ["payload"] |> File.write a
     let mv = File.move a (Path.combine d "MV.txt") |> try
-    let survivors = Dir.list d |> Seq.where (fun p -> Str.toLower (Path.fileName p) == "mv.txt") |> Seq.toList
+    let survivors = Dir.list d |> Seq.where (fun p -> Str.toLower (Path.fileName p) == "mv.txt")
     let names = survivors |> Seq.map Path.fileName |> Str.join ","
     let res =
         allOf [
@@ -657,8 +657,8 @@ let x11 d =
 let x12 d =
     ["Zeta.txt"; "alpha.txt"; "Beta.txt"] |> Seq.iter (fun n -> ["x"] |> File.write (Path.combine d n))
     let want = ["Beta.txt"; "Zeta.txt"; "alpha.txt"]
-    let viaList = Dir.list d |> Seq.map Path.fileName |> Seq.toList
-    let viaStat = Dir.stat d |> Seq.map (fun r -> r.name) |> Seq.toList
+    let viaList = Dir.list d |> Seq.map Path.fileName
+    let viaStat = Dir.stat d |> Seq.map (fun r -> r.name)
     let viaGlob = Path.glob $"{d}/*.txt" |> Seq.map Path.fileName |> Seq.toList
     allOf [
         check (Seq.equal viaList want) $"Dir.list order {show viaList}"
@@ -795,16 +795,16 @@ let x19 d =
     let w name lines =
         let p = Path.combine d name
         crlfFile p lines
-        File.read p |> Seq.toList
+        File.read p
     let y = w "a.yaml" ["name: web"; "replicas: 3"; "s: |"; "  l1"; "  l2"] |> from yaml CYaml
     let j = w "a.json" ["{"; "  \"name\": \"web\","; "  \"n\": 3"; "}"] |> from json CJson
     let t = w "a.toml" ["name = \"web\""; "n = 3"; "[sub]"; "k = \"v\""] |> from toml CToml
     let x = w "a.xml" ["<Project>"; "  <Name>web</Name>"; "</Project>"] |> from xml CXml
-    let rows = w "a.txt" ["NAME   STATUS"; "web-1  Running"] |> from table CRow |> Seq.toList
-    let ls = w "a.jsonl" ["{\"v\":\"a\"}"; "{\"v\":\"b\"}"] |> from jsonl CL |> Seq.map (fun l -> l.v) |> Seq.toList
+    let rows = w "a.txt" ["NAME   STATUS"; "web-1  Running"] |> from table CRow
+    let ls = w "a.jsonl" ["{\"v\":\"a\"}"; "{\"v\":\"b\"}"] |> from jsonl CL |> Seq.map (fun l -> l.v)
     let envp = Path.combine d "a.env"
     crlfFile envp ["A=1"; "B=two"]
-    let ev = Env.fromFile envp |> Seq.map (fun e -> e.value) |> Seq.toList
+    let ev = Env.fromFile envp |> Seq.map (fun e -> e.value)
     allOf [
         check (y.name == "web" && y.replicas == 3) $"yaml {show y}"
         check (y.s == "l1\nl2\n") $"yaml block scalar {show y.s}"
@@ -862,12 +862,11 @@ let x21 d =
         "'single'"
     ]
     let r = ^$bin $fx $@tricky | complete
-    let got = r.stdout |> from jsonl {| v: string |} |> Seq.map (fun x -> x.v) |> Seq.toList
+    let got = r.stdout |> from jsonl {| v: string |} |> Seq.map (fun x -> x.v)
     let diffs =
         Seq.zip tricky got
         |> Seq.where (fun (a, b) -> a <> b)
         |> Seq.map (fun (a, b) -> $"sent {show a} got {show b}")
-        |> Seq.toList
     allOf [
         check ((got |> Seq.length) == (tricky |> Seq.length)) $"sent {tricky |> Seq.length} args, got {got |> Seq.length}: {show got}"
         check (Seq.isEmpty diffs) (diffs |> Str.join "; ")
@@ -1080,7 +1079,7 @@ let x31 d =
     let fx = fixture d "env.weir" envFixture
     let r = WeirH3Mixed=v ^$bin $fx WEIRH3MIXED WeirH3Mixed weirh3mixed | complete
     let want = if isWin then ["v"; "v"; "v"] else ["<unset>"; "v"; "<unset>"]
-    let got = ["WEIRH3MIXED"; "WeirH3Mixed"; "weirh3mixed"] |> Seq.map (fun n -> factOf n r) |> Seq.toList
+    let got = ["WEIRH3MIXED"; "WeirH3Mixed"; "weirh3mixed"] |> Seq.map (fun n -> factOf n r)
     check (Seq.equal got want) $"Env.get WEIRH3MIXED/WeirH3Mixed/weirh3mixed = {show got}, want {show want}"
 
 // X32 — a `within env` overlay reads by the platform's rule too: Env.get in-process and the child both resolve a differently-cased name on Windows only [D:env-overlay-read] [D:windows-v1]
@@ -1108,7 +1107,7 @@ let x33 d =
                 |> Seq.where (fun e -> Str.toLower e.name == "weirh3both")
                 |> Seq.map (fun e -> $"{e.name}={e.value}")
                 |> Seq.toList
-            (mine, r.stdout |> Seq.toList, Env.get "weirh3both")
+            (mine, r.stdout, Env.get "weirh3both")
     if isWin then
         allOf [
             check ((child |> Seq.length) == 1 && (child |> Seq.forall (Str.endsWith "=upper"))) $"child sees {show child}"
@@ -1130,7 +1129,7 @@ let x34 d =
             Env.vars |> Seq.map (fun e -> e.name) |> Seq.toList
     let sorted = Seq.equal names (names |> Seq.sort)
     let hasOverlay = names |> Seq.contains "WEIR_H3_OVERLAY"
-    let lowered = names |> Seq.map Str.toLower |> Seq.toList
+    let lowered = names |> Seq.map Str.toLower
     let dups = (lowered |> Seq.length) - (lowered |> Seq.distinct |> Seq.length)
     allOf [
         check sorted "Env.vars is not in ordinal order"
@@ -1184,8 +1183,8 @@ let x38 d =
         ["x"] |> File.write p
         p
     if isWin then
-        let yes = ["a.exe"; "a.bat"; "a.cmd"; "a.com"] |> Seq.map mk |> Seq.where (fun p -> not (File.isExecutable p)) |> Seq.map Path.fileName |> Seq.toList
-        let no = ["a.sh"; "a.txt"; "a.ps1"] |> Seq.map mk |> Seq.where File.isExecutable |> Seq.map Path.fileName |> Seq.toList
+        let yes = ["a.exe"; "a.bat"; "a.cmd"; "a.com"] |> Seq.map mk |> Seq.where (fun p -> not (File.isExecutable p)) |> Seq.map Path.fileName
+        let no = ["a.sh"; "a.txt"; "a.ps1"] |> Seq.map mk |> Seq.where File.isExecutable |> Seq.map Path.fileName
         allOf [ check (Seq.isEmpty yes) $"not executable: {show yes}"; check (Seq.isEmpty no) $"executable: {show no}" ]
     else
         let p = mk "t.sh"
@@ -1227,8 +1226,8 @@ let x40 d =
     else
         let fl = File.stat (Path.combine d "link.txt")
         let dl = Dir.stat d |> Seq.find (fun r -> r.name == "sublink")
-        let through = File.read (Path.combine d "link.txt") |> Seq.toList
-        let viaSub = File.read (Path.combine d "sublink/inner.txt") |> Seq.toList
+        let through = File.read (Path.combine d "link.txt")
+        let viaSub = File.read (Path.combine d "sublink/inner.txt")
         let globbed = Path.glob $"{fwd d}/**/inner.txt" |> Seq.map (fun p -> fwd p |> Str.replace (fwd d) "") |> Seq.toList
         allOf [
             check (fl.kind == Symlink) $"file link kind {show fl.kind}"
@@ -1245,7 +1244,7 @@ let x41 d =
     let p = Path.combine d "held.txt"
     ["orig"] |> File.write p
     let judge () =
-        let rd = File.read p |> Seq.toList |> try result
+        let rd = File.read p |> try result
         let wr = File.write p ["new"] |> try result
         let named res =
             match res with
@@ -1334,12 +1333,12 @@ let x56 d =
     let selfRw =
         within lock lockPath timeout=5s
             let w = File.write lf ["payload"] |> try result
-            let r = File.read lf |> Seq.toList |> try result
+            let r = File.read lf |> try result
             (w, r)
     let other =
         within proc h = ^$bin $fx $lockPath $ready 3
             awaitFile ready h
-            let o = File.read lf |> Seq.toList |> try result
+            let o = File.read lf |> try result
             let _w = Proc.wait h
             o
     let shared =
@@ -1351,7 +1350,7 @@ let x56 d =
     if isWin then
         let held =
             within lock lf timeout=5s
-                File.read lf |> Seq.toList |> try result
+                File.read lf |> try result
         let named =
             match held with
             | Error m -> (m |> Str.contains "data.json") && not (m |> Str.contains "internal error")
@@ -1389,7 +1388,7 @@ let x45 d =
     ["w1"; "w2"; "w3"; "w4"] |> Seq.piterWith 4 (fun tag ->
         let _r = ^$bin $fx $p $tag | complete
         print ())
-    let lines = File.read p |> Seq.toList
+    let lines = File.read p
     let good = lines |> Seq.where (Str.isMatch @"^w[1-4]-\d+-x{24}$") |> Seq.length
     let distinct = lines |> Seq.distinct |> Seq.length
     allOf [
@@ -1552,7 +1551,7 @@ let x48 d =
         let (s1, _b1) = hit $"http://127.0.0.1:{port}/badname"
         let (s2, _b2) = hit $"http://127.0.0.1:{port}/crlfhdr"
         Duration.sleep 200ms
-        let errs = Server.streamErrors srv |> Seq.toList
+        let errs = Server.streamErrors srv
         allOf [
             check (s1 == 500) $"Bad Name -> status {s1}"
             check (s2 == 500) $"CRLF header -> status {s2}"
@@ -1566,7 +1565,7 @@ let x49 d =
     within serve srv = { port = Some port; maxConcurrent = 4; maxBody = 1KiB; handler = probeHandler }
         let big = Http.send { Http.post $"http://127.0.0.1:{port}/who" with body = Text (Str.replicate 4096 "a") } |> try result
         let crlfResp = Http.send (Http.get $"http://127.0.0.1:{port}/crlfbody")
-        let lines = crlfResp.body |> Seq.toList
+        let lines = crlfResp.body
         let doc = lines |> from yaml CJson
         let bigStatus =
             match big with
@@ -1760,7 +1759,7 @@ within tmp root
             | Error m -> $"FAIL {id}: probe raised: {oneLine m |> clip 600} [{claim}]"
         print line
         File.append vfile [line]
-    let verdicts = File.read vfile |> Seq.toList
+    let verdicts = File.read vfile
     let fails = verdicts |> Seq.where (Str.startsWith "FAIL") |> Seq.length
     let oks = verdicts |> Seq.where (Str.startsWith "OK") |> Seq.length
     print $"hunt3-xplat: {oks} OK, {fails} FAIL on {os}"

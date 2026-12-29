@@ -25,9 +25,8 @@ let burned =
     (File.read "ci/release-burned.yaml"
      |> from yaml {| burned: seq<{| tag: string; reason: string |}> |})
         .burned
-    |> Seq.toList
 
-let burnedTags = burned |> Seq.map (fun e -> e.tag) |> Seq.toList
+let burnedTags = burned |> Seq.map (fun e -> e.tag)
 
 // tags come from the checkout (the release tag is pushed before the
 // draft is published). Only stable tags count [D:tag-immutability]: a
@@ -94,7 +93,6 @@ if rel.status == 200 then
             (File.read "ci/release-known-incomplete.yaml"
              |> from yaml {| known: seq<{| tag: string; reason: string |}> |})
                 .known
-            |> Seq.toList
 
         // the stale sweep: an acknowledged release must actually be
         // incomplete, or the entry is rot and fails loudly

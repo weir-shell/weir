@@ -1,5 +1,5 @@
 // within lock > pfirst: one arm wins at ~250ms, losers have cleanups; then a piter, then outer always
-let a = Self.args |> Seq.toList
+let a = Self.args
 let log = a[0]
 let tag = a[1]
 let dir = a[2]

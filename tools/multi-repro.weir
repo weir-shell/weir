@@ -396,7 +396,7 @@ let f34Probe d vpath =
 
         let f3child = runChild f3Path
         let child = runChild fixturePath
-        let logLines = File.read logPath |> Seq.toList
+        let logLines = File.read logPath
         let logText = logLines |> Str.join "\n"
         let benignArrived = logText |> Str.contains "X-Benign"
         let forged = logText |> Str.contains "Injected"
@@ -522,12 +522,11 @@ within tmp d
     record vpath "control-sees-broken" (verdictOf (cbSaid == "BROKEN") "control OK (the channel can report failure)" "*** CONTROL FAILED")
 
     print ""
-    let verdicts = File.read vpath |> Seq.toList
+    let verdicts = File.read vpath
     let bad =
         verdicts
         |> Seq.where (fun l ->
             (l |> Str.contains "REPRODUCES") || (l |> Str.contains "CONTROL FAILED") || (l |> Str.contains "SKIP"))
-        |> Seq.toList
 
     if bad |> Seq.isEmpty then
         print "ALL FINDINGS FIXED"

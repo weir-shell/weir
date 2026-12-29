@@ -325,7 +325,6 @@ let verdicts =
         Seq.append
             (controls |> Seq.where selected |> Seq.map (judge "control ok" "CONTROL FAILED"))
             (probes |> Seq.where selected |> Seq.map (judge "OK" "REPRODUCES"))
-        |> Seq.toList
     else
         ["instruments SKIP (timeout/sh/cat missing) — every item stays OPEN"]
 
@@ -334,7 +333,6 @@ verdicts |> Seq.iter print
 let open =
     verdicts
     |> Seq.where (fun l -> (l |> Str.contains " REPRODUCES") || (l |> Str.contains " CONTROL FAILED") || (l |> Str.contains " SKIP"))
-    |> Seq.toList
 
 let ok = verdicts |> Seq.where (fun l -> (l |> Str.startsWith "H4-") && (l |> Str.contains " OK")) |> Seq.length
 print ""

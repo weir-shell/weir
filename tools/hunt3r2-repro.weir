@@ -97,7 +97,7 @@ let msOf f =
     let r = f ()
     (Duration.toMillis (Instant.now () - t0), r)
 
-let linesOf p = if File.exists p then File.read p |> Seq.toList else []
+let linesOf p = if File.exists p then File.read p else []
 
 // the same, sent `sig` (`-TERM`) once the fixture has appended `n` lines to
 // `ready` from inside the scope under test, not after a fixed delay a slow
@@ -374,7 +374,7 @@ let h3r2b2 d =
     )
 
 let h3r2b7 d =
-    let schemas = b7Schemas |> Seq.map (fun (n, s, _) -> (n, s)) |> Seq.toList
+    let schemas = b7Schemas |> Seq.map (fun (n, s, _) -> (n, s))
     withSchemas d schemas (fun res ->
         let judge (n, _, kw) =
             let (add, gen) = res |> Seq.find (fun (m, _) -> m == n) |> snd
@@ -583,8 +583,8 @@ let ctlServeHandled d =
 let h3r2e4 d =
     let r = serveRun d 2 e4Late
     let log = linesOf $"{d}/e4.log"
-    let after = log |> Seq.skipWhile (fun l -> l <> "scope closed") |> Seq.toList
-    let late = after |> Seq.where (Str.startsWith "handler") |> Seq.toList
+    let after = log |> Seq.skipWhile (fun l -> l <> "scope closed")
+    let late = after |> Seq.where (Str.startsWith "handler")
     failing [
         ($"""the handler never started (exit {codeOf r}, log '{log |> Str.join " | "}')""", log |> Seq.contains "handler started")
         ($"""handler effects after within serve returned: {late |> Str.join ", "} (exit {codeOf r})""", Seq.isEmpty late && (log |> Seq.contains "script end"))
@@ -638,7 +638,7 @@ let viaProxy d pp url noProxyList =
 
 let withPair4 d body =
     withPy d ["pair4"] (fun line ->
-        match line |> Str.fields |> Seq.map Str.toInt |> Seq.toList with
+        match line |> Str.fields |> Seq.map Str.toInt with
         | [pp; p4] -> body pp p4
         | _ -> fail $"pair4 server said '{line}'")
 
@@ -813,14 +813,13 @@ let h3r2c1 d =
         c1Fanouts
         |> Seq.map (fun (k, arms, fan) ->
             let log = $"{d}/{k}.log"
-            let src = c1Lock fan |> Seq.collect (Str.split "\n") |> Seq.toList
+            let src = c1Lock fan |> Seq.collect (Str.split "\n")
             let code = sigWhenReady d "-TERM" $"{log}.ready" arms [put d $"c1-{k}.weir" src; log]
             Duration.sleep 500ms
             let ls = linesOf log
-            let after = ls |> Seq.skipWhile (fun l -> l <> "always start") |> Seq.toList
+            let after = ls |> Seq.skipWhile (fun l -> l <> "always start")
             let late = after |> Seq.where (Str.startsWith "arm") |> Seq.length
             ($"""SIGTERM, {k} under within lock: {late} arm effect(s) after the lock released and always began (exit {code}, log '{ls |> Str.join " | "}')""", (ls |> Seq.contains "always end") && late == 0))
-        |> Seq.toList
     let tt = $"{d}/tt"
     Dir.create tt
     let p = put d "c1-tmp.weir" c1Tmp
@@ -880,13 +879,12 @@ let c5Fixture mark = $$<<<
 let sleepersOf mark =
     let r = ps -eo "pid=,stat=,args=" | complete
     r.stdout
-    |> Seq.map (fun l -> l |> Str.fields |> Seq.toList)
+    |> Seq.map (fun l -> l |> Str.fields)
     |> Seq.where (fun f -> (f |> Seq.length) == 4 && f[2] == "sleep" && f[3] == mark)
     |> Seq.map (fun f -> (f[0], f[1]))
-    |> Seq.toList
 
 let reap mark =
-    let pids = sleepersOf mark |> Seq.map fst |> Seq.toList
+    let pids = sleepersOf mark |> Seq.map fst
     if not (Seq.isEmpty pids) then
         let _k = kill -9 $@pids | complete
         ()
@@ -917,7 +915,6 @@ let h3r2c5 d =
         [1..400]
         |> Seq.takeWhile (fun _ -> Instant.now () - t0 < 60s)
         |> Seq.map (fun i -> (i, c5Once d p mark i))
-        |> Seq.toList
     let hit = runs |> Seq.tryFind (fun (_, n) -> n > 0)
     reap mark
     match hit with
@@ -1092,12 +1089,11 @@ within tmp d
         probes |> Seq.where selected |> Seq.iter (runProbe vpath)
 
     print ""
-    let verdicts = File.read vpath |> Seq.toList
+    let verdicts = File.read vpath
     let open =
         verdicts
         |> Seq.where (fun l ->
             (l |> Str.contains "REPRODUCES") || (l |> Str.contains "CONTROL FAILED") || (l |> Str.contains "SKIP"))
-        |> Seq.toList
 
     let repro = verdicts |> Seq.where (fun l -> l |> Str.contains "REPRODUCES") |> Seq.length
     let skipped = verdicts |> Seq.where (fun l -> (l |> Str.startsWith "H3R2-") && (l |> Str.contains " SKIP")) |> Seq.length

@@ -26,7 +26,7 @@ let projects = git ls-files
     |> Seq.toList
 
 for path in projects do
-    let lines = File.read path |> Seq.toList
+    let lines = File.read path
     if lines |> Seq.exists (Str.contains "<IsPackable>true</IsPackable>") then
         lines |> Seq.map bumpLine |> File.write path
         print path

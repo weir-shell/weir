@@ -288,13 +288,13 @@ let judge { id = id; what = what; run = run } =
 
 let verdicts =
     if toolsReady then
-        probes |> Seq.where selected |> Seq.map judge |> Seq.toList
+        probes |> Seq.where selected |> Seq.map judge
     else
         ["instruments SKIP (timeout/sha256sum/mkfifo/truncate/yes missing) — every item stays OPEN"]
 
 verdicts |> Seq.iter print
 
-let open = verdicts |> Seq.where (fun l -> (l |> Str.contains " REPRODUCES") || (l |> Str.contains " SKIP")) |> Seq.toList
+let open = verdicts |> Seq.where (fun l -> (l |> Str.contains " REPRODUCES") || (l |> Str.contains " SKIP"))
 let ok = verdicts |> Seq.where (fun l -> (l |> Str.startsWith "LA-") && (l |> Str.contains " OK")) |> Seq.length
 print ""
 print $"summary: {ok} probe(s) OK, {open |> Seq.length} line(s) keep the gate shut"

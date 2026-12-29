@@ -33,7 +33,6 @@ let anchorsOf path =
         match line with
         | Regex @"^#{1,6} +(.+?) *$" title -> Some(slug title)
         | _ -> None)
-    |> Seq.toList
 
 let anchors = pages |> Seq.map (fun p -> (Path.normalize p, anchorsOf p)) |> Map.ofPairs
 
@@ -60,7 +59,6 @@ let dead =
         |> Seq.collect (fun (n, line) ->
             targets line
             |> Seq.choose (fun target -> problem page target |> Option.map (fun why -> $"{page}:{n + 1}: {target}: {why}"))))
-    |> Seq.toList
 
 dead |> Seq.iter printerr
 if not (Seq.isEmpty dead) then fail $"{Seq.length dead} link(s) in the docs go nowhere"

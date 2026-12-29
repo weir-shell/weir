@@ -22,9 +22,8 @@ let dupsOf page =
     |> Seq.countBy (fun x -> x)
     |> Seq.where (fun (_, n) -> n > 1)
     |> Seq.map (fun (i, n) -> $"{page}: id \"{i}\" x{n}")
-    |> Seq.toList
 
-let dups = pages |> Seq.collect dupsOf |> Seq.toList
+let dups = pages |> Seq.collect dupsOf
 
 if not (dups |> Seq.isEmpty) then
     dups |> Seq.iter printerr

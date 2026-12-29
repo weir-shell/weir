@@ -129,7 +129,7 @@ does not.
 | `lowercase-binding` | a binder that starts with a capital |
 | `cmd-not-found` | a command that is not on PATH (a warning) |
 | `sig`, `schema`, `directive`, `layout` | a command signature, a schema, a `#` line, the file's indentation |
-| `re-enumeration`, `temp-dir-cleanup`, `continued-command` | advisory warnings |
+| `re-enumeration`, `redundant-tolist`, `temp-dir-cleanup`, `continued-command` | advisory warnings |
 | `check` | any other check error |
 
 **Where output goes.** `weir check` writes its diagnostics to stdout,

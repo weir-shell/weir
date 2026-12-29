@@ -106,7 +106,7 @@ let msOf f =
     let r = f ()
     (Duration.toMillis (Instant.now () - t0), r)
 
-let linesOf p = if File.exists p then File.read p |> Seq.toList else []
+let linesOf p = if File.exists p then File.read p else []
 
 let oneLine s = s |> Str.trim |> Str.replace "\n" " | "
 
@@ -139,13 +139,12 @@ let markOf secs k = $"{secs}.{Self.pid}{k}"
 let sleepersOf mark =
     let r = ps -eo "pid=,stat=,args=" | complete
     r.stdout
-    |> Seq.map (fun l -> l |> Str.fields |> Seq.toList)
+    |> Seq.map (fun l -> l |> Str.fields)
     |> Seq.where (fun f -> (f |> Seq.length) == 4 && f[2] == "sleep" && f[3] == mark)
     |> Seq.map (fun f -> (f[0], f[1]))
-    |> Seq.toList
 
 let reap mark =
-    let pids = sleepersOf mark |> Seq.map fst |> Seq.toList
+    let pids = sleepersOf mark |> Seq.map fst
     if not (Seq.isEmpty pids) then
         let _k = kill -9 $@pids | complete
         ()
@@ -352,14 +351,14 @@ let ptyRun d secs args steps =
     within cd d
         let r = steps | timeout 120 python3 -I $py $secs env $@noProxy $"TMPDIR={d}" $@args | complete
         if codeOf r <> 0 then fail $"the pty driver failed (exit {codeOf r}): {errOf r}"
-        let ls = r.stdout |> Seq.toList
-        let ints s = s |> Str.fields |> Seq.map Str.toInt |> Seq.toList
+        let ls = r.stdout
+        let ints s = s |> Str.fields |> Seq.map Str.toInt
         {
             text = outOf r
             code = fieldOf ls "EXIT" |> Option.defaultValue "none"
             exitMs = fieldOf ls "EXITMS" |> Option.map Str.toInt |> Option.defaultValue -1
             sent = fieldOf ls "SENT" |> Option.map ints |> Option.defaultValue []
-            statuses = ls |> Seq.choose (fun l -> if l |> Str.startsWith "STATUS " then Some (Str.sub 7 (Str.length l - 7) l) else None) |> Seq.toList
+            statuses = ls |> Seq.choose (fun l -> if l |> Str.startsWith "STATUS " then Some (Str.sub 7 (Str.length l - 7) l) else None)
         }
 
 let typedLine s = $"HEX {hx s}0d"
@@ -527,7 +526,7 @@ let ctlRaceCuts d =
     codeOf r == 0 && Seq.equal ls ["body"; "won fast"; "end"]
 
 let ctlServeCuts d =
-    let (r, ls) = serveRun d 0 (fun port -> Seq.append p02Handler (p02ServeBare port) |> Seq.toList)
+    let (r, ls) = serveRun d 0 (fun port -> Seq.append p02Handler (p02ServeBare port))
     codeOf r == 0 && Seq.equal ls ["body"; "serve returned"]
 
 let h3r4p02 d =
@@ -535,7 +534,7 @@ let h3r4p02 d =
     let sd = $"{d}/serve"
     [rd; sd] |> Seq.iter Dir.create
     let (rr, lr) = raceRun rd p02Race (markOf 3 2)
-    let (rs, ls) = serveRun sd 1 (fun port -> Seq.append p02Handler (p02ServeIn port) |> Seq.toList)
+    let (rs, ls) = serveRun sd 1 (fun port -> Seq.append p02Handler (p02ServeIn port))
     failing [
         ($"""pfirst inside an always cleanup: the losers (a Duration.sleep, a command) run to completion (exit {codeOf rr}, log '{joined lr}')""", codeOf rr == 0 && Seq.equal lr ["body"; "won fast"; "end"])
         ($"""within serve inside an always cleanup: the handler is never cut past the drain (exit {codeOf rs}, log '{joined ls}')""", codeOf rs == 0 && Seq.equal ls ["body"; "serve returned"])
@@ -743,7 +742,6 @@ let h3r4p06 d =
         reap mark
         let caught = run.text |> Str.contains "caught"
         ($"after a closed within {name}, a terminal ^C at an unscoped command still tree-kills it (caught: {caught}, EXIT {run.code})", caught && run.code == "-2" && not (run.text |> Str.contains "after")))
-    |> Seq.toList
     |> failing
 
 // ---- H3R4-09: an abandoned parked arm's always runs after its scopes ----------
@@ -781,7 +779,7 @@ let p09Cut = <<<
 
 let ctlCutArmsJoined d =
     let run = sigRun d "TERM" "logs" "2" "10" "0" [put d "c.weir" p09Cut; $"{d}/log"]
-    let ls = linesOf $"{d}/log" |> Seq.where (fun l -> not (l |> Str.startsWith "BODY DONE")) |> Seq.toList
+    let ls = linesOf $"{d}/log" |> Seq.where (fun l -> not (l |> Str.startsWith "BODY DONE"))
     sigRc 15 run.rc && (ls |> Seq.length) == 3 && before ls "arm cleanup 1" "after lock released" && before ls "arm cleanup 2" "after lock released"
 
 let h3r4p09 d =
@@ -988,12 +986,11 @@ within tmp d
         probes |> Seq.where selected |> Seq.iter (runProbe vpath)
 
     print ""
-    let verdicts = File.read vpath |> Seq.toList
+    let verdicts = File.read vpath
     let open =
         verdicts
         |> Seq.where (fun l ->
             (l |> Str.contains "REPRODUCES") || (l |> Str.contains "CONTROL FAILED") || (l |> Str.contains "SKIP"))
-        |> Seq.toList
 
     let repro = verdicts |> Seq.where (fun l -> l |> Str.contains "REPRODUCES") |> Seq.length
     let skipped = verdicts |> Seq.where (fun l -> (l |> Str.startsWith "H3R4-") && (l |> Str.contains " SKIP")) |> Seq.length

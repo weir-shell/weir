@@ -226,7 +226,7 @@ let portOf text =
     if n < 1 || n > 65535 then fail $"{n} is not a port"
     n
 
-let checked = ["8080"; "http"; "70000"] |> Seq.map (fun t -> portOf t |> try result) |> Seq.toList
+let checked = ["8080"; "http"; "70000"] |> Seq.map (fun t -> portOf t |> try result)
 let problems = checked |> Seq.choose (fun r -> match r with | Error why -> Some why | Ok _ -> None)
 let ports = checked |> Seq.choose Result.toOption
 print $"{Seq.length ports} good, {Seq.length problems} bad"

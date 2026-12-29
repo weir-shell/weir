@@ -367,7 +367,6 @@ let b8 d =
         |> Seq.map (fun (i, v) ->
             let r = runAt d "30" (put d $"b8-{i}.weir" (b8Fixture v))
             ($"a: {v} into Option<string>", prints "None" r))
-        |> Seq.toList
     let file = "b8-required.weir"
     let rReq = runAt d "30" (put d file b8Required)
     let rRound = runAt d "30" (put d "b8-roundtrip.weir" b8Roundtrip)
@@ -1243,12 +1242,11 @@ within tmp d
         probes |> Seq.iter (runProbe vpath d)
 
     print ""
-    let verdicts = File.read vpath |> Seq.toList
+    let verdicts = File.read vpath
     let open =
         verdicts
         |> Seq.where (fun l ->
             (l |> Str.contains "REPRODUCES") || (l |> Str.contains "CONTROL FAILED") || (l |> Str.contains "SKIP"))
-        |> Seq.toList
 
     let repro = verdicts |> Seq.where (fun l -> l |> Str.contains "REPRODUCES") |> Seq.length
     let ok = verdicts |> Seq.where (fun l -> (l |> Str.startsWith "B") && (l |> Str.contains " OK")) |> Seq.length

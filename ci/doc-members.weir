@@ -45,7 +45,6 @@ let missingIn path =
         named line
         |> Seq.where (fun (m, mem) -> unknown m $"{m}.{mem}")
         |> Seq.map (fun (m, mem) -> $"{path}:{n + 1}: `{m}.{mem}` is not a member of {m}"))
-    |> Seq.toList
 
 let missing = Path.glob "docs/reference/*.md" |> Seq.collect missingIn |> Seq.toList
 missing |> Seq.iter printerr

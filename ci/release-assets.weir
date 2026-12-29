@@ -55,7 +55,6 @@ let expected =
         "install.ps1"
         "grammar-manifest.json" ] ]
     |> Seq.concat
-    |> Seq.toList
 
 let token = Env.get "GH_TOKEN" |> Option.orElse (Env.get "GITHUB_TOKEN")
 
@@ -107,7 +106,7 @@ let verdict name =
     | Some a when a.size == 0 -> (name, false, "0 bytes")
     | Some _ -> (name, true, "")
 
-let checks = expected |> Seq.map verdict |> Seq.toList
+let checks = expected |> Seq.map verdict
 
 print $"release {cli.tag} (draft: {rel.draft}) — {assets |> Seq.length} asset(s) on the release, {expected |> Seq.length} expected:"
 
@@ -118,7 +117,6 @@ let extras =
     assets
     |> Seq.map (fun a -> a.name)
     |> Seq.where (fun n -> not (Seq.contains n expected))
-    |> Seq.toList
 
 if not (Seq.isEmpty extras) then
     let extraNames = extras |> Str.join ", "
@@ -128,7 +126,6 @@ let missing =
     checks
     |> Seq.where (fun (_, ok, _) -> not ok)
     |> Seq.map (fun (n, _, _) -> n)
-    |> Seq.toList
 
 if not (Seq.isEmpty missing) then
     let missingNames = missing |> Str.join ", "

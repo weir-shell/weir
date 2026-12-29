@@ -171,7 +171,7 @@ let inPlay v =
     | Pass _ | Again _ -> true
     | Reject -> false
 
-print $"in play: {[95; 60; 10] |> Seq.map judge |> Seq.map inPlay |> Seq.toList}"
+print $"in play: {[95; 60; 10] |> Seq.map judge |> Seq.map inPlay}"
 
 // ---- inferred constraints: == is generic, zero runtime checks ---------
 
@@ -226,7 +226,6 @@ let hits =
         match l with
         | Regex @"ok (\d+) (\S+)" (code, path) -> Some (code, path)
         | _ -> None)
-    |> Seq.toList
 
 hits |> Seq.iter (fun (c, p) -> print $"{c} <- {p}")
 

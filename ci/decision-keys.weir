@@ -32,15 +32,13 @@ let rows =
         | Regex @"^\| ([a-z0-9-]+) \|" k -> Some(k, i + 1)
         | _ -> None)
     |> Seq.where (fun (k, _) -> k <> "key")
-    |> Seq.toList
 
-let rowKeys = rows |> Seq.map fst |> Seq.toList
+let rowKeys = rows |> Seq.map fst
 
 let repeated =
     rowKeys
     |> Seq.countBy id
     |> Seq.where (fun (_, n) -> n > 1)
-    |> Seq.toList
 
 if not (Seq.isEmpty repeated) then
     for (k, n) in repeated do
@@ -74,12 +72,10 @@ let citations =
         citedLines f
         |> Seq.collect (fun (n, line) ->
             Str.rmatchAll @"\[D:([a-z0-9-]+)\]" line |> Seq.map (fun m -> (f, Seq.head m, n))))
-    |> Seq.toList
 
 let dangling =
     citations
     |> Seq.where (fun (_, k, _) -> not (rowKeys |> Seq.contains k))
-    |> Seq.toList
 
 print $"rows: {rowKeys |> Seq.length}  citations: {citations |> Seq.length}  distinct keys: {citations |> Seq.map (fun (_, k, _) -> k) |> Seq.distinct |> Seq.length}  files: {sources |> Seq.length}"
 

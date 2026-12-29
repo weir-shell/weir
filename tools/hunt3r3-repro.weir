@@ -113,7 +113,7 @@ let msOf f =
     let r = f ()
     (Duration.toMillis (Instant.now () - t0), r)
 
-let linesOf p = if File.exists p then File.read p |> Seq.toList else []
+let linesOf p = if File.exists p then File.read p else []
 
 let oneLine s = s |> Str.trim |> Str.replace "\n" " | "
 
@@ -149,13 +149,12 @@ let markOf secs k = $"{secs}.{Self.pid}{k}"
 let sleepersOf mark =
     let r = ps -eo "pid=,stat=,args=" | complete
     r.stdout
-    |> Seq.map (fun l -> l |> Str.fields |> Seq.toList)
+    |> Seq.map (fun l -> l |> Str.fields)
     |> Seq.where (fun f -> (f |> Seq.length) == 4 && f[2] == "sleep" && f[3] == mark)
     |> Seq.map (fun f -> (f[0], f[1]))
-    |> Seq.toList
 
 let reap mark =
-    let pids = sleepersOf mark |> Seq.map fst |> Seq.toList
+    let pids = sleepersOf mark |> Seq.map fst
     if not (Seq.isEmpty pids) then
         let _k = kill -9 $@pids | complete
         ()
@@ -596,7 +595,7 @@ let viaProxy d pp url noProxyList =
 
 let withPair4 d body =
     withPy d ["pair4"] (fun line ->
-        match line |> Str.fields |> Seq.map Str.toInt |> Seq.toList with
+        match line |> Str.fields |> Seq.map Str.toInt with
         | [pp; p4] -> body pp p4
         | _ -> fail $"pair4 server said '{line}'")
 
@@ -723,7 +722,7 @@ let h3r3c1 d =
     let sd = $"{d}/serve"
     Dir.create sd
     let _c = put sd "cli.py" cliPy
-    let free = portCandidates 4 |> Seq.toList
+    let free = portCandidates 4
     let ports = free[0..3]
     let serveHit =
         firstHit (ports |> Seq.length) 30 (fun i ->
@@ -1105,7 +1104,7 @@ let b1Cases = [
 
 let h3r3b1 d =
     let text = runIn d "30" [put d "b1t.weir" ["type C = { args: Option<seq<string>>; labels: Option<seq<string * string>> }"; "{ args = Some []; labels = Some [] } |> to yaml |> Seq.iter print"]]
-    let trips = b1Cases |> Seq.indexed |> Seq.map (fun (i, c) -> roundTrips d $"b1-{i}" c) |> Seq.toList
+    let trips = b1Cases |> Seq.indexed |> Seq.map (fun (i, c) -> roundTrips d $"b1-{i}" c)
     let written = [
         ($"""Some [] writes as '{text.stdout |> Str.join " | "}' (want args: [] and labels: an empty flow mapping)""", codeOf text == 0 && (text.stdout |> Seq.contains "args: []") && (text.stdout |> Seq.contains "labels: {}"))
     ]
@@ -1305,12 +1304,11 @@ within tmp d
         probes |> Seq.where selected |> Seq.iter (runProbe vpath)
 
     print ""
-    let verdicts = File.read vpath |> Seq.toList
+    let verdicts = File.read vpath
     let open =
         verdicts
         |> Seq.where (fun l ->
             (l |> Str.contains "REPRODUCES") || (l |> Str.contains "CONTROL FAILED") || (l |> Str.contains "SKIP"))
-        |> Seq.toList
 
     let repro = verdicts |> Seq.where (fun l -> l |> Str.contains "REPRODUCES") |> Seq.length
     let skipped = verdicts |> Seq.where (fun l -> (l |> Str.startsWith "H3R3-") && (l |> Str.contains " SKIP")) |> Seq.length
