@@ -11661,6 +11661,11 @@ let private seqSchemeOverrides: (string * Scheme) list = [
 
 // SPIKE [list-kind]: a hand-written scheme opens its parameters too
 let private openScheme (sch: Scheme) : Scheme =
+    // the sum family is recognized by its scheme, and typed at the use
+    if sch = Check.sumScheme || sch = Check.averageScheme then
+        sch
+    else
+
     let ty = kindOpenParams sch.Ty
 
     { sch with

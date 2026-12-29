@@ -7234,6 +7234,16 @@ let rec private infer (ctx: Ctx) (env: TypeEnv) (expr: Expr) : Result<TypedExpr,
             // so it cannot carry an inference variable — the
             // named divergence anon-literal-mono (F# admits the
             // generic form; declared records serve it here)
+            // SPIKE [list-kind]: the canonical name is the type, so a kind
+            // left open closes to lazy — an anonymous record's sequences
+            // read as `seq`, as before
+            tfields
+            |> List.iter (fun (_, _, tv) ->
+                tyVars (finalTy ctx tv.Ty)
+                |> Set.iter (fun v ->
+                    if isKindVar v then
+                        ctx.Subst[v] <- kLazy))
+
             let fieldTys = tfields |> List.map (fun (n, s, tv) -> n, s, finalTy ctx tv.Ty)
 
             match fieldTys |> List.tryFind (fun (_, _, ty) -> not (Set.isEmpty (tyVars ty))) with
