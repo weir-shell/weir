@@ -860,9 +860,9 @@ let private echoMeta (s: string) =
 // stays visible). The meta also states the bound seq's state
 // [D:reenum-warning]: a command-backed unforced seq is echoed as this
 // meta alone, never enumerated [D:repl-let-echo-lazy]; a materialized
-// one is frozen; a pure lazy seq stays unannotated — silence is the
-// default. Both ride the one parenthetical, the state joined before the
-// truncation teaching.
+// one needs no word — its type reads `list<…>` [D:list-type]; a pure
+// lazy seq stays unannotated. The state rides the one parenthetical,
+// joined before the truncation teaching.
 let letEchoMeta (types: bool) (name: string) (ty: Ty) (state: string option) (hint: string option) : string =
     let tail =
         match state, hint with
@@ -904,17 +904,6 @@ let noteCommandSeq (name: string) (te: Check.TypedExpr) (v: Eval.Value) =
             Set.add name commandSeqNames
         else
             Set.remove name commandSeqNames
-
-/// the bound seq's state for the meta line [D:reenum-warning]: the
-/// forcedItems probe (the one source echo and completion already share)
-/// decides frozen; a pure lazy seq stays unannotated, and a
-/// command-backed one never reaches the echo [D:repl-let-echo-lazy].
-/// Display only, tty-only — the piped meta bytes are pinned surface and
-/// never carry it.
-let letSeqState (_: Eval.Value) : string option =
-    // a materialized binding's type reads `list<…>` [D:list-type]; the
-    // meta has nothing to add
-    None
 
 /// the echo of a command-backed `let`: the type and how to run it, never
 /// the enumeration (a `let` binds, as in a script) [D:repl-let-echo-lazy]
@@ -3461,7 +3450,7 @@ let private evalCheckedBody (source: string) (state: State) (chk: Statements.Che
                     // sanitized cells)
                     printPresented te.Ty lines
 
-                    echoMeta (letEchoMeta (echoTypes ()) name te.Ty (letSeqState v) hint)
+                    echoMeta (letEchoMeta (echoTypes ()) name te.Ty None hint)
                 | None ->
                     let struct (rendered, tail) = Eval.echoShown Console.IsOutputRedirected cap ev
 

@@ -1046,7 +1046,8 @@ let private authorDeclared (env: TypeEnv) (n: string) : string option =
 let private ordTail (env: TypeEnv) (atUse: bool) (offender: Ty) : string =
     match offender with
     // a seq may be lazy [D:list-type]: the list is what orders
-    | TSeqK(_, TLazy) -> "a seq may be lazy and has no order; `Seq.toList` makes it a list, which orders element by element"
+    | TSeqK(_, TLazy) ->
+        "a seq may be lazy and has no order; `Seq.toList` makes it a list, which orders element by element"
     | TNamed(n, _) when n.StartsWith "{|" ->
         "an anonymous record has no order; declare the shape as a record and number its fields with [<Ord n>]"
     | TNamed(n, _) when (authorDeclared env n).IsSome ->
@@ -7324,8 +7325,10 @@ let rec private infer (ctx: Ctx) (env: TypeEnv) (expr: Expr) : Result<TypedExpr,
             |> List.iter (fun (_, _, tv) ->
                 tyVars (finalTy ctx tv.Ty)
                 |> Set.iter (fun v ->
-                    if v.StartsWith "d!" then ctx.Subst[v] <- TData
-                    elif isKindVar v then ctx.Subst[v] <- TLazy))
+                    if v.StartsWith "d!" then
+                        ctx.Subst[v] <- TData
+                    elif isKindVar v then
+                        ctx.Subst[v] <- TLazy))
 
             let fieldTys = tfields |> List.map (fun (n, s, tv) -> n, s, finalTy ctx tv.Ty)
 
@@ -10824,9 +10827,7 @@ let rec private validateTy
         | None when List.contains n [ "list"; "seq" ] ->
             err span $"'{n}' takes one type argument: {n}<T> ({n}<string>, {n}<int>, ...)"
         | None when List.contains n [ "List"; "array"; "Array"; "ResizeArray" ] ->
-            err
-                span
-                $"unknown type '{n}' — weir's sequence types are list<T> (materialized) and seq<T> (may be lazy)"
+            err span $"unknown type '{n}' — weir's sequence types are list<T> (materialized) and seq<T> (may be lazy)"
         | None -> err span (unknownTypeMsg env n)
         | Some a when a <> targs.Length -> err span $"'{n}' expects {a} type argument(s), got {targs.Length}"
         | Some _ -> allOk targs (validateTy env selfName selfArity allowed span)

@@ -919,7 +919,7 @@ let session2Tests =
     <| testList "sh/cmd split and session cwd" [
         test "list literal parses, types, evaluates" {
             expectParse "[1; 2; 3]" "[1; 2; 3]"
-            Expect.equal (checkOk "[1; 2]").Ty (TSeq(TInt)) "type"
+            Expect.equal (formatTy (checkOk "[1; 2]").Ty) "list<int>" "type"
             expectValue "[1; 2] |> sum" (VInt 3)
             expectValue "[\"a\"; \"b\"] |> take 1" (VSeq [ VStr "a" ])
         }
@@ -1480,7 +1480,7 @@ let stringTests =
                 ""
         }
         test "Seq.sortByDescending shares sortBy's Ord constraint" {
-            let terr = checkErr "[[1]] |> Seq.sortByDescending (fun x -> x)"
+            let terr = checkErr "[Seq.ofList [1]] |> Seq.sortByDescending (fun x -> x)"
             Expect.stringContains terr.Message "cannot be ordered" ""
 
             expectValue
@@ -1544,7 +1544,7 @@ let chooseTests =
         }
         test "alternating append/map nests 100k deep [D:seq-depth-iterative]" {
             expectValue
-                "[1..100000] |> Seq.fold (fun acc i -> Seq.append (Seq.map (fun x -> x) acc) [i]) [] |> Seq.head"
+                "[1..100000] |> Seq.fold (fun acc i -> Seq.append (Seq.map (fun x -> x) acc) [i]) (Seq.ofList []) |> Seq.head"
                 (VInt 1L)
         }
         test "a 200k-deep Seq.where / Seq.choose fold enumerates [D:seq-depth-iterative]" {
@@ -2052,15 +2052,17 @@ let optionSweepTests =
             Expect.equal bodyPipe "within cd \"/d\" [\"x\"] | cat" "a body-indent pipe stays inside"
         }
         test "retired names teach their replacements [D:seq-force]" {
-            Expect.stringContains (checkErr "[1] |> Seq.toList").Message "'Seq.toList' is the materializer" ""
-            Expect.stringContains (checkErr "[1] |> toList").Message "'freeze' is the materializer" ""
+            // the materializer's earlier names teach the one it has
+            // [D:list-type]: the result is a list, and the name says so
+            Expect.stringContains (checkErr "[1] |> Seq.freeze").Message "renamed 'Seq.toList'" ""
+            Expect.stringContains (checkErr "[1] |> freeze").Message "renamed 'toList'" ""
             Expect.stringContains (checkErr "None |> Option.defaultTo 1").Message "Option.defaultValue" ""
 
             // the rename teach [D:freeze-rename]: a stray old spelling
             // names the new one at both lookup sites (edit distance is
             // 4, so the generic did-you-mean could never carry this)
             Expect.stringContains (checkErr "[1] |> Seq.force").Message "renamed 'Seq.toList'" ""
-            Expect.stringContains (checkErr "[1] |> force").Message "renamed 'freeze'" ""
+            Expect.stringContains (checkErr "[1] |> force").Message "renamed 'toList'" ""
 
             // the collect reservation paid out [D:seq-gaps]: the member
             // exists with F#'s semantics and no retirement text remains
@@ -2608,7 +2610,7 @@ let tupleTests =
             expectValue "show ([(2, 1); (1, 9); (1, 3)] |> Seq.sortBy (fun x -> x))" (VStr "[(1, 3); (1, 9); (2, 1)]")
             expectValue "(1, (2, \"x\")) < (1, (2, \"y\"))" (VBool true)
 
-            let terr = checkErr "[(1, [2])] |> Seq.sortBy (fun x -> x)"
+            let terr = checkErr "[(1, Seq.ofList [2])] |> Seq.sortBy (fun x -> x)"
             Expect.stringContains (formatError terr) "cannot sort by this key: int * seq<int>" ""
         }
         test "tuples x generalization: fun x -> (x, x) freshens" {
@@ -7160,12 +7162,12 @@ let pendingMonoTests =
             let pair = [ "let mk cmp = (cmp, fun a b -> not (cmp a b))"; "let (eq, ne) = mk (==)" ]
 
             says
-                (pair @ [ "print (ne [1] [1])"; "print (eq 1 1)" ])
+                (pair @ [ "print (ne (Seq.ofList [1]) (Seq.ofList [1]))"; "print (eq 1 1)" ])
                 "requires equatable values, got seq<int>"
                 "the second name, at the top level"
 
             says
-                (pair @ [ "print (eq [1] [1])"; "print (ne 1 1)" ])
+                (pair @ [ "print (eq (Seq.ofList [1]) (Seq.ofList [1]))"; "print (ne 1 1)" ])
                 "requires equatable values, got seq<int>"
                 "the first name"
 
@@ -7176,7 +7178,7 @@ let pendingMonoTests =
                     "let both f = (f, f)"
                     "let (asc, also) = both Seq.sort"
                     "print $\"{asc [2; 1]}\""
-                    "print $\"{also [[2]]}\""
+                    "print $\"{also [Seq.ofList [2]]}\""
                 ]
                 "cannot be ordered"
                 "Ord"
@@ -7185,7 +7187,7 @@ let pendingMonoTests =
                 [
                     "let main () ="
                     "    let (eq, ne) = ((==), (<>))"
-                    "    eq 1 1 && ne [1] [2]"
+                    "    eq 1 1 && ne (Seq.ofList [1]) (Seq.ofList [2])"
                     "print (main ())"
                 ]
                 "requires equatable values, got seq<int>"
@@ -9061,6 +9063,6 @@ let valueRendererTests =
                 Weir.Eval.echoShown true (Some 2) (VSeq(Seq.initInfinite (fun i -> VInt(int64 i))))
 
             Expect.equal clipped "[0; 1; …]" "an unforced seq shows its cap"
-            Expect.equal tail " (first 2 of an unforced seq — Seq.toList to echo everything)" "and the footer names it"
+            Expect.equal tail " (first 2 shown — Seq.toList to echo everything)" "and the footer names it"
         }
     ]

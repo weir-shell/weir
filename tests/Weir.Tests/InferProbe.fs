@@ -84,7 +84,7 @@ let probes =
             Expect.equal (home "startsWith") (Some "Str") "startsWith -> Str"
         }
 
-        test "P3: adapters parse seq<string> into an INode" {
+        test "P3: adapters parse list<string> into an INode" {
             match Infer.nodeOf Infer.Json [ "{\"a\": 1, \"b\": \"x\"}" ] with
             | Ok(Infer.IObj [ ("a", Infer.IInt); ("b", Infer.IStr) ]) -> ()
             | Ok other -> failtestf "unexpected json node: %A" other
@@ -180,7 +180,7 @@ let inferRules =
         test "seq-of-record element is singularised" {
             let out = renderJson "Root" "{\"items\": [{\"id\": 1}]}"
             Expect.stringContains out "type Item = {" "items -> Item"
-            Expect.stringContains out "items: seq<Item>" "field is seq<Item>"
+            Expect.stringContains out "items: list<Item>" "field is list<Item>"
         }
 
         test "un-pluralisable field name falls back as-is" {
@@ -188,9 +188,9 @@ let inferRules =
             Expect.stringContains out "type Data = {" "data stays Data (not Datum)"
         }
 
-        test "array of scalars -> seq<scalar>" {
+        test "array of scalars -> list<scalar>" {
             let out = renderJson "T" "{\"tags\": [\"a\", \"b\"]}"
-            Expect.stringContains out "tags: seq<string>" "seq of scalars"
+            Expect.stringContains out "tags: list<string>" "seq of scalars"
         }
 
         test "dedup: same field name + same shape -> one type" {
@@ -356,7 +356,7 @@ let inferRules =
             let decls, notes =
                 Infer.inferDecls Parser.keywords takenBase "T" (Infer.IObj [ "m", Infer.IObj [ "", Infer.IInt ] ])
 
-            Expect.stringContains (String.concat "\n" decls) "m: seq<string * int>" "the open map, value shape kept"
+            Expect.stringContains (String.concat "\n" decls) "m: list<string * int>" "the open map, value shape kept"
             Expect.isTrue (notes |> List.exists (fun n -> n.Contains "non-identifier keys")) "the map note fires"
             Expect.isFalse (notes |> List.exists (fun n -> n.Contains "empty-string key")) "no drop — the key is data"
         }
@@ -584,14 +584,14 @@ let inferRules =
                 | Ok(decls, notes) -> String.concat "\n" decls, notes
                 | Error e -> failtestf "infer failed: %s" e
 
-            Expect.stringContains out "labels: seq<string * string>" "the mapping draft"
+            Expect.stringContains out "labels: list<string * string>" "the mapping draft"
             Expect.isFalse (out.Contains "Wire") "mapping keys are data — nothing rides [<Wire>]"
 
             Expect.isTrue
                 (notes
                  |> List.exists (fun n ->
                      n.Contains "'labels' has mostly non-identifier keys"
-                     && n.Contains "drafted as an open mapping seq<string * _>"))
+                     && n.Contains "drafted as an open mapping list<string * _>"))
                 "the map note, pinned wording"
 
             // not a map without value uniformity: the same keys over
@@ -616,13 +616,13 @@ let inferRules =
             match Infer.infer Parser.keywords takenBase Infer.Json "CmList" [ sample ] with
             | Error e -> failtestf "infer failed: %s" e
             | Ok(decls, notes) ->
-                Expect.stringContains (String.concat "\n" decls) "data: seq<string * string>" "the mapping draft"
+                Expect.stringContains (String.concat "\n" decls) "data: list<string * string>" "the mapping draft"
 
                 Expect.isTrue
                     (notes
                      |> List.exists (fun n ->
                          n.Contains "'items.data' carries different keys across the array's elements"
-                         && n.Contains "drafted as an open mapping seq<string * _>"))
+                         && n.Contains "drafted as an open mapping list<string * _>"))
                     "the map note, pinned wording"
         }
 
@@ -639,7 +639,7 @@ let inferRules =
                 Expect.stringContains out "type Metadata = {" "metadata stays a named record"
                 Expect.stringContains out "\n    name: string" "plain required fields"
                 Expect.stringContains out "\n    namespace: string" "no Option, no mapping — zero movement"
-                Expect.isFalse (out.Contains "metadata: seq<") "never a mapping"
+                Expect.isFalse (out.Contains "metadata: list<") "never a mapping"
         }
 
         test "differing sibling keys with MIXED value types stay a record, not a coincidental bool map [D:repl-infer]" {
@@ -657,7 +657,7 @@ let inferRules =
             | Error e -> failtestf "infer failed: %s" e
             | Ok(decls, _) ->
                 let out = String.concat "\n" decls
-                Expect.isFalse (out.Contains "sc: seq<") "sc is NOT drafted as an open mapping"
+                Expect.isFalse (out.Contains "sc: list<") "sc is NOT drafted as an open mapping"
                 Expect.stringContains out "runAsGroup: Option<int>" "the int field survives as a typed record field"
                 Expect.stringContains out "runAsNonRoot: Option<bool>" "the bool field stays bool"
         }
@@ -670,18 +670,21 @@ let inferRules =
                 Expect.isTrue (notes |> List.exists (fun n -> n.Contains "under 'dE'")) $"the note: {notes}"
         }
 
-        test "an empty {} drafts seq<string * string> and READS on both boundaries [D:yaml-empty-flow]" {
+        test "an empty {} drafts list<string * string> and READS on both boundaries [D:yaml-empty-flow]" {
             // json draft + note
             match Infer.infer Parser.keywords takenBase Infer.Json "Spec" [ "{\"resources\": {}}" ] with
             | Error e -> failtestf "infer failed: %s" e
             | Ok(decls, notes) ->
-                Expect.stringContains (String.concat "\n" decls) "resources: seq<string * string>" "the empty map draft"
+                Expect.stringContains
+                    (String.concat "\n" decls)
+                    "resources: list<string * string>"
+                    "the empty map draft"
 
                 Expect.isTrue
                     (notes
                      |> List.exists (fun n ->
                          n.Contains "an empty mapping under 'resources'"
-                         && n.Contains "drafted as seq<string * string>"))
+                         && n.Contains "drafted as list<string * string>"))
                     "the empty-map note, pinned wording"
 
                 // the draft reads its own sample through both adapters —
@@ -702,7 +705,7 @@ let inferRules =
             let script = [
                 "type Meta = {"
                 "    name: string"
-                "    labels: seq<string * string>"
+                "    labels: list<string * string>"
                 "}"
                 "let m = [\"{\\\"name\\\": \\\"web\\\", \\\"labels\\\": {\\\"k8s-app\\\": \\\"w\\\", \\\"tier\\\": \\\"fe\\\"}}\"] |> from json Meta"
                 "let app = m.labels |> Seq.tryFind (fun (k, _) -> k == \"k8s-app\")"
@@ -733,11 +736,11 @@ let inferRules =
             | Error e -> failtestf "infer failed: %s" e
             | Ok(decls, _) ->
                 let out = String.concat "\n" decls
-                Expect.stringContains out "data: seq<string * string>" "the per-item data mapping"
+                Expect.stringContains out "data: list<string * string>" "the per-item data mapping"
 
                 Expect.stringContains
                     out
-                    "annotations: Option<seq<string * string>>"
+                    "annotations: Option<list<string * string>>"
                     "merged-Option annotations, itself a mapping"
 
                 let escaped = sample.Replace("\"", "\\\"")
@@ -771,7 +774,7 @@ let inferRules =
             match Infer.infer Parser.keywords takenBase Infer.Yaml "CmList" sample with
             | Error e -> failtestf "yaml infer failed: %s" e
             | Ok(decls, _) ->
-                Expect.stringContains (String.concat "\n" decls) "data: seq<string * string>" "the yaml data mapping"
+                Expect.stringContains (String.concat "\n" decls) "data: list<string * string>" "the yaml data mapping"
 
                 let lit = sample |> List.map (fun l -> "\"" + l + "\"") |> String.concat "; "
 
@@ -846,7 +849,7 @@ let saveQualify =
                 "    name: string"
                 "}"
                 "type Root = {"
-                "    items: seq<Item>"
+                "    items: list<Item>"
                 "    count: int"
                 "}"
                 "let _r1 = sample |> from json Root |> _.items |> Seq.map _.name |> Seq.length"
@@ -861,7 +864,7 @@ let saveQualify =
 // `#infer … |> from table as Name` drafts the row record: header offsets
 // name the columns, a per-column token scan types them, empty/`<none>`
 // cells draft Option with a note, and a note says the value reads as
-// seq<Name>. The fixtures pad by width so header and cell offsets agree
+// list<Name>. The fixtures pad by width so header and cell offsets agree
 // by construction (the tabwriter reality).
 
 let private trow (ws: int list) (cs: string list) =

@@ -546,7 +546,7 @@ let bareRuleTests =
                     "take"
                     "head"
                     "sum"
-                    "freeze"
+                    "toList"
                     "collect"
                     "startsWith"
                     "endsWith"

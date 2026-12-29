@@ -25,10 +25,13 @@ let derivedOrdTests =
     let cmp = Weir.Eval.orderCompare "sort"
 
     let onlyTail =
-        "only int, float, string, bool, Duration, Size, Instant, Uuid, an Option or a tuple of those, and records or unions numbered with [<Ord n>] order"
+        "only int, float, string, bool, Duration, Size, Instant, Uuid, an Option, a tuple or a list of those, and records or unions numbered with [<Ord n>] order"
+
+    let lazyTail =
+        "a seq may be lazy and has no order; `Seq.toList` makes it a list, which orders element by element"
 
     let keysTail =
-        "keys are int, float, string, bool, Duration, Size, Instant, Uuid, an Option or a tuple of those, or a record or union numbered with [<Ord n>]"
+        "keys are int, float, string, bool, Duration, Size, Instant, Uuid, an Option, a tuple or a list of those, or a record or union numbered with [<Ord n>]"
 
     testList "Derived Ord [D:derived-ord]" [ // ---- the declaration law ----
         test "[<Ord n>] members form the def's key by ascending n; declaration order means nothing" {
@@ -56,7 +59,11 @@ let derivedOrdTests =
 
             Expect.equal
                 (ordDeclMsg "type R = { name: string; [<Ord 1>] logs: seq<string> }")
-                (field 1 "logs" "seq<string>" onlyTail)
+                (field
+                    1
+                    "logs"
+                    "seq<string>"
+                    "a seq may be lazy and has no order; `Seq.toList` makes it a list, which orders element by element")
                 "seq"
 
             Expect.equal
@@ -76,7 +83,7 @@ let derivedOrdTests =
 
             Expect.equal
                 (ordDeclMsg "type R = { [<Ord 3>] t: int * seq<int> }")
-                (field 3 "t" "int * seq<int>" onlyTail)
+                (field 3 "t" "int * seq<int>" lazyTail)
                 "a tuple with a part that does not order"
 
             Expect.equal
@@ -91,12 +98,12 @@ let derivedOrdTests =
 
             Expect.equal
                 (ordDeclMsg "type R = { [<Ord 1>] o: Option<seq<int>> }")
-                (field 1 "o" "Option<seq<int>>" onlyTail)
+                (field 1 "o" "Option<seq<int>>" lazyTail)
                 "the innermost offender decides the tail"
 
             Expect.equal
                 (ordDeclMsg "type R = [<Ord 1>] C of int * seq<int> | [<Ord 2>] D")
-                $"[<Ord 1>] on 'R': case 'C' carries int * seq<int>, which cannot be ordered — {onlyTail}"
+                $"[<Ord 1>] on 'R': case 'C' carries int * seq<int>, which cannot be ordered — {lazyTail}"
                 "a tuple payload with a part that does not order"
         }
         test "a tuple whose parts order is a legal [<Ord n>] member, on a field and on a payload" {
@@ -112,7 +119,7 @@ let derivedOrdTests =
 
             Expect.equal (ty "{ t = (1, \"a\") } < { t = (1, \"b\") }") "bool" "a tuple field"
             Expect.equal (ty "TC (1, \"a\") < TD") "bool" "a tuple payload"
-            Expect.equal (ty "[TD; TC (1, \"a\")] |> Seq.sort") "seq<OrdTupC>" "the sort admits it"
+            Expect.equal (ty "[TD; TC (1, \"a\")] |> Seq.sort") "list<OrdTupC>" "the sort admits it"
         }
         test "the key laws: one member per position, every case or none, a positive int" {
             Expect.equal
@@ -284,9 +291,11 @@ let derivedOrdTests =
             expectValue "let f o = o >= Some 3 in f (Some 4)" (VBool true)
 
             Expect.equal
-                (checkErr "Some [1] < None").Message
-                $"operator '<' is not defined for Option<seq<int>> — {keysTail}"
-                "an unorderable content names the set"
+                (checkErr "Some (Seq.ofList [1]) < None").Message
+                $"operator '<' is not defined for Option<seq<int>> — {lazyTail}"
+                "an unorderable content names the repair"
+
+            expectValue "Some [1] < Some [2]" (VBool true)
         }
         test "strings order by code point, not UTF-16 unit, wherever they order [D:str-order-code-points]" {
             // U+FF5E is the unit FF5E; U+1F600 is the units D83D DE00
@@ -349,9 +358,11 @@ let derivedOrdTests =
                 (VStr "[(1, \"b\"); (1, \"z\"); (2, \"a\")]")
 
             Expect.equal
-                (checkErr "(1, [2]) < (1, [3])").Message
-                $"operator '<' is not defined for int * seq<int> — {keysTail}"
+                (checkErr "(1, Seq.ofList [2]) < (1, Seq.ofList [3])").Message
+                $"operator '<' is not defined for int * seq<int> — {lazyTail}"
                 "a tuple with a part that does not order"
+
+            expectValue "(1, [2]) < (1, [3])" (VBool true)
 
             Expect.equal
                 (checkErr "Some Uuid.nil < None").Message
@@ -439,8 +450,8 @@ let derivedOrdTests =
                 (VStr "[(1, \"b\"); (1, \"z\"); (2, \"a\")]")
 
             Expect.equal
-                (checkErr "[(1, [2])] |> Seq.sortBy (fun x -> x) |> Seq.length").Message
-                $"cannot sort by this key: int * seq<int> cannot be ordered — {keysTail}"
+                (checkErr "[(1, Seq.ofList [2])] |> Seq.sortBy (fun x -> x) |> Seq.length").Message
+                $"cannot sort by this key: int * seq<int> cannot be ordered — {lazyTail}"
                 "a tuple key with a part that does not order"
 
             Expect.equal
@@ -469,7 +480,16 @@ let derivedOrdTests =
                 "operator '>=' is not defined for PlainU — number its cases with [<Ord n>] to compare it"
                 "a union"
 
-            Expect.equal (checkErr "[1] < [2]").Message "operator '<' is not defined for seq<int>" "seqs"
+            // a list compares element by element, the shorter first; a seq
+            // that may be lazy keeps the refusal [D:list-type]
+            expectValue "[1] < [2]" (VBool true)
+            expectValue "[1; 2] < [1]" (VBool false)
+            expectValue "[] < [0]" (VBool true)
+
+            Expect.equal
+                (checkErr "Seq.ofList [1] < Seq.ofList [2]").Message
+                $"operator '<' is not defined for seq<int> — {lazyTail}"
+                "seqs"
         }
         // ---- the runtime ----
         test "orderCompare: records by their registered key, the first position decides, equal prefixes fall through" {
@@ -1583,7 +1603,7 @@ let lspRenameMemberTests =
 
             Expect.equal
                 (refs f lines 2 6)
-                (Some [ (2, 6, 3); (8, 9, 3); (15, 33, 3) ])
+                (Some [ (2, 6, 3); (8, 9, 3); (15, 34, 3) ])
                 "the type: declaration, named literal head, adapter slot"
 
             Expect.equal
@@ -1592,7 +1612,7 @@ let lspRenameMemberTests =
                 "a type referenced inside another declaration"
 
             Expect.equal (refs f lines 5 19) (Some [ (1, 6, 5); (5, 19, 5) ]) "from the reference: the same set"
-            Expect.equal (ren f lines 2 6 "Package") (Ok [ (2, 6, 3); (8, 9, 3); (15, 33, 3) ]) "rename the type"
+            Expect.equal (ren f lines 2 6 "Package") (Ok [ (2, 6, 3); (8, 9, 3); (15, 34, 3) ]) "rename the type"
             Expect.equal (ren f lines 4 5 "ID") (Ok idSites) "the renamed field's own wire key is not a collision"
             Expect.equal (ren f lines 4 5 "_id") (Ok idSites) "a `_`-led field name is a wire name, allowed"
             Expect.equal (ren f lines 4 5 "Key") (Ok idSites) "a field takes either case"
@@ -2496,7 +2516,7 @@ let lspPolishTests =
                     {
                         Line = 1
                         Col = 6
-                        Label = ": seq<int>"
+                        Label = ": list<int>"
                         Tooltip = None
                         Kind = 1
                         PaddingLeft = false
@@ -2580,7 +2600,7 @@ let lspPolishTests =
         test "inlay hints: a multi-line let hints on the binder's physical line (verbatim anchor)" {
             Expect.equal
                 (hints [ "let x ="; "    [1; 2]"; "print (show x)" ] |> List.map brief)
-                [ (1, 6, ": seq<int>", 1) ]
+                [ (1, 6, ": list<int>", 1) ]
                 ""
         }
         test
@@ -2616,7 +2636,7 @@ let lspPolishTests =
 
             Expect.equal
                 (on |> List.filter (fun h -> h.PaddingLeft) |> List.map brief)
-                [ (3, 32, ": seq<int>", 1); (4, 18, ": int", 1) ]
+                [ (3, 32, ": list<int>", 1); (4, 18, ": int", 1) ]
                 "each multi-line stage at its line end; the single-line pipe gets nothing"
         }
         test "inlay hints: stages sharing a line give that line one hint, its last stage's type [D:pipeline-hint-line]" {
@@ -3686,11 +3706,12 @@ let semanticTokenTests =
                         failtestf "the doc example for '%s' failed to run: %s\n%s" name ex e.Message
         }
         test "builtin docs: hover on a builtin shows its type first, then the doc [D:builtin-docs]" {
-            let lines = [ "let r = [1;2;3] |> Seq.map (fun x -> x + 1) |> Seq.toList" ]
+            let lines = [ "let r = [1;2;3] |> Seq.map (fun x -> x + 1)" ]
             let h = Weir.Lsp.hoverType lines 1 22 |> Option.defaultValue "" // on Seq.map
             Expect.stringContains h "->" "the type is present"
             Expect.stringContains h "every element" "the summary is present"
-            Expect.stringContains h "Seq.toList" "the executable example is present"
+            Expect.stringContains h "Seq.map (fun x -> x + 1)" "the executable example is present"
+            Expect.stringContains h "Keeps the kind" "a member that keeps the kind says so [D:list-type]"
             Expect.isTrue (h.IndexOf "->" < h.IndexOf "every element") "type first, then doc"
         }
         test

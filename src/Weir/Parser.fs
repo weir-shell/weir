@@ -2847,7 +2847,11 @@ let private fromExpr =
             // a decoded array is a list [D:list-type]: the slot says so
             <|> (attempt (
                      identSpanned
-                     >>= fun (w, wspan) -> if w = "seq" then str_ws "<" >>% wspan else ifail "not the seq< > spelling"
+                     >>= fun (w, wspan) ->
+                         if w = "seq" then
+                             str_ws "<" >>% wspan
+                         else
+                             ifail "not the seq< > spelling"
                  )
                  >>= fun wspan ->
                      failFatallyAtCol
@@ -3794,7 +3798,7 @@ let private loopExprBody (kw: string) (iterKey: string) =
                     // is known when the body checks — a constructor match
                     // on the binder resolves (the applied shape checked
                     // the lambda blind and refused it)
-                    mk (EPipe(Desugar.walkedSource source, mk (EApp(iter, mk (ELambdaPat(binder, body))))))
+                    mk (EPipe(source, mk (EApp(iter, mk (ELambdaPat(binder, body))))))
 
 // [for p in xs -> e] [D:for-do]: F#'s list comprehension, desugared to
 // `xs |> Seq.map (fun p -> e) |> Seq.toList` -- Seq.toList keeps the list
@@ -3827,7 +3831,7 @@ comprehensionLitRef.Value <-
         // the pipe shape [D:for-binder] — the comprehension's twin of the
         // statement form's fix: source first, so the binder types
         let mapped =
-            mk (EPipe(Desugar.walkedSource source, mk (EApp(field "map", mk (ELambdaPat(binder, elem))))))
+            mk (EPipe(source, mk (EApp(field "map", mk (ELambdaPat(binder, elem))))))
 
         mk (EApp(field "toList", mapped)))
     .>> ws

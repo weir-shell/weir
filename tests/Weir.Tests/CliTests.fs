@@ -1877,7 +1877,10 @@ let hunt4Tests =
         test "an ordering operator on a generic ordered type demands the instance [D:derived-ord]" {
             mustSayIn
                 "pin.weir"
-                [ "type K<'a> = { [<Ord 1>] f: 'a }"; "print ({ f = [1] } < { f = [2] })" ]
+                [
+                    "type K<'a> = { [<Ord 1>] f: 'a }"
+                    "print ({ f = Seq.ofList [1] } < { f = Seq.ofList [2] })"
+                ]
                 "operator '<' is not defined for K<seq<int>>"
                 "a seq member does not order"
 
@@ -1885,7 +1888,7 @@ let hunt4Tests =
                 "pin.weir"
                 [
                     "type B<'a> = | [<Ord 1>] Box of 'a | [<Ord 2>] Nil"
-                    "print (Box (1, [2]) >= Box (2, [1]))"
+                    "print (Box (1, Seq.ofList [2]) >= Box (2, Seq.ofList [1]))"
                 ]
                 "operator '>=' is not defined for B<int * seq<int>>"
                 "a tuple member with a seq part does not order"
@@ -2175,8 +2178,8 @@ let hunt4Tests =
             let d3 =
                 draft "{\"xs\": [1, null], \"ys\": [{\"b\": 1}, null], \"a\": 1, \"a\": \"x\"}"
 
-            Expect.stringContains d3 "xs: seq<Option<int>>" "a null int element"
-            Expect.stringContains d3 "ys: seq<Option<Y>>" "a null object element"
+            Expect.stringContains d3 "xs: list<Option<int>>" "a null int element"
+            Expect.stringContains d3 "ys: list<Option<Y>>" "a null object element"
             Expect.stringContains d3 "a: string" "last wins"
             Expect.isFalse (d3.Contains "a: int") "one field per key"
 

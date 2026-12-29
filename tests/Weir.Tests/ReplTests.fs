@@ -1344,7 +1344,7 @@ let replEchoTests =
             Expect.equal h25 (Some(Weir.Eval.unforcedHint 25)) "cap 25 says 25 — never a hardcoded number"
             Expect.stringContains r25 "24; …]" "25 elements shown under cap 25"
 
-            Expect.stringContains (Weir.Eval.unforcedHint 25) "first 25 of an unforced seq" "the sentence itself"
+            Expect.stringContains (Weir.Eval.unforcedHint 25) "first 25 shown" "the sentence itself"
 
             // the lines and table forms carry the same live-cap sentence
             let lines, hl =
@@ -1511,7 +1511,7 @@ let replEchoTests =
                 $"xs : seq<string>{Weir.Eval.echoTail bareHint}"
                 "the let meta ends in the unforced teaching, same tail the bare echo shows"
 
-            Expect.stringContains meta "first 10 of an unforced seq" "the teaching is visible in the let meta"
+            Expect.stringContains meta "first 10 shown" "the teaching is visible in the let meta"
         }
         test "a forced-seq let echo shows NO teaching and all elements (unchanged) [D:echo-rule]" {
             let forced = VSeq([ for i in 1..12 -> VStr(string i) ] :> seq<Weir.Eval.Value>)
@@ -1522,8 +1522,7 @@ let replEchoTests =
             Expect.equal hint None "forced carries no teaching"
 
             // the let meta with no state then has an empty tail — no
-            // dangling teaching (the state annotation is the caller's,
-            // via letSeqState — the frozen pin below)
+            // dangling teaching (the state annotation is the caller's)
             let meta = Weir.Repl.letEchoMeta true "xs" (TSeq TStr) None hint
             Expect.equal meta "xs : seq<string>" "no teaching, no trailing parenthetical"
         }
@@ -1577,8 +1576,7 @@ let replEchoTests =
                 (Some $": seq<string>{Weir.Eval.echoTail hint}")
                 "types on: today's bytes"
         }
-        test
-            "letSeqState decides frozen; letCommandBacked flags an unforced command seq, never a forced or pure one [D:repl-let-echo-lazy]" {
+        test "letCommandBacked flags an unforced command seq, never a forced or pure one [D:repl-let-echo-lazy]" {
             let sp: Weir.Ast.Span = {
                 Start = { Line = 1; Col = 1 }
                 End = { Line = 1; Col = 2 }
@@ -1606,11 +1604,11 @@ let replEchoTests =
             Expect.isFalse (Weir.Repl.letCommandBacked cmdTe forced) "forced already ran: the echo shows it"
             Expect.isFalse (Weir.Repl.letCommandBacked pureTe unforced) "a pure lazy seq echoes as before"
 
-            Expect.equal (Weir.Repl.letSeqState forced) (Some "frozen") "forced states the resolution, command or not"
-
-            Expect.equal (Weir.Repl.letSeqState unforced) None "an unforced seq carries no state"
-
-            Expect.equal (Weir.Repl.letSeqState (Weir.Eval.VInt 3L)) None "a non-seq value carries no state"
+            // a materialized binding says so by its type [D:list-type]
+            Expect.equal
+                (Weir.Repl.letEchoMeta true "pods" (TSeqK(TStr, TData)) None None)
+                "pods : list<string>"
+                "the meta has nothing to add"
         }
         test "the streamed-it misuse repair carries the command verbatim [D:repl-it]" {
             Expect.equal
@@ -4572,7 +4570,7 @@ let helpUxTests =
             | Some h ->
                 Expect.stringContains
                     h
-                    "Reply.json (status: int) (value: seq<int>) : HttpServerResponse"
+                    "Reply.json (status: int) (value: list<int>) : HttpServerResponse"
                     "Reply.json's own signature, at the value's type"
 
                 Expect.isFalse (h.Contains "rawJson") "never the raw member's doc"

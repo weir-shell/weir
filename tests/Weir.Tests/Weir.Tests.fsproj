@@ -41,6 +41,7 @@
     <Compile Include="DataRange.fs" />
     <Compile Include="SecretSweep.fs" />
     <Compile Include="Hunt5.fs" />
+    <Compile Include="ListKind.fs" />
     <Compile Include="Tripwires.fs" />
     <Compile Include="InferProbe.fs" />
   </ItemGroup>

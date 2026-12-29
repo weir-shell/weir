@@ -451,15 +451,19 @@ and private ChainSeq(root: Chain, susp: bool) =
     interface System.Collections.IEnumerable with
         member _.GetEnumerator() = new ChainEnumerator(root)
 
-let private chainOf (s: seq<Value>) : Chain =
+let rec private chainOf (s: seq<Value>) : Chain =
     match s with
     | :? ChainSeq as c -> c.Root
+    // a list that is not stored is its parts [D:list-type]: an append
+    // of appends stays one chain, never a tower of enumerators
+    | :? ListView as v -> chainOf v.Items
     | s -> Leaf s
 
-let private seqSusp (s: seq<Value>) : bool =
+let rec private seqSusp (s: seq<Value>) : bool =
     match s with
     | :? ChainSeq as c -> c.Susp
     | :? ISuspSeq -> true
+    | :? ListView as v -> seqSusp v.Items
     | _ -> false
 
 // a flow's pull: no await while elements are at hand
@@ -789,10 +793,12 @@ let private tryLastImpl: Value =
         | v -> unreachable $"the checker rejects 'tryLast' on {formatValue v}")
 
 // what "a list" is at run time [D:list-type]: a sequence already in
-// memory — an F# list (a literal) or a collection (an array, mostly)
+// memory — an F# list (a literal) or a collection (an array, mostly) —
+// or a bracket range, a list that is not stored
 let private isMaterialized (items: seq<Value>) : bool =
     match items with
     | :? (Value list) -> true
+    | :? ListView -> true
     | :? System.Collections.Generic.ICollection<Value> -> true
     | _ -> false
 
@@ -3674,6 +3680,15 @@ let private collectKeeps: Value =
 
     b
 
+// two lists appended are a list that is not stored: nothing is computed,
+// so nothing is copied — a fold that appends as it goes stays linear
+let private appendKeeps: Value =
+    VBuiltin(fun a ->
+        VBuiltin(fun b ->
+            match apply (apply appendImpl a) b with
+            | VSeq items when isList a && isList b -> VSeq(ListView items)
+            | r -> r))
+
 // concat reads the outer sequence and each one in it
 let private concatKeeps: Value =
     keepsWhen
@@ -3704,7 +3719,7 @@ let private seqMembers: (string * Ty * Value) list = [
     "fold", TFun(TFun(tA, TFun(tB, tA)), TFun(tA, TFun(TSeq tB, tA))), foldImpl
     "choose", TFun(TFun(tA, TNamed("Option", [ tB ])), TFun(kept tA, kept tB)), keeps 2 [ 1 ] chooseImpl
     // two sequences read: a list only when both are
-    "append", TFun(kept tA, TFun(kept tA, kept tA)), keeps 2 [ 0; 1 ] appendImpl
+    "append", TFun(kept tA, TFun(kept tA, kept tA)), appendKeeps
     "sortBy", TFun(TFun(tA, tB), TFun(kept tA, kept tA)), keeps 2 [ 1 ] sortByImpl
     "sortByDescending", TFun(TFun(tA, tB), TFun(kept tA, kept tA)), keeps 2 [ 1 ] sortByDescImpl
     "iter", TFun(TFun(tA, TUnit), TFun(TSeq tA, TUnit)), iterImpl
@@ -8112,9 +8127,7 @@ let private mapMembers: (string * Ty * Value) list = [
     TFun(mapTy tA, listTy (TTuple [ tK; tA ])),
     lists 1 (VBuiltin(fun v -> (asMap "Map.pairs" v) |> Seq.map (fun kv -> VTuple [ kv.Key; kv.Value ]) |> VSeq))
     "keys", TFun(mapTy tA, listTy tK), lists 1 (VBuiltin(fun v -> (asMap "Map.keys" v) |> Seq.map _.Key |> VSeq))
-    "values",
-    TFun(mapTy tA, listTy tA),
-    lists 1 (VBuiltin(fun v -> (asMap "Map.values" v) |> Seq.map _.Value |> VSeq))
+    "values", TFun(mapTy tA, listTy tA), lists 1 (VBuiltin(fun v -> (asMap "Map.values" v) |> Seq.map _.Value |> VSeq))
     "get",
     TFun(tK, TFun(mapTy tA, tA)),
     VBuiltin(fun k ->
@@ -9045,10 +9058,7 @@ let builtinDocs: Lazy<Map<string, BuiltinDoc>> =
             bd "The keys, sorted." (Some "Map.ofPairs [(\"b\", 2); (\"a\", 1)] |> Map.keys") None
             |> named [ "m" ]
             "Map.values",
-            bd
-                "The values, in key-sorted order."
-                (Some "Map.ofPairs [(\"b\", 2); (\"a\", 1)] |> Map.values")
-                None
+            bd "The values, in key-sorted order." (Some "Map.ofPairs [(\"b\", 2); (\"a\", 1)] |> Map.values") None
             |> named [ "m" ]
             "Map.get",
             bd
@@ -9203,16 +9213,10 @@ let builtinDocs: Lazy<Map<string, BuiltinDoc>> =
             |> named [ "port" ]
             // ---- Seq: the functions of list<T> and seq<T> alike [D:list-type] ----
             "Seq.map",
-            bd
-                "Apply a function to every element."
-                (Some "[1; 2; 3] |> Seq.map (fun x -> x + 1)")
-                None
+            bd "Apply a function to every element." (Some "[1; 2; 3] |> Seq.map (fun x -> x + 1)") None
             |> named [ "f"; "xs" ]
             "Seq.where",
-            bd
-                "Keep the elements a predicate accepts."
-                (Some "[1; 2; 3] |> Seq.where (fun x -> x > 1)")
-                None
+            bd "Keep the elements a predicate accepts." (Some "[1; 2; 3] |> Seq.where (fun x -> x > 1)") None
             |> named [ "pred"; "xs" ]
             "Seq.choose",
             bd
@@ -9313,10 +9317,7 @@ let builtinDocs: Lazy<Map<string, BuiltinDoc>> =
             (bd "Order by a key projection." (Some "[3; 1; 2] |> Seq.sortBy (fun x -> x)") None
              |> named [ "key"; "xs" ])
             "Seq.sortByDescending",
-            bd
-                "Order by a key projection, descending."
-                (Some "[1; 3; 2] |> Seq.sortByDescending (fun x -> x)")
-                None
+            bd "Order by a key projection, descending." (Some "[1; 3; 2] |> Seq.sortByDescending (fun x -> x)") None
             |> named [ "key"; "xs" ]
             "Seq.iter",
             (bd "Run a unit-returning effect over each element." (Some "[1; 2; 3] |> Seq.iter (fun x -> ())") None
@@ -9343,10 +9344,7 @@ let builtinDocs: Lazy<Map<string, BuiltinDoc>> =
             (bd "Adjacent pairs: (e0,e1), (e1,e2), and so on." (Some "[1; 2; 3] |> Seq.pairwise") None
              |> named [ "xs" ])
             "Seq.zip",
-            bd
-                "Pair two sequences element-wise, stopping at the shorter."
-                (Some "Seq.zip [1; 2] [3; 4]")
-                None
+            bd "Pair two sequences element-wise, stopping at the shorter." (Some "Seq.zip [1; 2] [3; 4]") None
             |> named [ "xs"; "ys" ]
             "Seq.range",
             (bd "A lazy arithmetic range: start, step, stop." (Some "Seq.range 1 1 5 |> Seq.toList") None
@@ -9461,10 +9459,7 @@ let builtinDocs: Lazy<Map<string, BuiltinDoc>> =
                 None
             |> named [ "excluded"; "xs" ]
             "Seq.replicate",
-            bd
-                "A list of n copies of a value. Raises on a negative count."
-                (Some "Seq.replicate 3 \"x\"")
-                None
+            bd "A list of n copies of a value. Raises on a negative count." (Some "Seq.replicate 3 \"x\"") None
             |> named [ "n"; "x" ]
             "Seq.initInfinite",
             bd
@@ -9920,10 +9915,7 @@ let builtinDocs: Lazy<Map<string, BuiltinDoc>> =
                 None
             |> named [ "pattern"; "s" ]
             "Str.rmatchAll",
-            bd
-                "Every regex match's groups, as a sequence of sequences."
-                (Some "Str.rmatchAll \"[0-9]+\" \"a1b2\"")
-                None
+            bd "Every regex match's groups, as a sequence of sequences." (Some "Str.rmatchAll \"[0-9]+\" \"a1b2\"") None
             |> named [ "pattern"; "s" ]
             "Str.rsplit",
             bd
@@ -11024,17 +11016,17 @@ let builtinDocs: Lazy<Map<string, BuiltinDoc>> =
                 "One change a `plan` block captured instead of performing: WriteFile, WriteFileAtomic, WriteText, DeleteFile, Copy, Move, CopyDir, MoveDir, MakeDir, DeleteDir, DeleteTree or HttpSend. `Plan.ops` lists them; `Plan.apply` performs them in order."
                 None
                 None
-        ]
+         ]
 
-        /// the boundary adapters a direction supports, derived from the doc keys
-        /// (`from json` / `to yaml` …) [D:form-word-hover] — the one source the
-        /// adapters' own hovers already read, so the `from`/`to` discovery hover,
-        /// the completion, and the colorizer cannot drift from it. `dir` is
-        /// "from" or "to". Map is key-sorted, so the order is stable.
-        /// the attribute registry's user-facing docs [D:lsp-typename] — one
-        /// line per name, shown on hover inside `[<…>]`. Keyed by the bare
-        /// name; the checker owns validation, this owns the explanation.
-        |> keepsKindNotes)
+         /// the boundary adapters a direction supports, derived from the doc keys
+         /// (`from json` / `to yaml` …) [D:form-word-hover] — the one source the
+         /// adapters' own hovers already read, so the `from`/`to` discovery hover,
+         /// the completion, and the colorizer cannot drift from it. `dir` is
+         /// "from" or "to". Map is key-sorted, so the order is stable.
+         /// the attribute registry's user-facing docs [D:lsp-typename] — one
+         /// line per name, shown on hover inside `[<…>]`. Keyed by the bare
+         /// name; the checker owns validation, this owns the explanation.
+         |> keepsKindNotes)
 
 /// the infix operators and the words other languages spell them with
 /// [D:weir-doc]: what `weir doc` answers for a name that is no member, no
@@ -11643,7 +11635,13 @@ let internalAliases: (string * Ty * Value) list =
                 match key with
                 | "|seqItemFromEnd" -> itemFromEndImpl
                 | "|seqPiter" -> pforImpl
-                | "|listRange" -> lists 3 rangeImpl
+                | "|listRange" ->
+                    VBuiltin(fun a ->
+                        VBuiltin(fun s ->
+                            VBuiltin(fun b ->
+                                match apply (apply (apply rangeImpl a) s) b with
+                                | VSeq items -> VSeq(ListView items)
+                                | v -> v)))
                 | _ -> v
 
             // the bracket range is a list [D:list-type]
@@ -11808,11 +11806,13 @@ let private openScheme (sch: Scheme) : Scheme =
         sch
     else
 
-    let ty = kindOpenParams sch.Ty
+        let ty = kindOpenParams sch.Ty
 
-    { sch with
-        Ty = ty
-        Forall = sch.Forall + (tyVarsOf ty |> Set.filter isKindVar) }
+        {
+            sch with
+                Ty = ty
+                Forall = sch.Forall + (tyVarsOf ty |> Set.filter isKindVar)
+        }
 
 let typeEnv: TypeEnv = {
     Values =
@@ -11831,7 +11831,11 @@ let typeEnv: TypeEnv = {
         |> fun vs ->
             seqSchemeOverrides
             |> List.fold
-                (fun acc (n, sch) -> (if bareAliases.Contains n then Map.add n (openScheme sch) acc else acc))
+                (fun acc (n, sch) ->
+                    (if bareAliases.Contains n then
+                         Map.add n (openScheme sch) acc
+                     else
+                         acc))
                 vs
         |> Map.add "print" Check.printScheme
         |> Map.add "printerr" Check.printScheme
@@ -11841,7 +11845,10 @@ let typeEnv: TypeEnv = {
     Modules =
         moduleTable
         |> List.map (fun (m, members) ->
-            m, members |> List.map (fun (n, ty, _) -> n, generalize (kindOpenParams ty)) |> Map.ofList)
+            m,
+            members
+            |> List.map (fun (n, ty, _) -> n, generalize (kindOpenParams ty))
+            |> Map.ofList)
         |> Map.ofList
         |> Map.change
             "Seq"

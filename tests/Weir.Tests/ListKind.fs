@@ -1,0 +1,196 @@
+module ListKind
+
+// list<T> and seq<T> [D:list-type]: what is in memory reads `list`, what
+// may be lazy reads `seq`, and a sequence function gives back the kind it
+// was given — in the types and at run time
+
+open System.IO
+open Expecto
+open Weir.Types
+open Weir.Eval
+open TestPrelude
+
+let private ty (input: string) : string = formatTy (checkOk input).Ty
+
+let private errorsOf (name: string) (lines: string list) =
+    diagsIn name lines
+    |> List.filter (fun d -> d.Severity = "error")
+    |> List.map _.Message
+
+let private runClean (label: string) (lines: string list) =
+    withTempDir "weir-listkind" (fun td ->
+        let path = Path.Combine(td, "s.weir")
+        File.WriteAllLines(path, lines)
+        Expect.isEmpty (errorsOf path lines) $"{label}: checks"
+        Expect.equal (Weir.Script.run path []) 0 $"{label}: the self-checking script runs clean")
+
+[<Tests>]
+let listKindTests =
+    testSequenced
+    <| testList "list and seq [D:list-type]" [
+        test "the source decides: brackets and the two doors" {
+            for input, want in
+                [
+                    "[1; 2]", "list<int>"
+                    "[for x in [1; 2] -> x * 2]", "list<int>"
+                    "[1..3]", "list<int>"
+                    "[0..2..10]", "list<int>"
+                    "Seq.range 1 1 3", "seq<int>"
+                    "Seq.initInfinite (fun i -> i)", "seq<int>"
+                    "Seq.range 1 1 3 |> Seq.toList", "list<int>"
+                    "[1; 2] |> Seq.ofList", "seq<int>"
+                    "Str.split \",\" \"a,b\"", "list<string>"
+                    "Map.ofPairs [(\"a\", 1)] |> Map.keys", "list<string>"
+                    "Seq.replicate 2 \"x\"", "list<string>"
+                ] do
+                Expect.equal (ty input) want input
+        }
+        test "a transformer keeps the kind; two sequences read are a list only when both are" {
+            for input, want in
+                [
+                    "[1; 2] |> Seq.map (fun x -> x + 1)", "list<int>"
+                    "Seq.range 1 1 3 |> Seq.map (fun x -> x + 1)", "seq<int>"
+                    "[3; 1] |> Seq.where (fun x -> x > 1) |> Seq.sortBy (fun x -> x) |> Seq.take 1", "list<int>"
+                    "Seq.range 1 1 3 |> Seq.where (fun x -> x > 1) |> Seq.rev", "seq<int>"
+                    "Seq.append [1] [2]", "list<int>"
+                    "Seq.append [1] (Seq.range 1 1 2)", "seq<int>"
+                    "Seq.zip [1] (Seq.range 1 1 2)", "seq<int * int>"
+                    "[[1]; [2]] |> Seq.concat", "list<int>"
+                    "[Seq.range 1 1 2] |> Seq.concat", "seq<int>"
+                    "[1] |> Seq.collect (fun x -> [x; x])", "list<int>"
+                    "[1] |> Seq.collect (fun x -> Seq.range 1 1 x)", "seq<int>"
+                    "[1; 2; 3] |> Seq.chunkBySize 2", "list<list<int>>"
+                    "Seq.range 1 1 3 |> Seq.chunkBySize 2", "seq<list<int>>"
+                    "[1; 2] |> Seq.groupBy (fun x -> x)", "list<int * list<int>>"
+                ] do
+                Expect.equal (ty input) want input
+        }
+        test "a function over sequences keeps the kind too — inferred, never written" {
+            Expect.equal (ty "let f xs = xs |> Seq.map (fun x -> x + 1) in f") "seq<int> -> seq<int>" "its own type"
+            Expect.equal (ty "let f xs = xs |> Seq.map (fun x -> x + 1) in f [1]") "list<int>" "given a list"
+
+            Expect.equal
+                (ty "let f xs = xs |> Seq.map (fun x -> x + 1) in f (Seq.range 1 1 2)")
+                "seq<int>"
+                "given a seq"
+
+            // a written seq<T> is a sequence of either kind
+            Expect.equal
+                (ty "let f (xs: seq<int>) : seq<int> = xs |> Seq.where (fun x -> x > 0) in f [1]")
+                "list<int>"
+                "an annotated one keeps it"
+
+            Expect.equal (ty "let f xs = xs |> Seq.map (fun x -> x + 1) |> Seq.toList in f") "seq<int> -> list<int>" ""
+        }
+        test "list<T> demands a list: a seq is refused, and the demand is inferred through a helper" {
+            Expect.equal
+                (checkErr "let f (xs: list<int>) = Seq.length xs in f (Seq.range 1 1 2)").Message
+                "expected list<int>, got seq<int>"
+                "at the call"
+
+            Expect.equal (ty "let f (xs: list<int>) = Seq.length xs in f [1]") "int" "a list fits"
+            Expect.equal (ty "let f (xs: list<int>) = Seq.length xs in f ([1] |> Seq.map (fun x -> x))") "int" ""
+
+            Expect.equal
+                (checkErr "let f (xs: list<int>) = Seq.length xs in let g ys = f ys in g (Seq.range 1 1 2)").Message
+                "expected list<int>, got seq<int>"
+                "through an unannotated helper"
+
+            // a list is accepted wherever a seq is, a declared one too
+            Expect.equal
+                (ty "let f (xs: list<int>) = Seq.append xs (Seq.range 1 1 2) in f [1]")
+                "seq<int>"
+                "a list joins a seq"
+        }
+        test "a list compares and orders; a seq that may be lazy does neither" {
+            expectValue "[1; 2] == [1; 2]" (VBool true)
+            expectValue "[1; 2] <> [1; 3]" (VBool true)
+            expectValue "[1; 2] < [1; 3]" (VBool true)
+            expectValue "[1] < [1; 0]" (VBool true)
+            expectValue "show (Seq.sort [[2]; [1; 5]; [1]])" (VStr "[[1]; [1; 5]; [2]]")
+            expectValue "[[1]; [1]; [2]] |> Seq.distinct |> Seq.length" (VInt 2L)
+            expectValue "(1, [\"a\"]) == (1, [\"a\"])" (VBool true)
+            expectValue "let same a b = a == b in same [1] [1]" (VBool true)
+
+            Expect.stringContains
+                (checkErr "Seq.range 1 1 2 == Seq.range 1 1 2").Message
+                "a seq may be lazy and cannot be compared — `Seq.toList` makes it a list"
+                "=="
+
+            Expect.stringContains
+                (checkErr "let same a b = a == b in same (Seq.range 1 1 2) (Seq.range 1 1 2)").Message
+                "requires equatable values, got seq<int>"
+                "through a generic helper"
+        }
+        test "a list runs a function once, at the binding; a seq runs it at each read" {
+            runClean "a list" [
+                "within tmp d"
+                "    let log = $\"{d}/log\""
+                "    let xs = [1; 2; 3] |> Seq.map (fun n -> ([\"x\"] |> File.append log; n * 2))"
+                "    if Seq.length (File.read log) <> 3 then exit 3"
+                "    let total = Seq.sum xs + Seq.sum xs"
+                "    if total <> 24 then exit 4"
+                "    if Seq.length (File.read log) <> 3 then exit 5"
+            ]
+
+            runClean "a seq" [
+                "within tmp d"
+                "    let log = $\"{d}/log\""
+                "    let xs = Seq.range 1 1 3 |> Seq.map (fun n -> ([\"x\"] |> File.append log; n * 2))"
+                "    if File.exists log then exit 3"
+                "    let total = Seq.sum xs + Seq.sum xs"
+                "    if total <> 24 then exit 4"
+                "    if Seq.length (File.read log) <> 6 then exit 5"
+            ]
+
+            runClean "the lazy view of a list" [
+                "within tmp d"
+                "    let log = $\"{d}/log\""
+                "    let first = [1; 2; 3] |> Seq.ofList |> Seq.map (fun n -> ([\"x\"] |> File.append log; n * 2)) |> Seq.head"
+                "    if first <> 2 then exit 3"
+                "    if Seq.length (File.read log) <> 1 then exit 4"
+            ]
+        }
+        test "data holds lists: a record, a node and a command's output compare" {
+            runClean "data" [
+                "type Pod = { name: string; tags: list<string> }"
+                "let a = { name = \"x\"; tags = [\"t\"; \"u\"] }"
+                "let b = { name = \"x\"; tags = [\"t\"] |> Seq.append [\"u\"] |> Seq.rev }"
+                "if a <> b then exit 3"
+                "let n1 = [\"k:\"; \"  - 1\"; \"  - 2\"] |> Yaml.parse"
+                "let n2 = [\"k:\"; \"  - 1\"; \"  - 2\"] |> Yaml.parse"
+                "if n1 <> n2 then exit 4"
+                "let r = sh -c \"echo a; echo b\" | complete"
+                "if r.stdout <> [\"a\"; \"b\"] then exit 5"
+                "let byTags = Map.ofPairs [([\"t\"], 1); ([\"u\"], 2)]"
+                "if Map.get [\"u\"] byTags <> 2 then exit 6"
+                "let decoded = [\"[{\\\"name\\\": \\\"x\\\", \\\"tags\\\": [\\\"t\\\", \\\"u\\\"]}]\"] |> from json list<Pod>"
+                "if decoded <> [a] then exit 7"
+            ]
+        }
+        test "a list that is not stored: a bracket range, and two lists appended" {
+            expectValue "[1..1000000000] |> Seq.take 2 |> Seq.length" (VInt 2L)
+            expectValue "[1..1000000000] |> Seq.length" (VInt 1000000000L)
+            expectValue "[1..3] == [1; 2; 3]" (VBool true)
+            expectValue "[1..200000] |> Seq.fold (fun acc i -> Seq.append acc [i]) [] |> Seq.length" (VInt 200000L)
+            expectValue "show ([1..3] |> Seq.toList)" (VStr "[1; 2; 3]")
+        }
+        test "the adapter slot says list; the materializer's earlier names teach its own" {
+            Expect.equal
+                (ty "[\"[]\"] |> from json list<{| a: int |}>")
+                "list<{| a: int |}>"
+                "a decoded array is a list"
+
+            Expect.equal
+                (ty "[\"{}\"] |> from jsonl {| a: int |}")
+                "seq<{| a: int |}>"
+                "a document per line stays a seq"
+
+            match Weir.Parser.parseExpr "[\"[]\"] |> from json seq<{| a: int |}>" with
+            | Error m -> Expect.stringContains m "an array in the slot is written list<Name>" "the slot's teaching"
+            | Ok _ -> failtest "seq< > in the slot must teach"
+
+            Expect.stringContains (checkErr "[1] |> Seq.freeze").Message "renamed 'Seq.toList'" "freeze"
+            Expect.stringContains (checkErr "[1] |> Seq.force").Message "renamed 'Seq.toList'" "force"
+        }
+    ]

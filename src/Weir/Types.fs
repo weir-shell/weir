@@ -1012,8 +1012,7 @@ type Ty =
 let kLazy: Ty = TLazy
 let kData: Ty = TData
 
-let isKindVar (v: string) : bool =
-    v.StartsWith "k!" || v.StartsWith "d!"
+let isKindVar (v: string) : bool = v.StartsWith "k!" || v.StartsWith "d!"
 
 let isDataKind (k: Ty) : bool =
     match k with

@@ -4467,7 +4467,7 @@ let unitPrintTests =
             Expect.equal (checkOk "fun x -> print x").Ty (TFun(TStr, TUnit)) "defaulted"
         }
         test "print as a bare value is string -> unit" {
-            Expect.equal (checkOk "Seq.iter print").Ty (TFun(TSeq TStr, TUnit)) "iter print"
+            Expect.equal (formatTy (checkOk "Seq.iter print").Ty) "seq<string> -> unit" "iter print"
         }
         test "Seq.iter runs effects and returns unit" { expectValue "[\"a\"; \"b\"] |> Seq.iter print" VUnit }
         test "iter is bare (single-home [D:bare-partition]); strict mode points at the home" {
@@ -4530,8 +4530,8 @@ let unitPrintTests =
 
 let rangeTests =
     testList "Range literals" [
-        test "desugars to Seq.range" { expectParse "[1..5]" "(((|seqRange 1) 1) 5)" }
-        test "stepped form" { expectParse "[0..2..10]" "(((|seqRange 0) 2) 10)" }
+        test "desugars to the list range" { expectParse "[1..5]" "(((|listRange 1) 1) 5)" }
+        test "stepped form" { expectParse "[0..2..10]" "(((|listRange 0) 2) 10)" }
         test "basic ascending" { expectValue "[1..5] |> Seq.length" (VInt 5L) }
         test "empty when start exceeds stop" { expectValue "[1..0] |> Seq.isEmpty" (VBool true) }
         test "stepped" { expectValue "[0..2..10] |> Seq.length" (VInt 6L) }
@@ -4968,7 +4968,7 @@ let agentFindingsTests =
             | other -> failtest $"parse failed: {other}"
         }
         test "pairwise re-typed to tuples (2026-07-21, the reversal; was Pair {Fst;Snd})" {
-            Expect.equal (checkOk "[1; 2] |> Seq.pairwise").Ty (TSeq(TTuple [ TInt; TInt ])) "type"
+            Expect.equal (formatTy (checkOk "[1; 2] |> Seq.pairwise").Ty) "list<int * int>" "type"
 
             expectValue
                 "[10; 13; 11] |> Seq.pairwise |> Seq.map (fun p -> match p with | (a, b) -> b - a) |> Seq.sum"
@@ -6232,7 +6232,7 @@ let agentFindingsTests =
         test "printerr types like print" {
             Expect.equal (checkOk "printerr \"x\"").Ty TUnit "scalar"
             Expect.equal (checkOk "[\"a\"] |> printerr").Ty TUnit "seq"
-            Expect.equal (checkOk "Seq.iter printerr").Ty (TFun(TSeq TStr, TUnit)) "bare value"
+            Expect.equal (formatTy (checkOk "Seq.iter printerr").Ty) "seq<string> -> unit" "bare value"
 
             let terr = checkErr "printerr ls"
             Expect.stringContains (formatError terr) "takes a string" "family rule shared"
@@ -6452,9 +6452,9 @@ let childEnvTests =
     // through `NAME=value cmd`, `within env` or the capture sigil
     // `$e(...)` (tested in e2e). Env.fromFile / Env.vars remain.
     testList "Child-env injection" [
-        test "Env.fromFile types to seq<EnvVar>" {
+        test "Env.fromFile types to list<EnvVar>" {
             let te = checkOk "Env.fromFile \"x.env\""
-            Expect.equal (formatTy te.Ty) "seq<EnvVar>" ""
+            Expect.equal (formatTy te.Ty) "list<EnvVar>" ""
         }
         test "fromFile: the dotenv subset parses (quotes, comments, blanks, empty)" {
             let f = weirPath (System.IO.Path.GetTempFileName())
@@ -7252,7 +7252,7 @@ let siblingSentinelTests =
             // the slot's teaching is a fatal now [D:adapter-slot-teach]
             Expect.isTrue
                 (ds
-                 |> List.exists (fun d -> d.Message.Contains "'int' inside seq< > is not a declared record name"))
+                 |> List.exists (fun d -> d.Message.Contains "'int' inside list< > is not a declared record name"))
                 $"the designed expectation must survive: {ds}"
 
             let ds2 = diags [ "let p = \"C:\\Users\\x\"" ]
@@ -8082,7 +8082,7 @@ let dumpTeachTests =
                     [ "let s = \"1\""; "let x = s |> from json int" ],
                     2,
                     24,
-                    "'int' is not a declared record name — the adapter slot takes one: declare a record that holds the data (type Doc = { items: seq<int> }) and write its name, or seq<Name> for a list of records"
+                    "'int' is not a declared record name — the adapter slot takes one: declare a record that holds the data (type Doc = { items: list<int> }) and write its name, or list<Name> for a list of records"
                     [ "if true then"; "    import \"./a.weir\" as A" ],
                     2,
                     5,
@@ -8709,7 +8709,7 @@ let anonLiteralTests =
         }
         test "a literal UNIFIES with the adapter shape of the same fields" {
             let te = checkOk "[[\"{}\"]  |> from json {| ip: string |}; {| ip = \"x\" |}]"
-            Expect.equal te.Ty (TSeq(TNamed("{| ip: string |}", []))) "one canonical name, both sides"
+            Expect.equal (formatTy te.Ty) "list<{| ip: string |}>" "one canonical name, both sides"
         }
         test "the nominal law: a literal never becomes a declared record" {
             let declaredEnv = env |> declare "type AnT = { a: int }"
@@ -9102,8 +9102,8 @@ let dxMessageTests =
             Expect.isFalse (Weir.Parser.isKeyword "def") "not a keyword"
         }
         test "D5: List/Array teach Seq; no cross-kind did-you-mean" {
-            mustSay [ "let n = List.length [1]"; "print (show n)" ] "weir's sequences are 'Seq'" "List"
-            mustSay [ "let n = Array.length [1]"; "print (show n)" ] "weir's sequences are 'Seq'" "Array"
+            mustSay [ "let n = List.length [1]"; "print (show n)" ] "a list's functions are in 'Seq'" "List"
+            mustSay [ "let n = Array.length [1]"; "print (show n)" ] "a list's functions are in 'Seq'" "Array"
 
             Expect.isFalse
                 (diagsOf [ "let n = List.length [1]"; "print (show n)" ]
@@ -10737,11 +10737,13 @@ let reflexTeachingTests =
                 "string functions are 'Str'"
                 "String.x"
 
-            for ty in [ "list<string>"; "List<int>"; "array<int>"; "ResizeArray<string>" ] do
+            for ty in [ "List<int>"; "array<int>"; "ResizeArray<string>" ] do
                 Expect.stringContains
                     (only [ $"type C = {{ xs: {ty} }}"; "print \"x\"" ])
-                    "one sequence type is seq<T>"
+                    "weir's sequence types are list<T> (materialized) and seq<T> (may be lazy)"
                     ty
+
+            Expect.isEmpty (errs [ "type C = { xs: list<string> }"; "print \"x\"" ]) "list<T> is a type [D:list-type]"
         }
         test "a let that fails to parse still binds its name" {
             let ms = errs [ "let x: int = 1"; "print $\"{x}\""; "let y = x" ]

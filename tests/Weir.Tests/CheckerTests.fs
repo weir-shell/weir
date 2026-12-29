@@ -394,7 +394,7 @@ let genericsTests =
 
             Expect.equal
                 (formatTy (checkOk "[1; 2] |> Seq.groupBy (fun x -> x)").Ty)
-                "seq<int * seq<int>>"
+                "list<int * list<int>>"
                 "type display"
         }
         test "Seq.groupBy groups by any Eq key — tuples, options, records [D:groupby-eq-keys]" {
@@ -1192,7 +1192,7 @@ let effectPartitionTests =
                 [
                     "|seqIter"
                     "|seqMap"
-                    "|seqFreeze"
+                    "|seqToList"
                     "|seqAppend"
                     "|seqRange"
                     "|seqItem"
@@ -1509,7 +1509,7 @@ let casingTests =
             let cases = [
                 [ "let Total = 1"; "print (show Total)" ], "lowercase-binding"
                 [ "let f () ="; "    1"; "    print \"x\""; "f ()" ], "non-unit-statement"
-                [ "let xs = [[1]] |> Seq.sortBy (fun x -> x)"; "print (show xs)" ], "unsortable-key"
+                [ "let xs = [Seq.ofList [1]] |> Seq.sortBy (fun x -> x)"; "print (show xs)" ], "unsortable-key"
                 [ "let render x = show x"; "print (render print)" ], "unrenderable-function"
                 [ "print (show (fail \"x\"))" ], "undetermined-type"
                 [
@@ -1739,7 +1739,7 @@ let typeClassBTests =
 
             Expect.stringContains
                 (formatError terr)
-                "cannot be ordered — keys are int, float, string, bool, Duration, Size, Instant, Uuid, an Option or a tuple of those, or a record or union numbered with [<Ord n>]"
+                "cannot be ordered — keys are int, float, string, bool, Duration, Size, Instant, Uuid, an Option, a tuple or a list of those, or a record or union numbered with [<Ord n>]"
                 ""
         }
         test "Ord: function key rejects" {
@@ -1761,7 +1761,9 @@ let typeClassBTests =
         test "Show x Eq on one var: Eq's narrower rule still rejects seqs" {
             // show accepts seqs, == does not — the var carries both and
             // the strictest class decides
-            let terr = checkErr "let f x y = (show x == show y) && x == y in f [1] [1]"
+            let terr =
+                checkErr "let f x y = (show x == show y) && x == y in f (Seq.ofList [1]) (Seq.ofList [1])"
+
             Expect.stringContains (formatError terr) "requires equatable values" ""
         }
     ]
@@ -2101,7 +2103,7 @@ let adversarialTests =
         }
         test "checker messages name what is actually wrong (B38)" {
             Expect.stringContains
-                (checkErr "Some [1] < None").Message
+                (checkErr "Some (Seq.ofList [1]) < None").Message
                 "operator '<' is not defined for Option<seq<int>>"
                 "not a mismatch"
 

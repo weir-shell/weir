@@ -519,6 +519,22 @@ and Env = Map<string, Value>
 /// the bindings an expression sees: the top level's map, and over it one
 /// cell per name a function body, a `let` or a pattern binds — a bind is
 /// one cell, a read walks the cells before it asks the map
+/// a list that is not stored [D:list-type]: finite, pure, the same on
+/// each read — a list by every measure that matters — but held as what
+/// makes it. A bracket range is its three numbers, so `[1..1000000000]`
+/// costs nothing until something walks it; two lists appended are the two
+/// lists, so a fold that appends as it goes stays linear. `Seq.toList`
+/// makes the array.
+and [<Sealed>] ListView(items: seq<Value>) =
+    member _.Items = items
+
+    interface System.Collections.Generic.IEnumerable<Value> with
+        member _.GetEnumerator() : System.Collections.Generic.IEnumerator<Value> = items.GetEnumerator()
+
+    interface System.Collections.IEnumerable with
+        member _.GetEnumerator() : System.Collections.IEnumerator =
+            (items :> System.Collections.IEnumerable).GetEnumerator()
+
 and [<Sealed; AllowNullLiteral>] Scope private (name: string, value: Value, next: Scope, top: Env) =
     static member Root(top: Env) : Scope =
         Scope(null, Unchecked.defaultof<Value>, null, top)
@@ -707,6 +723,7 @@ module Monitor =
                 isDataKind k
                 && (match box items with
                     | :? (Value list)
+                    | :? ListView
                     | :? System.Collections.Generic.ICollection<Value> -> false
                     | _ -> true)
                 ->
@@ -815,7 +832,14 @@ module Monitor =
     // cannot see `==` on a float, which answers a well-typed bool
     let rec private eqOffender (v: Value) : string option =
         match v with
-        | VSeq _
+        // a list compares, element by element [D:list-type]; a sequence
+        // that is not in memory has no business under `==`
+        | VSeq items ->
+            match box items with
+            | :? (Value list)
+            | :? ListView
+            | :? System.Collections.Generic.ICollection<Value> -> items |> Seq.tryPick eqOffender
+            | _ -> Some "a lazy seq"
         | VMap _
         | VClosure _
         | VClosurePat _
@@ -2397,7 +2421,7 @@ let forcedItems (items: seq<Value>) : Value list option =
 /// the footer names the cap in effect [D:echo-cap] — a hardcoded
 /// count beside a configurable cap could misstate it
 let unforcedHint (cap: int) =
-    $"first {cap} of an unforced seq — Seq.toList to echo everything"
+    $"first {cap} shown — Seq.toList to echo everything"
 
 // the -e echo cap [D:echo-cap-100]: the REPL's default (100) — one cap
 // everywhere, so `-e` echoes as the REPL does and `#echo` tells the truth
@@ -3026,6 +3050,15 @@ let orderCompare (name: string) (a: Value) (b: Value) : int =
                         | _ -> unreachable $"'{name}': case '{c1}' both carries and does not carry a payload"
                 // a tuple part by part, left to right [D:tuple-ord]
                 | VTuple xs, VTuple ys -> List.zip xs ys |> List.rev |> List.iter pending.Push
+                // a list element by element, the shorter first [D:list-type]:
+                // the lengths go on first, so they decide only a tie
+                | VSeq xs, VSeq ys ->
+                    let xs = Seq.toArray xs
+                    let ys = Seq.toArray ys
+                    pending.Push(VInt(int64 xs.Length), VInt(int64 ys.Length))
+
+                    for i in min xs.Length ys.Length - 1 .. -1 .. 0 do
+                        pending.Push(xs[i], ys[i])
                 | v, _ -> unreachable $"the checker rejects '{name}' keys of {formatValue v}"
 
         result
@@ -3156,10 +3189,10 @@ and private binOpTable (op: string) (l: Value) (r: Value) : Value =
     // an ordered record or union compares by its `[<Ord n>]` key
     // [D:derived-ord]; string, bool and Option by the sort's own order
     // [D:ord-scalar-operators]
-    | ">", ((VRecord _ | VUnion _ | VStr _ | VBool _ | VTuple _) as a), b -> VBool(orderCompare op a b > 0)
-    | "<", ((VRecord _ | VUnion _ | VStr _ | VBool _ | VTuple _) as a), b -> VBool(orderCompare op a b < 0)
-    | ">=", ((VRecord _ | VUnion _ | VStr _ | VBool _ | VTuple _) as a), b -> VBool(orderCompare op a b >= 0)
-    | "<=", ((VRecord _ | VUnion _ | VStr _ | VBool _ | VTuple _) as a), b -> VBool(orderCompare op a b <= 0)
+    | ">", ((VRecord _ | VUnion _ | VStr _ | VBool _ | VTuple _ | VSeq _) as a), b -> VBool(orderCompare op a b > 0)
+    | "<", ((VRecord _ | VUnion _ | VStr _ | VBool _ | VTuple _ | VSeq _) as a), b -> VBool(orderCompare op a b < 0)
+    | ">=", ((VRecord _ | VUnion _ | VStr _ | VBool _ | VTuple _ | VSeq _) as a), b -> VBool(orderCompare op a b >= 0)
+    | "<=", ((VRecord _ | VUnion _ | VStr _ | VBool _ | VTuple _ | VSeq _) as a), b -> VBool(orderCompare op a b <= 0)
     | "==", a, b ->
 #if WEIR_MONITOR
         Monitor.eqCheck op a b

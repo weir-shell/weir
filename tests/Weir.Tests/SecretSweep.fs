@@ -331,7 +331,8 @@ let secretSweepTests =
         test "from json under a seq and a Map at the top" {
             sweep "json tops" "Map<string, Inner>" [
                 for t in trees do
-                    yield $"{lines [ json (JA [ good; t ]) ]} |> from json list<Doc> |> Seq.toList |> try result |> said"
+                    yield
+                        $"{lines [ json (JA [ good; t ]) ]} |> from json list<Doc> |> Seq.toList |> try result |> said"
 
                     yield $"{lines [ json (JO [ byId, t ]) ]} |> from json Map<string, Doc> |> try result |> said"
             ]

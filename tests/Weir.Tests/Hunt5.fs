@@ -441,7 +441,8 @@ let hunt5Tests =
                     "-", "subtraction"
                     "operators", "loosest to tightest"
                     "bool", "`true` or `false`"
-                    "seq", "the one collection"
+                    "seq", "a sequence that may be lazy"
+                    "list", "a sequence in memory"
                     "Regex", "A pattern in a `match` arm"
                     "Default", "[<Default v>]"
                     "within tmp", "Each kind's head"
@@ -715,7 +716,10 @@ let hunt5Tests =
                     [ "type R = { a: Bool }"; "print (show 1)" ], "Did you mean 'bool'?"
                     [ "type R = { a: map<string, int> }"; "print (show 1)" ], "Did you mean 'Map'?"
                     [ "let m = Map.ofPairs [(\"a\", 1)]"; "print (show (Map.get m \"a\"))" ], "the key comes first"
-                    [ "if [1; 2] == [1; 2] then print \"y\" else print \"n\"" ], "`Seq.equal a b`"
+                    [
+                        "if Seq.ofList [1; 2] == Seq.ofList [1; 2] then print \"y\" else print \"n\""
+                    ],
+                    "`Seq.equal a b`"
                     [ "print [1; 2]" ], "Seq.map show"
                     [ "print 10MiB" ], "`print (show x)`"
                     [ "print (show (Int.parse \"42\"))" ], "`Str.toInt`"

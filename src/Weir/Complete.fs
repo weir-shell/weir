@@ -722,10 +722,10 @@ let typeNameOffers (env: TypeEnv) (word: string) : string list =
     |> List.distinct
     |> List.sort
 
-// an adapter's type slot: `from <fmt> [stream] [seq<|Map<string, ]`
+// an adapter's type slot: `from <fmt> [stream] [list<|Map<string, ]`
 let private adapterSlot =
     System.Text.RegularExpressions.Regex(
-        @"\bfrom\s+(json|jsonl|yaml|toml|xml|table|node)(\s+stream)?(\s+(seq\s*<|Map\s*<\s*string\s*,))?\s*$",
+        @"\bfrom\s+(json|jsonl|yaml|toml|xml|table|node)(\s+stream)?(\s+(list\s*<|Map\s*<\s*string\s*,))?\s*$",
         System.Text.RegularExpressions.RegexOptions.None,
         System.TimeSpan.FromMilliseconds 100.0
     )
