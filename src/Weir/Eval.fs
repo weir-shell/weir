@@ -4923,7 +4923,7 @@ let rec private yamlConvertWith (d: Dialect) (shape: Yaml.Shape) (node: Yaml.Nod
 
                 match get wire, fshape with
                 | None, Yaml.SOpt _ -> fname, VUnion("None", None)
-                | None, (Yaml.SSeq _ | Yaml.SPairs _) -> fname, VSeq Seq.empty
+                | None, (Yaml.SSeq _ | Yaml.SPairs _) -> fname, VSeq []
                 | None, Yaml.SMap _ -> fname, VMap Map.empty
                 | None, _ ->
                     yamlRefuseBare
@@ -4980,7 +4980,7 @@ let rec private yamlConvertWith (d: Dialect) (shape: Yaml.Shape) (node: Yaml.Nod
         )
     // a null where a seq/mapping sits is the empty collection (the
     // yaml idiom: `ports:` with nothing below)
-    | Yaml.SSeq _, Yaml.NNull _ -> VSeq Seq.empty
+    | Yaml.SSeq _, Yaml.NNull _ -> VSeq []
     | Yaml.SPairs inner, Yaml.NMap(entries, _) ->
         VSeq(
             entries
@@ -4988,10 +4988,10 @@ let rec private yamlConvertWith (d: Dialect) (shape: Yaml.Shape) (node: Yaml.Nod
                 VTuple [ VStr k; yamlUnderAs $"[\"{k}\"]" "[…]" (fun () -> yamlConvert inner v) ])
             |> List.toSeq
         )
-    | Yaml.SPairs _, Yaml.NNull _ -> VSeq Seq.empty
+    | Yaml.SPairs _, Yaml.NNull _ -> VSeq []
     // JSON's empty array reads as the empty mapping
     // [D:json-empty-mapping]
-    | Yaml.SPairs _, Yaml.NSeq([], _) when d.Json -> VSeq Seq.empty
+    | Yaml.SPairs _, Yaml.NSeq([], _) when d.Json -> VSeq []
     // the ID-keyed object [D:map-string]
     | Yaml.SMap inner, Yaml.NMap(entries, _) ->
         entries
@@ -5865,7 +5865,7 @@ let rec private tryBind (p: Pattern) (v: Value) : (string * Value) list option =
         (match items |> Seq.truncate 1 |> List.ofSeq with
          | [ first ] ->
              tryBind h first
-             |> Option.bind (fun hb -> tryBind t (VSeq(items |> Seq.skip 1)) |> Option.map (fun tb -> hb @ tb))
+             |> Option.bind (fun hb -> tryBind t (VSeq(restOf items)) |> Option.map (fun tb -> hb @ tb))
          | _ -> None)
     | PSeqList ps, VSeq items ->
         let probe = items |> Seq.truncate (List.length ps + 1) |> List.ofSeq
@@ -5875,6 +5875,17 @@ let rec private tryBind (p: Pattern) (v: Value) : (string * Value) list option =
         else
             bindAll (List.zip ps probe)
     | (PSeqNil | PCons _ | PSeqList _), v -> unreachable $"the checker rejects seq patterns on {formatValue v}"
+
+// the rest of a list is a list [D:list-type]: the tail of one in memory
+// is a view of it, never a pull
+and private restOf (items: seq<Value>) : seq<Value> =
+    match items with
+    | :? (Value list) as l -> List.tail l :> seq<Value>
+    | :? (Value[]) as a -> System.ArraySegment<Value>(a, 1, a.Length - 1) :> seq<Value>
+    | :? System.ArraySegment<Value> as s -> s.Slice 1 :> seq<Value>
+    | :? ListView as v -> ListView(Seq.skip 1 v.Items) :> seq<Value>
+    | :? System.Collections.Generic.ICollection<Value> -> Seq.skip 1 items |> Seq.toArray :> seq<Value>
+    | _ -> Seq.skip 1 items
 
 and private bindAll (pairs: (Pattern * Value) list) : (string * Value) list option =
     (Some [], pairs)
@@ -8650,7 +8661,7 @@ and private evalNode (env: Scope) (te: TypedExpr) : Value =
                     let b = absHi arr.Length
 
                     if a > b then
-                        VSeq Seq.empty
+                        VSeq []
                     else
                         VSeq(Array.sub arr (int a) (int (b - a + 1L)))
                 else
@@ -8659,7 +8670,7 @@ and private evalNode (env: Scope) (te: TypedExpr) : Value =
                     let a = max 0L (Option.defaultValue 0L loV)
 
                     match hiV with
-                    | Some b when a > b -> VSeq Seq.empty
+                    | Some b when a > b -> VSeq []
                     | _ ->
                         VSeq(
                             seq {
@@ -9246,7 +9257,14 @@ and private matchView (arms: (Weir.Ast.Pattern * TypedExpr option * TypedExpr) l
         | _ -> false
 
     match v0 with
-    | VSeq items when arms |> List.exists (fun (p, _, _) -> hasSeqPat p) -> VSeq(Seq.cache items)
+    | VSeq items when arms |> List.exists (fun (p, _, _) -> hasSeqPat p) ->
+        match items with
+        // a list is read as it is [D:list-type]: nothing to cache, and
+        // the rest a cons arm binds stays a list
+        | :? (Value list)
+        | :? ListView
+        | :? System.Collections.Generic.ICollection<Value> -> v0
+        | _ -> VSeq(Seq.cache items)
     | _ -> v0
 
 and apply (fn: Value) (arg: Value) : Value =

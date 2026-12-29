@@ -596,7 +596,7 @@ let private truncateImpl: Value =
                 let n = toIntArg "Seq.take" Amount n
 
                 if n <= 0 then
-                    VSeq Seq.empty
+                    VSeq []
                 else
                     staged items (fun () ->
                         let taken = ref 0
@@ -848,8 +848,9 @@ let completedOf (started: int64) (code: int) (stdout: seq<string>) (stderr: seq<
     recordOf completedDef [
         "ok", VBool(code = 0)
         "exitCode", VInt(int64 code)
-        "stdout", VSeq(stdout |> Seq.map VStr)
-        "stderr", VSeq(stderr |> Seq.map VStr)
+        // lists [D:list-type]: the output is already captured
+        "stdout", VSeq(stdout |> Seq.map VStr |> Seq.toArray)
+        "stderr", VSeq(stderr |> Seq.map VStr |> Seq.toArray)
         "elapsed", elapsedSince started
     ]
 
@@ -6846,8 +6847,8 @@ let private httpDefaults: Value =
             "method", VUnion("Get", None)
             "url", VStr ""
             "auth", VUnion("NoAuth", None)
-            "headers", VSeq Seq.empty
-            "secretHeaders", VSeq Seq.empty
+            "headers", VSeq []
+            "secretHeaders", VSeq []
             "body", VUnion("NoBody", None)
             "timeout", VDur 30000L
             "insecure", VBool false
@@ -7005,7 +7006,7 @@ let private respBodyLines (resp: Http.Resp) : seq<Value> =
 // this response inside the plan is reading a not-yet-sent request, the
 // http analogue of known-after-apply.
 let private plannedResponse: Value =
-    VRecord("HttpResponse", [ "status", VInt 0L; "headers", VSeq Seq.empty; "body", VSeq Seq.empty ])
+    VRecord("HttpResponse", [ "status", VInt 0L; "headers", VSeq []; "body", VSeq [] ])
 
 let private responseValue (resp: Http.Resp) : Value =
     VRecord(
@@ -8400,8 +8401,8 @@ let rec private yamlMerge (by: string) (patch: Value) (target: Value) : Value =
     // would fold them)
     let fresh (p: Value) : Value option =
         match p with
-        | VUnion("DMap", Some _) -> Some(yamlMerge by p (VUnion("DMap", Some(VSeq Seq.empty))))
-        | VUnion("DSeq", Some _) -> Some(yamlMerge by p (VUnion("DSeq", Some(VSeq Seq.empty))))
+        | VUnion("DMap", Some _) -> Some(yamlMerge by p (VUnion("DMap", Some(VSeq []))))
+        | VUnion("DSeq", Some _) -> Some(yamlMerge by p (VUnion("DSeq", Some(VSeq []))))
         | p -> stripDrops p
 
     match patch, target with
@@ -8555,7 +8556,7 @@ let private tableModuleMembers: (string * Ty * Value) list = [
             let rows = List.ofSeq items
 
             if List.isEmpty rows then
-                VSeq Seq.empty // no rows, no shape to infer — print nothing
+                VSeq [] // no rows, no shape to infer — print nothing
             else
                 let width =
                     if Types.Color.onStdout.Value then
