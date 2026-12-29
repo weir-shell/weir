@@ -174,6 +174,19 @@ let listKindTests =
                 "if r.stdout <> [\"a\"; \"b\"] then exit 5"
             ]
         }
+        test "on a flow a list-returning builtin runs once" {
+            skipOnWindows ()
+
+            // a FIFO tells a second read from the first: the writer has a second line for it
+            runClean "fifo" [
+                "let dir = Self.scriptPath |> Path.dir"
+                "mkfifo $\"{dir}/ff\""
+                "within proc w = sh -c $\"echo once > {dir}/ff; sleep 5; echo twice > {dir}/ff\""
+                "    [0] |> Seq.piter (fun _ ->"
+                "        let got = File.read $\"{dir}/ff\""
+                "        if got <> [\"once\"] then fail $\"read {got}\")"
+            ]
+        }
         test "a list that is not stored: a bracket range, and two lists appended" {
             expectValue "[1..1000000000] |> Seq.take 2 |> Seq.length" (VInt 2L)
             expectValue "[1..1000000000] |> Seq.length" (VInt 1000000000L)

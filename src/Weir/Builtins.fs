@@ -2251,12 +2251,16 @@ let private keepsVia
 
     let b = take arity []
 
-    // a function that waits is awaited on the flow, not blocked on
+    // a function that waits is awaited on the flow, not blocked on. What
+    // has run here is the answer: a null would run the call a second time
     registerAsyncN b arity (fun flow args ->
         if ready args then
-            match run args with
-            | VSeq items when seqSusp items -> drainedSuspended flow items id
-            | _ -> null
+            match direct args with
+            | ValueSome r -> Task.FromResult r
+            | ValueNone ->
+                match run args with
+                | VSeq items when seqSusp items -> drainedSuspended flow items id
+                | r -> Task.FromResult(pulledNow r)
         else
             null)
 
@@ -2303,9 +2307,20 @@ let private keepsEach (each: Value -> Value -> Value voption) (lazyForm: Value) 
             | _ -> ValueNone)
         lazyForm
 
-/// a member whose result is a list whatever it reads
+/// a member whose result is a list whatever it reads. It runs once, at
+/// the call, and waits on nothing: no suspending form, so a flow calls
+/// it as any thread does and a function using it stays pure
 let private lists (arity: int) (lazyForm: Value) : Value =
-    keepsWhen arity (fun _ -> true) lazyForm
+    let rec take (left: int) (got: Value list) : Value =
+        VBuiltin(fun v ->
+            let got = v :: got
+
+            if left = 1 then
+                pulledNow (List.rev got |> List.fold apply lazyForm)
+            else
+                take (left - 1) got)
+
+    take arity []
 
 let private drainValue (flow: Flow) (items: seq<Value>) : Task<Value> =
     Microsoft.FSharp.Core.CompilerServices.StateMachineHelpers.__runtimeAsyncReturn (
