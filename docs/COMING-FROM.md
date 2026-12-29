@@ -313,7 +313,7 @@ print word
 
 The first thing to know: weir does carry structured values through
 pipelines. `ls` yields typed rows, `from json T` gives a record of a
-shape you declared (`from jsonl T` gives a stream of them), and
+shape you declared (`from jsonl T` gives one per line), and
 `_.name` reads a field of the piped value. It works on any record that
 has the field, which is what you'd expect from `Where-Object`, and not
 what you'd expect from a statically typed language.

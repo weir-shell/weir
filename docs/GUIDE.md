@@ -1870,7 +1870,7 @@ input to guess which one it is:
 | | reads | gives |
 |---|---|---|
 | `from json T` | one document, however many lines it spans | `T` |
-| `from jsonl T` | one document per line (NDJSON) | `seq<T>` |
+| `from jsonl T` | one document per line (NDJSON) | `list<T>` from a list of lines, `seq<T>` from a seq |
 
 Writing works the same way: `value |> to json` writes one compact
 document (a record becomes an object, a sequence an array), and

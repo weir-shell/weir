@@ -7831,7 +7831,7 @@ tinf=$(printf '%s\n%s\n%s\n%s\n%s\n' \
   '#infer tsample |> from table as DNode' \
   '#quit' | $BIN) || true
 echo "$tinf" | grep -qF "defined: Pod (1 type)" || fail "#infer it |> from table did not define the row type: $tinf"
-echo "$tinf" | grep -qF "read the value as 'seq<Pod>'" || fail "#infer it |> from table lost the seq note: $tinf"
+echo "$tinf" | grep -qF "read the value as 'list<Pod>'" || fail "#infer it |> from table lost the list note: $tinf"
 echo "$tinf" | grep -qF '"1" : string' || fail "the injected type must read typed rows: $tinf"
 echo "$tinf" | grep -qF "'DNode' is a built-in type" || fail "the as-name guard must refuse a builtin landing: $tinf"
 echo "e2e ok: #infer it |> from table — drafts, injects, reads in one session; the as-name guard holds"

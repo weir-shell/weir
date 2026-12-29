@@ -821,7 +821,10 @@ print first
   `Self.stdin`, `Seq.range`, `Seq.initInfinite`. A list is accepted
   wherever a seq is; a `list<T>` parameter or field refuses a seq
   (`expected list<int>, got seq<int>`). A written `seq<T>` on a
-  parameter means either kind.
+  parameter takes either kind from its callers and is never a list
+  inside the function: `==` on it, or handing it to a `list<T>`
+  parameter, is a check error — write `list<T>` to demand one.
+  `weir check` warns on a `Seq.toList` given a list.
 - A `Seq` function keeps the kind. Over a list it runs at once and
   gives a list — the function it takes runs once, at the binding.
   Over a seq it is lazy — the function runs at each read. One that
@@ -1144,7 +1147,10 @@ echo built | and echo linked
   single capture past ~2 GiB is a located error, never a truncation.
 - Typed output: `... |> from json T` needs `type T = { field: ty; ...
   }` declared first — or the shape written inline: `from json {| ip:
-  string |}` (`list<{| ... |}>` for a top-level array). Use the
+  string |}` (`list<{| ... |}>` for a top-level array; an anonymous
+  record holds data, so a sequence in its shape is a list whichever
+  word wrote it, and a field that may be lazy is refused —
+  `Seq.toList` it). Use the
   anonymous form to read a foreign shape once; declare a type for
   your own data. The shape nests anywhere a type is written (`{| a:
   {| b: int |} |}`). The literal writes the same shape: `{| key = k;
@@ -1178,7 +1184,8 @@ b |> to json |> Seq.iter print
 ```
 - `from json T` reads one document -> `T` (any number of lines);
   `from json list<T>` a top-level array -> `list<T>`; `from jsonl T` one
-  document per element -> `seq<T>` (NDJSON). The declared type
+  document per line (NDJSON), keeping the kind of its lines: a list of
+  lines gives a `list<T>`, a seq a `seq<T>`. The declared type
   decides — nothing sniffs the input. Writing mirrors it: `value |>
   to json` writes one minified document (a seq is an array); `xs |>
   to jsonl` one per element, lazily.
@@ -1327,7 +1334,7 @@ let refs =
 refs |> Seq.iter (fun r -> print r.Include)
 ```
 - CSV is a typed boundary both ways: `File.read "orders.csv" |> from
-  csv Order` reads RFC 4180 records into `seq<T>`; `rows |> to csv`
+  csv Order` reads RFC 4180 records into `list<T>`; `rows |> to csv`
   writes them back, lazily. Comma only; the first record is the
   header, required. A field reads the column whose normalized name
   matches (`orderId` reads `Order ID`); `[<Wire "HEADER">]` matches
@@ -1347,7 +1354,7 @@ orders |> Seq.where (fun o -> o.qty > 5) |> to csv |> Seq.iter print
 ```
 - Aligned tables are a read-only typed boundary: `kubectl get po |>
   from table Pod` reads one header row and aligned data rows into
-  `seq<T>`. Columns slice at header offsets (a spaced value survives;
+  `list<T>`. Columns slice at header offsets (a spaced value survives;
   a header boundary is 2+ spaces, so `CONTAINER ID` is one column); a
   row whose text runs across a column start (right-aligned `df`/`ps`)
   is refused. A field matches its header by normalized name

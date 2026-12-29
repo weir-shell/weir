@@ -9,7 +9,8 @@
 
 You always name the format. `from json T` reads one document, however
 many lines it spans. `from jsonl T` reads one document per line
-(skipping blank lines) and yields `seq<T>`.
+(skipping blank lines) and keeps the kind of its lines: a list of lines
+gives a `list<T>`, a seq a `seq<T>`.
 
 ```weir
 type Peer = { host: string; port: int }
@@ -25,7 +26,8 @@ Writing mirrors reading:
 
 - `to json` writes one minified document. A record is an object, a seq
   an array, built in memory (one line can't be streamed).
-- `to jsonl` writes one document per element, lazily.
+- `to jsonl` writes one document per element, keeping the kind: a
+  list of records gives a list of lines, a seq stays lazy.
 
 Strings escape only what JSON requires (`"`, `\`, control characters).
 `<`, `&`, `'` and non-ASCII are written as-is; characters beyond the
@@ -402,7 +404,7 @@ Elements nested more than 500 deep are an error, as in YAML.
 
 `from table T` reads the aligned column output `kubectl` and `docker`
 print — one header row, then aligned data rows — into row records,
-yielding `seq<T>`.
+yielding `list<T>`.
 
 The first non-blank line is the header. Columns are cut at the
 *header positions*, not at whitespace, so a value with spaces
@@ -453,12 +455,12 @@ in first position, is dropped; kubectl and docker output is unaffected.
 `#infer <src> |> from table as Pod` (or `sample |> Table.inferShape`)
 drafts the row record from a real sample: each column's type, `Option`
 where a column has empty or `<none>` cells, and a note that the value
-reads as `seq<Pod>`.
+reads as `list<Pod>`.
 
 ## CSV
 
 `from csv T` reads comma-separated values into row records, yielding
-`seq<T>`; `to csv` writes a sequence of records back. The format is
+`list<T>`; `to csv` writes a sequence of records back. The format is
 RFC 4180 with a comma as the only separator.
 
 ```weir

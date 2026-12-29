@@ -11,7 +11,9 @@
   which. A list is accepted wherever a seq is; a `list<T>` parameter
   or field refuses a seq (`expected list<int>, got seq<int>`), and
   that demand is inferred through helpers. A written `seq<T>` on a
-  parameter still means either kind.
+  parameter still takes either kind from its callers, and is never a
+  list inside the function: `==` on it, or handing it to a `list<T>`
+  parameter, is an error — write `list<T>` to demand one.
 - **A list compares and orders.** `==`, `<`, `Seq.sort`,
   `Seq.distinct`, a Map key and an `[<Ord n>]` field all take a
   list, element by element and the shorter first. So a record whose
@@ -20,6 +22,10 @@
   names `Seq.toList`.
 - **`Seq.ofList`** is a lazy view of a list, for a pipeline that
   should stop early: `xs |> Seq.ofList |> Seq.map slow |> Seq.head`.
+- **`weir check` says when `Seq.toList` is given a list**
+  (`redundant-tolist`, a warning in `check` and the editor, never at
+  run time): the value is already in memory and the call changes
+  nothing.
 
 ### Removed
 
@@ -29,7 +35,7 @@
   and with `#types on` the type reads `list<…>` and needs no note.
 - **`from json seq<T>` is `from json list<T>`** (`from yaml` too): a
   decoded array is a list. `seq<` in the slot is an error that names
-  the new spelling. `from jsonl T` still gives a `seq<T>`.
+  the new spelling.
 
 ### Changed
 
@@ -43,6 +49,16 @@
   pipeline over a list no longer stops early, and mapping the
   accumulator inside a fold does the whole work at each step. Start
   either from `Seq.ofList`.
+- **The row adapters follow the same rule.** `from jsonl` and the
+  writers `to jsonl` and `to csv` keep the kind: lines in memory give
+  a list of rows. `from csv` and `from table` read their whole input
+  at the call, so their rows are a list.
+- **An anonymous record holds data.** A sequence in its shape is a
+  list whichever word wrote it — `{| xs: seq<int> |}` and
+  `{| xs: list<int> |}` are one type — so a literal, an annotation
+  and a decoded value of one shape agree. A field that may be lazy is
+  refused at the literal: `Seq.toList` it, or declare a record with a
+  `seq<T>` field.
 - **Every bracket form is a list**, the range included: `[1..5]` is
   a `list<int>`. A range is not stored until something needs the
   elements, so `[1..1000000000] |> Seq.take 2` costs what it did.

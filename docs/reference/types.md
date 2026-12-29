@@ -108,7 +108,8 @@ What makes each:
 | a bracket form: `[a; b]`, `[for x in xs -> e]`, `[a..b]` | a command's lines, `$(…)` |
 | `Seq.toList` | `Path.glob`, `ls`, `Env.vars`, `Self.stdin`, `Http.lines` |
 | a decoded array: `from json list<T>` | `Seq.range`, `Seq.initInfinite` |
-| `File.read`, `Str.split`, `Map.keys`, `Dir.list`, a `complete`'s `stdout` | the rows of `from jsonl`, `from csv`, `from table` |
+| `File.read`, `Str.split`, `Map.keys`, `Dir.list`, a `complete`'s `stdout` | a `Seq` function or `from jsonl` over a seq |
+| the rows of `from csv` and `from table` | |
 
 ### A `Seq` function keeps the kind
 
@@ -124,8 +125,12 @@ So the function a `Seq.map` takes runs once, at the binding, when the
 input is a list, and at each read when it is a seq. One that reads two
 sequences (`Seq.append`, `Seq.zip`, what `Seq.collect`'s function
 returns) gives a list only when all of them are lists. A function you
-write keeps the kind the same way, with nothing to annotate; a written
-`seq<T>` on a parameter means either kind.
+write keeps the kind the same way, with nothing to annotate.
+
+A written `seq<T>` on a parameter takes either kind from its callers and
+keeps it, but inside the function it is never a list: `==` on it, or
+handing it to a `list<T>` parameter, is a check error. Write `list<T>`
+to demand one. A binding or a result written `seq<T>` is a seq.
 
 Two doors lead from one to the other:
 
@@ -140,6 +145,14 @@ A list compares with `==`, orders with `<` and `Seq.sort`, and keys a
 Map, element by element and the shorter first. A record compares when
 its sequence fields are `list<T>`. A seq does none of this: `Seq.toList`
 makes it a list, and `Seq.equal a b` compares two sequences.
+
+An anonymous record holds data, so a sequence in its shape is a list
+whichever word wrote it: `{| xs: seq<int> |}` names the same type as
+`{| xs: list<int> |}`. A field that may be lazy is refused at the
+literal; `Seq.toList` it, or declare a record with a `seq<T>` field.
+
+`weir check` warns (`redundant-tolist`) where `Seq.toList` is given a
+value that is already a list.
 
 ### Re-reading a seq runs it again
 
