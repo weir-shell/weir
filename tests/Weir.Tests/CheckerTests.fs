@@ -2580,7 +2580,7 @@ let pinsWalkTests =
     // source (the grep pass's list) — fragments, not joined sentences
     testList "pins walk: source-only teaching messages [D:pins-walk]" [
         test "groupBy refuses a non-Eq key at check [D:groupby-eq-keys]" {
-            let e = checkErr "[(fun x -> x)] |> Seq.groupBy (fun f -> f) |> Seq.freeze"
+            let e = checkErr "[(fun x -> x)] |> Seq.groupBy (fun f -> f) |> Seq.toList"
             Expect.stringContains e.Message "requires equatable values" ""
         }
         test "Float.toInt out of range names the value" {
@@ -3133,7 +3133,7 @@ let uuidTests =
                 "A.4: DNS namespace + www.example.com"
 
             Expect.equal
-                (run "[Uuid.ns.dns; Uuid.ns.url; Uuid.ns.oid; Uuid.ns.x500] |> Seq.map Uuid.toString |> Seq.freeze")
+                (run "[Uuid.ns.dns; Uuid.ns.url; Uuid.ns.oid; Uuid.ns.x500] |> Seq.map Uuid.toString |> Seq.toList")
                 (VSeq [
                     VStr "6ba7b810-9dad-11d1-80b4-00c04fd430c8"
                     VStr "6ba7b811-9dad-11d1-80b4-00c04fd430c8"
@@ -3358,7 +3358,7 @@ let uuidTests =
             Expect.equal
                 (runIn
                     te
-                    $"[{{ id = Uuid.parse \"{a6}\"; parent = None; tags = [Uuid.nil]; note = \"n\" }}] |> to jsonl |> Seq.freeze")
+                    $"[{{ id = Uuid.parse \"{a6}\"; parent = None; tags = [Uuid.nil]; note = \"n\" }}] |> to jsonl |> Seq.toList")
                 (VSeq [
                     VStr $"{{\"id\":\"{a6}\",\"tags\":[\"00000000-0000-0000-0000-000000000000\"],\"note\":\"n\"}}"
                 ])
@@ -3367,14 +3367,14 @@ let uuidTests =
             Expect.equal
                 (runIn
                     te
-                    "let r = { id = Uuid.v7 (); parent = Some(Uuid.v4 ()); tags = [Uuid.max; Uuid.v5 Uuid.ns.url \"x\"]; note = \"x\" } in show ([r] |> to jsonl |> from jsonl JUuidRow |> Seq.freeze |> Seq.head) == show r")
+                    "let r = { id = Uuid.v7 (); parent = Some(Uuid.v4 ()); tags = [Uuid.max; Uuid.v5 Uuid.ns.url \"x\"]; note = \"x\" } in show ([r] |> to jsonl |> from jsonl JUuidRow |> Seq.toList |> Seq.head) == show r")
                 (VBool true)
                 "a record round-trips (show: a seq field rules out Eq)"
 
             Expect.equal
                 (runIn
                     te
-                    "[\"{\\\"id\\\":\\\"URN:UUID:F81D4FAE-7DEC-11D0-A765-00A0C91E6BF6\\\",\\\"parent\\\":null,\\\"tags\\\":[],\\\"note\\\":\\\"\\\"}\"] |> from jsonl JUuidRow |> Seq.map (fun r -> Uuid.toString r.id) |> Seq.freeze")
+                    "[\"{\\\"id\\\":\\\"URN:UUID:F81D4FAE-7DEC-11D0-A765-00A0C91E6BF6\\\",\\\"parent\\\":null,\\\"tags\\\":[],\\\"note\\\":\\\"\\\"}\"] |> from jsonl JUuidRow |> Seq.map (fun r -> Uuid.toString r.id) |> Seq.toList")
                 (VSeq [ VStr "f81d4fae-7dec-11d0-a765-00a0c91e6bf6" ])
                 "the reader accepts every parse form"
 
@@ -3382,7 +3382,7 @@ let uuidTests =
                 (fun () ->
                     runIn
                         te
-                        "[\"{\\\"id\\\":\\\"nope\\\",\\\"parent\\\":null,\\\"tags\\\":[],\\\"note\\\":\\\"\\\"}\"] |> from jsonl JUuidRow |> Seq.freeze"
+                        "[\"{\\\"id\\\":\\\"nope\\\",\\\"parent\\\":null,\\\"tags\\\":[],\\\"note\\\":\\\"\\\"}\"] |> from jsonl JUuidRow |> Seq.toList"
                     |> ignore)
                 "a malformed uuid string raises"
         }
@@ -3460,7 +3460,7 @@ let uuidTests =
             Expect.equal (run "$\"id={Uuid.nil}\"") (VStr "id=00000000-0000-0000-0000-000000000000") "interpolation"
 
             Expect.equal
-                (run "[Uuid.max; Uuid.nil] |> Seq.sortBy (fun u -> u) |> Seq.map Uuid.toString |> Seq.freeze")
+                (run "[Uuid.max; Uuid.nil] |> Seq.sortBy (fun u -> u) |> Seq.map Uuid.toString |> Seq.toList")
                 (VSeq [
                     VStr "00000000-0000-0000-0000-000000000000"
                     VStr "ffffffff-ffff-ffff-ffff-ffffffffffff"
@@ -4845,7 +4845,7 @@ let childWalkTests =
     testList "typed-tree child walk" [
         test "iterChildren visits childExprs' children in order; tryPickChild returns List.tryPick's hit" {
             let snippets = [
-                "let f x = x + 1 in [ f 1; f 2 ] |> Seq.map (fun y -> y * 2) |> Seq.freeze"
+                "let f x = x + 1 in [ f 1; f 2 ] |> Seq.map (fun y -> y * 2) |> Seq.toList"
                 "let r = P { X = 1; Y = 2 } in { r with X = 3 }.X + 1"
                 "match (if true then Running 1 else Stopped) with | Running n when n > 0 -> n | Running n -> n | Stopped -> 0"
                 "$\"a {1 + 2} b {show [1; 2]}\""

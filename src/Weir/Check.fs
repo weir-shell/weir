@@ -433,6 +433,7 @@ let private builtinTypeSpellings = [
     "bool"
     "unit"
     "seq"
+    "list"
     "Map"
     "Duration"
     "Instant"
@@ -7458,7 +7459,7 @@ let rec private infer (ctx: Ctx) (env: TypeEnv) (expr: Expr) : Result<TypedExpr,
 
                     err
                         expr.Span
-                        $"'from {fmt} stream' does not exist — NDJSON is 'from jsonl {n}'; one array document is 'from json seq<{n}>'"
+                        $"'from {fmt} stream' does not exist — NDJSON is 'from jsonl {n}'; one array document is 'from json list<{n}>'"
                 elif streamOf && mapOf then
                     err expr.Span "'from yaml stream' reads documents — Map< > has no place in the stream slot"
                 elif seqOf && fmt = "jsonl" then
@@ -7608,7 +7609,7 @@ let rec private infer (ctx: Ctx) (env: TypeEnv) (expr: Expr) : Result<TypedExpr,
             | ("json" | "jsonl"), None ->
                 let seqHint =
                     if fmt = "json" then
-                        " — or seq<FileRow> for a top-level array, Map<string, FileRow> for an ID-keyed object, or an inline shape {| ip: string |}"
+                        " — or list<FileRow> for a top-level array, Map<string, FileRow> for an ID-keyed object, or an inline shape {| ip: string |}"
                     else
                         ""
 
@@ -11174,7 +11175,7 @@ let checkDecl (env: TypeEnv) (decl: Decl) : Result<TypeEnv, TypeError> =
     if
         not preludeLoading.Value
         && (builtinTypeNames.ContainsKey decl.Name
-            || List.contains decl.Name [ "int"; "float"; "string"; "bool"; "unit"; "seq" ])
+            || List.contains decl.Name [ "int"; "float"; "string"; "bool"; "unit"; "seq"; "list" ])
     then
         err decl.Span $"'{decl.Name}' is a built-in type — pick another name"
     else

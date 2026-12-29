@@ -392,7 +392,7 @@ let fmtBracketShiftTests =
                 "    (File.read \"ci/release-burned.yaml\""
                 "     |> from yaml {| burned: seq<{| tag: string; reason: string |}> |})"
                 "        .burned"
-                "    |> Seq.freeze"
+                "    |> Seq.toList"
             ]
         }
         test "a record inside a list keeps its entry's multi-line value" {

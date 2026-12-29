@@ -17,7 +17,7 @@ let counts =
             |> Seq.map (fun perFile -> perFile |> Str.split ":" |> Seq.last |> Str.toInt)
             |> Seq.sum
         { Label = line; Count = count })
-    |> Seq.freeze
+    |> Seq.toList
 
 print "test counts, newest first:"
 counts |> Seq.iter (fun c -> print $"  {c.Label}: {c.Count}")

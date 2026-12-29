@@ -67,7 +67,7 @@ let checkClean dir name lines =
 let canSays dir name needles lines =
     let r = weirIn dir ["check"; "--can"; put dir name lines]
     let out = textOf r
-    needles |> Seq.where (fun n -> not (out |> Str.contains n)) |> Seq.map (fun n -> $"{name}: the report lacks '{n}'") |> Seq.freeze
+    needles |> Seq.where (fun n -> not (out |> Str.contains n)) |> Seq.map (fun n -> $"{name}: the report lacks '{n}'") |> Seq.toList
 
 // `weir --trace` shows `needle` on stderr and exits 0
 let traceSays dir name needle lines =
@@ -129,33 +129,33 @@ let b2LoopCompound = <<<
 
 let c1EmptyHeader = <<<
     type R = { a: int; b: string }
-    let out = [{ a = 1; b = "x" }] |> Seq.where (fun r -> r.a > 5) |> to csv |> Seq.freeze
+    let out = [{ a = 1; b = "x" }] |> Seq.where (fun r -> r.a > 5) |> to csv |> Seq.toList
     if (out |> Seq.length) <> 1 then exit 3
     if (out |> Seq.head) <> "a,b" then exit 4
     if (out |> from csv R |> Seq.length) <> 0 then exit 5
 
 let c2WhitespaceRows = <<<
     type S = { s: string }
-    let rows = ["s"; "   "; "x"; "\t"; " "] |> from csv S |> Seq.freeze
+    let rows = ["s"; "   "; "x"; "\t"; " "] |> from csv S |> Seq.toList
     if (rows |> Seq.length) <> 4 then exit 3
     if (rows |> Seq.head).s <> "   " then exit 4
 
 let c3EmptyHeaderCell = <<<
     type R = { a: int; b: string }
-    let rows = [",a,b"; "0,1,x"] |> from csv R |> Seq.freeze
+    let rows = [",a,b"; "0,1,x"] |> from csv R |> Seq.toList
     if (rows |> Seq.length) <> 1 then exit 3
     if (rows |> Seq.head).b <> "x" then exit 4
-    let trailing = ["a,b,"; "1,x,"] |> from csv R |> Seq.freeze
+    let trailing = ["a,b,"; "1,x,"] |> from csv R |> Seq.toList
     if (trailing |> Seq.length) <> 1 then exit 5
 
 let c4DupUnread = <<<
-    let rows = ["a,x,x"; "1,2,3"] |> from csv {| a: int |} |> Seq.freeze
+    let rows = ["a,x,x"; "1,2,3"] |> from csv {| a: int |} |> Seq.toList
     if (rows |> Seq.length) <> 1 then exit 3
     if (rows |> Seq.head).a <> 1 then exit 4
 
 let c5GenericInstance = <<<
     type Row<'a> = { id: int; v: 'a }
-    let rows = ["id,v"; "1,x"] |> from csv Row<string> |> Seq.freeze
+    let rows = ["id,v"; "1,x"] |> from csv Row<string> |> Seq.toList
     if (rows |> Seq.head).v <> "x" then exit 3
     if (rows |> to csv |> Seq.length) <> 2 then exit 4
 
@@ -163,10 +163,10 @@ let c6ValidatedSecret = <<<
     type Email = Email of string
         validate s = if not (Str.contains "@" s) then fail $"not an email: {s}"
     type U = { name: string; email: Email }
-    let ok = ["name,email"; "a,a@b"] |> from csv U |> Seq.freeze
+    let ok = ["name,email"; "a,a@b"] |> from csv U |> Seq.toList
     let (Email e) = (ok |> Seq.head).email
     if e <> "a@b" then exit 3
-    let bad = ["name,email"; "b,x"] |> from csv U |> Seq.freeze |> try result
+    let bad = ["name,email"; "b,x"] |> from csv U |> Seq.toList |> try result
     match bad with
     | Error m when m |> Str.contains "not an email: x" -> ()
     | _ -> exit 4
@@ -177,7 +177,7 @@ let c6ValidatedSecret = <<<
 let c7CappedCell = <<<
     type P = { a: int }
     let big = Str.replicate 1048576 "x"
-    let r = ["a"; big] |> from csv P |> Seq.freeze |> try result
+    let r = ["a"; big] |> from csv P |> Seq.toList |> try result
     match r with
     | Error m -> if Str.length m > 4096 then exit 3
     | Ok _ -> exit 4
@@ -274,11 +274,11 @@ let ctlSumPlain = <<<
     if ([1; 2] |> Seq.sum |> try result) <> Ok 3 then exit 4
 
 let ctlCsvDupRead = <<<
-    let r = ["a,a"; "1,2"] |> from csv {| a: int |} |> Seq.freeze |> try result
+    let r = ["a,a"; "1,2"] |> from csv {| a: int |} |> Seq.toList |> try result
     match r with
     | Error _ -> ()
     | Ok _ -> exit 3
-    let blank = ["s"; ""; "x"] |> from csv {| s: string |} |> Seq.freeze
+    let blank = ["s"; ""; "x"] |> from csv {| s: string |} |> Seq.toList
     if (blank |> Seq.length) <> 1 then exit 4
 
 let ctlIntoNoPath = <<<
@@ -338,7 +338,7 @@ let selected { id = id } =
 let judge okWord badWord { id = id; what = what; run = run } =
     let failing =
         within tmp d
-            let f = run d |> Seq.freeze |> try result
+            let f = run d |> Seq.toList |> try result
             f
 
     match failing with
@@ -351,7 +351,7 @@ let verdicts =
         Seq.append
             (controls |> Seq.where selected |> Seq.map (judge "control ok" "CONTROL FAILED"))
             (probes |> Seq.where selected |> Seq.map (judge "OK" "REPRODUCES"))
-        |> Seq.freeze
+        |> Seq.toList
     else
         ["instruments SKIP (timeout/sh/kill missing) — every item stays OPEN"]
 
@@ -360,7 +360,7 @@ verdicts |> Seq.iter print
 let open =
     verdicts
     |> Seq.where (fun l -> (l |> Str.contains " REPRODUCES") || (l |> Str.contains " CONTROL FAILED") || (l |> Str.contains " SKIP"))
-    |> Seq.freeze
+    |> Seq.toList
 
 let ok = verdicts |> Seq.where (fun l -> (l |> Str.startsWith "H5-") && (l |> Str.contains " OK")) |> Seq.length
 print ""

@@ -112,7 +112,7 @@ let cleanRaise name r =
 let prints expected r = codeOf r == 0 && outOf r == expected
 
 let failing cases =
-    cases |> Seq.where (fun (_, ok) -> not ok) |> Seq.map fst |> Seq.freeze
+    cases |> Seq.where (fun (_, ok) -> not ok) |> Seq.map fst |> Seq.toList
 
 let hx s = Bytes.toHex (Str.toUtf8 s)
 
@@ -291,7 +291,7 @@ let ptyRun dir scenario =
             let r = scenario | timeout 40 python3 $py 15 $cli.bin | complete
             outOf r
 
-let ptyLines dir scenario = ptyRun dir scenario |> Str.split "\n" |> Seq.map Str.trim |> Seq.freeze
+let ptyLines dir scenario = ptyRun dir scenario |> Str.split "\n" |> Seq.map Str.trim |> Seq.toList
 
 // type a line and press Enter after the REPL has started
 let typed s = [ "SLEEP 1500"; $"HEX {hx s}0d"; "SLEEP 1000"; "HEX 04"; "SLEEP 500" ]
@@ -299,7 +299,7 @@ let typed s = [ "SLEEP 1500"; $"HEX {hx s}0d"; "SLEEP 1000"; "HEX 04"; "SLEEP 50
 let lspRun dir scenario =
     let py = put dir "lspdrive.py" lspPy
     let r = scenario | timeout 40 python3 $py 6 $cli.bin lsp | complete
-    r.stdout |> Seq.freeze
+    r.stdout |> Seq.toList
 
 let lspInit = """MSG {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"capabilities":{}}}"""
 
@@ -395,7 +395,7 @@ let h3 d =
     within cd d
         ln -s u.weir ulink.weir
     let r = runAt d "30" (put d "main.weir" h3Main)
-    let ids = r.stdout |> Seq.freeze
+    let ids = r.stdout |> Seq.toList
     let at i = ids |> Seq.tryItem i |> Option.defaultValue "<none>"
     let ok = codeOf r == 0 && (ids |> Seq.length) == 4
 
@@ -419,7 +419,7 @@ let h3 d =
 // ---- H4: a module let runs a command at import through a value --------------
 
 let h4Forms =
-    [ ("Seq.map helper", ["let _v = [()] |> Seq.map helper |> Seq.freeze |> Seq.length"])
+    [ ("Seq.map helper", ["let _v = [()] |> Seq.map helper |> Seq.toList |> Seq.length"])
       ("an applied lambda", ["let _v = (fun () -> helper ()) ()"])
       ("composition", ["let _v = (helper >> fun r -> r + 1) ()"])
       ("Seq.collect", ["let _v = [()] |> Seq.collect (fun u -> [helper u]) |> Seq.length"])
@@ -498,7 +498,7 @@ let h7 d =
 
 let h8Fixture n = $$<<<
     within
-        let xs = [1..8] |> Seq.pmap (fun i -> $(sh -c "sleep $n; echo x") |> Seq.freeze)
+        let xs = [1..8] |> Seq.pmap (fun i -> $(sh -c "sleep $n; echo x") |> Seq.toList)
         print $"{xs |> Seq.length}"
     always
         print "cleanup"
@@ -563,7 +563,7 @@ let h11 d =
                     let x = timeout 30 $cli.bin $@args u.weir | complete
                     x
             ($"{name} on an unreadable script", codeOf r <> 0 && codeOf r < 128 && not (leaks (diagOf r)) && (diagOf r |> Str.contains "u.weir")))
-        |> Seq.freeze
+        |> Seq.toList
     chmod 644 $u
     let ro = put d "ro.weir" ["let x=1"; "print (show x)"]
     chmod 444 $ro
@@ -704,7 +704,7 @@ let h17 d =
     failing [ ("Transfer-Encoding next to Content-Length", (te |> Str.contains "hello") && not ((te |> Str.contains "transfer-encoding") && (te |> Str.contains "content-length"))) ]
 
 let h18 d =
-    let sse = serveRun d 7 "sse" |> Str.split "\n" |> Seq.map Str.trim |> Seq.freeze
+    let sse = serveRun d 7 "sse" |> Str.split "\n" |> Seq.map Str.trim |> Seq.toList
     failing [ ("a newline in a Stream element forges an event", (sse |> Seq.contains "data: a") && not (sse |> Seq.contains "data: evil")) ]
 
 // ---- H19: schema types from a self-referential schema ---------------------------
@@ -949,7 +949,7 @@ let h36 d =
 
 let h37 d =
     let r = piped d ["let (a, b) = (1, \"s\")"]
-    let lines = Seq.append (r.stdout) (r.stderr) |> Seq.freeze
+    let lines = Seq.append (r.stdout) (r.stderr) |> Seq.toList
     failing [ ("a destructuring let echoes its values", lines |> Seq.exists (Str.isMatch @"(^|\s)a\b.*=\s*1\b")) ]
 
 // ---- H38: error column past the end of a joined continuation line --------------
@@ -1267,7 +1267,7 @@ let ctlArgsTopHelp d =
 let ctlPollTimeoutZero d = codeOf (runAt d "10" (put d "c.weir" ["poll timeout=0s interval=1s"; "    false"])) == 1
 
 let ctlPmapFinishes d =
-    let src = ["let xs = [1; 2] |> Seq.pmap (fun i -> $(sh -c \"echo x\") |> Seq.freeze)"; "print $\"{xs |> Seq.length}\""]
+    let src = ["let xs = [1; 2] |> Seq.pmap (fun i -> $(sh -c \"echo x\") |> Seq.toList)"; "print $\"{xs |> Seq.length}\""]
     prints "2" (runAt d "30" (put d "c.weir" src))
 
 let ctlShortBlock d = prints "x\nx" (runAt d "30" (put d "c.weir" ["if 1 > 0 then"; "    print \"x\""; "    print \"x\""]))
@@ -1314,7 +1314,7 @@ let h58 d =
         put d "main.weir" [
             "import \"./m.weir\" as M"
             "print (show (File.exists \"mark\"))"
-            "print (show (M.gl |> Seq.freeze))"
+            "print (show (M.gl |> Seq.toList))"
             "print (show (File.exists \"mark\"))"
         ]
     let r = runAt d "30" main
@@ -1347,12 +1347,12 @@ let h60 d =
             "let inside = within cd \"src\" (ls |> Seq.map _.name)"
             "let greet = within env [Env.pair \"GREETING\" \"hi\"] $(sh -c \"echo ${GREETING:-unset}\")"
             "let _here = cd \"src\""
-            "print (show (top |> Seq.freeze))"
-            "print (show (inside |> Seq.freeze))"
-            "print (show (greet |> Seq.freeze))"
+            "print (show (top |> Seq.toList))"
+            "print (show (inside |> Seq.toList))"
+            "print (show (greet |> Seq.toList))"
         ]
     let r = runAt d "30" main
-    let lines = r.stdout |> Seq.freeze
+    let lines = r.stdout |> Seq.toList
     let at i = lines |> Seq.tryItem i |> Option.defaultValue "<none>"
     failing [
         ("a top-level lazy value reads the cwd at use", codeOf r == 0 && at 0 == "[\"b.txt\"]")
@@ -1415,12 +1415,12 @@ within tmp d
         probes |> Seq.iter (runProbe vpath)
 
     print ""
-    let verdicts = File.read vpath |> Seq.freeze
+    let verdicts = File.read vpath |> Seq.toList
     let open =
         verdicts
         |> Seq.where (fun l ->
             (l |> Str.contains "REPRODUCES") || (l |> Str.contains "CONTROL FAILED") || (l |> Str.contains "SKIP"))
-        |> Seq.freeze
+        |> Seq.toList
 
     let repro = verdicts |> Seq.where (fun l -> l |> Str.contains "REPRODUCES") |> Seq.length
     let ok = verdicts |> Seq.where (fun l -> (l |> Str.startsWith "H") && (l |> Str.contains " OK")) |> Seq.length

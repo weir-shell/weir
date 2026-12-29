@@ -313,20 +313,20 @@ let generate
         | SArray items ->
             let elemDesired = Infer.capitalize (Infer.singularize (Infer.identStem desired))
             let itemPath = path + "[]"
-            $"seq<{shape elemDesired srcKey parentStem itemPath items}>"
+            $"list<{shape elemDesired srcKey parentStem itemPath items}>"
         | SObject([], _, Vals v) ->
             // the open mapping — additionalProperties carries the value
             // schema, the keys are data (k8s labels/annotations)
             let elemDesired = Infer.capitalize (Infer.singularize (Infer.identStem desired))
             let valPath = path + ".*"
-            $"seq<string * {shape elemDesired srcKey parentStem valPath v}>"
+            $"list<string * {shape elemDesired srcKey parentStem valPath v}>"
         | SObject([], _, _) ->
             // an object with no declared properties and no value schema:
             // the empty-mapping posture, said aloud [D:repl-infer]
             reg.AddNote
-                $"{where}: an object with no declared properties — drafted seq<string * string> (edit if the real shape is known)"
+                $"{where}: an object with no declared properties — drafted list<string * string> (edit if the real shape is known)"
 
-            "seq<string * string>"
+            "list<string * string>"
         | SObject(props, required, additional) when (Infer.wireSpellable reg where props).IsEmpty ->
             // every key unspellable (dropped, noted): the no-properties posture
             shape desired srcKey parentStem path (SObject([], required, additional))

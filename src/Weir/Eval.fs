@@ -5076,9 +5076,9 @@ and private yamlFromRaw (shape: Yaml.Shape) (stream: bool) : Value =
                 match shape, doc with
                 | Yaml.SSeq _, Yaml.NMap _ ->
                     failwith
-                        "from yaml: expected a sequence at the top level (the declared type is seq<…>); got a mapping — write from yaml T"
+                        "from yaml: expected a sequence at the top level (the declared type is list<…>); got a mapping — write from yaml T"
                 | Yaml.SRec(n, _), Yaml.NSeq _ ->
-                    failwith $"from yaml: the top level is a sequence, not a mapping — declare seq<{n}> to read it"
+                    failwith $"from yaml: the top level is a sequence, not a mapping — declare list<{n}> to read it"
                 | _ -> yamlLocated "from yaml" (fun () -> yamlConvert shape doc)
             | Ok docs ->
                 // the one-document spelling stays one-document
@@ -5354,7 +5354,7 @@ let private jsonBind
         | Yaml.NMap _ -> ()
         | Yaml.NSeq _ when rows ->
             refuse
-                $"{who}: the top level is a JSON array, but the declared type is Map<string, {topName}> — declare seq<{topName}> to read an array, in: {shown}"
+                $"{who}: the top level is a JSON array, but the declared type is Map<string, {topName}> — declare list<{topName}> to read an array, in: {shown}"
         | _ ->
             refuse
                 $"{who}: the top level is a JSON {kind}, but the declared type is Map<string, {topName}>, in: {shown}"
@@ -5363,8 +5363,8 @@ let private jsonBind
         | Yaml.NSeq _ -> ()
         | Yaml.NMap _ when rows ->
             refuse
-                $"{who}: expected an array (the declared type is seq<{topName}>); got an object — write from json {topName}, in: {shown}"
-        | _ -> refuse $"{who}: the top level is a JSON {kind}, but the declared type is seq<{topName}>, in: {shown}"
+                $"{who}: expected an array (the declared type is list<{topName}>); got an object — write from json {topName}, in: {shown}"
+        | _ -> refuse $"{who}: the top level is a JSON {kind}, but the declared type is list<{topName}>, in: {shown}"
     elif rows then
         match root with
         | Yaml.NMap _ -> ()
@@ -5372,7 +5372,7 @@ let private jsonBind
         // at it
         | Yaml.NSeq _ when who = "from json" ->
             refuse
-                $"{who}: the top level is a JSON array, not an object — declare seq<{topName}> to read it, in: {shown}"
+                $"{who}: the top level is a JSON array, not an object — declare list<{topName}> to read it, in: {shown}"
         | _ ->
             let contract =
                 if who = "from json" then

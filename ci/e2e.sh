@@ -271,21 +271,21 @@ print $"{files |> Seq.length}"
 files |> Seq.iter print
 WEOF
 out=$($BIN check "$redir/twice.weir" 2>&1) || fail "a warning-only file must exit 0: $out"
-echo "$out" | grep -qF "warning [re-enumeration]: possible re-enumeration: 'files' is command-backed and unforced — each pull re-runs 'git ls-files'; snapshot one run: let files = git ls-files |> Seq.freeze" \
+echo "$out" | grep -qF "warning [re-enumeration]: possible re-enumeration: 'files' is command-backed and unforced — each pull re-runs 'git ls-files'; snapshot one run: let files = git ls-files |> Seq.toList" \
   || fail "the re-enumeration warning with command and repair: $out"
 echo "$out" | grep -q "twice.weir:3:1" || fail "located at the SECOND pull: $out"
 cat > "$redir/forced.weir" <<'WEOF'
-let files = git ls-files |> Seq.freeze
+let files = git ls-files |> Seq.toList
 print $"{files |> Seq.length}"
 files |> Seq.iter print
 WEOF
 fout=$($BIN check "$redir/forced.weir" 2>&1) || fail "forced must check clean: $fout"
 echo "$fout" | grep -q "re-enumeration" && fail "a forced binding must not warn: $fout" || true
-echo "e2e ok: re-enumeration warning on the second pull, exit 0; Seq.freeze silences it"
+echo "e2e ok: re-enumeration warning on the second pull, exit 0; Seq.toList silences it"
 # [D:reenum-forced-call]: a call of a function that freezes is a snapshot
 cat > "$redir/fcall.weir" <<'WEOF'
 let files = git ls-files
-let snap () = files |> Seq.freeze
+let snap () = files |> Seq.toList
 let a = snap ()
 print $"{a |> Seq.length}"
 a |> Seq.iter print
@@ -1416,7 +1416,7 @@ let workers =
         let _cd = cd d
         pwd)
 
-let ws = workers |> Seq.freeze
+let ws = workers |> Seq.toList
 print (if ws |> Seq.head |> Str.endsWith "wa" then "w1-ok" else "w1-wrong")
 print (if ws |> Seq.last |> Str.endsWith "wb" then "w2-ok" else "w2-wrong")
 print (if pwd |> Str.endsWith "home" then "parent-held" else "parent-moved")
@@ -2115,7 +2115,7 @@ volumes:
     defaultMode: 420
 YEOF
 ivout=$(printf '%s\n%s\n%s\n%s\n%s\n%s\n' \
-  "let raw = File.read \"$ivdir/pod-volumes.yaml\" |> Seq.freeze" \
+  "let raw = File.read \"$ivdir/pod-volumes.yaml\" |> Seq.toList" \
   '#infer raw |> from yaml as PodSpec' \
   'let vol = raw |> from yaml PodSpec |> _.volumes |> Seq.head' \
   'print vol.secret.secretName' \
@@ -2206,7 +2206,7 @@ cat > "$cmdir/cmlist.json" <<'JEOF'
 }
 JEOF
 cmout=$(printf '%s\n%s\n%s\n%s\n%s\n%s\n%s\n' \
-  "let cm = File.read \"$cmdir/cmlist.json\" |> Seq.freeze" \
+  "let cm = File.read \"$cmdir/cmlist.json\" |> Seq.toList" \
   '#infer cm |> from json as ConfigMapList' \
   'let v = cm |> from json ConfigMapList' \
   'print (v |> _.metadata.resourceVersion)' \
@@ -2246,7 +2246,7 @@ items:
 kind: List
 YEOF
 cmyout=$(printf '%s\n%s\n%s\n%s\n%s\n' \
-  "let cmy = File.read \"$cmdir/cmlist.yaml\" |> Seq.freeze" \
+  "let cmy = File.read \"$cmdir/cmlist.yaml\" |> Seq.toList" \
   '#infer cmy |> from yaml as CmListY' \
   'let vy = cmy |> from yaml CmListY' \
   'let hy = vy.items |> Seq.skip 1 |> Seq.head |> _.data |> Seq.tryFind (fun (k, _) -> k == "network.yml")' \
@@ -3743,7 +3743,7 @@ WEOF
     # grandchild left behind) — 20 runs, no `sleep` may survive
     cat > "$dtdir/pmapterm.weir" <<WEOF
 within
-    [1..4] |> Seq.pmap (fun _ -> sh -c "sleep $MK4; echo x" |> Seq.freeze) |> Seq.iter (fun _ -> ())
+    [1..4] |> Seq.pmap (fun _ -> sh -c "sleep $MK4; echo x" |> Seq.toList) |> Seq.iter (fun _ -> ())
 always
     printerr "cleanup"
 WEOF
@@ -4788,7 +4788,7 @@ let a =
         else
             Self.stdin |> Seq.head)
 print $"race={a}"
-let rest = Self.stdin |> Seq.freeze
+let rest = Self.stdin |> Seq.toList
 print $"""rest={rest |> Str.join ","}"""
 WEOF
     out=$( (sleep 1; printf 'L1\nL2\n') | timeout 10 "$BIN" "$stdir/c24.weir" 2>&1) || true
@@ -4845,7 +4845,7 @@ within
     File.append log ["body"]
 always
     File.append log ["cleanup start"]
-    let lines = sh -c "echo line1; sleep 3.46; echo line2" |> Seq.freeze
+    let lines = sh -c "echo line1; sleep 3.46; echo line2" |> Seq.toList
     File.append log [$"captured {Seq.length lines}"]
 WEOF
     printf '%s\n' 'let log = Self.args |> Seq.head' 'within' '    File.append log ["body"]' 'always' '    File.append log ["cleanup start"]' '    let x = sh -c "sleep 3.47; echo a" | line' '    File.append log [$"line {x}"]' > "$stdir/r4line.weir"
@@ -4873,7 +4873,7 @@ WEOF
     [ "$out" = "FAST" ] || fail "a 129/130/131/143 exit with no signal never waits the 250ms (script): $out"
     tout=$(printf 'SLEEP 1500\n' | python3 "$ptyrun" 10 "$BIN" "$stdir/settle.weir")
     echo "$tout" | grep -qF "FAST" || fail "a 129/130/131/143 exit with no signal never waits the 250ms (script at a tty): $tout"
-    tout=$(printf '%s\n' 'SLEEP 2500' 'SEND let t0 = Instant.now ()\n' 'SEND let ds = [1..12] |> Seq.map (fun _ -> sh -c "exit 130" | exitCode) |> Seq.freeze\n' 'SEND if Instant.now () - t0 < 1500ms then print (Str.toUpper "fast") else print (Str.toUpper "slow")\x1b\r' 'SLEEP 5000' 'SEND \x04' 'SLEEP 500' | env HOME="$stdir" XDG_CONFIG_HOME="$stdir/c" XDG_DATA_HOME="$stdir/d" XDG_STATE_HOME="$stdir/s" XDG_CACHE_HOME="$stdir/k" NO_COLOR=1 python3 "$ptyrun" 15 "$BIN") || true
+    tout=$(printf '%s\n' 'SLEEP 2500' 'SEND let t0 = Instant.now ()\n' 'SEND let ds = [1..12] |> Seq.map (fun _ -> sh -c "exit 130" | exitCode) |> Seq.toList\n' 'SEND if Instant.now () - t0 < 1500ms then print (Str.toUpper "fast") else print (Str.toUpper "slow")\x1b\r' 'SLEEP 5000' 'SEND \x04' 'SLEEP 500' | env HOME="$stdir" XDG_CONFIG_HOME="$stdir/c" XDG_DATA_HOME="$stdir/d" XDG_STATE_HOME="$stdir/s" XDG_CACHE_HOME="$stdir/k" NO_COLOR=1 python3 "$ptyrun" 15 "$BIN") || true
     echo "$tout" | grep -qF "FAST" || fail "a REPL child exiting 130 with no ^C never waits the 250ms: $tout"
     echo "e2e ok: a 129/130/131/143 exit with no signal in flight never waits the 250ms — script, tty script, tty REPL"
 
@@ -6071,7 +6071,7 @@ let d = Path.newTempDir ()
 Dir.create $"{d}/sub"
 ["1"] |> File.write $"{d}/a.txt"
 ["2"] |> File.write $"{d}/sub/b.txt"
-Path.glob $"{d}/**/*.txt" |> Seq.freeze |> Seq.iter File.delete
+Path.glob $"{d}/**/*.txt" |> Seq.toList |> Seq.iter File.delete
 print $"{Path.glob $"{d}/**/*.txt" |> Seq.length}"
 Dir.deleteAll d
 WEOF
@@ -6507,7 +6507,7 @@ echo "e2e ok: Unknown Error(s) joins the backtrack suppression (both ways)"
 
 # range slicing at the binary [D:range-slicing] — inclusive/clamping,
 # type-directed (str vs seq), with from-end (^n) index and bounds
-rgout=$($BIN -e 'let xs = [10; 20; 30; 40] in xs[1..2] |> Seq.freeze' 2>&1)
+rgout=$($BIN -e 'let xs = [10; 20; 30; 40] in xs[1..2] |> Seq.toList' 2>&1)
 echo "$rgout" | grep -qF "20; 30" || fail "range slicing (inclusive) drifted: $rgout"
 strout=$($BIN -e '"abcdefghi"[3..7]' 2>&1)
 echo "$strout" | grep -qF "defgh" || fail "string slice drifted: $strout"
@@ -6520,7 +6520,7 @@ echo "$biout" | grep -qF "no b[i] index on Bytes" || fail "b[i] must teach the b
 # from-the-end (^n) index and slice bounds [D:range-slicing]
 feout=$($BIN -e 'let xs = [1; 2; 3] in xs[^1]' 2>&1)
 echo "$feout" | grep -qF "3 : int" || fail "from-end index xs[^1] must be the last: $feout"
-febout=$($BIN -e 'let xs = [10; 20; 30] in xs[..^2] |> Seq.freeze' 2>&1)
+febout=$($BIN -e 'let xs = [10; 20; 30] in xs[..^2] |> Seq.toList' 2>&1)
 echo "$febout" | grep -qF "10; 20" || fail "from-end bound xs[..^2] (all-but-last) drifted: $febout"
 festr=$($BIN -e '"abcde"[^2..]' 2>&1)
 echo "$festr" | grep -qF "de" || fail "from-end string slice drifted: $festr"
@@ -6800,7 +6800,7 @@ esac
 # prefix minus + sortByDescending (2026-07-21, loc.weir friction)
 out=$($BIN -e '2 * -3')
 expect "prefix minus at operand position" "-6 : int" "$out"
-out=$($BIN -e '[1; 3; 2] |> Seq.sortByDescending (fun x -> x) |> Seq.freeze')
+out=$($BIN -e '[1; 3; 2] |> Seq.sortByDescending (fun x -> x) |> Seq.toList')
 expect "sortByDescending orders down" "[3; 2; 1]" "$out"
 
 # the squiggle sits on the name, not the RHS (user report, 2026-07-21)
@@ -7665,12 +7665,12 @@ ydir=$(mkweirtmp)
 cat > "$ydir/ye.weir" <<'WEOF'
 type Res = { cpu: Option<string> }
 let xs = [{ cpu = Some "1" }; { cpu = None }; { cpu = Some "2" }]
-let y = xs |> to yaml stream |> Seq.freeze
+let y = xs |> to yaml stream |> Seq.toList
 print (Str.join "|" y)
 y |> from yaml stream Res |> Seq.iter (fun r -> print (show r.cpu))
 let none = xs |> Seq.where (fun r -> r.cpu == Some "9")
 print (Str.join "|" (none |> to yaml))
-print $"{none |> to yaml |> from yaml seq<Res> |> Seq.length}"
+print $"{none |> to yaml |> from yaml list<Res> |> Seq.length}"
 WEOF
 out=$($BIN "$ydir/ye.weir" 2>&1) || fail "the empty-document writes must run: $out"
 [ "$out" = "$(printf 'cpu: "1"|---|{}|---|cpu: "2"\nSome "1"\nNone\nSome "2"\n[]\n0')" ] || fail "{} and [] documents round-trip: $out"
@@ -7844,10 +7844,10 @@ echo "e2e ok: #infer it |> from table — drafts, injects, reads in one session;
 csvdir=$(mkweirtmp)
 printf '\357\273\277Order ID,customer,qty,note\r\n1,"Smith, J.",3,"said ""rush"""\r\n2,Lee,10,\r\n3,"two\nlines",7,x\r\n' > "$csvdir/orders.csv"
 cout=$( cd "$csvdir" && $BIN -e 'type Order = { orderId: int; customer: string; qty: int; note: Option<string> }
-let orders = File.read "orders.csv" |> from csv Order |> Seq.freeze
+let orders = File.read "orders.csv" |> from csv Order |> Seq.toList
 print $"{Seq.length orders} rows; first: {(Seq.head orders).customer} / {(Seq.head orders).note}"
 orders |> Seq.where (fun o -> o.qty > 5) |> to csv |> File.write "big.csv"
-let back = File.read "big.csv" |> from csv Order |> Seq.freeze
+let back = File.read "big.csv" |> from csv Order |> Seq.toList
 print $"back: {Seq.length back}; {(Seq.last back).customer |> Str.replace "\n" "/"}; {(Seq.head back).note}"' 2>&1 ) || fail "csv: the round trip must run: $cout"
 echo "$cout" | grep -qF '3 rows; first: Smith, J. / Some "said \"rush\""' || fail "csv: quoted cells must read whole: $cout"
 echo "$cout" | grep -qF 'back: 2; two/lines; None' || fail "csv: written rows must read back, a line break kept: $cout"
@@ -8241,7 +8241,7 @@ let a = ["read"; "to"] |> Seq.pfirst (fun k ->
     else
         File.read f |> Seq.head)
 print $"race={a}"
-print (File.read f |> Seq.freeze |> Str.join ",")
+print (File.read f |> Seq.toList |> Str.join ",")
 WEOF
         for _ in 1 2 3; do
             rm -f "$pdir/sf"; mkfifo "$pdir/sf"
@@ -8262,7 +8262,7 @@ rm -rf "$pdir"
 cat > "$adir/anon.weir" <<'WEOF'
 let one = echo '{"ip": "1.2.3.4"}' |> from json {| ip: string |}
 print one.ip
-echo '[{"a": 1}, {"a": 2}]' |> from json seq<{| a: int |}> |> Seq.iter (fun r -> print (show r.a))
+echo '[{"a": 1}, {"a": 2}]' |> from json list<{| a: int |}> |> Seq.iter (fun r -> print (show r.a))
 WEOF
 out=$($BIN "$adir/anon.weir")
 expect "anonymous shape: _.field checks, seq<> composes, persists" '1.2.3.4
@@ -8317,7 +8317,7 @@ let items = [{ name = "a"; count = 1 }; { name = "b"; count = 2 }]
 { name = "solo"; count = 0 } |> to json |> Seq.iter print
 items |> to json |> Seq.iter print
 items |> to jsonl |> Seq.iter print
-let back = items |> to json |> from json seq<P>
+let back = items |> to json |> from json list<P>
 print (show (back |> Seq.length))
 WEOF
 out=$($BIN "$adir/to-jsonl.weir")
@@ -8705,7 +8705,7 @@ let rs =
         r.a
         r.b
         ])
-    |> Seq.freeze
+    |> Seq.toList
 print $"{rs} {(pick 1).b}"' 2>&1) || fail "a bracket opened at a pipe line's end must continue below it: $plb"
 [ "$plb" = "[[1; 2]; [2; 4]] 2" ] || fail "pipe-line bracket drifted: $plb"
 plb=$($BIN -e 'let rs =
@@ -9180,17 +9180,17 @@ echo "e2e ok: the orphan error survives where it is true (no pending statement)"
 rm -rf "$bbdir"
 
 # the echo rule [D:echo-rule]: unforced caps with the lever that works;
-# forced echoes in full — Seq.freeze means something at the prompt now
+# forced echoes in full — Seq.toList means something at the prompt now
 out=$(printf 'let xs = [1..200]\nxs\n' | $BIN 2>&1) || true
-echo "$out" | grep -qF "100; …] : seq<int> (first 100 of an unforced seq — Seq.freeze to echo everything)" || fail "the unforced echo names the honest lever: $out"
-out=$(printf '[1..12] |> Seq.freeze\n' | $BIN 2>&1) || true
+echo "$out" | grep -qF "100; …] : seq<int> (first 100 of an unforced seq — Seq.toList to echo everything)" || fail "the unforced echo names the honest lever: $out"
+out=$(printf '[1..12] |> Seq.toList\n' | $BIN 2>&1) || true
 echo "$out" | grep -qF "11; 12] : seq<int>" || fail "a forced seq echoes in full: $out"
 out=$($BIN -e '["a"; "b"; "c"; "d"; "e"; "f"; "g"; "h"; "i"; "j"; "k"]')
 echo "$out" | grep -qF "\"k\"] : seq<string>" || fail "a literal list is forced — full echo, no hint: $out"
 echo "e2e ok: the echo rule — unforced caps honestly, forced echoes whole"
 
 out=$($BIN -e '[1..200]')
-echo "$out" | grep -qF "100; …] : seq<int> (first 100 of an unforced seq — Seq.freeze to echo everything)" || fail "-e echoes like the REPL, cap 100 (decided): $out"
+echo "$out" | grep -qF "100; …] : seq<int> (first 100 of an unforced seq — Seq.toList to echo everything)" || fail "-e echoes like the REPL, cap 100 (decided): $out"
 # one cap everywhere [D:echo-cap-100]: the piped REPL clips at 100 too, and #echo moves it
 out=$(printf '[1..200]\n#echo 5\n[1..200]\n' | $BIN 2>&1) || true
 echo "$out" | grep -qF "100; …] : seq<int> (first 100 of an unforced seq" || fail "piped REPL echo cap is 100: $out"
@@ -9886,7 +9886,7 @@ match Path.glob "*.nope" with
 | [] -> print "no matches"
 | files -> files |> Seq.iter print
 
-let pinned = Path.glob "*.json" |> Seq.freeze
+let pinned = Path.glob "*.json" |> Seq.toList
 cd src
 let after = Path.glob "*.json" |> Seq.length
 print $"lazy-sees-new-cwd: {after}"
@@ -9913,7 +9913,7 @@ else
 fi
 expect "glob: no matches is the empty seq (the match-[] idiom)" "no matches" "$out"
 expect "glob: the cd seam — lazy sees the new cwd" "lazy-sees-new-cwd: 0" "$out"
-expect "glob: Seq.freeze pins the answer before cd" "forced-pinned: 2" "$out"
+expect "glob: Seq.toList pins the answer before cd" "forced-pinned: 2" "$out"
 
 # script-relative discovery: the scriptPath gate's payoff
 cat > "$pgdir/src/rel.weir" <<'WEOF'
@@ -9976,7 +9976,7 @@ rm -rf "$pgdir" "$big"
 o1dir=$(mkweirtmp)
 cat > "$o1dir/o1.weir" <<'WEOF'
 let n = 100000
-let xs = [1..n] |> Seq.freeze
+let xs = [1..n] |> Seq.toList
 let a = [1..n] |> Seq.map (fun _ -> Seq.length xs) |> Seq.sum
 let b = [0..(n - 1)] |> Seq.map (fun i -> xs[i] + Seq.item i xs) |> Seq.sum
 let c = [1..n] |> Seq.map (fun _ -> xs[^1] + Seq.last xs) |> Seq.sum
@@ -10023,7 +10023,7 @@ spldir=$(mkweirtmp)
 
 # form 1: glob into git add, verified via git status output
 cat > "$spldir/add.weir" <<'WEOF'
-let files = Path.glob "*.txt" |> Seq.freeze
+let files = Path.glob "*.txt" |> Seq.toList
 git add $@files
 git status --porcelain |> Seq.where (Str.startsWith "A ") |> Seq.iter print
 WEOF
@@ -10454,7 +10454,7 @@ expect "a module is declaration-only (direct check enforces it)" "a module decla
 # command let is a value — binding it spawns nothing [D:lazy-command-lets]
 printf 'module W\n\npub let head : seq<string> = git rev-parse HEAD\n' > "$mdir/weak.weir"
 out=$($BIN check "$mdir/weak.weir" 2>&1) || fail "a lazy command let must check clean in a module: $out"
-printf 'module W\nlet head = git rev-parse HEAD |> Seq.freeze\n' > "$mdir/weak.weir"
+printf 'module W\nlet head = git rev-parse HEAD |> Seq.toList\n' > "$mdir/weak.weir"
 out=$($BIN check "$mdir/weak.weir" 2>&1 || true)
 expect "weak purity: a module let cannot run a command at import" "cannot run a command at import" "$out"
 # ...including through a reifier [D:module-let-reifier]: `cmd | line`
@@ -10482,7 +10482,7 @@ case "$out" in *SIDE-EFFECT-AT-IMPORT*) fail "a helper ran its command at import
 for form in '[()] |> Seq.map helper |> Seq.map Seq.length |> Seq.sum' \
             '(fun () -> helper ()) () |> Seq.length' \
             '(helper >> Seq.length) ()' \
-            '[()] |> Seq.collect helper |> Seq.freeze |> Seq.length' \
+            '[()] |> Seq.collect helper |> Seq.toList |> Seq.length' \
             '[1; 2] |> Seq.pmap (fun _ -> helper () |> Seq.length) |> Seq.sum'; do
     printf 'module W\nlet helper () = sh -c "echo SIDE-EFFECT-AT-IMPORT >&2; echo val"\nlet _h = helper\n\npub let v : int = %s\n' "$form" > "$mdir/weakv.weir"
     printf 'import "./weakv.weir"\nprint $"{W.v}"\n' > "$mdir/weakv_main.weir"
@@ -10990,7 +10990,7 @@ type Line = { w: int; q: int; k: int; n: int; h: string; d: string }
 type Pend = { pw: int; pq: int; pn: int; pk: int }
 
 let cli = Args.load Cli
-let raw = File.read cli.log |> Seq.freeze
+let raw = File.read cli.log |> Seq.toList
 let expected = cli.writers * (cli.calls / 4 * 6)
 
 let parsed =
@@ -10999,7 +10999,7 @@ let parsed =
         let r = [ l ] |> from json Line
         if Str.sha256 r.d <> r.h then fail $"checksum mismatch at w{r.w} q{r.q} k{r.k}"
         r)
-    |> Seq.freeze
+    |> Seq.toList
 
 let zero = { pw = 0; pq = 0; pn = 0; pk = 0 }
 
@@ -11343,9 +11343,9 @@ expect "the Norway problem never fires on read (bool is exactly true/false)" "ex
 printf 'type D = { kind: string }\nlet d = ["kind: A"; "---"; "kind: B"] |> from yaml D\nprint d.kind\n' > "$ydir/md.weir"
 out=$($BIN "$ydir/md.weir" 2>&1 || true)
 expect "a --- stream teaches: one document, the count, the route" "from yaml: reads one document; this input has 2 documents — read a stream with 'from yaml stream T'" "$out"
-printf 'type H = { host: string }\nlet hs = ["- host: a"; "- host: b"] |> from yaml seq<H>\nhs |> Seq.iter (fun h -> print h.host)\n' > "$ydir/seqdoc.weir"
+printf 'type H = { host: string }\nlet hs = ["- host: a"; "- host: b"] |> from yaml list<H>\nhs |> Seq.iter (fun h -> print h.host)\n' > "$ydir/seqdoc.weir"
 out=$($BIN "$ydir/seqdoc.weir")
-expect "from yaml seq<T> reads a top-level sequence document" "a
+expect "from yaml list<T> reads a top-level sequence document" "a
 b" "$out"
 
 # [D:yaml-seq]/[D:yaml-empty-flow] zero-indent block sequences +
@@ -11435,7 +11435,7 @@ type Spec = { containers: seq<Container>; tolerations: seq<Tol>; volumes: seq<Vo
 type Status = { phase: string; conditions: seq<Cond>; containerStatuses: seq<CStat>; message: string; reason: string }
 type Item = { apiVersion: string; kind: string; metadata: Meta; spec: Spec; status: Status }
 type List = { apiVersion: string; items: seq<Item>; kind: string }
-let text = File.read "kubectl-list.yaml" |> Seq.freeze
+let text = File.read "kubectl-list.yaml" |> Seq.toList
 let lst = text |> from yaml List
 print $"items: {show (Seq.length lst.items)} kind: {lst.kind}"
 let pod = lst.items |> Seq.head
@@ -11462,7 +11462,7 @@ expect "a multi-line single-quoted eviction message folds to one line" "evict: T
 # the real file infers clean end-to-end: zero-indent seqs + empty flow
 # together, empty {} → opaque DNode with a note (never a silent shape)
 cat > "$ydir/inferdecl.weir" <<'WEOF'
-let text = File.read "kubectl-list.yaml" |> Seq.freeze
+let text = File.read "kubectl-list.yaml" |> Seq.toList
 print (Yaml.inferShape text)
 WEOF
 out=$(cd "$ydir" && $BIN inferdecl.weir)
@@ -11490,7 +11490,7 @@ labels:
   clean: yes
 YEOF
 cat > "$ydir/draft.weir" <<'WEOF'
-let text = File.read "labels.yaml" |> Seq.freeze
+let text = File.read "labels.yaml" |> Seq.toList
 print (Yaml.inferShape text)
 WEOF
 draft=$(cd "$ydir" && $BIN draft.weir)
@@ -11499,7 +11499,7 @@ echo "$draft" | grep -qF 'Wire' && fail "mapping keys are data — no [<Wire>] b
 # assemble a program from the drafted decls + a pair lookup per key
 {
   echo "$draft" | grep -v '^// note'
-  echo 'let text = File.read "labels.yaml" |> Seq.freeze'
+  echo 'let text = File.read "labels.yaml" |> Seq.toList'
   echo 'let r = text |> from yaml Root'
   echo 'let v k = r.labels |> Seq.tryFind (fun (p, _) -> p == k) |> Option.map snd |> Option.defaultValue "?"'
   echo 'let a = v "k8s-app"'
@@ -11724,9 +11724,9 @@ bomdir=$(mktemp -d)
 printf '\xEF\xBB\xBF<Project>\n</Project>\n' > "$bomdir/bom.csproj"
 printf '<Project>\n</Project>\n' > "$bomdir/plain.csproj"
 bom3() { od -An -tx1 -N3 "$1" | tr -d ' '; }
-(cd "$bomdir" && $BIN -e 'File.read "bom.csproj" |> Seq.freeze |> File.write "bom.csproj"') || fail "File.write round-trip raised on a BOM file"
+(cd "$bomdir" && $BIN -e 'File.read "bom.csproj" |> Seq.toList |> File.write "bom.csproj"') || fail "File.write round-trip raised on a BOM file"
 [ "$(bom3 "$bomdir/bom.csproj")" = "efbbbf" ] || fail "File.write dropped an existing UTF-8 BOM"
-(cd "$bomdir" && $BIN -e 'File.read "plain.csproj" |> Seq.freeze |> File.write "plain.csproj"') || fail "File.write round-trip raised on a no-BOM file"
+(cd "$bomdir" && $BIN -e 'File.read "plain.csproj" |> Seq.toList |> File.write "plain.csproj"') || fail "File.write round-trip raised on a no-BOM file"
 [ "$(bom3 "$bomdir/plain.csproj")" = "efbbbf" ] && fail "File.write must NOT add a BOM to a no-BOM file"
 (cd "$bomdir" && $BIN -e '["x"] |> File.write "new.txt"') || fail "File.write raised on a new file"
 [ "$(bom3 "$bomdir/new.txt")" = "efbbbf" ] && fail "File.write must NOT add a BOM to a new file"
@@ -12993,7 +12993,7 @@ WEOF
 out=$(cd "$cddir" && $BIN codecs.weir 2>&1) || fail "the codec round trip must run: $out"
 [ "$out" = '{"at":"2026-08-14T12:00:00.250Z","epoch":1786708800,"took":1500,"size":1024}
 true true' ] || fail "codecs: wire shape + json/yaml round trips: $out"
-printf 'type L = { [<EpochSec>] t: Instant }\nlet _j = [{ t = Instant.parse "2026-01-01T00:00:00.5Z" }] |> to jsonl |> Seq.freeze\nprint (Seq.head _j)\n' > "$cddir/lossy.weir"
+printf 'type L = { [<EpochSec>] t: Instant }\nlet _j = [{ t = Instant.parse "2026-01-01T00:00:00.5Z" }] |> to jsonl |> Seq.toList\nprint (Seq.head _j)\n' > "$cddir/lossy.weir"
 out=$(cd "$cddir" && $BIN lossy.weir 2>&1) && fail "a lossy codec write must raise: $out" || true
 echo "$out" | grep -qF "round it, or declare [<EpochMs>]" || fail "the lossy raise names the exact codec: $out"
 rm -rf "$cddir"
@@ -13011,7 +13011,7 @@ let log = "journal.jsonl"
 File.write log []
 for i in [1..500] do
     [{ id = Uuid.v7 (); text = $"entry {i}" }] |> to jsonl |> File.append log
-let ids = File.read log |> from jsonl Entry |> Seq.map _.id |> Seq.freeze
+let ids = File.read log |> from jsonl Entry |> Seq.map _.id |> Seq.toList
 print $"{Seq.length ids} {Seq.equal (ids |> Seq.sort) ids} {Seq.equal (ids |> Seq.map Uuid.toString |> Seq.sort) (ids |> Seq.map Uuid.toString)}"
 print (Uuid.v5 Uuid.ns.dns "www.example.com" |> Uuid.toString)
 print (Uuid.parse "017f22e2-79b0-7cc3-98c4-dc0c0c07398f" |> Uuid.toBytes |> Bytes.toBase64)
@@ -13274,7 +13274,7 @@ if [ "$IS_WINDOWS" != "1" ]; then
     out=$($BIN -e 'let r = sh -c "sleep 0.2; echo a" | cat | complete
 r.elapsed >= 200ms && r.elapsed < 30s')
     [ "$out" = "true : bool" ] || fail "a chain's Completed carries elapsed: $out"
-    out=$($BIN -e '[1; 2] |> Seq.pmap (fun _ -> Duration.measure (fun () -> sh -c "sleep 0.2" | complete)) |> Seq.map (fun (r, d) -> r.elapsed >= 200ms && d >= r.elapsed) |> Seq.freeze')
+    out=$($BIN -e '[1; 2] |> Seq.pmap (fun _ -> Duration.measure (fun () -> sh -c "sleep 0.2" | complete)) |> Seq.map (fun (r, d) -> r.elapsed >= 200ms && d >= r.elapsed) |> Seq.toList')
     [ "$out" = "[true; true] : seq<bool>" ] || fail "measure and elapsed in a suspended arm: $out"
     out=$($BIN -e 'let (xs, took) = Duration.measure (fun () -> $(sh -c "sleep 2"))
 (Seq.length xs, took < 1s)')
@@ -13345,7 +13345,7 @@ let outs =
         within cd "TUMARK/work"
             $(weir -e $"print {show i}") |> Seq.head
     )
-    |> Seq.freeze
+    |> Seq.toList
 let after = pwd
 print (if before == after then "cwd-held" else "CWD-LEAKED")
 print (outs |> Seq.head)
@@ -15128,7 +15128,7 @@ let ticks =
     |> Seq.map (Seq.choose (fun l -> Str.trySplitOnce "data: " l |> Option.map (fun (_, d) -> d)) >> Str.join "")
     |> Seq.where Str.nonEmpty
     |> from jsonl Tick
-    |> Seq.freeze
+    |> Seq.toList
 print $"{ticks}"' 2>&1) || fail "Seq.splitWhen must cut blocks at blank lines: $sw"
 [ "$sw" = "[{ n = 1 }; { n = 2 }]" ] || fail "Seq.splitWhen drifted: $sw"
 echo "e2e ok: Seq.splitWhen — blocks between marker lines, marker dropped, empty blocks skipped"
@@ -15519,7 +15519,7 @@ WEOF
     # the echo of a command-backed let never runs it, piped too
     # [D:repl-let-echo-lazy]; typing the name does
     rm -f "$initcfg/lazymark"
-    iout=$(printf 'let c = sh -c "echo cleanup >> %s/lazymark"\nlet g2 = gl\nlet fz = gl |> Seq.freeze\nlet (n1, d1) = (1, gl)\n#quit\n' "$initcfg" \
+    iout=$(printf 'let c = sh -c "echo cleanup >> %s/lazymark"\nlet g2 = gl\nlet fz = gl |> Seq.toList\nlet (n1, d1) = (1, gl)\n#quit\n' "$initcfg" \
         | XDG_CONFIG_HOME="$initcfg" XDG_STATE_HOME="$initcfg/state" "$BIN" 2>&1)
     echo "$iout" | grep -qF "c : seq<string> (command-backed — runs on each use; type c to run it)" || fail "a command-backed let echoes its type and hint: $iout"
     echo "$iout" | grep -qF "g2 : seq<string> (command-backed" || fail "a let reading a command-backed binding is command-backed too: $iout"
@@ -16100,7 +16100,7 @@ WEOF
 cat > "$apdir/many.weir" <<'WEOF'
 type Cli = { [<Positional>] files: seq<string>; c: bool }
 let cli = Args.load Cli
-print $"{cli.files |> Seq.freeze} {cli.c}"
+print $"{cli.files |> Seq.toList} {cli.c}"
 WEOF
 cat > "$apdir/sub.weir" <<'WEOF'
 type Level = Low | High
@@ -16120,7 +16120,7 @@ type Cli = { verbose: bool; cmd: Cmd }
 let cli = Args.load Cli
 match cli.cmd with
 | Deploy d -> print $"deploy {d.target} {d.force} {cli.verbose}"
-| Scale s -> print $"scale {s.levels |> Seq.freeze}"
+| Scale s -> print $"scale {s.levels |> Seq.toList}"
 | Listen l -> print $"listen {l.port}"
 | Login _ -> print "login"
 WEOF
@@ -17173,9 +17173,9 @@ within serve srv handler=app
     let quiet = { Http.get $"{base}/slow" with timeout = 400ms } |> Http.stream
     print $"idle={quiet |> Http.lines |> Seq.head |> try result}"
     let once = Http.get $"{base}/three" |> Http.stream
-    let first = once |> Http.lines |> Seq.freeze
+    let first = once |> Http.lines |> Seq.toList
     print $"once={Seq.length first} {once |> Http.lines |> Seq.length |> try result}"
-    print $"break={Http.get $"{base}/break" |> Http.stream |> Http.lines |> Seq.freeze |> try result}"
+    print $"break={Http.get $"{base}/break" |> Http.stream |> Http.lines |> Seq.toList |> try result}"
     let left = { Http.get $"{base}/three" with timeout = 200ms } |> Http.stream
     Duration.sleep 1s
     print $"untaken={left |> Http.lines |> Seq.length |> try result}"

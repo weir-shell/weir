@@ -87,7 +87,7 @@ let diagOf r = outOf r + "\n" + errOf r
 let codeOf { exitCode = c } = c
 
 let failing cases =
-    cases |> Seq.where (fun (_, ok) -> not ok) |> Seq.map fst |> Seq.freeze
+    cases |> Seq.where (fun (_, ok) -> not ok) |> Seq.map fst |> Seq.toList
 
 let hx s = Bytes.toHex (Str.toUtf8 s)
 
@@ -313,7 +313,7 @@ let planHttp d meth =
     withPy d ["log"; log] (fun line ->
         let r = runIn d "30" [put d "b1.weir" (b1Fixture (portOf line) meth)]
         Duration.sleep 300ms
-        (r, File.read log |> Seq.freeze))
+        (r, File.read log |> Seq.toList))
 
 let ctlPlanPostCaptured d =
     let (r, seen) = planHttp d "Post"
@@ -422,7 +422,7 @@ let withSchemas d schemas body =
                 let add = runIn proj "30" ["schema"; "add"; $"http://127.0.0.1:{port}/{n}.json"; "--as"; n]
                 let gen = runIn proj "30" ["schema"; "types"; n]
                 (n, (add, gen)))
-            |> Seq.freeze
+            |> Seq.toList
         body results)
 
 let ctlAddSchemaPlain d =
@@ -529,7 +529,7 @@ let ctlReenumDirect d =
     codeOf r == 0 && (diagOf r |> Str.contains "re-enumeration")
 
 let h3f3 d =
-    let r = runIn d "30" ["check"; put d "f3.weir" ["let xs = sh -c \"echo a\""; "let f () = xs |> Seq.freeze"; "let a = f ()"; "print $\"{a |> Seq.length}\""; "print $\"{a |> Seq.length}\""]]
+    let r = runIn d "30" ["check"; put d "f3.weir" ["let xs = sh -c \"echo a\""; "let f () = xs |> Seq.toList"; "let a = f ()"; "print $\"{a |> Seq.length}\""; "print $\"{a |> Seq.length}\""]]
     failing [ ("a frozen result warned as re-enumerating", codeOf r == 0 && not (diagOf r |> Str.contains "re-enumeration")) ]
 
 // ---- H3-F4: inline Env.load accepts duplicate field names ----------------------
@@ -633,7 +633,7 @@ let e4Script = [
 ]
 
 let secretLines r =
-    Str.rmatchAll @"""kind"":""secret-argv""[^}]*""line"":(\d+)" (outOf r) |> Seq.map Seq.head |> Seq.freeze
+    Str.rmatchAll @"""kind"":""secret-argv""[^}]*""line"":(\d+)" (outOf r) |> Seq.map Seq.head |> Seq.toList
 
 let ctlCanSecretPlain d =
     let r = runIn d "30" ["check"; "--can"; "--json"; put d "c.weir" ["let s = Secret.of \"x\""; "printf \"%s\" $s"]]
@@ -719,7 +719,7 @@ let ctlTmpCleanup d =
 let h3e9 d =
     Dir.create $"{d}/tt"
     let r = runEnv d "30" [$"TMPDIR={d}/tt"] [put d "e9.weir" e9Fixture]
-    let line k = r.stdout |> Seq.where (Str.startsWith k) |> Seq.freeze
+    let line k = r.stdout |> Seq.where (Str.startsWith k) |> Seq.toList
     let allMode k mode = (line k |> Seq.length) > 0 && (line k |> Seq.forall (Str.contains $"\"{mode}\""))
     failing [
         ($"within tmp dir ({line "tmp" |> Str.join " "})", allMode "tmp " "rwx------")
@@ -738,7 +738,7 @@ let h3e10Try d i =
     let script = put d $"e10-{i}.weir" [$"[1..2000000] |> Seq.map (fun i -> $\"secret-line-{{i}}\") |> File.writeAtomic \"{w}/s.txt\""]
     let py = put d "watch.py" watchPy
     let r = timeout 120 python3 -I $py $w "s.txt" env $@noProxy $cli.bin $script | complete
-    r.stdout |> Seq.where (Str.startsWith "TEMP ") |> Seq.freeze
+    r.stdout |> Seq.where (Str.startsWith "TEMP ") |> Seq.toList
 
 let h3e10 d =
     let seen = [1..3] |> Seq.map (h3e10Try d) |> Seq.tryFind (fun t -> not (Seq.isEmpty t))
@@ -759,7 +759,7 @@ let viaProxy d pp url noProxyList =
 let withPair d body =
     withPy d ["pair"] (fun line ->
         if line == "NOV6" then skip "no IPv6 loopback on this host" else ()
-        match line |> Str.fields |> Seq.map Str.toInt |> Seq.freeze with
+        match line |> Str.fields |> Seq.map Str.toInt |> Seq.toList with
         | [p6; pp; p4] -> body p6 pp p4
         | _ -> fail $"pair server said '{line}'")
 
@@ -781,7 +781,7 @@ let h3a2 d =
     ["{}"] |> File.write f
     let (rd, wr) =
         within lock f timeout=5s
-            let r = File.read f |> Seq.freeze |> try result
+            let r = File.read f |> Seq.toList |> try result
             let w = File.write f ["{\"n\":1}"] |> try result
             (r, w)
     failing [
@@ -793,7 +793,7 @@ let ctlLockSidecar d =
     let f = $"{d}/data.json"
     ["{}"] |> File.write f
     within lock $"{d}/data.lock" timeout = 5s
-        (File.read f |> Seq.freeze |> Seq.length) == 1
+        (File.read f |> Seq.toList |> Seq.length) == 1
 
 // ---- H3-C1: commands inside `always` refused on SIGINT/SIGTERM ----------------
 
@@ -869,7 +869,7 @@ let h3c4 d =
                 Proc.wait w
     let res = if File.exists $"{d}/c4.res" then File.read $"{d}/c4.res" |> Str.join "" else "missing"
     let grew =
-        match res |> Str.fields |> Seq.freeze with
+        match res |> Str.fields |> Seq.toList with
         | [a; b] -> Str.toInt b - Str.toInt a
         | _ -> 999999
     let mark = 3740000 + Self.pid % 10000
@@ -886,7 +886,7 @@ let h3c4 d =
                     not (Proc.running w)
                 Proc.wait w
     Duration.sleep 500ms
-    let leftovers = Dir.list $"{d}/tb" |> Seq.map Path.fileName |> Seq.freeze
+    let leftovers = Dir.list $"{d}/tb" |> Seq.map Path.fileName |> Seq.toList
     let leaked = Seq.length leftovers
     let left = sleepers mark
     let _k = pkill -9 -f $"^sleep {mark}$" | complete
@@ -898,7 +898,7 @@ let h3c4 d =
 // ---- H3-C5: `exit n` inside a pfirst arm is swallowed ------------------------
 
 let ctlPmapExit d =
-    let r = runIn d "30" [put d "c.weir" ["let _w = [1; 2] |> Seq.pmap (fun i -> if i == 1 then exit 3 else i) |> Seq.freeze"; "print \"continued\""]]
+    let r = runIn d "30" [put d "c.weir" ["let _w = [1; 2] |> Seq.pmap (fun i -> if i == 1 then exit 3 else i) |> Seq.toList"; "print \"continued\""]]
     codeOf r == 3
 
 let h3c5 d =
@@ -1143,12 +1143,12 @@ within tmp d
         probes |> Seq.iter (runProbe vpath)
 
     print ""
-    let verdicts = File.read vpath |> Seq.freeze
+    let verdicts = File.read vpath |> Seq.toList
     let open =
         verdicts
         |> Seq.where (fun l ->
             (l |> Str.contains "REPRODUCES") || (l |> Str.contains "CONTROL FAILED") || (l |> Str.contains "SKIP"))
-        |> Seq.freeze
+        |> Seq.toList
 
     let repro = verdicts |> Seq.where (fun l -> l |> Str.contains "REPRODUCES") |> Seq.length
     let skipped = verdicts |> Seq.where (fun l -> (l |> Str.startsWith "H3-") && (l |> Str.contains " SKIP")) |> Seq.length

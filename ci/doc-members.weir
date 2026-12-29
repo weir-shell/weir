@@ -20,15 +20,15 @@ let reference = weir docs-json |> from json Reference
 let known =
     reference.modules
     |> Seq.collect (fun m -> m.members |> Seq.map (fun mem -> $"{m.name}.{mem.name}"))
-    |> Seq.freeze
-let moduleNames = reference.modules |> Seq.map (fun m -> m.name) |> Seq.freeze
+    |> Seq.toList
+let moduleNames = reference.modules |> Seq.map (fun m -> m.name) |> Seq.toList
 
 // the lines of a page outside its fenced blocks, with their numbers
 let prose path =
     let step (inFence, kept) (n, line) =
         if Str.startsWith "```" (Str.trim line) then (not inFence, kept)
         elif inFence then (inFence, kept)
-        else (inFence, Seq.append kept [(n, line)] |> Seq.freeze)
+        else (inFence, Seq.append kept [(n, line)] |> Seq.toList)
     let (_, kept) = File.read path |> Seq.indexed |> Seq.fold step (false, [])
     kept
 
@@ -45,9 +45,9 @@ let missingIn path =
         named line
         |> Seq.where (fun (m, mem) -> unknown m $"{m}.{mem}")
         |> Seq.map (fun (m, mem) -> $"{path}:{n + 1}: `{m}.{mem}` is not a member of {m}"))
-    |> Seq.freeze
+    |> Seq.toList
 
-let missing = Path.glob "docs/reference/*.md" |> Seq.collect missingIn |> Seq.freeze
+let missing = Path.glob "docs/reference/*.md" |> Seq.collect missingIn |> Seq.toList
 missing |> Seq.iter printerr
 if not (Seq.isEmpty missing) then fail $"{Seq.length missing} name(s) in the reference's prose do not exist"
 print $"ok: every Module.member named in docs/reference prose exists"

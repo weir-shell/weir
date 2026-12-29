@@ -27,7 +27,7 @@ let cli = Args.load Cli
 // the SHA256SUMS lines replace the placeholder line wholesale; every
 // other line has @WEIR_TAG@ substituted. A line is either the sums
 // anchor or ordinary text, never both (the anchor sits alone).
-let sumLines = File.read cli.sums |> Seq.freeze
+let sumLines = File.read cli.sums |> Seq.toList
 
 // the anchor is a line that is exactly the placeholder (trimmed), not
 // one that merely mentions it — matching a mere mention (a header

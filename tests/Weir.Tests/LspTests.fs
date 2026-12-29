@@ -553,7 +553,7 @@ let derivedOrdTests =
         }
         test "x from json: the read record sorts by its key, whatever the wire's field order" {
             ordShow
-                "[\"[{\\\"minor\\\": 1, \\\"major\\\": 2}, {\\\"minor\\\": 9, \\\"major\\\": 1}]\"] |> from json seq<OrdV> |> Seq.sort"
+                "[\"[{\\\"minor\\\": 1, \\\"major\\\": 2}, {\\\"minor\\\": 9, \\\"major\\\": 1}]\"] |> from json list<OrdV> |> Seq.sort"
                 "[{ major = 1; minor = 9 }; { major = 2; minor = 1 }]"
         }
         test "x record update: `with` keeps the value's shape, so the order is stable" {
@@ -1534,7 +1534,7 @@ let lspRenameMemberTests =
                 "let id = \"x\""
                 "let r = { id = id; inner = None }"
                 "print r.id"
-                "let w = [\"{}\"] |> from json seq<Pkg>"
+                "let w = [\"{}\"] |> from json list<Pkg>"
                 "print (show (Seq.length w))"
                 "echo $p.id $\"{p.id}\""
                 "let s = p |> _.id"
@@ -3686,11 +3686,11 @@ let semanticTokenTests =
                         failtestf "the doc example for '%s' failed to run: %s\n%s" name ex e.Message
         }
         test "builtin docs: hover on a builtin shows its type first, then the doc [D:builtin-docs]" {
-            let lines = [ "let r = [1;2;3] |> Seq.map (fun x -> x + 1) |> Seq.freeze" ]
+            let lines = [ "let r = [1;2;3] |> Seq.map (fun x -> x + 1) |> Seq.toList" ]
             let h = Weir.Lsp.hoverType lines 1 22 |> Option.defaultValue "" // on Seq.map
             Expect.stringContains h "->" "the type is present"
             Expect.stringContains h "every element" "the summary is present"
-            Expect.stringContains h "Seq.freeze" "the executable example is present"
+            Expect.stringContains h "Seq.toList" "the executable example is present"
             Expect.isTrue (h.IndexOf "->" < h.IndexOf "every element") "type first, then doc"
         }
         test
@@ -4856,7 +4856,7 @@ let functionKeywordTests =
         }
         test "the choose idiom — the receipt's own shape" {
             expectValue
-                "[\"a1\"; \"nope\"; \"b2\"] |> Seq.choose (function | Regex @\"([a-z])(\\d)\" (l, d) -> Some $\"{l}{d}\" | _ -> None) |> freeze"
+                "[\"a1\"; \"nope\"; \"b2\"] |> Seq.choose (function | Regex @\"([a-z])(\\d)\" (l, d) -> Some $\"{l}{d}\" | _ -> None) |> toList"
                 (VSeq [ VStr "a1"; VStr "b2" ])
         }
         test "the first | is optional, as in F#" {

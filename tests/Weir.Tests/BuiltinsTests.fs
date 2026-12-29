@@ -566,8 +566,8 @@ let bareRuleTests =
         }
         test "a promoted name carries its CONSTRAINED scheme — bare sort/sortBy are exactly their qualified selves" {
             Expect.equal
-                (run "[3; 1; 2] |> sortBy (fun x -> x) |> freeze")
-                (run "[3; 1; 2] |> Seq.sortBy (fun x -> x) |> Seq.freeze")
+                (run "[3; 1; 2] |> sortBy (fun x -> x) |> toList")
+                (run "[3; 1; 2] |> Seq.sortBy (fun x -> x) |> Seq.toList")
                 ""
 
             let bare = (checkErr "[(fun x -> x)] |> sort").Message

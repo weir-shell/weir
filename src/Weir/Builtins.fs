@@ -8713,6 +8713,43 @@ let private named (ps: string list) (d: BuiltinDoc) : BuiltinDoc = { d with Para
 
 /// keyed as the name appears at a use site: `Seq.map`, a bare `print`,
 /// `Env.load`. Filled set by set; coverage is reported as a fraction.
+// a member that keeps the kind says so [D:list-type]: its signature
+// reads `seq<'a> -> seq<'b>` whichever it is given, so the docs carry
+// the rule — derived from the member's type, never written per member
+let private keepsKindNote =
+    "Keeps the kind: over a list it runs at once and gives a list; over a seq it stays lazy."
+
+let private keepsKindNotes (docs: Map<string, BuiltinDoc>) : Map<string, BuiltinDoc> =
+    let rec result (t: Ty) =
+        match t with
+        | TFun(_, b) -> result b
+        | t -> t
+
+    let keepers =
+        moduleTable
+        |> List.collect (fun (m, members) ->
+            members
+            |> List.choose (fun (n, ty, _) ->
+                match result ty with
+                | TSeqK(_, TVar "k!") -> Some $"{m}.{n}"
+                | _ -> None))
+        |> Set.ofList
+
+    docs
+    |> Map.map (fun name d ->
+        if keepers.Contains name then
+            {
+                d with
+                    Pointer =
+                        Some(
+                            match d.Pointer with
+                            | Some p -> $"{p} {keepsKindNote}"
+                            | None -> keepsKindNote
+                        )
+            }
+        else
+            d)
+
 let builtinDocs: Lazy<Map<string, BuiltinDoc>> =
     lazy
         (Map [
@@ -9001,16 +9038,16 @@ let builtinDocs: Lazy<Map<string, BuiltinDoc>> =
             "Map.pairs",
             bd
                 "The entries as (key, value) pairs, key-sorted."
-                (Some "Map.ofPairs [(\"b\", 2); (\"a\", 1)] |> Map.pairs |> Seq.toList")
+                (Some "Map.ofPairs [(\"b\", 2); (\"a\", 1)] |> Map.pairs")
                 None
             |> named [ "m" ]
             "Map.keys",
-            bd "The keys, sorted." (Some "Map.ofPairs [(\"b\", 2); (\"a\", 1)] |> Map.keys |> Seq.toList") None
+            bd "The keys, sorted." (Some "Map.ofPairs [(\"b\", 2); (\"a\", 1)] |> Map.keys") None
             |> named [ "m" ]
             "Map.values",
             bd
                 "The values, in key-sorted order."
-                (Some "Map.ofPairs [(\"b\", 2); (\"a\", 1)] |> Map.values |> Seq.toList")
+                (Some "Map.ofPairs [(\"b\", 2); (\"a\", 1)] |> Map.values")
                 None
             |> named [ "m" ]
             "Map.get",
@@ -9164,23 +9201,23 @@ let builtinDocs: Lazy<Map<string, BuiltinDoc>> =
                 (Some "Net.portOpen 1")
                 None
             |> named [ "port" ]
-            // ---- Seq: lazy sequences (weir has no list type) ----
+            // ---- Seq: the functions of list<T> and seq<T> alike [D:list-type] ----
             "Seq.map",
             bd
-                "Apply a function to every element, lazily."
-                (Some "[1; 2; 3] |> Seq.map (fun x -> x + 1) |> Seq.toList")
+                "Apply a function to every element."
+                (Some "[1; 2; 3] |> Seq.map (fun x -> x + 1)")
                 None
             |> named [ "f"; "xs" ]
             "Seq.where",
             bd
-                "Keep the elements a predicate accepts, lazily."
-                (Some "[1; 2; 3] |> Seq.where (fun x -> x > 1) |> Seq.toList")
+                "Keep the elements a predicate accepts."
+                (Some "[1; 2; 3] |> Seq.where (fun x -> x > 1)")
                 None
             |> named [ "pred"; "xs" ]
             "Seq.choose",
             bd
-                "Apply a function that returns an Option and keep only the Some values, lazily."
-                (Some "[1; 2; 3] |> Seq.choose (fun x -> if x > 1 then Some x else None) |> Seq.toList")
+                "Apply a function that returns an Option and keep only the Some values."
+                (Some "[1; 2; 3] |> Seq.choose (fun x -> if x > 1 then Some x else None)")
                 None
             |> named [ "f"; "xs" ]
             "Seq.fold",
@@ -9234,10 +9271,10 @@ let builtinDocs: Lazy<Map<string, BuiltinDoc>> =
             (bd "The element at an index as an Option." (Some "[1; 2; 3] |> Seq.tryItem 0") None
              |> named [ "i"; "xs" ])
             "Seq.take",
-            (bd "The first n elements, lazily; pairs with Seq.skip." (Some "[1; 2; 3] |> Seq.take 2 |> Seq.toList") None
+            (bd "The first n elements; pairs with Seq.skip." (Some "[1; 2; 3] |> Seq.take 2") None
              |> named [ "n"; "xs" ])
             "Seq.skip",
-            (bd "Drop the first n elements, keep the rest lazily." (Some "[1; 2; 3] |> Seq.skip 1 |> Seq.toList") None
+            (bd "Drop the first n elements, keep the rest." (Some "[1; 2; 3] |> Seq.skip 1") None
              |> named [ "n"; "xs" ])
             "Seq.length",
             (bd "Count the elements (forces the sequence)." (Some "Seq.length [1; 2; 3]") None
@@ -9267,18 +9304,18 @@ let builtinDocs: Lazy<Map<string, BuiltinDoc>> =
             (bd "True when every element satisfies a predicate." (Some "[1; 2; 3] |> Seq.forall (fun x -> x > 0)") None
              |> named [ "pred"; "xs" ])
             "Seq.distinct",
-            (bd "Drop duplicate elements, keeping first order." (Some "[1; 1; 2] |> Seq.distinct |> Seq.toList") None
+            (bd "Drop duplicate elements, keeping first order." (Some "[1; 1; 2] |> Seq.distinct") None
              |> named [ "xs" ])
             "Seq.append",
-            (bd "Concatenate two sequences, lazily." (Some "Seq.append [1; 2] [3; 4] |> Seq.toList") None
+            (bd "Concatenate two sequences. The result is a list when both are." (Some "Seq.append [1; 2] [3; 4]") None
              |> named [ "xs"; "ys" ])
             "Seq.sortBy",
-            (bd "Order by a key projection." (Some "[3; 1; 2] |> Seq.sortBy (fun x -> x) |> Seq.toList") None
+            (bd "Order by a key projection." (Some "[3; 1; 2] |> Seq.sortBy (fun x -> x)") None
              |> named [ "key"; "xs" ])
             "Seq.sortByDescending",
             bd
                 "Order by a key projection, descending."
-                (Some "[1; 3; 2] |> Seq.sortByDescending (fun x -> x) |> Seq.toList")
+                (Some "[1; 3; 2] |> Seq.sortByDescending (fun x -> x)")
                 None
             |> named [ "key"; "xs" ]
             "Seq.iter",
@@ -9286,8 +9323,8 @@ let builtinDocs: Lazy<Map<string, BuiltinDoc>> =
              |> named [ "f"; "xs" ])
             "Seq.windowed",
             (bd
-                "Sliding windows of n consecutive elements, produced lazily. A source shorter than n gives an empty sequence (there are no partial windows). The windows share the same cached elements. Raises when n <= 0."
-                (Some "[1; 2; 3] |> Seq.windowed 2 |> Seq.map Seq.toList |> Seq.toList")
+                "Sliding windows of n consecutive elements, each a list. A source shorter than n gives an empty sequence (there are no partial windows). The windows share the same cached elements. Raises when n <= 0."
+                (Some "[1; 2; 3] |> Seq.windowed 2")
                 None
              |> named [ "n"; "xs" ])
             "Seq.last",
@@ -9303,12 +9340,12 @@ let builtinDocs: Lazy<Map<string, BuiltinDoc>> =
                 None
              |> named [ "xs" ])
             "Seq.pairwise",
-            (bd "Adjacent pairs: (e0,e1), (e1,e2), and so on." (Some "[1; 2; 3] |> Seq.pairwise |> Seq.toList") None
+            (bd "Adjacent pairs: (e0,e1), (e1,e2), and so on." (Some "[1; 2; 3] |> Seq.pairwise") None
              |> named [ "xs" ])
             "Seq.zip",
             bd
                 "Pair two sequences element-wise, stopping at the shorter."
-                (Some "Seq.zip [1; 2] [3; 4] |> Seq.toList")
+                (Some "Seq.zip [1; 2] [3; 4]")
                 None
             |> named [ "xs"; "ys" ]
             "Seq.range",
@@ -9317,20 +9354,20 @@ let builtinDocs: Lazy<Map<string, BuiltinDoc>> =
             "Seq.groupBy",
             bd
                 "Group elements by a key into (key, items) pairs, as in F#."
-                (Some "[1; 2; 3] |> Seq.groupBy (fun x -> x) |> Seq.toList")
+                (Some "[1; 2; 3] |> Seq.groupBy (fun x -> x)")
                 None
             |> named [ "key"; "xs" ]
             // ---- the Seq-gaps cohort [D:seq-gaps] ----------------------
             "Seq.collect",
             bd
-                "Map each element to a sequence and flatten the results into one, lazily (flatMap in other languages)."
-                (Some "[\"a<b\"; \"c\"] |> Seq.collect (Str.split \"<\") |> Seq.toList")
+                "Map each element to a sequence and flatten the results into one (flatMap in other languages)."
+                (Some "[\"a<b\"; \"c\"] |> Seq.collect (Str.split \"<\")")
                 None
             |> named [ "f"; "xs" ]
             "Seq.concat",
             bd
-                "Flatten a sequence of sequences into one, lazily."
-                (Some "[[1; 2]; [3]] |> Seq.concat |> Seq.toList")
+                "Flatten a sequence of sequences into one. The result is a list when the outer sequence and every one in it are."
+                (Some "[[1; 2]; [3]] |> Seq.concat")
                 None
             |> named [ "xss" ]
             "Seq.find",
@@ -9341,50 +9378,50 @@ let builtinDocs: Lazy<Map<string, BuiltinDoc>> =
             |> named [ "pred"; "xs" ]
             "Seq.indexed",
             bd
-                "Pair every element with its zero-based index, lazily. For F#'s mapi/iteri, use `indexed |> map`/`iter` on the pairs."
-                (Some "[\"a\"; \"b\"] |> Seq.indexed |> Seq.toList")
+                "Pair every element with its zero-based index. For F#'s mapi/iteri, use `indexed |> map`/`iter` on the pairs."
+                (Some "[\"a\"; \"b\"] |> Seq.indexed")
                 None
             |> named [ "xs" ]
             "Seq.rev",
             bd
                 "Reverse the sequence. The whole input is read when the first element is requested, so it cannot be used on an infinite sequence."
-                (Some "[1; 2; 3] |> Seq.rev |> Seq.toList")
+                (Some "[1; 2; 3] |> Seq.rev")
                 None
             |> named [ "xs" ]
             "Seq.chunkBySize",
             bd
-                "Split into consecutive batches of at most n elements, lazily. The last batch may be shorter."
-                (Some "[1; 2; 3; 4; 5] |> Seq.chunkBySize 2 |> Seq.map Seq.toList |> Seq.toList")
+                "Split into consecutive batches of at most n elements, each a list. The last batch may be shorter."
+                (Some "[1; 2; 3; 4; 5] |> Seq.chunkBySize 2")
                 None
             |> named [ "n"; "xs" ]
             "Seq.splitWhen",
             bd
-                "Split into blocks at each element the predicate marks, lazily: the marker is dropped and the elements between two markers are one block. Empty blocks are skipped, so repeated, leading and trailing markers add nothing. The way to read text whose records are separated by a line, such as a blank one."
-                (Some "[\"a\"; \"b\"; \"\"; \"c\"] |> Seq.splitWhen Str.isEmpty |> Seq.map Seq.toList |> Seq.toList")
+                "Split into blocks at each element the predicate marks, each block a list: the marker is dropped and the elements between two markers are one block. Empty blocks are skipped, so repeated, leading and trailing markers add nothing. The way to read text whose records are separated by a line, such as a blank one."
+                (Some "[\"a\"; \"b\"; \"\"; \"c\"] |> Seq.splitWhen Str.isEmpty")
                 None
             |> named [ "pred"; "xs" ]
             "Seq.takeWhile",
             bd
-                "The leading elements for which the predicate holds, lazily; stops at the first one that fails."
-                (Some "[1; 2; 9; 1] |> Seq.takeWhile (fun x -> x < 5) |> Seq.toList")
+                "The leading elements for which the predicate holds; stops at the first one that fails."
+                (Some "[1; 2; 9; 1] |> Seq.takeWhile (fun x -> x < 5)")
                 None
             |> named [ "pred"; "xs" ]
             "Seq.skipWhile",
             bd
-                "Drop leading elements while the predicate holds, then return all the rest, lazily."
-                (Some "[1; 2; 9; 1] |> Seq.skipWhile (fun x -> x < 5) |> Seq.toList")
+                "Drop leading elements while the predicate holds, then return all the rest."
+                (Some "[1; 2; 9; 1] |> Seq.skipWhile (fun x -> x < 5)")
                 None
             |> named [ "pred"; "xs" ]
             "Seq.countBy",
             bd
                 "Count the elements per key as (key, count) pairs, in the order each key is first seen. The whole input is read when the first pair is requested."
-                (Some "[\"a\"; \"bb\"; \"c\"] |> Seq.countBy Str.length |> Seq.toList")
+                (Some "[\"a\"; \"bb\"; \"c\"] |> Seq.countBy Str.length")
                 None
             |> named [ "key"; "xs" ]
             "Seq.distinctBy",
             bd
-                "Keep only the first element for each key, lazily. Like distinct, but compares by a key function."
-                (Some "[\"a\"; \"bb\"; \"cc\"] |> Seq.distinctBy Str.length |> Seq.toList")
+                "Keep only the first element for each key. Like distinct, but compares by a key function."
+                (Some "[\"a\"; \"bb\"; \"cc\"] |> Seq.distinctBy Str.length")
                 None
             |> named [ "key"; "xs" ]
             "Seq.reduce",
@@ -9401,8 +9438,8 @@ let builtinDocs: Lazy<Map<string, BuiltinDoc>> =
             |> named [ "f"; "xs" ]
             "Seq.scan",
             bd
-                "Like fold, but returns every intermediate accumulator, starting with the initial value, lazily."
-                (Some "[1; 2; 3] |> Seq.scan (+) 0 |> Seq.toList")
+                "Like fold, but returns every intermediate accumulator, starting with the initial value."
+                (Some "[1; 2; 3] |> Seq.scan (+) 0")
                 None
             |> named [ "f"; "init"; "xs" ]
             "Seq.tryPick",
@@ -9420,13 +9457,13 @@ let builtinDocs: Lazy<Map<string, BuiltinDoc>> =
             "Seq.except",
             bd
                 "The elements of the sequence that are not in the excluded values, each kept once (a repeat is dropped, as F#'s Seq.except does). The excluded values come first and are read in full on the first request; the sequence itself is read lazily."
-                (Some "[1; 2; 3; 4] |> Seq.except [2; 4] |> Seq.toList")
+                (Some "[1; 2; 3; 4] |> Seq.except [2; 4]")
                 None
             |> named [ "excluded"; "xs" ]
             "Seq.replicate",
             bd
-                "A sequence of n copies of a value, lazily. Raises on a negative count."
-                (Some "Seq.replicate 3 \"x\" |> Seq.toList")
+                "A list of n copies of a value. Raises on a negative count."
+                (Some "Seq.replicate 3 \"x\"")
                 None
             |> named [ "n"; "x" ]
             "Seq.initInfinite",
@@ -9462,13 +9499,13 @@ let builtinDocs: Lazy<Map<string, BuiltinDoc>> =
             "Seq.sort",
             bd
                 "Sort the elements in ascending order (they must be comparable). The whole input is read when the first element is requested."
-                (Some "[\"pear\"; \"apple\"] |> Seq.sort |> Seq.toList")
+                (Some "[\"pear\"; \"apple\"] |> Seq.sort")
                 None
             |> named [ "xs" ]
             "Seq.sortDescending",
             bd
                 "Sort the elements in descending order (they must be comparable). The whole input is read when the first element is requested."
-                (Some "[1; 3; 2] |> Seq.sortDescending |> Seq.toList")
+                (Some "[1; 3; 2] |> Seq.sortDescending")
                 None
             |> named [ "xs" ]
             "Seq.average",
@@ -9480,7 +9517,7 @@ let builtinDocs: Lazy<Map<string, BuiltinDoc>> =
             "Seq.pmap",
             bd
                 "Map in parallel across worker threads."
-                (Some "[1; 2; 3] |> Seq.pmap (fun x -> x + 1) |> Seq.toList")
+                (Some "[1; 2; 3] |> Seq.pmap (fun x -> x + 1)")
                 (Some
                     "Results keep the input order. It runs eagerly with up to 64 workers; if several items fail, the error from the earliest item is the one reported.")
             |> named [ "f"; "xs" ]
@@ -9494,7 +9531,7 @@ let builtinDocs: Lazy<Map<string, BuiltinDoc>> =
             "Seq.pmapWith",
             bd
                 "Seq.pmap with an explicit number of workers. Use it when the work is rate-limited or uses a lot of memory."
-                (Some "[1; 2; 3] |> Seq.pmapWith 2 (fun x -> x + 1) |> Seq.toList")
+                (Some "[1; 2; 3] |> Seq.pmapWith 2 (fun x -> x + 1)")
                 (Some
                     "Plain `pmap` uses fewer workers when parallel calls are nested; the n you give here is always used as is.")
             |> named [ "n"; "f"; "xs" ]
@@ -9649,7 +9686,7 @@ let builtinDocs: Lazy<Map<string, BuiltinDoc>> =
             "show",
             (bd
                 "Turn any value into its text form, the same text string interpolation produces. Use it where interpolation does not fit, such as `Seq.map show`. A Secret cannot be interpolated, but `show` renders it masked. It works on every value; functions show as an opaque placeholder."
-                (Some "[1; 2; 3] |> Seq.map show |> Seq.toList")
+                (Some "[1; 2; 3] |> Seq.map show")
                 None
              |> named [ "value" ])
             "not", (bd "Boolean negation." (Some "not true") None |> named [ "b" ])
@@ -9732,13 +9769,13 @@ let builtinDocs: Lazy<Map<string, BuiltinDoc>> =
             "Str.split",
             (bd
                 "Split on a separator into a sequence. Empty pieces are kept: adjacent separators, or a separator at either end, produce \"\"."
-                (Some "Str.split \",\" \"a,b,c\" |> Seq.toList")
+                (Some "Str.split \",\" \"a,b,c\"")
                 None
              |> named [ "sep"; "s" ])
             "Str.fields",
             (bd
                 "Split on runs of whitespace (the same whitespace trim removes) into fields. Never produces empty pieces; a blank or empty string gives an empty sequence."
-                (Some "\"NAME   READY  1/1\" |> Str.fields |> Seq.toList")
+                (Some "\"NAME   READY  1/1\" |> Str.fields")
                 None
              |> named [ "s" ])
             "Str.splitOnce",
@@ -9885,13 +9922,13 @@ let builtinDocs: Lazy<Map<string, BuiltinDoc>> =
             "Str.rmatchAll",
             bd
                 "Every regex match's groups, as a sequence of sequences."
-                (Some "Str.rmatchAll \"[0-9]+\" \"a1b2\" |> Seq.toList")
+                (Some "Str.rmatchAll \"[0-9]+\" \"a1b2\"")
                 None
             |> named [ "pattern"; "s" ]
             "Str.rsplit",
             bd
                 "Split on every regex match. As with split, empty pieces are kept (adjacent matches, or a match at either end, produce \"\"). Capture groups do not add extra pieces."
-                (Some "Str.rsplit @\"\\s*,\\s*\" \"a , b,c\" |> Seq.toList")
+                (Some "Str.rsplit @\"\\s*,\\s*\" \"a , b,c\"")
                 None
             |> named [ "pattern"; "s" ]
             "Str.rreplace",
@@ -10284,7 +10321,7 @@ let builtinDocs: Lazy<Map<string, BuiltinDoc>> =
             "Env.ofPairs",
             (bd
                 "Build EnvVar records from name/value tuples. A name that is empty or contains `=` is an error."
-                (Some "Env.ofPairs [(\"K\", \"V\")] |> Seq.toList")
+                (Some "Env.ofPairs [(\"K\", \"V\")]")
                 None
              |> named [ "pairs" ])
             "Env.fromFile",
@@ -10997,7 +11034,7 @@ let builtinDocs: Lazy<Map<string, BuiltinDoc>> =
         /// the attribute registry's user-facing docs [D:lsp-typename] — one
         /// line per name, shown on hover inside `[<…>]`. Keyed by the bare
         /// name; the checker owns validation, this owns the explanation.
-        )
+        |> keepsKindNotes)
 
 /// the infix operators and the words other languages spell them with
 /// [D:weir-doc]: what `weir doc` answers for a name that is no member, no

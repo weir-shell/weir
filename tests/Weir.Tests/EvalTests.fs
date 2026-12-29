@@ -2052,14 +2052,14 @@ let optionSweepTests =
             Expect.equal bodyPipe "within cd \"/d\" [\"x\"] | cat" "a body-indent pipe stays inside"
         }
         test "retired names teach their replacements [D:seq-force]" {
-            Expect.stringContains (checkErr "[1] |> Seq.toList").Message "'Seq.freeze' is the materializer" ""
+            Expect.stringContains (checkErr "[1] |> Seq.toList").Message "'Seq.toList' is the materializer" ""
             Expect.stringContains (checkErr "[1] |> toList").Message "'freeze' is the materializer" ""
             Expect.stringContains (checkErr "None |> Option.defaultTo 1").Message "Option.defaultValue" ""
 
             // the rename teach [D:freeze-rename]: a stray old spelling
             // names the new one at both lookup sites (edit distance is
             // 4, so the generic did-you-mean could never carry this)
-            Expect.stringContains (checkErr "[1] |> Seq.force").Message "renamed 'Seq.freeze'" ""
+            Expect.stringContains (checkErr "[1] |> Seq.force").Message "renamed 'Seq.toList'" ""
             Expect.stringContains (checkErr "[1] |> force").Message "renamed 'freeze'" ""
 
             // the collect reservation paid out [D:seq-gaps]: the member
@@ -2346,7 +2346,7 @@ let showTests =
             // the constrained scheme (Session B) keeps it genuinely
             // generic — the element type resolves from data, and Show
             // rides until it does
-            expectValue "(Seq.initInfinite id) |> take 2 |> Seq.map show |> Seq.freeze |> Seq.length" (VInt 2L)
+            expectValue "(Seq.initInfinite id) |> take 2 |> Seq.map show |> Seq.toList |> Seq.length" (VInt 2L)
 
             match (checkOk "Seq.map show").Ty with
             | TFun(TSeq(TVar _), TSeq TStr) -> ()
@@ -2408,7 +2408,7 @@ let seqAccessTests =
         }
         test "skip is lazy and raises past the end at enumeration" {
             expectValue "[1; 2; 3] |> Seq.skip 1 |> Seq.sum" (VInt 5L)
-            Expect.throws (fun () -> run "[1] |> Seq.skip 3 |> Seq.freeze" |> ignore) "F#-faithful raise"
+            Expect.throws (fun () -> run "[1] |> Seq.skip 3 |> Seq.toList" |> ignore) "F#-faithful raise"
         }
         test "Args scanners read the script argv" {
             Weir.Session.ScriptArgs <- [ "-c"; "--out"; "r.txt" ]
@@ -2709,7 +2709,7 @@ let indexerTests =
         test "xs[i] desugars to Seq.item" { expectValue "[\"a\"; \"b\"][1]" (VStr "b") }
         test "chains and composes with fields and sigils" {
             expectValue "[[1; 2]; [3; 4]][1][0]" (VInt 3L)
-            expectValue "(ls |> Seq.freeze)[0].name" (VStr "a.txt")
+            expectValue "(ls |> Seq.toList)[0].name" (VStr "a.txt")
         }
         test "the whitespace rule: space means application (F# 6 dotless precedent)" {
             expectValue "Seq.sum [1; 2]" (VInt 3L)
@@ -3045,7 +3045,7 @@ let fsMemberTests =
                 System.IO.File.WriteAllText(System.IO.Path.Combine(d, n), "")
 
             let names (e: string) =
-                match run $"{e} |> Seq.freeze" with
+                match run $"{e} |> Seq.toList" with
                 | VSeq items ->
                     items
                     |> Seq.map (function
@@ -3069,7 +3069,7 @@ let fsMemberTests =
             run $"Dir.create \"{d}/sub\"" |> ignore // twice: the post-condition
             run $"[\"x\"] |> File.write \"{d}/a.txt\"" |> ignore
 
-            match run $"Dir.list \"{d}\" |> Seq.freeze" with
+            match run $"Dir.list \"{d}\" |> Seq.toList" with
             | VSeq items ->
                 let got =
                     items
@@ -3783,7 +3783,7 @@ let accessorTeachingTests =
             Expect.stringContains item "item: no element at index 5" "weir's text"
             Expect.isFalse (item.Contains "insufficient") "not FSharp.Core's"
 
-            let skip = msgOf "[1] |> Seq.skip 5 |> Seq.freeze"
+            let skip = msgOf "[1] |> Seq.skip 5 |> Seq.toList"
             Expect.stringContains skip "skip: fewer than 5 elements" "weir's text"
             Expect.isFalse (skip.Contains "tried to skip") "not FSharp.Core's"
 
@@ -3795,11 +3795,11 @@ let accessorTeachingTests =
             expectValue "(Seq.initInfinite id) |> Seq.skip 2 |> Seq.head" (VInt 2L)
         }
         test "a frozen seq indexes without walking, its messages unchanged [D:seq-index-o1]" {
-            match run "[1; 2; 3] |> Seq.freeze" with
+            match run "[1; 2; 3] |> Seq.toList" with
             | VSeq(:? (Value[])) -> ()
             | v -> failtest $"a frozen seq is an array: {v}"
 
-            let xs = "let xs = [10; 20; 30] |> Seq.freeze in "
+            let xs = "let xs = [10; 20; 30] |> Seq.toList in "
             expectValue (xs + "Seq.length xs") (VInt 3L)
             expectValue (xs + "xs[1] + Seq.item 2 xs") (VInt 50L)
             expectValue (xs + "xs[^1] + Seq.last xs") (VInt 60L)
@@ -3810,7 +3810,7 @@ let accessorTeachingTests =
             Expect.stringContains (msgOf (xs + "Seq.item 5 xs")) "item: no element at index 5" "the lazy path's text"
             Expect.stringContains (msgOf (xs + "xs[^4]")) "index ^4 is out of range for length 3" "the from-end text"
 
-            let empty = "let e = [1] |> Seq.where (fun x -> x > 1) |> Seq.freeze in "
+            let empty = "let e = [1] |> Seq.where (fun x -> x > 1) |> Seq.toList in "
             Expect.stringContains (msgOf (empty + "Seq.last e")) "last: empty sequence" "empty last raises"
             expectValue (empty + "Seq.tryLast e") (VUnion("None", None))
         }
@@ -4717,7 +4717,7 @@ let tasksUnderneathTests =
     testList "Parallel fan-out for I/O-bound arms [D:tasks-underneath]" [
         test "input order is preserved (the contract, unchanged)" {
             expectValue
-                "[1; 2; 3; 4; 5] |> Seq.pmap (fun x -> x * 10) |> Seq.freeze"
+                "[1; 2; 3; 4; 5] |> Seq.pmap (fun x -> x * 10) |> Seq.toList"
                 (VSeq [ VInt 10L; VInt 20L; VInt 30L; VInt 40L; VInt 50L ])
         }
         test "every arm runs; the FIRST error by INPUT ORDER rethrows after the join" {
@@ -4725,7 +4725,7 @@ let tasksUnderneathTests =
                 Expect.throwsC
                     (fun () ->
                         run
-                            "[1; 2; 3] |> Seq.pmap (fun x -> if x > 1 then Float.parse $\"{x}z\" else 0.5) |> Seq.freeze"
+                            "[1; 2; 3] |> Seq.pmap (fun x -> if x > 1 then Float.parse $\"{x}z\" else 0.5) |> Seq.toList"
                         |> ignore)
                     id
 
@@ -4745,11 +4745,11 @@ let tasksUnderneathTests =
         }
         test "pmapWith takes an explicit ceiling; degree < 1 raises naming the constraint" {
             expectValue
-                "[1; 2; 3] |> Seq.pmapWith 2 (fun x -> x + 1) |> Seq.freeze"
+                "[1; 2; 3] |> Seq.pmapWith 2 (fun x -> x + 1) |> Seq.toList"
                 (VSeq [ VInt 2L; VInt 3L; VInt 4L ])
 
             let ex =
-                Expect.throwsC (fun () -> run "[1] |> Seq.pmapWith 0 (fun x -> x) |> Seq.freeze" |> ignore) id
+                Expect.throwsC (fun () -> run "[1] |> Seq.pmapWith 0 (fun x -> x) |> Seq.toList" |> ignore) id
 
             Expect.stringContains ex.Message "parallel degree must be at least 1" ""
         }
@@ -5023,12 +5023,12 @@ let seqGapsTests =
         pullPin "collect" 3 "(Seq.initInfinite id) |> Seq.collect (fun x -> [x; x]) |> Seq.take 3"
         pullPin "concat" 3 "[Seq.initInfinite id] |> Seq.concat |> Seq.take 2"
         pullPin "indexed" 3 "(Seq.initInfinite id) |> Seq.indexed |> Seq.map (fun (i, x) -> i) |> Seq.take 2"
-        pullPin "chunkBySize" 4 "(Seq.initInfinite id) |> Seq.chunkBySize 3 |> Seq.take 1 |> Seq.map Seq.freeze"
+        pullPin "chunkBySize" 4 "(Seq.initInfinite id) |> Seq.chunkBySize 3 |> Seq.take 1 |> Seq.map Seq.toList"
         pullPin "takeWhile" 4 "(Seq.initInfinite id) |> Seq.takeWhile (fun x -> x < 2)"
         pullPin
             "splitWhen"
             4
-            "(Seq.initInfinite id) |> Seq.splitWhen (fun x -> x % 3 == 2) |> Seq.take 1 |> Seq.map Seq.freeze"
+            "(Seq.initInfinite id) |> Seq.splitWhen (fun x -> x % 3 == 2) |> Seq.take 1 |> Seq.map Seq.toList"
         pullPin "skipWhile" 4 "(Seq.initInfinite id) |> Seq.skipWhile (fun x -> x < 2) |> Seq.take 1"
         pullPin "scan" 3 "(Seq.initInfinite id) |> Seq.scan (fun acc x -> acc + x) 0 |> Seq.take 2"
         pullPin "distinctBy" 3 "(Seq.initInfinite id) |> Seq.distinctBy (fun x -> x) |> Seq.take 2"
@@ -5064,12 +5064,12 @@ let seqGapsTests =
             Expect.equal (msgOf "[1] |> Seq.chunkBySize 0") "chunkBySize: the chunk size must be positive; got 0" ""
 
             Expect.equal
-                (msgOf "Seq.replicate (0 - 1) \"x\" |> Seq.freeze")
+                (msgOf "Seq.replicate (0 - 1) \"x\" |> Seq.toList")
                 "replicate: the count must be non-negative; got -1"
                 ""
 
-            Expect.equal (msgOf "[1; 2] |> Seq.take -1 |> Seq.freeze") "take: the count must be non-negative; got -1" ""
-            Expect.equal (msgOf "[1; 2] |> Seq.skip -1 |> Seq.freeze") "skip: the count must be non-negative; got -1" ""
+            Expect.equal (msgOf "[1; 2] |> Seq.take -1 |> Seq.toList") "take: the count must be non-negative; got -1" ""
+            Expect.equal (msgOf "[1; 2] |> Seq.skip -1 |> Seq.toList") "skip: the count must be non-negative; got -1" ""
         }
         test "one sum, one mean: Seq.sum and Seq.average over the additive types [D:seq-sum-additive]" {
             Expect.equal (run "[1; 2; 3] |> Seq.sum") (VInt 6L) "int"
@@ -5438,7 +5438,7 @@ let gapATests =
             expectValue "[1; 2] |> Seq.windowed 3 |> Seq.length" (VInt 0L)
 
             let ex =
-                Expect.throwsC (fun () -> run "[1] |> Seq.windowed 0 |> Seq.freeze" |> ignore) id
+                Expect.throwsC (fun () -> run "[1] |> Seq.windowed 0 |> Seq.toList" |> ignore) id
 
             Expect.equal ex.Message "windowed: the window size must be positive; got 0" "exact"
         }
@@ -5694,7 +5694,7 @@ let ttySanitizeTests =
         }
         test "Table.render lays a seq of records into aligned columns [D:tty-color]" {
             let src =
-                "[{| name = \"web\"; n = 0 |}; {| name = \"db-x\"; n = 3 |}] |> Table.render |> Seq.freeze"
+                "[{| name = \"web\"; n = 0 |}; {| name = \"db-x\"; n = 3 |}] |> Table.render |> Seq.toList"
 
             let lines =
                 run src
@@ -5711,7 +5711,7 @@ let ttySanitizeTests =
             Expect.stringContains lines[2] "web" "first record's cell"
             Expect.stringContains lines[3] "db-x" "second record's cell"
             // a non-record seq is a located error, not a silent nothing
-            Expect.throwsC (fun () -> run "[1; 2; 3] |> Table.render |> Seq.freeze" |> ignore) id
+            Expect.throwsC (fun () -> run "[1; 2; 3] |> Table.render |> Seq.toList" |> ignore) id
             |> _.Message
             |> fun m -> Expect.stringContains m "Table.render needs a seq of" "the repair is named"
 
@@ -6516,7 +6516,7 @@ let reenumWarningTests =
                 Expect.equal
                     d.Message
                     ("possible re-enumeration: 'pods' is command-backed and unforced — "
-                     + "each pull re-runs 'git ls-files'; snapshot one run: let pods = git ls-files |> Seq.freeze")
+                     + "each pull re-runs 'git ls-files'; snapshot one run: let pods = git ls-files |> Seq.toList")
                     "the exact sentence: the hazard, the command, the repair"
             | other -> failtest $"expected one warning, got {other |> List.map (fun d -> d.Message)}"
         }
@@ -6544,10 +6544,10 @@ let reenumWarningTests =
         test "a single enumerating use is silent" {
             silent [ "let pods = git ls-files"; "pods |> Seq.iter print" ] "single use"
         }
-        test "the recognized-forced set: a Seq.freeze tail is silent" {
+        test "the recognized-forced set: a Seq.toList tail is silent" {
             silent
                 [
-                    "let pods = git ls-files |> Seq.freeze"
+                    "let pods = git ls-files |> Seq.toList"
                     "print $\"{pods |> Seq.length}\""
                     "pods |> Seq.iter print"
                 ]
@@ -6555,7 +6555,7 @@ let reenumWarningTests =
 
             silent
                 [
-                    "let pods = Seq.freeze $(git ls-files)"
+                    "let pods = Seq.toList $(git ls-files)"
                     "print $\"{pods |> Seq.length}\""
                     "pods |> Seq.iter print"
                 ]
@@ -6636,7 +6636,7 @@ let reenumWarningTests =
                 Expect.equal
                     d.Message
                     ("possible re-enumeration: 'pods' (through 'count') is command-backed and unforced — "
-                     + "each pull re-runs 'git ls-files'; snapshot one run: let pods = git ls-files |> Seq.freeze")
+                     + "each pull re-runs 'git ls-files'; snapshot one run: let pods = git ls-files |> Seq.toList")
                     "the exact sentence"
             | other -> failtest $"expected one warning, got {other |> List.map (fun d -> d.Message)}"
 
@@ -6709,7 +6709,7 @@ let reenumWarningTests =
             silent
                 [
                     "let pods = git ls-files"
-                    "let named = pods |> Seq.where (Str.contains \"a\") |> Seq.freeze"
+                    "let named = pods |> Seq.where (Str.contains \"a\") |> Seq.toList"
                     "print $\"{named |> Seq.length}\""
                     "named |> Seq.iter print"
                 ]
@@ -6731,7 +6731,7 @@ let reenumWarningTests =
 
                 Expect.stringContains
                     d.Message
-                    "add '|> Seq.freeze' at the binding"
+                    "add '|> Seq.toList' at the binding"
                     "no clean one-line source — the generic repair"
             | other -> failtest $"expected one warning, got {other |> List.map (fun d -> d.Message)}"
         }
@@ -9061,6 +9061,6 @@ let valueRendererTests =
                 Weir.Eval.echoShown true (Some 2) (VSeq(Seq.initInfinite (fun i -> VInt(int64 i))))
 
             Expect.equal clipped "[0; 1; …]" "an unforced seq shows its cap"
-            Expect.equal tail " (first 2 of an unforced seq — Seq.freeze to echo everything)" "and the footer names it"
+            Expect.equal tail " (first 2 of an unforced seq — Seq.toList to echo everything)" "and the footer names it"
         }
     ]

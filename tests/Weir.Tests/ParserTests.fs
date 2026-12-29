@@ -261,7 +261,7 @@ let session3Tests =
 
             try
                 expectValue
-                    "let p = [pwd] |> freeze in let d = cd \"/tmp\" in p |> take 1"
+                    "let p = [pwd] |> toList in let d = cd \"/tmp\" in p |> take 1"
                     (VSeq [ VStr(System.IO.Directory.GetCurrentDirectory()) ])
             finally
                 Weir.Session.setCwd (System.IO.Directory.GetCurrentDirectory())
@@ -273,7 +273,7 @@ let session3Tests =
 
             try
                 runReal
-                    $"let s = $(sh -c \"echo x >> {marker}; echo line\") |> freeze in let a = s |> take 1 in let b = s |> take 1 in b"
+                    $"let s = $(sh -c \"echo x >> {marker}; echo line\") |> toList in let a = s |> take 1 in let b = s |> take 1 in b"
                 |> forceSeq
                 |> ignore
 
@@ -283,7 +283,7 @@ let session3Tests =
 
                 let r =
                     runReal
-                        $"let s = $(sh -c \"echo x >> {marker}; echo line\") in let a = s |> take 1 |> freeze in let b = s |> take 1 |> freeze in b"
+                        $"let s = $(sh -c \"echo x >> {marker}; echo line\") in let a = s |> take 1 |> toList in let b = s |> take 1 |> toList in b"
 
                 r |> forceSeq |> ignore
                 Expect.equal (File.ReadAllLines marker |> Array.length) 2 "two spawns without upfront freeze"
@@ -291,7 +291,7 @@ let session3Tests =
                 if File.Exists marker then
                     File.Delete marker
         }
-        test "freeze is polymorphic" { expectValue "[1; 2] |> freeze |> sum" (VInt 3) }
+        test "freeze is polymorphic" { expectValue "[1; 2] |> toList |> sum" (VInt 3) }
         test "head extracts the element" {
             expectValue "[1; 2] |> head" (VInt 1)
             expectValue "ls |> map _.name |> head" (VStr "a.txt")
@@ -2294,7 +2294,7 @@ let planApplyTests =
                 "        ls"
                 "let names ="
                 $"    within cd \"{dirB}\""
-                "        rows |> Seq.map (fun r -> r.name) |> Seq.freeze"
+                "        rows |> Seq.map (fun r -> r.name) |> Seq.toList"
                 "let joined = Str.join \",\" names"
                 "if not (Str.contains \"Aonly.txt\" joined) then fail \"ls lost A\""
                 "if Str.contains \"Bonly.txt\" joined then fail \"ls rebound to the force-time cwd B\""
@@ -2304,7 +2304,7 @@ let planApplyTests =
                 "        Path.glob \"*\""
                 "let gnames ="
                 $"    within cd \"{dirB}\""
-                "        g |> Seq.freeze"
+                "        g |> Seq.toList"
                 "let gjoined = Str.join \",\" gnames"
                 "if not (Str.contains \"Aonly.txt\" gjoined) then fail \"glob lost A\""
                 "if Str.contains \"Bonly.txt\" gjoined then fail \"glob rebound to B\""
@@ -2341,9 +2341,9 @@ let planApplyTests =
                 "if Str.join \",\" rows <> \"Bonly.txt\" then fail $\"ls: {Str.join \",\" rows}\""
                 "if Str.join \",\" g <> \"Bonly.txt\" then fail $\"glob: {Str.join \",\" g}\""
                 "if Str.join \",\" c <> \"Bonly.txt\" then fail $\"cmd: {Str.join \",\" c}\""
-                "let late = within env [Env.pair \"AMBW\" \"late\"] (v |> Seq.freeze)"
+                "let late = within env [Env.pair \"AMBW\" \"late\"] (v |> Seq.toList)"
                 "if Str.join \",\" late <> \"late\" then fail $\"env: {Str.join \",\" late}\""
-                "let elate = within env [Env.pair \"AMBW\" \"late\"] (ev |> Seq.freeze)"
+                "let elate = within env [Env.pair \"AMBW\" \"late\"] (ev |> Seq.toList)"
                 "if Str.join \",\" elate <> \"late\" then fail $\"Env.vars: {Str.join \",\" elate}\""
                 "if Str.join \",\" s <> \"in\" then fail $\"within env lost: {Str.join \",\" s}\""
                 "print \"ok\""
@@ -3385,7 +3385,7 @@ let withinEnvPairsTests =
             expectValue "Env.get \"WEIR_T_OVL\"" (VUnion("None", None))
 
             expectValue
-                $"within env {pin} Env.vars |> Seq.where (fun v -> v.name == \"WEIR_T_OVL\") |> Seq.map _.value |> Seq.freeze"
+                $"within env {pin} Env.vars |> Seq.where (fun v -> v.name == \"WEIR_T_OVL\") |> Seq.map _.value |> Seq.toList"
                 (VSeq [ VStr "bar" ])
 
             // forced after the scope exits: the eval site's overlay applies
@@ -4579,7 +4579,7 @@ let depthGuardTests =
     testList "Depth guard" [
         test "legitimate nesting is untouched (corpus max is ~11)" {
             expectValue (nestDeep "(" ")" 100 + " + 0") (VInt 1L)
-            expectValue "[[[1]]] |> Seq.take 1 |> Seq.freeze |> Seq.length" (VInt 1L)
+            expectValue "[[[1]]] |> Seq.take 1 |> Seq.toList |> Seq.length" (VInt 1L)
         }
         test "at-ceiling parens: parse or a located diagnostic, never a crash (limit 500, stack-probed)" {
             // capacity between the stack probe's floor and the counted
@@ -4822,7 +4822,7 @@ let depthGuardTests =
                     "let f xs = git add $@xs 'a b' \"c\" (Path.combine x \"d\") ~/e -- ."
                     "let f x = if git diff --quiet $x | succeeds then git commit -m wip else print \"clean\""
                     "let f x = match x with | Some b -> git checkout $b | None -> git status"
-                    "let f x = git log $x |> Seq.map Str.trim |> Seq.freeze"
+                    "let f x = git log $x |> Seq.map Str.trim |> Seq.toList"
                     "let f x = git log | grep $x | wc -l | line"
                     "let f xs = xs | grep a | complete"
                     "let f e = $(git log | line) + $e(git status | text)"
@@ -6462,7 +6462,7 @@ let childEnvTests =
             System.IO.File.WriteAllLines(f, [ "A=1"; "B='sq val'"; "C=\"dq\" # note"; "# comment"; ""; "D=" ])
 
             let got =
-                run ("Env.fromFile \"" + f + "\" |> Seq.map (fun e -> e.value) |> Seq.freeze")
+                run ("Env.fromFile \"" + f + "\" |> Seq.map (fun e -> e.value) |> Seq.toList")
                 |> forceSeq
 
             Expect.equal got [ VStr "1"; VStr "sq val"; VStr "dq"; VStr "" ] ""
@@ -6486,7 +6486,7 @@ let childEnvTests =
                     + f
                     + "\" in let _ = File.delete \""
                     + f
-                    + "\" in e |> Seq.map _.value |> Seq.freeze"
+                    + "\" in e |> Seq.map _.value |> Seq.toList"
                 )
                 |> forceSeq
 
@@ -7247,7 +7247,7 @@ let siblingSentinelTests =
             // the filter drops only marked labels — the seq< > slot's
             // designed expectation (and the escape teaching) still reach
             // the user through the cleaned dump
-            let ds = diags [ "let x = [\"[]\"] |> from json seq<int>" ]
+            let ds = diags [ "let x = [\"[]\"] |> from json list<int>" ]
 
             // the slot's teaching is a fatal now [D:adapter-slot-teach]
             Expect.isTrue
@@ -11140,7 +11140,7 @@ let runsCommandReifierTests =
                 "`| line` runs the command now — drop the reifier to keep it lazy, or wrap it in a function"
 
             refused [ "let _h = echo $(git rev-parse HEAD | line)" ] "`| line` runs the command now"
-            refused [ "let _h = git log |> Seq.freeze" ] "passed to `Seq.freeze`"
+            refused [ "let _h = git log |> Seq.toList" ] "passed to `Seq.toList`"
             refused [ "let _h = git status | or echo x" ] "`| and`/`| or` runs the commands now"
             // forcing a lazy binding runs its command just the same
             refused

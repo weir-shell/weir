@@ -278,7 +278,7 @@ let selected { id = id } =
 let judge { id = id; what = what; run = run } =
     let failing =
         within tmp d
-            let f = run d |> Seq.freeze |> try result
+            let f = run d |> Seq.toList |> try result
             f
 
     match failing with
@@ -288,13 +288,13 @@ let judge { id = id; what = what; run = run } =
 
 let verdicts =
     if toolsReady then
-        probes |> Seq.where selected |> Seq.map judge |> Seq.freeze
+        probes |> Seq.where selected |> Seq.map judge |> Seq.toList
     else
         ["instruments SKIP (timeout/sha256sum/mkfifo/truncate/yes missing) — every item stays OPEN"]
 
 verdicts |> Seq.iter print
 
-let open = verdicts |> Seq.where (fun l -> (l |> Str.contains " REPRODUCES") || (l |> Str.contains " SKIP")) |> Seq.freeze
+let open = verdicts |> Seq.where (fun l -> (l |> Str.contains " REPRODUCES") || (l |> Str.contains " SKIP")) |> Seq.toList
 let ok = verdicts |> Seq.where (fun l -> (l |> Str.startsWith "LA-") && (l |> Str.contains " OK")) |> Seq.length
 print ""
 print $"summary: {ok} probe(s) OK, {open |> Seq.length} line(s) keep the gate shut"

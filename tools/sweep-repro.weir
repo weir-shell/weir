@@ -97,7 +97,7 @@ let cleanRaise name r =
 let prints expected r = codeOf r == 0 && outOf r == expected
 
 let failing cases =
-    cases |> Seq.where (fun (_, ok) -> not ok) |> Seq.map fst |> Seq.freeze
+    cases |> Seq.where (fun (_, ok) -> not ok) |> Seq.map fst |> Seq.toList
 
 let isLink p =
     let st = File.stat p |> try
@@ -367,7 +367,7 @@ let b8 d =
         |> Seq.map (fun (i, v) ->
             let r = runAt d "30" (put d $"b8-{i}.weir" (b8Fixture v))
             ($"a: {v} into Option<string>", prints "None" r))
-        |> Seq.freeze
+        |> Seq.toList
     let file = "b8-required.weir"
     let rReq = runAt d "30" (put d file b8Required)
     let rRound = runAt d "30" (put d "b8-roundtrip.weir" b8Roundtrip)
@@ -745,7 +745,7 @@ let b25Fixture = <<<
         let r = { labels = [(k, "v")] } |> to yaml |> from yaml T |> try
         let ok =
             match r with
-            | Some b -> (b.labels |> Seq.map fst |> Seq.freeze |> Seq.tryExactlyOne) == Some k
+            | Some b -> (b.labels |> Seq.map fst |> Seq.toList |> Seq.tryExactlyOne) == Some k
             | None -> false
         print $"{name} {ok}"
 
@@ -800,12 +800,12 @@ let b26 d =
 
 let b27Interior = <<<
     type T = { a: int }
-    let xs = ["{\"a\": 1}"; ""; "{\"a\": 2}"; ""] |> from jsonl T |> Seq.freeze
+    let xs = ["{\"a\": 1}"; ""; "{\"a\": 2}"; ""] |> from jsonl T |> Seq.toList
     print $"{xs |> Seq.length}"
 
 let b27File = <<<
     type T = { a: int }
-    let xs = File.read "b27.jsonl" |> from jsonl T |> Seq.freeze
+    let xs = File.read "b27.jsonl" |> from jsonl T |> Seq.toList
     print $"{xs |> Seq.length}"
 
 let b27 d =
@@ -1145,7 +1145,7 @@ let ctlDirCopyPlain d =
     codeOf r == 0 && File.exists $"{w}/dst/sub/f"
 
 let ctlJsonlPlain d =
-    let src = ["type T = { a: int }"; """let xs = ["{\"a\": 1}"; "{\"a\": 2}"] |> from jsonl T |> Seq.freeze"""; """print $"{xs |> Seq.length}" """]
+    let src = ["type T = { a: int }"; """let xs = ["{\"a\": 1}"; "{\"a\": 2}"] |> from jsonl T |> Seq.toList"""; """print $"{xs |> Seq.length}" """]
     prints "2" (runAt d "30" (put d "c-jsonl.weir" src))
 
 let ctlEqMessage d =
@@ -1243,12 +1243,12 @@ within tmp d
         probes |> Seq.iter (runProbe vpath d)
 
     print ""
-    let verdicts = File.read vpath |> Seq.freeze
+    let verdicts = File.read vpath |> Seq.toList
     let open =
         verdicts
         |> Seq.where (fun l ->
             (l |> Str.contains "REPRODUCES") || (l |> Str.contains "CONTROL FAILED") || (l |> Str.contains "SKIP"))
-        |> Seq.freeze
+        |> Seq.toList
 
     let repro = verdicts |> Seq.where (fun l -> l |> Str.contains "REPRODUCES") |> Seq.length
     let ok = verdicts |> Seq.where (fun l -> (l |> Str.startsWith "B") && (l |> Str.contains " OK")) |> Seq.length

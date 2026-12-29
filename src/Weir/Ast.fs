@@ -1206,18 +1206,18 @@ let rec sexpr (e: Expr) : string =
     | EFrom(fmt, None, _, _) -> $"(from {fmt})"
     | EFrom(fmt, Some(FromName ty), false, true) -> $"(from {fmt} stream {ty})"
     | EFrom(fmt, Some(FromName ty), false, _) -> $"(from {fmt} {ty})"
-    | EFrom(fmt, Some(FromName ty), true, _) -> $"(from {fmt} seq<{ty}>)"
+    | EFrom(fmt, Some(FromName ty), true, _) -> $"(from {fmt} list<{ty}>)"
     | EFrom(fmt, Some(FromApp(n, args)), s, st) ->
         let shape = formatTy (TNamed(n, args))
 
         if st then $"(from {fmt} stream {shape})"
-        elif s then $"(from {fmt} seq<{shape}>)"
+        elif s then $"(from {fmt} list<{shape}>)"
         else $"(from {fmt} {shape})"
     | EFrom(fmt, Some(FromAnon fields), s, _) ->
         let shape = anonRecordName fields
 
         if s then
-            $"(from {fmt} seq<{shape}>)"
+            $"(from {fmt} list<{shape}>)"
         else
             $"(from {fmt} {shape})"
     | EFrom(fmt, Some(FromMap(k, inner)), _, _) ->

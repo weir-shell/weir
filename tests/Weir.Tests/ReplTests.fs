@@ -2448,7 +2448,7 @@ let completionTypeNameTests =
             Expect.isFalse (sug "x |> from json S" |> List.contains "ServerConfig") "a Duration field does not cross"
             Expect.isFalse (sug "x |> from json J" |> List.contains "Job") "nor does the user's"
             Expect.isFalse (sug "x |> from json Http" |> List.contains "HttpRequest") "an untagged union field does not"
-            Expect.equal (sug "x |> from json seq<Po") [ "Pod" ] "the seq wrap"
+            Expect.equal (sug "x |> from json list<Po") [ "Pod" ] "the seq wrap"
             Expect.equal (sug "x |> from toml Po") [ "Pod" ] "toml"
             Expect.equal (sug "x |> from table Po") [ "Pod" ] "table"
             Expect.contains (sug "x |> from yaml ") "stream" "yaml keeps its stream word"

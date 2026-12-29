@@ -62,15 +62,15 @@ let verdict f =
     | Some d -> Differs (f, d)
     | None -> Same f
 
-let files = File.read cli.corpus |> Seq.where Str.nonEmpty |> Seq.freeze
-let verdicts = files |> Seq.pmapWith cli.jobs verdict |> Seq.freeze
+let files = File.read cli.corpus |> Seq.where Str.nonEmpty |> Seq.toList
+let verdicts = files |> Seq.pmapWith cli.jobs verdict |> Seq.toList
 
 let bad =
     verdicts
     |> Seq.choose (function
         | Differs (f, d) -> Some $"{f}: {d}"
         | Same _ -> None)
-    |> Seq.freeze
+    |> Seq.toList
 
 bad |> Seq.iter printerr
 print $"parity: {files |> Seq.length} files, {bad |> Seq.length} differ"

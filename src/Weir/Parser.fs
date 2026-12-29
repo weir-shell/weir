@@ -6178,7 +6178,7 @@ let private typeNameDecl: Parser<string, unit> =
         | Some w when
             not (keywords.Contains w)
             && not (Char.IsUpper w[0])
-            && not (List.contains w [ "int"; "float"; "string"; "bool"; "unit"; "seq" ])
+            && not (List.contains w [ "int"; "float"; "string"; "bool"; "unit"; "seq"; "list" ])
             ->
             failFatally "type names must start with an uppercase letter"
         | _ -> ident

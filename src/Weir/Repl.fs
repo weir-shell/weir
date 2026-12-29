@@ -4810,7 +4810,7 @@ let private inferNameRefusal (name: string) : string option =
         let inner = wrapped.Groups[1].Value
 
         Some
-            $"#infer: 'as' names the type to define, and that is one row's — write 'as {inner}'. For an array or jsonl sample the value then reads as 'seq<{inner}>'"
+            $"#infer: 'as' names the type to define, and that is one row's — write 'as {inner}'. An array sample then reads as 'list<{inner}>', a jsonl one as 'seq<{inner}>'"
     elif name <> "_" && (name = "" || not (Char.IsUpper name[0])) then
         Some $"#infer: the type name '{name}' must start with an uppercase letter ('_' auto-names)"
     elif
@@ -4889,7 +4889,7 @@ let private inferLetDirective (state: State) (rest: string) : State =
 
                                 let spelling =
                                     match fmt, node with
-                                    | (Infer.Json | Infer.Yaml), Infer.IArr _ -> $"seq<{name}>"
+                                    | (Infer.Json | Infer.Yaml), Infer.IArr _ -> $"list<{name}>"
                                     | _ -> name
 
                                 decls, notes, spelling)
