@@ -292,7 +292,7 @@ What that means depends on where the `let` is:
   is allowed; the eager forms, and passing the command to a function,
   are refused.
 
-[Types: seq](reference/types.md#seq) has the reference version.
+[Types: seq](reference/types.md#list-and-seq) has the reference version.
 
 ### Indexing and slicing
 
