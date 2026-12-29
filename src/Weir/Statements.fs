@@ -852,9 +852,9 @@ let private renameTy (m: System.Collections.Generic.IReadOnlyDictionary<string, 
             let a' = go a
             let b' = go b
             if same a' a && same b' b then ty else TFun(a', b')
-        | TSeq t ->
+        | TSeqK(t, k) ->
             let t' = go t
-            if same t' t then ty else TSeq t'
+            if same t' t then ty else TSeqK(t', k)
         | TTuple ts ->
             let ts' = goList ts
             if same ts' ts then ty else TTuple ts'

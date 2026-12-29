@@ -11016,7 +11016,7 @@ let inheritsStdout (te: Check.TypedExpr) : bool =
     match te.Kind with
     | Check.TECmd _
     // a statement chain's tail inherits too [D:armed-inherit]
-    | Check.TEPipe(_, { Kind = Check.TECmd _ }) -> not System.Console.IsOutputRedirected && te.Ty = TSeq TStr
+    | Check.TEPipe(_, { Kind = Check.TECmd _ }) -> not System.Console.IsOutputRedirected && isSeqOf TStr te.Ty
     | _ -> false
 
 let inheritCommandStatement (env: Env) (te: Check.TypedExpr) : unit =

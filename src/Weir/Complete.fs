@@ -1099,7 +1099,9 @@ let private envSigilNames (word: string) : string list =
 let private splicePool (env: TypeEnv) (sigil: string) (word: string) : string list =
     let admits (ty: Ty) =
         if sigil = "$@" then
-            ty = TSeq TStr
+            (match ty with
+             | TSeq TStr -> true
+             | _ -> false)
         else
             Weir.Check.argvSpliceable ty
 
@@ -2119,7 +2121,7 @@ let rec private patBinderTy (env: TypeEnv) (head: string) (pat: Weir.Ast.Pattern
                     match t with
                     | TVar v -> Map.tryFind v m |> Option.defaultValue t
                     | TFun(a, b) -> TFun(go a, go b)
-                    | TSeq e -> TSeq(go e)
+                    | TSeqK(e, k) -> TSeqK(go e, k)
                     | TTuple ts -> TTuple(ts |> List.map go)
                     | TNamed(n, a) -> TNamed(n, a |> List.map go)
                     | t -> t

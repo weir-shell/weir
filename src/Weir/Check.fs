@@ -486,7 +486,7 @@ let rec canonTyKeeping (self: string) (env: TypeEnv) (span: Span) (ty: Ty) : Res
 
     match ty with
     | TFun(a, b) -> all [ a; b ] |> Result.map (fun ts -> TFun(ts[0], ts[1]))
-    | TSeq t -> canonTy env span t |> Result.map TSeq
+    | TSeqK(t, k) -> canonTy env span t |> Result.map (fun t' -> TSeqK(t', k))
     | TTuple ts -> all ts |> Result.map TTuple
     | TRowVar(r, fs) -> fieldsOf fs |> Result.map (fun fs' -> TRowVar(r, fs'))
     | TNamed(n, []) when n.StartsWith "{|" ->
@@ -574,7 +574,7 @@ let substParams (ps: string list) (args: Ty list) (ty: Ty) : Ty =
         match ty with
         | TVar v -> Map.tryFind v m |> Option.defaultValue ty
         | TFun(a, b) -> TFun(go a, go b)
-        | TSeq t -> TSeq(go t)
+        | TSeqK(t, k) -> TSeqK(go t, k)
         | TTuple ts -> TTuple(ts |> List.map go)
         | TNamed(n, targs) -> TNamed(n, targs |> List.map go)
         | TRowVar(r, fields) -> TRowVar(r, fields |> List.map (fun (f, t) -> f, go t))
@@ -821,9 +821,10 @@ let rec private finalGo (ctx: Ctx) (seen: Set<string>) (ty: Ty) : Ty =
         let a' = finalGo ctx seen a
         let b' = finalGo ctx seen b
         if same a' a && same b' b then t else TFun(a', b')
-    | TSeq e as t ->
+    | TSeqK(e, k) as t ->
         let e' = finalGo ctx seen e
-        if same e' e then t else TSeq e'
+        let k' = finalGo ctx seen k
+        if same e' e && same k' k then t else TSeqK(e', k')
     | TTuple ts as t ->
         let ts' = finalGoList ctx seen ts
         if same ts' ts then t else TTuple ts'
@@ -1094,7 +1095,11 @@ let rec private hasRowVar (ty: Ty) : bool =
 
 let private instantiate (ctx: Ctx) (span: Span) (sch: Scheme) : Ty =
     if Set.isEmpty sch.Forall then
-        sch.Ty
+        // SPIKE [list-kind]: a value known to be data is usable at any
+        // kind — each read of it takes a fresh born-data variable
+        match resolve ctx sch.Ty with
+        | TSeqK(e, k) when resolve ctx k = kData -> TSeqK(e, TVar(freshName ctx "d!"))
+        | _ -> sch.Ty
     else
         let rows = if hasRowVar sch.Ty then rowNames sch.Ty else Set.empty
 
@@ -1107,6 +1112,8 @@ let private instantiate (ctx: Ctx) (span: Span) (sch: Scheme) : Ty =
                 // [PLAN-diagnostics-arc B6]
                 let stem =
                     if v.StartsWith "__hole" then "__hole"
+                    elif v.StartsWith "d!" then "d!"
+                    elif v.StartsWith "k!" then "k!"
                     elif rows.Contains v then "r"
                     else "a"
 
@@ -1137,9 +1144,10 @@ let private instantiate (ctx: Ctx) (span: Span) (sch: Scheme) : Ty =
                 let a' = rename a
                 let b' = rename b
                 if same a' a && same b' b then ty else TFun(a', b')
-            | TSeq t ->
+            | TSeqK(t, k) ->
                 let t' = rename t
-                if same t' t then ty else TSeq t'
+                let k' = rename k
+                if same t' t && same k' k then ty else TSeqK(t', k')
             | TTuple ts ->
                 let ts' = mapShared rename ts
                 if same ts' ts then ty else TTuple ts'
@@ -1475,7 +1483,22 @@ let rec private bind (ctx: Ctx) (env: TypeEnv) (span: Span) (expected: Ty) (actu
     | (TRowVar _ as rv), t
     | t, (TRowVar _ as rv) -> err span $"expected {formatTy (finalTy ctx rv)}, got {formatTy (finalTy ctx t)}"
     | TFun(e1, e2), TFun(a1, a2) -> bind ctx env span e1 a1 |> Result.bind (fun () -> bind ctx env span e2 a2)
-    | TSeq e, TSeq a -> bind ctx env span e a
+    | TSeqK(e, ek), TSeqK(a, ak) ->
+        bind ctx env span e a
+        |> Result.bind (fun () ->
+            // SPIKE [list-kind]: a born-data variable is the bottom — it
+            // takes the other side; data against lazy is the one refusal
+            match resolve ctx ek, resolve ctx ak with
+            | x, y when x = y -> Ok()
+            | (TVar d as dv), TVar v
+            | TVar v, (TVar d as dv) when d.StartsWith "d!" && not (v.StartsWith "d!") ->
+                ctx.Subst[v] <- dv
+                Ok()
+            | TVar v, other
+            | other, TVar v ->
+                ctx.Subst[v] <- other
+                Ok()
+            | _ -> mismatch span (finalTy ctx expected) (finalTy ctx actual))
     | TTuple es, TTuple asx when List.length es = List.length asx ->
         allOk (List.zip es asx) (fun (x, y) -> bind ctx env span x y)
     | e, a -> mismatch span (finalTy ctx e) (finalTy ctx a)
@@ -2328,7 +2351,7 @@ let private wireMono (ctx: Ctx) (env: TypeEnv) (ty: Ty) : Ty * TypeEnv =
 
     let rec go (depth: int) (ty: Ty) =
         match resolve ctx ty with
-        | TSeq t -> TSeq(go depth t)
+        | TSeqK(t, k) -> TSeqK(go depth t, k)
         | TTuple ts -> TTuple(ts |> List.map (go depth))
         | TNamed(n, (_ :: _ as args)) as t ->
             let args = args |> List.map (go depth)
@@ -4651,7 +4674,7 @@ let rec private validatedChain (env: TypeEnv) (ty: Ty) (ids: string list) (last:
 let private flatFieldInner (fty: Ty) =
     match fty with
     | TNamed("Option", [ t ]) -> t, (fun b -> TNamed("Option", [ b ]))
-    | TSeq t -> t, TSeq
+    | TSeqK(t, k) -> t, (fun b -> TSeqK(b, k))
     | t -> t, id
 
 /// a flat boundary refuses a validated field over an optional payload
@@ -7886,7 +7909,7 @@ let rec private infer (ctx: Ctx) (env: TypeEnv) (expr: Expr) : Result<TypedExpr,
             | [] ->
                 return {
                     Kind = TEList []
-                    Ty = TSeq(TVar(freshName ctx "a"))
+                    Ty = TSeqK(TVar(freshName ctx "a"), TVar(freshName ctx "d!"))
                     Span = expr.Span
                 }
             | head :: rest ->
@@ -7896,7 +7919,7 @@ let rec private infer (ctx: Ctx) (env: TypeEnv) (expr: Expr) : Result<TypedExpr,
 
                 return {
                     Kind = TEList(thead :: trest)
-                    Ty = TSeq thead.Ty
+                    Ty = TSeqK(thead.Ty, TVar(freshName ctx "d!"))
                     Span = expr.Span
                 }
         }
@@ -8133,7 +8156,7 @@ and private annotated
                 ctx.AnnotVars[v] <- fresh
                 fresh
         | TFun(a, b) -> TFun(inst a, inst b)
-        | TSeq t -> TSeq(inst t)
+        | TSeqK(t, k) -> TSeqK(inst t, k)
         | TTuple ts -> TTuple(List.map inst ts)
         | TNamed(n, args) -> TNamed(n, List.map inst args)
         | t -> t
@@ -10491,7 +10514,7 @@ let private typecheckAgainstSigCore (env: TypeEnv) (sigTy: Ty) (expr: Expr) : Re
         match t with
         | TVar v -> Map.tryFind v instMap |> Option.defaultValue t
         | TFun(a, b) -> TFun(inst a, inst b)
-        | TSeq t -> TSeq(inst t)
+        | TSeqK(t, k) -> TSeqK(inst t, k)
         | TTuple ts -> TTuple(List.map inst ts)
         | TNamed(n, args) -> TNamed(n, List.map inst args)
         | t -> t

@@ -3608,14 +3608,15 @@ do
         | _ -> null)
 
 let private seqMembers: (string * Ty * Value) list = [
-    "map", TFun(TFun(tA, tB), TFun(TSeq tA, TSeq tB)), mapImpl
-    "where", TFun(TFun(tA, TBool), TFun(TSeq tA, TSeq tA)), whereImpl
+    // SPIKE [list-kind]: the two kind-keeping transformers
+    "map", TFun(TFun(tA, tB), TFun(TSeqK(tA, TVar "k!"), TSeqK(tB, TVar "k!"))), mapImpl
+    "where", TFun(TFun(tA, TBool), TFun(TSeqK(tA, TVar "k!"), TSeqK(tA, TVar "k!"))), whereImpl
     "take", TFun(TInt, TFun(TSeq tA, TSeq tA)), truncateImpl
     "head", TFun(TSeq tA, tA), headImpl
     "exactlyOne", TFun(TSeq tA, tA), exactlyOneImpl
     "tryExactlyOne", TFun(TSeq tA, TNamed("Option", [ tA ])), tryExactlyOneImpl
     "sum", TFun(seqInt, TInt), sumImpl
-    "freeze", TFun(TSeq tA, TSeq tA), toListImpl
+    "freeze", TFun(TSeq tA, TSeqK(tA, TVar "d!")), toListImpl
     "tryHead", TFun(TSeq tA, TNamed("Option", [ tA ])), tryHeadImpl
     "tryFind", TFun(TFun(tA, TBool), TFun(TSeq tA, TNamed("Option", [ tA ]))), tryFindImpl
     "isEmpty", TFun(TSeq tA, TBool), isEmptyImpl
@@ -11658,10 +11659,18 @@ let private seqSchemeOverrides: (string * Scheme) list = [
     "except", eqExcept
 ]
 
+// SPIKE [list-kind]: a hand-written scheme opens its parameters too
+let private openScheme (sch: Scheme) : Scheme =
+    let ty = kindOpenParams sch.Ty
+
+    { sch with
+        Ty = ty
+        Forall = sch.Forall + (tyVarsOf ty |> Set.filter isKindVar) }
+
 let typeEnv: TypeEnv = {
     Values =
         entries @ internalAliases
-        |> List.map (fun (n, ty, _) -> n, generalize ty)
+        |> List.map (fun (n, ty, _) -> n, generalize (kindOpenParams ty))
         |> Map.ofList
         // FileKind's constructors [D:filerow] — values like any user
         // union's cases, not bare members (no alias machinery)
@@ -11674,7 +11683,9 @@ let typeEnv: TypeEnv = {
             |> List.fold (fun acc (c, _) -> Map.add c (generalize (TNamed(logLevelDef.Name, []))) acc) vs
         |> fun vs ->
             seqSchemeOverrides
-            |> List.fold (fun acc (n, sch) -> (if bareAliases.Contains n then Map.add n sch acc else acc)) vs
+            |> List.fold
+                (fun acc (n, sch) -> (if bareAliases.Contains n then Map.add n (openScheme sch) acc else acc))
+                vs
         |> Map.add "print" Check.printScheme
         |> Map.add "printerr" Check.printScheme
         // the arming desugar's un-shadowable print [D:desugar-capture]
@@ -11682,11 +11693,14 @@ let typeEnv: TypeEnv = {
         |> Map.add "show" Check.showScheme
     Modules =
         moduleTable
-        |> List.map (fun (m, members) -> m, members |> List.map (fun (n, ty, _) -> n, generalize ty) |> Map.ofList)
+        |> List.map (fun (m, members) ->
+            m, members |> List.map (fun (n, ty, _) -> n, generalize (kindOpenParams ty)) |> Map.ofList)
         |> Map.ofList
         |> Map.change
             "Seq"
-            (Option.map (fun ms -> seqSchemeOverrides |> List.fold (fun acc (n, sch) -> Map.add n sch acc) ms))
+            (Option.map (fun ms ->
+                seqSchemeOverrides
+                |> List.fold (fun acc (n, sch) -> Map.add n (openScheme sch) acc) ms))
         // every key slot demands equality [D:map-keys] — the class `==`
         // uses, so a float key refuses as `==` on floats does
         |> Map.change

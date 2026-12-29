@@ -5926,6 +5926,8 @@ tySynRef.Value <-
                         | None -> preturn TInt)
                 | w when scalarTypes.ContainsKey w -> ws >>% scalarTypes[w]
                 | "seq" -> ws >>. between (str_ws "<") (str_ws ">") tySyn |>> TSeq
+                // SPIKE [list-kind]
+                | "list" -> ws >>. between (str_ws "<") (str_ws ">") tySyn |>> (fun t -> TSeqK(t, kData))
                 | w when keywords.Contains w -> fail (keywordMsg w)
                 | w ->
                     // a qualified type name (`M.Spec`) names module M's

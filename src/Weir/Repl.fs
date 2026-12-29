@@ -3328,7 +3328,7 @@ let private ttyPresentation (cap: int option) (ty: Ty) ev =
     // zero body lines, the reason rides the footer
     elif Eval.echoBinary cap ev then
         Some([], Some "binary output — the echo refuses a terminal; redirect to a file, or print deliberately")
-    elif ty = TSeq TStr then
+    elif isSeqOf TStr ty then
         Eval.echoLines cap ev
     else
         Eval.echoTable cap (termWidth ()) ev
@@ -4585,7 +4585,7 @@ let private evalSource (state: State) (source: string) : Result<string list, str
         match teOpt with
         | None -> Error "#infer: the source must be an expression that produces seq<string>"
         | Some te ->
-            if te.Ty <> TSeq TStr then
+            if not (isSeqOf TStr te.Ty) then
                 // the streamed-`it` misuse teach rides here too
                 // [D:repl-it]: `#infer it from yaml` after a streamed
                 // command reads a unit `it` — append the capture repair
