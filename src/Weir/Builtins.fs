@@ -5816,12 +5816,13 @@ let private logWithMember (level: int) (code: string) (label: string) : Value =
 
 // ---- the Debug module [D:debug-aids] ---------------------------------------
 // peek shows a value on stderr with where it was written and hands it on;
-// a seq is cached first, so the look takes nothing from whoever reads next
+// a seq is cached first, so the look takes nothing from whoever reads
+// next — a list is handed on as it is [D:list-type]
 let private debugPeekImpl: Value =
     VBuiltin(fun v ->
         let v =
             match v with
-            | VSeq items -> VSeq(Seq.cache items)
+            | VSeq items when not (isMaterialized items) -> VSeq(Seq.cache items)
             | v -> v
 
         let at =

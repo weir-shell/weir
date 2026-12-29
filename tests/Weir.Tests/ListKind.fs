@@ -175,6 +175,25 @@ let listKindTests =
             expectValue "[1..200000] |> Seq.fold (fun acc i -> Seq.append acc [i]) [] |> Seq.length" (VInt 200000L)
             expectValue "show ([1..3] |> Seq.toList)" (VStr "[1; 2; 3]")
         }
+        test "a list stays in memory through what hands it on: a peek, a cons arm's rest, a slice" {
+            let inMemory (input: string) =
+                match run input with
+                | VSeq items -> ListView.InMemory items
+                | v -> failtest $"{input}: not a sequence: {v}"
+
+            for input in
+                [
+                    "[1; 2; 3] |> Seq.map (fun n -> n * 2) |> Debug.peek"
+                    "match [1; 2; 3] with | _ :: rest -> rest | [] -> []"
+                    "match [1; 2; 3] |> Seq.toList with | _ :: rest -> rest | [] -> []"
+                    "[1; 2; 3][1..]"
+                    "[1..9][2..4]"
+                    "Seq.append [1] [2]"
+                ] do
+                Expect.isTrue (inMemory input) input
+
+            Expect.isFalse (inMemory "Seq.range 1 1 3 |> Seq.map (fun n -> n * 2)") "a seq stays lazy"
+        }
         test "the adapter slot says list; the materializer's earlier names teach its own" {
             Expect.equal
                 (ty "[\"[]\"] |> from json list<{| a: int |}>")
