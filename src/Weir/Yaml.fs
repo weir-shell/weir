@@ -419,26 +419,16 @@ let private markPlainKey (key: string) = plainKeys.AddOrUpdate(key, null)
 
 // a block read from a document remembers how far right of its owner it
 // sat [D:yaml-layout]: a key's value counts columns from the key, a
-// sequence item's content from its dash — by node identity, weakly, as
-// a plain key's spelling is
-let private blockOffsets =
-    System.Runtime.CompilerServices.ConditionalWeakTable<Node, obj>()
+// sequence item's content from its dash. Collected per parse, by node
+// identity, and only for a reader that keeps the nodes
+type Places = System.Collections.Generic.Dictionary<Node, int>
 
-let private sitsAt (offset: int) (node: Node) : Node =
-    match node with
-    | NSeq _
-    | NMap _
-    | NBlock _ -> blockOffsets.AddOrUpdate(node, box offset)
-    | NScalar _
-    | NNull _ -> ()
+let private sitsAt (places: Places option) (offset: int) (node: Node) : Node =
+    match places, node with
+    | Some table, (NSeq _ | NMap _ | NBlock _) -> table[node] <- offset
+    | _ -> ()
 
     node
-
-/// the columns a block read from a document sat right of its key or dash
-let blockOffset (node: Node) : int option =
-    match blockOffsets.TryGetValue node with
-    | true, o -> Some(unbox<int> o)
-    | _ -> None
 
 let private isQuotedKey (line: string) =
     let t = line.TrimStart yamlWs
@@ -601,6 +591,7 @@ let blockHeader (rest: string) : Result<bool, string> option =
 /// none; interior blanks become newlines; more-indented lines keep
 /// their extra indentation.
 let private blockScalar
+    (places: Places option)
     (raw: (int * string)[])
     (headerNo: int)
     (parentIndent: int)
@@ -664,7 +655,7 @@ let private blockScalar
 
             Ok(
                 NBlock((if keep then body + "\n" else body), headerNo)
-                |> sitsAt (cIndent - parentIndent)
+                |> sitsAt places (cIndent - parentIndent)
             )
 
 /// The last content line's number, for the extent-consistency guard
@@ -713,6 +704,7 @@ let private opensFlow (b: string) = b.StartsWith "{" || b.StartsWith "["
 // [D:block-scalars], because inside a block those dropped lines are bytes.
 // `depth` counts the mapping/sequence nesting level [D:yaml-depth].
 let rec private parseBlock
+    (places: Places option)
     (rawSrc: (int * string)[])
     (lines: (int * string)[])
     (start: int)
@@ -744,7 +736,7 @@ let rec private parseBlock
             | Some(n2, _) ->
                 Error
                     $"line {n2}: this line is inside the block scalar's extent but outside its content (a dedented line above it ended the block)"
-            | None -> blockScalar rawSrc no parentIndent keep indicator
+            | None -> blockScalar places rawSrc no parentIndent keep indicator
 
         // a quoted value whose closing quote sits on a later line
         // [D:quoted-fold]: the continuation lines belong to the scalar and
@@ -868,7 +860,7 @@ let rec private parseBlock
                                             else
                                                 indent + 2
 
-                                        parseBlock rawSrc lines (i + 1) j col (depth + 1)
+                                        parseBlock places rawSrc lines (i + 1) j col (depth + 1)
                                     else
                                         let inlineT = inline'.TrimStart(yamlWs)
 
@@ -878,8 +870,8 @@ let rec private parseBlock
                                                     [| no, String.replicate col " " + inlineT |]
                                                     lines[i + 1 .. j - 1]
 
-                                            parseBlock rawSrc shifted 0 shifted.Length col (depth + 1)
-                                            |> Result.map (sitsAt (col - indent))
+                                            parseBlock places rawSrc shifted 0 shifted.Length col (depth + 1)
+                                            |> Result.map (sitsAt places (col - indent))
 
                                         match (if j = i + 1 then emptyFlow no inline' else None) with
                                         | Some node ->
@@ -993,14 +985,14 @@ let rec private parseBlock
                                             | None ->
 
                                                 if seqValue then
-                                                    parseBlock rawSrc lines (i + 1) jSeq indent (depth + 1)
-                                                    |> Result.map (sitsAt 0)
+                                                    parseBlock places rawSrc lines (i + 1) jSeq indent (depth + 1)
+                                                    |> Result.map (sitsAt places 0)
                                                 elif rest.Trim yamlWs = "" then
                                                     if j > i + 1 then
                                                         let col = indentOf (snd lines[i + 1])
 
-                                                        parseBlock rawSrc lines (i + 1) j col (depth + 1)
-                                                        |> Result.map (sitsAt (col - indent))
+                                                        parseBlock places rawSrc lines (i + 1) j col (depth + 1)
+                                                        |> Result.map (sitsAt places (col - indent))
                                                     else
                                                         Ok(NNull no)
                                                 else
@@ -1036,7 +1028,7 @@ let rec private parseBlock
 
 /// Parse numbered raw lines into documents (`---` separated, indent-0
 /// separators only; a leading `---` is allowed, a `...` ends a document)
-let private parseDocsRaw (numbered: (int * string) list) : Result<Node list, string> =
+let private parseDocsRaw (places: Places option) (numbered: (int * string) list) : Result<Node list, string> =
     let content =
         numbered
         |> List.filter (fun (no, raw) ->
@@ -1087,7 +1079,7 @@ let private parseDocsRaw (numbered: (int * string) list) : Result<Node list, str
                     else
                         let baseIndent = indentOf (snd d[0])
 
-                        match parseBlock rawArr d 0 d.Length baseIndent 0 with
+                        match parseBlock places rawArr d 0 d.Length baseIndent 0 with
                         | Error e -> Error e
                         | Ok node -> build (node :: acc) rest
 
@@ -1117,7 +1109,21 @@ let numberLines (elements: seq<string>) : (int * string) list =
 /// the parse's messages quote the document's keys and scalars
 /// [D:error-data-escape]: they render visibly, never drive the terminal
 let parseDocs (numbered: (int * string) list) : Result<Node list, string> =
-    parseDocsRaw numbered |> Result.mapError Weir.Types.quoteData
+    parseDocsRaw None numbered |> Result.mapError Weir.Types.quoteData
+
+/// `parseDocs`, with the columns each block sat right of its key or dash
+/// [D:yaml-layout]
+let parseDocsPlaced (numbered: (int * string) list) : Result<Node list * (Node -> int option), string> =
+    let places = Places(HashIdentity.Reference)
+
+    parseDocsRaw (Some places) numbered
+    |> Result.map (fun docs ->
+        docs,
+        fun node ->
+            match places.TryGetValue node with
+            | true, offset -> Some offset
+            | _ -> None)
+    |> Result.mapError Weir.Types.quoteData
 
 // ---- the render-side scalar law -------------------------------------------
 

@@ -8559,11 +8559,11 @@ let private yamlParseImpl: Value =
                     | v -> unreachable $"the checker rejects 'Yaml.parse' on non-string elements: {formatValue v}")
                 |> Yaml.numberLines
 
-            match Yaml.parseDocs numbered with
+            match Yaml.parseDocsPlaced numbered with
             | Error msg -> failwith $"Yaml.parse: {msg}"
-            | Ok [] -> failwith "Yaml.parse: empty input — expected one YAML document"
-            | Ok [ doc ] -> yamlNodeValue doc
-            | Ok docs ->
+            | Ok([], _) -> failwith "Yaml.parse: empty input — expected one YAML document"
+            | Ok([ doc ], placed) -> yamlNodeValue placed doc
+            | Ok(docs, _) ->
                 failwith
                     $"Yaml.parse: reads one document; this input has {List.length docs} documents — split on '---' and parse each"
         | v -> unreachable $"the checker rejects 'Yaml.parse' on {formatValue v}")

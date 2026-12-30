@@ -13343,6 +13343,15 @@ let yamlLayoutTests =
                  ])
                 "try and codec"
         }
+        test "a typed read's DNode field keeps its document's layout; the typed part is weir's [D:yaml-layout]" {
+            runs
+                ([
+                    "let src = [\"spec:\"; \"    volumes:\"; \"    -   name: v\"; \"kind: Pod\"]"
+                    "let got = src |> from yaml {| kind: string; spec: DNode |} |> to yaml"
+                 ]
+                 @ writes [ "kind: Pod"; "spec:"; "    volumes:"; "    -   name: v" ])
+                "a DNode field"
+        }
         test "a place that cannot hold where the node now stands is not kept [D:yaml-layout]" {
             runs
                 ([
