@@ -31,6 +31,7 @@ contexts:
         - include: "adapter-word"
         - include: "reifier"
         - include: "pub-type"
+        - include: "pub-let"
         - include: "keywords"
         - include: "reserved"
         - include: "bool"
@@ -70,6 +71,7 @@ contexts:
     - include: "adapter-word"
     - include: "reifier"
     - include: "pub-type"
+    - include: "pub-let"
     - include: "keywords"
     - include: "reserved"
     - include: "bool"
@@ -129,6 +131,10 @@ contexts:
 
   pub-type:
     - match: "\\bpub(?=[ \\t]+type\\b)"
+      scope: "keyword.control.weir"
+
+  pub-let:
+    - match: "\\bpub(?=[ \\t]+let\\b)"
       scope: "keyword.control.weir"
 
   reserved:

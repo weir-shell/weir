@@ -75,6 +75,9 @@
           "include": "#pub-type"
         },
         {
+          "include": "#pub-let"
+        },
+        {
           "include": "#keywords"
         },
         {
@@ -183,6 +186,9 @@
     },
     {
       "include": "#pub-type"
+    },
+    {
+      "include": "#pub-let"
     },
     {
       "include": "#keywords"
@@ -297,6 +303,11 @@
     "pub-type": {
       "comment": "`pub` exports a module's type [D:pub-types]: a word only directly before `type`, so it is no keyword anywhere else",
       "match": "\\bpub(?=[ \\t]+type\\b)",
+      "name": "keyword.control.weir"
+    },
+    "pub-let": {
+      "comment": "`pub let` exports a module's member [D:pub-let]: a word only directly before `let`, so it is no keyword anywhere else",
+      "match": "\\bpub(?=[ \\t]+let\\b)",
       "name": "keyword.control.weir"
     },
     "reserved": {

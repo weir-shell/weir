@@ -42,6 +42,10 @@ rules:
     # before `type`
     # rule: pub-type
     - statement: "\\bpub[ \\t]+type\\b"
+    # `pub let` exports a module's member [D:pub-let]: a word only
+    # directly before `let`
+    # rule: pub-let
+    - statement: "\\bpub[ \\t]+let\\b"
     # the within KIND is part of the form, not a name [D:within-kinds] —
     # micro paints the whole match, so within + kind share the statement
     # color (the richer engines give the kind its own capture)
