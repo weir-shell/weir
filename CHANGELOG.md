@@ -4,6 +4,17 @@
 
 ### Fixed
 
+- **A helper with no annotations takes a record's list wherever it
+  reads a seq.** "A list is accepted wherever a seq is" held for a
+  direct read and broke one function away: `let first c = match c.xs
+  with | x :: _ -> x | [] -> ""` was refused for a record whose `xs` is
+  a `list<string>` ("expected list<string>, got seq<string>"). The same
+  happened behind a splat after another word (`echo x $@c.xs`), every
+  `from` adapter but `jsonl`, `Seq.sum`, a field or case declared
+  `seq<T>`, an annotated lambda, and an `if` whose other branch is
+  lazy. A helper that only reads a field now reads the record's as a
+  direct access does. One that updates the record is checked as
+  before: a lazy seq is still not stored in a `list` field.
 - **A `pub let` parameter written `seq<T>` takes a list through a
   helper too.** A module member such as
   `pub let scan (files: seq<string>) : bool` took a list when called

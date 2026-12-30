@@ -1022,6 +1022,11 @@ let kindRank (v: string) : int =
     elif v.StartsWith "d!" then 1
     else 0
 
+/// a row an update writes through [D:row-read-open]: its fields meet a
+/// record's exactly. A row that only reads takes a record's list
+/// wherever it read a seq, as a read of the record itself would
+let isWrittenRow (r: string) : bool = r.StartsWith "w!"
+
 let isDataKind (k: Ty) : bool =
     match k with
     | TData -> true

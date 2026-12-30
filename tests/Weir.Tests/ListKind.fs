@@ -300,6 +300,99 @@ let listKindTests =
                     "'==' is not defined for seq<int>"
                     "and inside the member the written seq is never a list")
         }
+        test "a helper that only reads a record's field takes its list wherever it read a seq [D:row-read-open]" {
+            let decls = [
+                "type T = { n: int }"
+                "type Msg = { lines: seq<string> }"
+                "type Wrap = | Held of seq<string>"
+                "type R = { xs: list<string>; ns: list<int> }"
+                "let r = { xs = [\"a\"; \"b\"]; ns = [1; 2] }"
+            ]
+
+            for label, helper, reads in
+                [
+                    "Seq.sum", [ "let h c = Seq.sum c.ns" ], "print $\"{h r}\""
+                    "a splat after a word", [ "let h c = echo x $@c.xs | complete" ], "print $\"{(h r).exitCode}\""
+                    "a list pattern",
+                    [ "let h c ="; "    match c.xs with"; "    | x :: _ -> x"; "    | [] -> \"\"" ],
+                    "print (h r)"
+                    "an adapter's input", [ "let h c = c.xs |> from json T |> _.n" ], "print $\"{h r}\""
+                    "a builtin case's payload",
+                    [
+                        "let h c = Http.send { Http.post \"http://127.0.0.1:1/x\" with body = Lines c.xs }"
+                    ],
+                    "print $\"{(h r).status}\""
+                    "a field declared seq", [ "let h c = { lines = c.xs }" ], "print $\"{(h r).lines |> Seq.length}\""
+                    "a case declared seq", [ "let h c = Held c.xs" ], "print $\"{h r}\""
+                    "an annotated lambda",
+                    [ "let h c = c.xs |> (fun (ys: seq<string>) -> Seq.length ys)" ],
+                    "print $\"{h r}\""
+                    "a branch that is lazy",
+                    [
+                        "let h c = (if Seq.isEmpty c.xs then Seq.range 0 1 2 |> Seq.map (fun n -> $\"{n}\") else c.xs) |> Seq.length"
+                    ],
+                    "print $\"{h r}\""
+                    "a pattern that reads the field",
+                    [
+                        "let h c ="
+                        "    match c with"
+                        "    | { xs = ys } -> ys |> from json T |> _.n"
+                    ],
+                    "print $\"{h r}\""
+                ] do
+                Expect.isEmpty (errorsOf "s.weir" (decls @ helper @ [ reads ])) label
+
+            let refused (lines: string list) =
+                errorsOf "s.weir" lines |> List.tryHead |> Option.defaultValue "(checks clean)"
+
+            Expect.stringContains
+                (refused [
+                    "type R = { xs: list<int> }"
+                    "let setLazy r = { r with xs = Seq.range 0 1 3 }"
+                    "print $\"{(setLazy { xs = [1] }).xs |> Seq.length}\""
+                ])
+                "expected list<int>, got seq<int>"
+                "an update writes through its row: a lazy seq is not stored in a list field"
+
+            Expect.stringContains
+                (refused [
+                    "type R = { xs: list<int> }"
+                    "let f r = (Seq.length r.xs, { r with xs = Seq.range 0 1 3 })"
+                    "let (n, bad) = f { xs = [1] }"
+                    "print $\"{n} {bad.xs |> Seq.length}\""
+                ])
+                "expected list<int>, got seq<int>"
+                "a row read first and written after is a written row"
+
+            Expect.stringContains
+                (refused [
+                    "type R = { xs: list<int> }"
+                    "let pick flag a b = if flag then a else b"
+                    "let both a b = (pick true a b, { b with xs = Seq.range 0 1 3 })"
+                    "let (x, y) = both { xs = [1] } { xs = [2] }"
+                    "print $\"{x.xs |> Seq.length} {y.xs |> Seq.length}\""
+                ])
+                "expected list<int>, got seq<int>"
+                "of two rows met, the written one stays"
+
+            Expect.stringContains
+                (refused [
+                    "type S = { xs: seq<int> }"
+                    "let h c = c.xs == [1]"
+                    "print $\"{h { xs = Seq.range 0 1 3 }}\""
+                ])
+                "expected seq<int>, got list<int>"
+                "a helper that needs a list still refuses a record's seq"
+
+            Expect.stringContains
+                (refused [
+                    "type F = { f: list<int> -> int }"
+                    "let h c = c.f (Seq.range 0 1 3)"
+                    "print $\"{h { f = fun (ys: list<int>) -> Seq.length ys }}\""
+                ])
+                "expected list<int>, got seq<int>"
+                "a function field's parameter is not opened"
+        }
         test "an anonymous record holds data: one shape is one type, and a lazy field is refused" {
             Expect.equal (ty "{| xs = [1; 2] |}") "{| xs: list<int> |}" "the literal"
 

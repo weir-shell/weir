@@ -1153,11 +1153,16 @@ let private instantiate (ctx: Ctx) (span: Span) (sch: Scheme) : Ty =
                 // application arm can stay silent on hole-bound heads
                 // [PLAN-diagnostics-arc B6]
                 let stem =
-                    if v.StartsWith "__hole" then "__hole"
-                    elif v.StartsWith "d!" then "d!"
-                    elif v.StartsWith "k!" then "k!"
-                    elif rows.Contains v then "r"
-                    else "a"
+                    if v.StartsWith "__hole" then
+                        "__hole"
+                    elif v.StartsWith "d!" then
+                        "d!"
+                    elif v.StartsWith "k!" then
+                        "k!"
+                    elif rows.Contains v then
+                        (if isWrittenRow v then "w!" else "r")
+                    else
+                        "a"
 
                 v, freshName ctx stem)
             |> Map.ofList
@@ -1611,10 +1616,18 @@ and private dischargeRow
                     Origin = origin
                 }
 
+            // a row that only read the field reads the record's as a
+            // direct access does: a list opens, so the seq the row took
+            // it for holds. An update wrote through a `w!` row, and what
+            // it stored must be what the record declares [D:row-read-open]
+            let declared (declTy: Ty) =
+                let ty = substParams def.Params targs declTy
+                if isWrittenRow r then ty else readKinds ctx ty
+
             allOk constraints (fun (field, (ft, fspan)) ->
                 match def.Fields |> List.tryFind (fun (f, _) -> f = field) with
                 | Some(_, declTy) ->
-                    match bind ctx env fspan (substParams def.Params targs declTy) ft with
+                    match bind ctx env fspan (declared declTy) ft with
                     | Ok() -> Ok()
                     // the mismatch's own message ("expected X, got Y"),
                     // re-anchored at the access like its no-field sibling
@@ -1632,6 +1645,9 @@ and private dischargeRow
 and private mergeRows (ctx: Ctx) (env: TypeEnv) (r1: string) (r2: string) : Result<unit, TypeError> =
     if r1 = r2 then
         Ok()
+    elif isWrittenRow r1 && not (isWrittenRow r2) then
+        // of two rows met, the written one stays [D:row-read-open]
+        mergeRows ctx env r2 r1
     else
         let fields1 = rowsOf ctx r1
         ctx.Subst[r1] <- (TRowVar(r2, []))
@@ -7236,10 +7252,16 @@ let rec private infer (ctx: Ctx) (env: TypeEnv) (expr: Expr) : Result<TypedExpr,
                             | None when List.contains typeName deflessBuiltinNominals ->
                                 err subjectSpan (opaqueNoFields typeName)
                             | None -> err subjectSpan $"unknown type '{typeName}'"
+                        // an update writes through its row [D:row-read-open]
                         | TVar v ->
-                            let r = freshName ctx "r"
+                            let r = freshName ctx "w!"
                             ctx.Subst[v] <- (TRowVar(r, []))
                             updOne subjectSpan (TRowVar(r, [])) path value
+                        | TRowVar(r, _) when not (isWrittenRow r) ->
+                            let written = freshName ctx "w!"
+
+                            mergeRows ctx env r written
+                            |> Result.bind (fun () -> updOne subjectSpan (TRowVar(written, [])) path value)
                         | TRowVar(r, _) ->
                             let existing = rowsOf ctx r
 
