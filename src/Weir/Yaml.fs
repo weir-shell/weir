@@ -71,15 +71,34 @@ let nodeLine (n: Node) =
     | NSeq(_, l)
     | NMap(_, l) -> l
 
+/// The comment and blank lines a mapping entry or a sequence item owns
+/// [D:yaml-comments]: the lines above it, each with its column counted
+/// from the entry's; the comment lines below it that sit deeper than
+/// what follows, counted the same way; and the comment ending its own
+/// line, with the blanks before the `#`. A blank line is `(0, "")`.
+type Trivia = {
+    Before: (int * string) list
+    After: (int * string) list
+    Tail: string
+}
+
 // What a parse keeps of how the document was written, for a reader
 // that keeps the nodes (`Yaml.parse`, a typed read holding a `DNode`).
 // A block remembers how far right of its owner it sat [D:yaml-layout]:
 // a key's value counts columns from the key, a sequence item's content
 // from its dash. A scalar the document did not write as weir would
-// remembers its token [D:yaml-spelling]. By node identity, per parse.
+// remembers its token [D:yaml-spelling]. An entry (by its key string)
+// and an item (by its node) remember their comments [D:yaml-comments].
+// By identity, per parse.
 type Written() =
     member val Offsets = System.Collections.Generic.Dictionary<Node, int>(HashIdentity.Reference)
     member val Tokens = System.Collections.Generic.Dictionary<Node, string>(HashIdentity.Reference)
+    member val KeyTrivia = System.Collections.Generic.Dictionary<string, Trivia>(HashIdentity.Reference)
+    member val NodeTrivia = System.Collections.Generic.Dictionary<Node, Trivia>(HashIdentity.Reference)
+    /// the last source line a node or a comment already accounts for
+    member val Upto = 0 with get, set
+    /// the comment ending a content line, until its owner takes it
+    member val Tails = System.Collections.Generic.Dictionary<int, string>()
 
 let private sitsAt (written: Written option) (offset: int) (node: Node) : Node =
     match written, node with
@@ -98,6 +117,18 @@ let sitsOf (written: Written) (node: Node) : int option =
 let tokenOf (written: Written) (node: Node) : string option =
     match written.Tokens.TryGetValue node with
     | true, token -> Some token
+    | _ -> None
+
+/// the comments a mapping entry owns, by its key string
+let keyTriviaOf (written: Written) (key: string) : Trivia option =
+    match written.KeyTrivia.TryGetValue key with
+    | true, t -> Some t
+    | _ -> None
+
+/// the comments a sequence item or a document's scalar owns
+let nodeTriviaOf (written: Written) (node: Node) : Trivia option =
+    match written.NodeTrivia.TryGetValue node with
+    | true, t -> Some t
     | _ -> None
 
 // ---- lexical helpers ------------------------------------------------------
@@ -185,6 +216,130 @@ let private stripTrailingComment (s: string) =
 let stripDistrictComment (s: string) =
     let cut = commentCutAt true s
     (if cut >= 0 then s.Substring(0, cut) else s).TrimEnd yamlWs
+
+// ---- the comments a document carries [D:yaml-comments] ---------------------
+//
+// A comment or blank line belongs to the content line it sits above,
+// unless it sits deeper than that line: then it trails the entry above
+// it. A comment ending a content line belongs to that line. Source
+// lines are numbered from one, in order.
+
+// asked of the line after every entry: no string is made
+let private firstInk (s: string) : int =
+    let mutable i = 0
+
+    while i < s.Length && (s[i] = ' ' || s[i] = '\t' || s[i] = '\r' || s[i] = '\n') do
+        i <- i + 1
+
+    if i < s.Length then i else -1
+
+let private isBlankLine (s: string) = firstInk s < 0
+
+let private isCommentLine (s: string) =
+    let i = firstInk s
+    i >= 0 && s[i] = '#'
+
+let private isDocStart (s: string) = s.TrimEnd yamlWs = "---"
+
+let private lineAt (raw: (int * string)[]) (no: int) : string option =
+    let i = if raw.Length = 0 then -1 else no - fst raw[0]
+    if i >= 0 && i < raw.Length then Some(snd raw[i]) else None
+
+/// the comment and blank lines between what is accounted for and the
+/// content line `no` at column `col`: that line's own. A document's
+/// `---` rides with them when nothing came before it
+let private takeBefore (w: Written) (raw: (int * string)[]) (no: int) (col: int) : (int * string) list =
+    if no - 1 <= w.Upto then
+        w.Upto <- max w.Upto no
+        []
+    else
+        let atTop = w.Upto = 0
+
+        let lines = [
+            for n in w.Upto + 1 .. no - 1 do
+                match lineAt raw n with
+                | Some text when isBlankLine text -> yield (0, "")
+                | Some text when isCommentLine text || (atTop && isDocStart text) ->
+                    yield (indentOf text - col, text.Substring(indentOf text))
+                | _ -> ()
+        ]
+
+        w.Upto <- max w.Upto no
+        lines
+
+/// the comment lines below a finished entry at column `col` that sit
+/// deeper than the content line after them — or at `col` and deeper
+/// when a shallower line or nothing follows — with the blank lines
+/// among them: they trail the entry
+let private takeAfter (w: Written) (raw: (int * string)[]) (col: int) : (int * string) list =
+    let start = w.Upto + 1
+
+    let isTrivia (n: int) =
+        match lineAt raw n with
+        | Some t -> isBlankLine t || isCommentLine t
+        | None -> false
+
+    if not (isTrivia start) then
+        []
+    else
+        let mutable fin = start
+
+        while isTrivia fin do
+            fin <- fin + 1
+
+        let nextCol =
+            match lineAt raw fin with
+            | Some t when not (isDocStart t) && t.TrimEnd yamlWs <> "..." -> indentOf t
+            | _ -> -1
+
+        let taken = ResizeArray<int * string>()
+        let pending = ResizeArray<int * string>()
+        let mutable last = w.Upto
+        let mutable n = start
+        let mutable stop = false
+
+        while not stop && n < fin do
+            let text = (lineAt raw n).Value
+
+            if isBlankLine text then
+                pending.Add((0, ""))
+            else
+                let c = indentOf text
+
+                if c >= col && c > nextCol then
+                    taken.AddRange pending
+                    pending.Clear()
+                    taken.Add((c - col, text.Substring c))
+                    last <- n
+                else
+                    stop <- true
+
+            n <- n + 1
+
+        w.Upto <- last
+        List.ofSeq taken
+
+/// the comment ending the content line `no`, with the blanks before its
+/// `#` — for the first owner that asks, the innermost on its line
+let private takeTail (w: Written) (no: int) : string =
+    if w.Tails.Count = 0 then
+        ""
+    else
+        match w.Tails.TryGetValue no with
+        | true, tail ->
+            w.Tails.Remove no |> ignore
+            tail
+        | _ -> ""
+
+let private triviaOf (before: (int * string) list) (after: (int * string) list) (tail: string) : Trivia option =
+    if before.IsEmpty && after.IsEmpty && tail = "" then
+        None
+    else
+        Some {
+            Before = before
+            After = after
+            Tail = tail
+        }
 
 // find the closing quote in a fragment already inside a quoted scalar:
 // double skips backslash escapes, single treats '' as the escaped
@@ -358,20 +513,24 @@ let scalarCore (raw: string) : Result<(string * bool) option, string> =
     else
         Ok(Some(t, false))
 
+// a quoted scalar and a null written out keep their token
+// [D:yaml-spelling]; a plain scalar's text is its own
+let private spelledAs (written: Written option) (raw: string) (node: Node) : Node =
+    match written with
+    | Some w ->
+        let token = raw.Trim yamlWs
+
+        if token <> "" then
+            w.Tokens[node] <- token
+    | None -> ()
+
+    node
+
 let private parseScalar (written: Written option) (lineNo: int) (raw: string) : Result<Node, string> =
-    // a quoted scalar and a null written out keep their token
-    // [D:yaml-spelling]; a plain scalar's text is its own
-    let spelled (node: Node) =
-        match written with
-        | Some w when raw.Trim yamlWs <> "" -> w.Tokens[node] <- raw.Trim yamlWs
-        | _ -> ()
-
-        node
-
     match scalarCore raw with
     | Error msg -> Error $"line {lineNo}: {msg}"
-    | Ok None -> Ok(spelled (NNull lineNo))
-    | Ok(Some(text, true)) -> Ok(spelled (NScalar(text, true, lineNo)))
+    | Ok None -> Ok(spelledAs written raw (NNull lineNo))
+    | Ok(Some(text, true)) -> Ok(spelledAs written raw (NScalar(text, true, lineNo)))
     | Ok(Some(text, false)) -> Ok(NScalar(text, false, lineNo))
 
 // the only flow forms the block-only subset admits [D:yaml-empty-flow]:
@@ -762,7 +921,10 @@ let rec private parseBlock
             | Some(n2, _) ->
                 Error
                     $"line {n2}: this line is inside the block scalar's extent but outside its content (a dedented line above it ended the block)"
-            | None -> blockScalar written rawSrc no parentIndent keep indicator
+            | None ->
+                // its lines are content, never a comment [D:yaml-comments]
+                written |> Option.iter (fun w -> w.Upto <- max w.Upto lastNo)
+                blockScalar written rawSrc no parentIndent keep indicator
 
         // a quoted value whose closing quote sits on a later line
         // [D:quoted-fold]: the continuation lines belong to the scalar and
@@ -783,6 +945,8 @@ let rec private parseBlock
                     match multilineQuoted rawSrc no parentIndent (t.Substring 1) dq with
                     | Error e -> Some(Error e)
                     | Ok(node, lastNo) ->
+                        written |> Option.iter (fun w -> w.Upto <- max w.Upto lastNo)
+
                         // the extent guard, as blockValue's: a deeper line
                         // after the closing quote has no owner
                         match lines[i + 1 .. j - 1] |> Array.tryFind (fun (n2, _) -> n2 > lastNo) with
@@ -861,6 +1025,13 @@ let rec private parseBlock
                         elif not (isDashItem (raw.Substring indent)) then
                             Error $"line {no}: expected a '- ' sequence item at this indentation"
                         else
+                            // the comment lines above the item are its own
+                            // [D:yaml-comments]
+                            let before =
+                                match written with
+                                | Some w -> takeBefore w rawSrc no indent
+                                | None -> []
+
                             // the item's content: rest of this line at virtual
                             // indent+2, plus deeper lines until the next sibling
                             let mutable j = i + 1
@@ -948,7 +1119,16 @@ let rec private parseBlock
 
                             match itemR with
                             | Error e -> Error e
-                            | Ok item -> items j (item :: acc)
+                            | Ok item ->
+                                match written with
+                                | Some w ->
+                                    let after = takeAfter w rawSrc indent
+
+                                    triviaOf before after (takeTail w no)
+                                    |> Option.iter (fun t -> w.NodeTrivia[item] <- t)
+                                | None -> ()
+
+                                items j (item :: acc)
 
                 items start [] |> Result.map (fun its -> NSeq(its, firstNo))
             elif opensFlow firstBody && (fin > start + 1 || (emptyFlow firstNo firstBody).IsNone) then
@@ -992,6 +1172,13 @@ let rec private parseBlock
                                     if seen.Contains key then
                                         Error $"line {no}: duplicate key '{key}'"
                                     else
+                                        // the comment lines above the entry are
+                                        // its own [D:yaml-comments]
+                                        let before =
+                                            match written with
+                                            | Some w -> takeBefore w rawSrc no indent
+                                            | None -> []
+
                                         let mutable j = i + 1
 
                                         while j < fin && indentOf (snd lines[j]) > indent do
@@ -1036,7 +1223,18 @@ let rec private parseBlock
 
                                         match valueR with
                                         | Error e -> Error e
-                                        | Ok v -> entries jSeq ((key, v) :: acc) (seen.Add key)
+                                        | Ok v ->
+                                            // an entry's comments ride its key string;
+                                            // the empty key is one shared string
+                                            match written with
+                                            | Some w when key <> "" ->
+                                                let after = takeAfter w rawSrc indent
+
+                                                triviaOf before after (takeTail w no)
+                                                |> Option.iter (fun t -> w.KeyTrivia[key] <- t)
+                                            | _ -> ()
+
+                                            entries jSeq ((key, v) :: acc) (seen.Add key)
 
                     entries start [] Set.empty |> Result.map (fun es -> NMap(es, firstNo))
                 | Ok None ->
@@ -1067,7 +1265,16 @@ let private parseDocsRaw (written: Written option) (numbered: (int * string) lis
                 true // kept so the rejection below fires with its line
             else
                 t <> "" && not (t.TrimStart(yamlWs).StartsWith "#"))
-        |> List.map (fun (no, raw) -> no, stripTrailingComment raw)
+        |> List.map (fun (no, raw) ->
+            let stripped = stripTrailingComment raw
+
+            // the comment the line ends in waits for its owner
+            // [D:yaml-comments]
+            match written with
+            | Some w when stripped.Length < (raw.TrimEnd yamlWs).Length -> w.Tails[no] <- raw.Substring stripped.Length
+            | _ -> ()
+
+            no, stripped)
         |> List.filter (fun (_, raw) -> raw.Trim yamlWs <> "")
 
     match content |> List.tryFind (fun (_, raw) -> raw.StartsWith "%") with
@@ -1106,9 +1313,37 @@ let private parseDocsRaw (written: Written option) (numbered: (int * string) lis
                     else
                         let baseIndent = indentOf (snd d[0])
 
+                        let seen =
+                            match written with
+                            | Some w -> w.Upto
+                            | None -> 0
+
                         match parseBlock written rawArr d 0 d.Length baseIndent 0 with
                         | Error e -> Error e
-                        | Ok node -> build (node :: acc) rest
+                        | Ok node ->
+                            let reached =
+                                match written with
+                                | Some w -> w.Upto
+                                | None -> 0
+
+                            // a document that is no block owns its comments
+                            // by its node [D:yaml-comments]
+                            match written, node with
+                            | Some _, (NMap(_ :: _, _) | NSeq(_ :: _, _)) -> ()
+                            | Some w, _ ->
+                                let no = fst d[0]
+                                // a block scalar already accounted for its
+                                // own lines: the lines above it stand
+                                w.Upto <- seen
+                                let before = takeBefore w rawArr no baseIndent
+                                w.Upto <- max w.Upto reached
+                                let after = takeAfter w rawArr 0
+
+                                triviaOf before after (takeTail w no)
+                                |> Option.iter (fun t -> w.NodeTrivia[node] <- t)
+                            | None, _ -> ()
+
+                            build (node :: acc) rest
 
             build [] (docs |> Seq.map (fun d -> d.ToArray()) |> List.ofSeq)
 
@@ -1267,6 +1502,28 @@ let plainKeeps (s: string) : bool =
     && s[0] <> ':'
     && not (s.Contains "\t#")
     && (flag || not (structuralQuote s))
+
+/// a plain scalar weir would quote whose plain spelling can stand
+/// [D:yaml-spelling]: what a document read without a type keeps. Asked
+/// of every plain scalar of such a read, so the common word is turned
+/// away on its first character
+let plainSpelled (s: string) : bool =
+    s.Length > 0
+    && (let c = s[0]
+
+        let typed =
+            (s.Length <= 5 && ambiguousPlain.Contains s)
+            || ((System.Char.IsDigit c
+                 || c = '+'
+                 || c = '-'
+                 || c = '.'
+                 || c = 'i'
+                 || c = 'I'
+                 || c = 'n'
+                 || c = 'N')
+                && looksNumeric s)
+
+        (typed || c = '-') && plainKeeps s && needsQuote s)
 
 /// Render a string scalar per the quoting law [D:yaml-v1]: plain when a
 /// reader cannot mis-type it, double-quoted otherwise — the

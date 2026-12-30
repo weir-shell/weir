@@ -13491,6 +13491,130 @@ let yamlLayoutTests =
                 ] do
                 Expect.isFalse (Weir.Yaml.plainKeeps t) $"not kept: {t}"
         }
+        test "a document keeps its comments, each with the entry it belongs to [D:yaml-comments]" {
+            let doc = [
+                "---"
+                "# header"
+                "kind: Kustomization   # the kind"
+                ""
+                "# what we patch"
+                "patches:"
+                "- patch: |-"
+                "    - op: add"
+                "      # not a comment: patch text"
+                "      value: x"
+                "  target:"
+                "    name: app   # only this one"
+                "#- path: disabled.yaml"
+                "- path: other.yaml"
+                ""
+                "images:"
+                "-   name: app"
+                "    newTag: v1   # pinned"
+                "    # a note under app"
+                "-   name: db"
+                "    newTag: v2"
+                "  # between the levels"
+                "resources:"
+                "    - a.yaml"
+                "    # commented out:"
+                "    # - b.yaml"
+                "# footer"
+            ]
+
+            Expect.equal
+                (run (lit doc + " |> Yaml.parse |> to yaml") |> text)
+                (String.concat "\n" doc)
+                "an untouched document: every comment, blank line and the leading ---"
+
+            for label, d in
+                [
+                    "a document that is one scalar", [ "# c"; "value # t"; "# end" ]
+                    "items", [ "# list"; "- a # first"; "# mid"; "- b"; "  # deep"; "- c"; "# end" ]
+                    "a key's own line and its block", [ "key: # why"; "  # lead"; "  a: 1"; "  # end"; "other: 2" ]
+                    "deeper than both neighbours", [ "a: 1"; "    # deep"; "b: 2" ]
+                    "after a block scalar", [ "k: |"; "  text"; "  # still text"; "# a comment"; "j: 1" ]
+                    "left of its entry", [ "list:"; "    - a"; "#   - off"; "    - b" ]
+                ] do
+                Expect.equal (run (lit d + " |> Yaml.parse |> to yaml") |> text) (String.concat "\n" d) label
+
+            Expect.equal
+                (run (
+                    lit [ "# c"; "k: v # t"; "s: |"; "  a # text"; "  # text"; "# end" ]
+                    + " |> Yaml.parse |> to json"
+                 )
+                 |> text)
+                "{\"k\":\"v\",\"s\":\"a # text\\n# text\\n\"}"
+                "the data is what it was without them; a block scalar's lines are its text"
+        }
+        test "a patch leaves the comments with their entries [D:yaml-comments]" {
+            runs
+                ([
+                    "let doc = ["
+                    "    \"kind: A   # the kind\""
+                    "    \"images:\""
+                    "    \"-   name: app\""
+                    "    \"    newTag: v1   # pinned\""
+                    "    \"    # a note under app\""
+                    "    \"-   name: db\""
+                    "    \"  # trails db\""
+                    "    \"# about resources\""
+                    "    \"resources:\""
+                    "    \"    - a.yaml\""
+                    "    \"    # - b.yaml\""
+                    "    \"# footer\""
+                    "]"
+                    "let p = yaml patch by=name"
+                    "    kind: B"
+                    "    images:"
+                    "        - name: app"
+                    "          newTag: v2"
+                    "        - $- name: db"
+                    "        - name: new"
+                    "    resources:"
+                    "        - c.yaml"
+                    "let once = doc |> Yaml.parse |> Yaml.merge p"
+                    "let got = once |> to yaml"
+                    "if (once |> Yaml.merge p |> to yaml |> Str.join \"|\") <> (got |> Str.join \"|\") then fail \"not idempotent\""
+                 ]
+                 @ writes [
+                     "kind: B   # the kind"
+                     "images:"
+                     "-   name: app"
+                     "    newTag: v2   # pinned"
+                     "    # a note under app"
+                     "-   name: new"
+                     "# about resources"
+                     "resources:"
+                     "    - a.yaml"
+                     "    # - b.yaml"
+                     "    - c.yaml"
+                     "# footer"
+                 ])
+                "a replaced value keeps its line's comment, a removed item takes its own, an added one lands after them"
+
+            runs
+                ([
+                    "let p = yaml patch"
+                    "    a: |"
+                    "        one"
+                    "        two"
+                    "let got = [\"a: 1\"; \"    # deep\"; \"b: 2\"] |> Yaml.parse |> Yaml.merge p |> to yaml"
+                    "if (got |> Yaml.parse |> to json |> Str.join \"\") <> \"{\\\"a\\\":\\\"one\\\\ntwo\\\\n\\\",\\\"b\\\":2}\" then fail \"the comment became text\""
+                 ]
+                 @ writes [ "a: |"; "  one"; "  two"; "# deep"; "b: 2" ])
+                "a comment below a value that became a block scalar is not read as its text"
+
+            runs
+                ([
+                    "let a = [\"---\"; \"# one\"; \"k: 1\"] |> Yaml.parse"
+                    "let b = [\"---\"; \"k: 2\"] |> Yaml.parse"
+                    "let c = [\"k: 3\"] |> Yaml.parse"
+                    "let got = [a; b; c] |> to yaml stream"
+                 ]
+                 @ writes [ "---"; "# one"; "k: 1"; "---"; "k: 2"; "---"; "k: 3" ])
+                "a stream separates documents once, whichever brought its own ---"
+        }
         test "from yaml: a block below a bare dash reads at its own column" {
             Expect.equal
                 (run (

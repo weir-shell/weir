@@ -7966,25 +7966,37 @@ yerr2=$($BIN -e 'let d = yaml
     gone: $-
 print "no"' 2>&1) && fail "a plain district must refuse a tombstone" || true
 echo "$yerr2" | grep -qF "only inside a \`yaml patch\` district" || fail "the tombstone scope teaches: $yerr2"
-# a kubectl-shaped document [D:yaml-layout] [D:block-scalar-indent]:
-# sequences at their key's column, a four-column item, a block scalar
-# whose later lines indent — an untouched round trip is the same bytes,
-# and a patch changes only the lines it names
+# a kubectl-shaped document [D:yaml-layout] [D:block-scalar-indent]
+# [D:yaml-spelling] [D:yaml-comments]: sequences at their key's column,
+# a four-column item, a block scalar whose later lines indent, comments
+# above, beside and between, plain scalars weir would quote — an
+# untouched round trip is the same bytes, and a patch changes only the
+# lines it names
 cat > "$ydir/kust.yaml" <<'YEOF'
+---
+# the apps overlay
 apiVersion: kustomize.config.k8s.io/v1beta1
-kind: Kustomization
+kind: Kustomization   # v1beta1
 namespace: apps
+
 patches:
 - patch: |-
     - op: add
+      # patch text, not a comment
       path: /metadata/annotations/client-id
       value: 01a2c5d6
   target:
     kind: ServiceAccount
-    name: app-sa
+    name: 'app-sa'
+#- path: disabled.yaml
+resources:
+  cpu: 100m
+  enabled: yes
+  args:
+  - --port=80
 images:
 -   name: app
-    newTag: v1
+    newTag: v1   # pinned
 YEOF
 cat > "$ydir/layout.weir" <<'WEOF'
 let src = File.read "kust.yaml"

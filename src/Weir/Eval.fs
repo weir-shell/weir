@@ -3241,17 +3241,33 @@ let private yamlSits (node: Value) : int option =
     | true, o -> Some(unbox<int> o)
     | _ -> None
 
-// a scalar node read from a document that the document did not spell
-// as weir would remembers its token, by node identity as a number's
-// text is, and `to yaml` writes it back [D:yaml-spelling]: a plain
-// `yes` or `100m`, a string the document quoted, a null it wrote out
-let private yamlScalarToken =
-    System.Runtime.CompilerServices.ConditionalWeakTable<Value, string>()
+// the comments a mapping entry owns ride its key string, a sequence
+// item's its node [D:yaml-comments]: an entry keeps them when a patch
+// replaces its value, since the merge keeps the document's key. No
+// lookup is made until a document that has comments was read
+let private yamlKeyTrivia =
+    System.Runtime.CompilerServices.ConditionalWeakTable<string, Yaml.Trivia>()
 
-let private yamlTokenOf (node: Value) : string option =
-    match yamlScalarToken.TryGetValue node with
-    | true, t -> Some t
-    | _ -> None
+let private yamlNodeTrivia =
+    System.Runtime.CompilerServices.ConditionalWeakTable<Value, Yaml.Trivia>()
+
+let mutable private yamlTriviaRead = false
+
+let private yamlKeyTriviaOf (key: string) : Yaml.Trivia option =
+    if yamlTriviaRead then
+        match yamlKeyTrivia.TryGetValue key with
+        | true, t -> Some t
+        | _ -> None
+    else
+        None
+
+let private yamlNodeTriviaOf (node: Value) : Yaml.Trivia option =
+    if yamlTriviaRead then
+        match yamlNodeTrivia.TryGetValue node with
+        | true, t -> Some t
+        | _ -> None
+    else
+        None
 
 let private yamlPlaced (sits: int option) (node: Value) : Value =
     match sits with
@@ -3261,11 +3277,16 @@ let private yamlPlaced (sits: int option) (node: Value) : Value =
     node
 
 /// `into` stands where `from` stood: a rebuilt node keeps the place the
-/// one it replaces was read at [D:yaml-layout]
+/// one it replaces was read at [D:yaml-layout], and the comments it
+/// owned as a sequence item [D:yaml-comments]
 let yamlKeepLayout (from: Value) (into: Value) : Value =
     match yamlBlockOffset.TryGetValue from with
     | true, o -> yamlBlockOffset.AddOrUpdate(into, o)
     | _ -> ()
+
+    match yamlNodeTriviaOf from with
+    | Some t -> yamlNodeTrivia.AddOrUpdate(into, t)
+    | None -> ()
 
     into
 
@@ -3432,10 +3453,20 @@ let yamlBigIntText (node: Value) : string option =
         | _ -> None
     | _ -> None
 
-/// the plain text a read scalar node writes back as [D:yaml-number-text]
-let yamlPlainText (node: Value) : string option =
+/// what a read scalar node writes back as: a number's own text
+/// [D:yaml-number-text], or the token of a string or a null the
+/// document did not spell as weir would [D:yaml-spelling] — a plain
+/// `yes` or `100m`, a string in the quotes it had, a null written out
+let private yamlWrittenText (node: Value) : string option =
     match yamlSourceText.TryGetValue node with
     | true, t -> Some t
+    | _ -> None
+
+/// the plain text a read scalar node was written as: the same, less a
+/// string the document quoted — no plain scalar opens with a quote
+let yamlPlainText (node: Value) : string option =
+    match yamlSourceText.TryGetValue node with
+    | true, t when not (t.StartsWith "\"" || t.StartsWith "'") -> Some t
     | _ -> None
 
 /// `0644`, `-007`: YAML 1.2 reads decimal, YAML 1.1 readers octal (or a
@@ -4688,53 +4719,79 @@ let yamlScalarValue (raw: string) (quoted: bool) : Value =
                     withSourceText raw (VUnion("DStr", Some(VStr raw)))
                 | Error _ -> VUnion("DStr", Some(VStr raw))
 
+// a string or a null the document spelled otherwise than weir would
+// keeps its token [D:yaml-spelling]
+let private yamlSpelled (token: string option) (wouldWrite: string) (value: Value) : Value =
+    match token with
+    | Some t when t <> wouldWrite && not (t |> Seq.exists Yaml.isNonchar) -> withSourceText t value
+    | _ -> value
+
+let private yamlSitsOf (written: Yaml.Written option) (node: Yaml.Node) : int option =
+    match written with
+    | Some w -> Yaml.sitsOf w node
+    | None -> None
+
 let rec yamlNodeValue (written: Yaml.Written option) (node: Yaml.Node) : Value =
     // the typeless read [D:yaml-nodes]: parsed structure into the
     // public DNode union — no tombstone or patch ctor can ever come
     // from here. A block's node carries the place it was read at
     // [D:yaml-layout], a scalar's the token the document wrote where
-    // weir would write another [D:yaml-spelling]
-    let sits () =
-        written |> Option.bind (fun w -> Yaml.sitsOf w node)
+    // weir would write another [D:yaml-spelling], an entry's key and an
+    // item's node the comments they own [D:yaml-comments]
+    let value =
+        match node with
+        | Yaml.NNull _ ->
+            match written with
+            | Some w -> yamlSpelled (Yaml.tokenOf w node) "" (VUnion("DNull", None))
+            | None -> VUnion("DNull", None)
+        | Yaml.NBlock(text, _) -> yamlPlaced (yamlSitsOf written node) (VUnion("DStr", Some(VStr text)))
+        | Yaml.NScalar(raw, false, _) ->
+            match written, yamlScalarValue raw false with
+            | Some _, (VUnion("DStr", _) as value) when Yaml.plainSpelled raw && (yamlPlainText value).IsNone ->
+                withSourceText raw value
+            | _, value -> value
+        | Yaml.NScalar(raw, true, _) ->
+            match written, yamlScalarValue raw true with
+            | Some w, (VUnion("DStr", Some(VStr s)) as value) ->
+                // a string with a line break would be written as a block
+                yamlSpelled (Yaml.tokenOf w node) (if s.Contains '\n' then "" else Yaml.renderScalar s) value
+            | _, value -> value
+        | Yaml.NSeq(items, _) ->
+            VUnion("DSeq", Some(VSeq(items |> List.map (yamlNodeValue written) |> List.toSeq)))
+            |> yamlPlaced (yamlSitsOf written node)
+        | Yaml.NMap(entries, _) ->
+            match written with
+            | Some w when w.KeyTrivia.Count > 0 ->
+                for k, _ in entries do
+                    match Yaml.keyTriviaOf w k with
+                    | Some t ->
+                        yamlKeyTrivia.AddOrUpdate(k, t)
+                        yamlTriviaRead <- true
+                    | None -> ()
+            | _ -> ()
 
-    let spelled (token: string option) (wouldWrite: string) (value: Value) : Value =
-        match token with
-        | Some t when t <> wouldWrite -> yamlScalarToken.AddOrUpdate(value, t)
-        | _ -> ()
-
-        value
-
-    match node with
-    | Yaml.NNull _ ->
-        VUnion("DNull", None)
-        |> spelled (written |> Option.bind (fun w -> Yaml.tokenOf w node)) ""
-    | Yaml.NBlock(text, _) -> yamlPlaced (sits ()) (VUnion("DStr", Some(VStr text)))
-    | Yaml.NScalar(raw, quoted, _) ->
-        match written, yamlScalarValue raw quoted with
-        | Some w, (VUnion("DStr", Some(VStr s)) as value) when (yamlPlainText value).IsNone ->
-            let token =
-                if quoted then Yaml.tokenOf w node
-                elif Yaml.plainKeeps raw then Some raw
-                else None
-
-            // a string with a line break would be written as a block
-            spelled token (if s.Contains '\n' then "" else Yaml.renderScalar s) value
-        | _, value -> value
-    | Yaml.NSeq(items, _) ->
-        VUnion("DSeq", Some(VSeq(items |> List.map (yamlNodeValue written) |> List.toSeq)))
-        |> yamlPlaced (sits ())
-    | Yaml.NMap(entries, _) ->
-        VUnion(
-            "DMap",
-            Some(
-                VSeq(
-                    entries
-                    |> List.map (fun (k, v) -> VTuple [ VStr k; yamlNodeValue written v ])
-                    |> List.toSeq
+            VUnion(
+                "DMap",
+                Some(
+                    VSeq(
+                        entries
+                        |> List.map (fun (k, v) -> VTuple [ VStr k; yamlNodeValue written v ])
+                        |> List.toSeq
+                    )
                 )
             )
-        )
-        |> yamlPlaced (sits ())
+            |> yamlPlaced (yamlSitsOf written node)
+
+    match written with
+    | Some w when w.NodeTrivia.Count > 0 ->
+        match Yaml.nodeTriviaOf w node with
+        | Some t ->
+            yamlNodeTrivia.AddOrUpdate(value, t)
+            yamlTriviaRead <- true
+        | None -> ()
+    | _ -> ()
+
+    value
 
 // a binder refusal on its way out [D:validated-types]: the path grows
 // as it passes each mapping field and sequence item, and the adapter's
@@ -5597,8 +5654,11 @@ and private jsonFromRaw (fmt: string) (seqOf: bool) (mapOf: bool) (top: JsonTop)
 // [D:yaml-layout]: its owner indents it there.
 type private Rendered =
     | Inline of string
-    // a mapping's or a sequence's lines, flush left
-    | Block of lines: string list * isSeq: bool * sits: int option
+    // a mapping's or a sequence's lines, flush left; `ends`: its last
+    // line is a block scalar's content, and this is the column of that
+    // scalar's key — a line after it and right of that column would be
+    // read as more of the scalar [D:yaml-comments]
+    | Block of lines: string list * isSeq: bool * sits: int option * ends: int option
     // a literal block scalar [D:block-scalars]: the header rides the
     // key/item line, content lines indent one level under it
     | BlockScalar of header: string * content: string list * sits: int option
@@ -5657,9 +5717,79 @@ let private renderString (s: string) : Rendered =
 // the stack cannot reach. The guard turns the crash into a clean error.
 let private yamlMaxDepth = 100
 
+// A comment line that sat left of the entry it belongs to is written
+// there again [D:yaml-comments]: it carries its column, counted from
+// the block it is in and so below zero, until the blocks around it have
+// indented it back; one still left of the document's edge sits at it.
+let private yamlOutdent (column: int) (text: string) : string =
+    if column >= 0 then
+        String.replicate column " " + text
+    else
+        "\uFFFF" + string column + "\uFFFE" + text
+
+let private yamlOutdented (line: string) : (int * string) option =
+    if line.Length > 0 && line[0] = '\uFFFF' then
+        let close = line.IndexOf '\uFFFE'
+        Some(int (line.Substring(1, close - 1)), line.Substring(close + 1))
+    else
+        None
+
 let private indentBy (n: int) (lines: string list) =
     let pad = String.replicate n " "
-    lines |> List.map (fun l -> if l = "" then "" else pad + l)
+
+    lines
+    |> List.map (fun l ->
+        if l = "" then
+            ""
+        elif l[0] <> '\uFFFF' then
+            pad + l
+        else
+            match yamlOutdented l with
+            | Some(column, text) -> yamlOutdent (column + n) text
+            | None -> pad + l)
+
+// an entry's or an item's lines with the comments it owns: the lines
+// above it, the comment ending its first line, the lines trailing it —
+// those no further right than the key of a block scalar it ends in,
+// where a deeper line would be read as content [D:yaml-comments]
+let private yamlWithTrivia (trivia: Yaml.Trivia option) (ends: int option) (lines: string list) : string list =
+    match trivia, lines with
+    | None, _
+    | _, [] -> lines
+    | Some t, first :: rest ->
+        let above =
+            t.Before
+            |> List.map (fun (column, text) -> if text = "" then "" else yamlOutdent column text)
+
+        let below =
+            t.After
+            |> List.map (fun (column, text) ->
+                if text = "" then
+                    ""
+                else
+                    let column =
+                        match ends with
+                        | Some key -> min column key
+                        | None -> column
+
+                    String.replicate (max 0 column) " " + text)
+
+        above @ ((first + t.Tail) :: rest) @ below
+
+// the comment and blank lines a block opens with: an item's first
+// entry's, to be written above the dash, not after it
+let private yamlLeadingTrivia (lines: string list) : string list * string list =
+    let isTrivia (l: string) =
+        l = ""
+        || l[0] = '\uFFFF'
+        || l = "---"
+        || ((l[0] = '#' || l[0] = ' ') && l.TrimStart().StartsWith "#")
+
+    match lines with
+    | first :: _ when not (isTrivia first) -> [], lines
+    | _ ->
+        let lead = lines |> List.takeWhile isTrivia
+        lead, lines |> List.skip lead.Length
 
 // how far right a block sits when its node remembers no place: a
 // mapping and a sequence under their key, an item's content after its
@@ -5750,7 +5880,7 @@ let rec private yamlRender
     // a None record field omits its key [D:json-option]'s yaml face; a
     // None pair value is the entry's data and writes null, as to json
     // does [D:yaml-pair-none]
-    let renderMapWith (omitNone: bool) (entries: (string * Value * Yaml.Shape option) list) : string list =
+    let renderMapWith (omitNone: bool) (entries: (string * Value * Yaml.Shape option) list) : string list * int option =
         let sibling (case: string) (least: int) (step: int) =
             entries
             |> List.tryPick (fun (_, v, _) ->
@@ -5765,42 +5895,60 @@ let rec private yamlRender
                 Sequence = sibling "DSeq" 0 steps.Sequence
         }
 
-        entries
-        |> List.collect (fun (k, v, g) ->
-            match v with
-            | VUnion("None", None) when omitNone -> []
-            | _ ->
-                let key = Yaml.renderKey k
+        // whether the block ends inside a block scalar is its last
+        // entry's answer
+        let last = ref None
 
-                // a place read sets the step for what sits inside it
-                let inside =
-                    match v with
-                    | VUnion("DMap", Some _) ->
-                        match yamlHeld 1 (yamlSits v) with
-                        | Some n -> { steps with Mapping = n }
-                        | None -> steps
-                    | VUnion("DSeq", Some _) ->
-                        match yamlHeld 0 (yamlSits v) with
-                        | Some n -> { steps with Sequence = n }
-                        | None -> steps
-                    | _ -> steps
+        let lines =
+            entries
+            |> List.collect (fun (k, v, g) ->
+                match v with
+                | VUnion("None", None) when omitNone -> []
+                | _ ->
+                    let key = Yaml.renderKey k
 
-                match yamlRender renames unions (depth + 1) inside g v with
-                | Inline "" -> [ $"{key}:" ]
-                | Inline s -> [ $"{key}: {s}" ]
-                | Block(lines, true, sits) ->
-                    $"{key}:"
-                    :: indentBy (yamlHeld 0 sits |> Option.defaultValue steps.Sequence) lines
-                | Block(lines, false, sits) ->
-                    $"{key}:"
-                    :: indentBy (yamlHeld 1 sits |> Option.defaultValue steps.Mapping) lines
-                | BlockScalar(h, content, sits) ->
-                    $"{key}: {h}"
-                    :: indentBy (yamlHeld 1 sits |> Option.defaultValue steps.Mapping) content)
+                    // a place read sets the step for what sits inside it
+                    let inside =
+                        match v with
+                        | VUnion("DMap", Some _) ->
+                            match yamlHeld 1 (yamlSits v) with
+                            | Some n -> { steps with Mapping = n }
+                            | None -> steps
+                        | VUnion("DSeq", Some _) ->
+                            match yamlHeld 0 (yamlSits v) with
+                            | Some n -> { steps with Sequence = n }
+                            | None -> steps
+                        | _ -> steps
+
+                    let lines, ends =
+                        match yamlRender renames unions (depth + 1) inside g v with
+                        | Inline "" -> [ $"{key}:" ], None
+                        | Inline s -> [ $"{key}: {s}" ], None
+                        | Block(lines, true, sits, ends) ->
+                            let n = yamlHeld 0 sits |> Option.defaultValue steps.Sequence
+                            $"{key}:" :: indentBy n lines, ends |> Option.map ((+) n)
+                        | Block(lines, false, sits, ends) ->
+                            let n = yamlHeld 1 sits |> Option.defaultValue steps.Mapping
+                            $"{key}:" :: indentBy n lines, ends |> Option.map ((+) n)
+                        | BlockScalar(h, content, sits) ->
+                            $"{key}: {h}"
+                            :: indentBy (yamlHeld 1 sits |> Option.defaultValue steps.Mapping) content,
+                            Some 0
+
+                    // an entry's comments ride its key [D:yaml-comments]
+                    match yamlKeyTriviaOf k with
+                    | None ->
+                        last.Value <- ends
+                        lines
+                    | Some t ->
+                        last.Value <- (if t.After.IsEmpty then ends else None)
+                        yamlWithTrivia (Some t) ends lines)
+
+        lines, last.Value
 
     let renderMap = renderMapWith true
 
-    let renderSeq (g: Yaml.Shape option) (items: Value list) : string list =
+    let renderSeq (g: Yaml.Shape option) (items: Value list) : string list * int option =
         let steps = {
             steps with
                 Item =
@@ -5812,41 +5960,62 @@ let rec private yamlRender
                     |> Option.defaultValue steps.Item
         }
 
-        items
-        |> List.collect (fun item ->
-            let inside =
-                match item with
-                | VUnion(("DMap" | "DSeq"), Some _) ->
-                    match yamlHeld 2 (yamlSits item) with
-                    | Some n -> { steps with Item = n }
-                    | None -> steps
-                | _ -> steps
+        let last = ref None
 
-            match yamlRender renames unions (depth + 1) inside g item with
-            | Inline "" -> [ "- null" ]
-            | Inline s -> [ $"- {s}" ]
-            | BlockScalar(h, content, sits) ->
-                ($"- {h}")
-                :: indentBy (yamlHeld 1 sits |> Option.defaultValue steps.Item) content
-            // a sequence no document placed on its dash's line nests
-            // block-wise under a bare `-` [D:yaml-empty-typed], two
-            // columns in
-            | Block(lines, true, sits) when (yamlHeld 2 sits).IsNone -> "-" :: indentBy 2 lines
-            | Block(lines, _, sits) ->
-                let n = yamlHeld 2 sits |> Option.defaultValue steps.Item
+        let lines =
+            items
+            |> List.collect (fun item ->
+                let inside =
+                    match item with
+                    | VUnion(("DMap" | "DSeq"), Some _) ->
+                        match yamlHeld 2 (yamlSits item) with
+                        | Some n -> { steps with Item = n }
+                        | None -> steps
+                    | _ -> steps
 
-                match lines with
-                | [] -> [ "-" ]
-                | first :: rest -> ("-" + String.replicate (n - 1) " " + first) :: indentBy n rest)
+                let lines, ends =
+                    match yamlRender renames unions (depth + 1) inside g item with
+                    | Inline "" -> [ "- null" ], None
+                    | Inline s -> [ $"- {s}" ], None
+                    | BlockScalar(h, content, sits) ->
+                        ($"- {h}")
+                        :: indentBy (yamlHeld 1 sits |> Option.defaultValue steps.Item) content,
+                        Some 0
+                    // a sequence no document placed on its dash's line nests
+                    // block-wise under a bare `-` [D:yaml-empty-typed], two
+                    // columns in
+                    | Block(lines, true, sits, ends) when (yamlHeld 2 sits).IsNone ->
+                        "-" :: indentBy 2 lines, ends |> Option.map ((+) 2)
+                    | Block(lines, _, sits, ends) ->
+                        let n = yamlHeld 2 sits |> Option.defaultValue steps.Item
+
+                        // the comments its first entry owns go above the dash
+                        match yamlLeadingTrivia lines with
+                        | lead, first :: rest ->
+                            indentBy n lead
+                            @ (("-" + String.replicate (n - 1) " " + first) :: indentBy n rest),
+                            ends |> Option.map ((+) n)
+                        | lead, [] -> indentBy n lead @ [ "-" ], None
+
+                // an item's comments ride its node [D:yaml-comments]
+                match yamlNodeTriviaOf item with
+                | None ->
+                    last.Value <- ends
+                    lines
+                | Some t ->
+                    last.Value <- (if t.After.IsEmpty then ends else None)
+                    yamlWithTrivia (Some t) ends lines)
+
+        lines, last.Value
 
     // a mapping whose every entry is omitted (an all-None record) is the
     // empty flow mapping — never no text at all, which reads back as
     // null and drops a stream document [D:yaml-empty-doc]
-    let mapping (lines: string list) =
+    let mapping (lines: string list, ends: int option) =
         if lines.IsEmpty then
             Inline "{}"
         else
-            Block(lines, false, None)
+            Block(lines, false, None, ends)
 
     // the child guides [D:yaml-empty-typed]
     let recGuide (g: Yaml.Shape option) (f: string) =
@@ -5876,7 +6045,7 @@ let rec private yamlRender
     // the canonical text [D:wire-table], quoted when YAML would misread it
     | VUuid g -> renderString (formatUuid g)
     | VUnion("DStr", Some(VStr s)) ->
-        match yamlPlainText v |> Option.orElse (yamlTokenOf v) with
+        match yamlWrittenText v with
         | Some t -> Inline t
         | None ->
             match renderString s with
@@ -5885,12 +6054,14 @@ let rec private yamlRender
     | VUnion("DInt", Some(VInt n)) -> Inline(yamlPlainText v |> Option.defaultWith (fun () -> string n))
     | VUnion("DFloat", Some(VFloat f)) -> Inline(yamlPlainText v |> Option.defaultWith (fun () -> yamlFloat f))
     | VUnion("DBool", Some(VBool b)) -> Inline(if b then "true" else "false")
-    | VUnion("DNull", None) -> Inline(yamlTokenOf v |> Option.defaultValue "")
+    | VUnion("DNull", None) -> Inline(yamlWrittenText v |> Option.defaultValue "")
     // empty DNode collections render as the empty flow forms so they
     // round-trip [D:yaml-empty-flow] — a bare `key:` reads back as null
     | VUnion("DSeq", Some(VSeq items)) when Seq.isEmpty items -> Inline "[]"
     | VUnion("DMap", Some(VSeq pairs)) when Seq.isEmpty pairs -> Inline "{}"
-    | VUnion("DSeq", Some(VSeq items)) -> Block(renderSeq None (List.ofSeq items), true, yamlSits v)
+    | VUnion("DSeq", Some(VSeq items)) ->
+        let lines, ends = renderSeq None (List.ofSeq items)
+        Block(lines, true, yamlSits v, ends)
     | VUnion("DMap", Some(VSeq pairs)) ->
         let entries =
             pairs
@@ -5901,7 +6072,8 @@ let rec private yamlRender
             |> List.ofSeq
 
         refuseDupKeys "to yaml" (entries |> List.map (fun (k, _, _) -> k))
-        Block(renderMap entries, false, yamlSits v)
+        let lines, ends = renderMap entries
+        Block(lines, false, yamlSits v, ends)
     | VUnion("Some", Some inner) ->
         let g =
             match guide with
@@ -5942,7 +6114,7 @@ let rec private yamlRender
             | None -> []
             | Some v -> unreachable $"the declaration law rejects a tagged payload of {formatValue v}"
 
-        Block(renderMap ((tagField, VStr tagValue, None) :: payloadEntries), false, None)
+        mapping (renderMap ((tagField, VStr tagValue, None) :: payloadEntries))
     | VRecord(rname, fields) ->
         // wire keys on the yaml wire too [D:wire-keys]
         mapping (renderMap (wireEntries rname fields guide))
@@ -5972,7 +6144,8 @@ let rec private yamlRender
             | Some(Yaml.SPairs _) -> Inline "{}"
             | _ -> Inline "[]"
         else
-            Block(renderSeq itemGuide items, true, None)
+            let lines, ends = renderSeq itemGuide items
+            Block(lines, true, None, ends)
     | v -> unreachable $"the checker rejects 'to yaml' on {formatValue v}"
 
 let private yamlToLines
@@ -5986,13 +6159,23 @@ let private yamlToLines
     guardStrBuild "to yaml" (fun () ->
         let steps = yamlSteps v
 
-        match yamlRender renames unions 0 steps guide v with
-        // a null document is the word, never empty text [D:yaml-empty-doc] —
-        // the bare inline is a mapping value's form (`key:`), not a document's
-        | Inline "" -> [ "null" ]
-        | Inline s -> [ s ]
-        | Block(lines, _, _) -> lines
-        | BlockScalar(h, content, sits) -> h :: indentBy (yamlHeld 1 sits |> Option.defaultValue steps.Mapping) content)
+        let lines, ends =
+            match yamlRender renames unions 0 steps guide v with
+            // a null document is the word, never empty text [D:yaml-empty-doc] —
+            // the bare inline is a mapping value's form (`key:`), not a document's
+            | Inline "" -> [ "null" ], None
+            | Inline s -> [ s ], None
+            | Block(lines, _, _, ends) -> lines, ends
+            | BlockScalar(h, content, sits) ->
+                h :: indentBy (yamlHeld 1 sits |> Option.defaultValue steps.Mapping) content, Some 0
+
+        // a document that is one scalar owns its comments by its node; a
+        // comment left of the document's edge sits at it [D:yaml-comments]
+        yamlWithTrivia (yamlNodeTriviaOf v) ends lines
+        |> List.map (fun l ->
+            match yamlOutdented l with
+            | Some(_, text) -> text
+            | None -> l))
 
 let private yamlToImpl
     (renames: Map<string, Map<string, string>>)
@@ -6012,7 +6195,15 @@ let private yamlToImpl
             let lines =
                 match docs with
                 | [] -> []
-                | first :: rest -> first @ (rest |> List.collect (fun d -> "---" :: d))
+                | first :: rest ->
+                    // a document that kept its own `---` brings it
+                    // [D:yaml-comments]
+                    let opens (d: string list) =
+                        d
+                        |> List.takeWhile (fun l -> l = "" || l.StartsWith "#" || l = "---")
+                        |> List.contains "---"
+
+                    first @ (rest |> List.collect (fun d -> if opens d then d else "---" :: d))
 
             VSeq(lines |> List.map VStr |> List.toSeq)
         | v -> VSeq(yamlToLines renames unions guide v |> List.map VStr |> List.toSeq))

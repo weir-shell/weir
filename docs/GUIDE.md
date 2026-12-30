@@ -2173,11 +2173,12 @@ removal marker can never end up in a file. To edit a file, spell out
 the whole round trip:
 `File.read f |> Yaml.parse |> Yaml.merge p |> to yaml |> File.write f`.
 
-The file keeps its own indentation through that round trip: four-space
-documents stay four-space and kubectl's sequences stay at their key's
-column, so the diff shows the lines the patch names and no others.
-What the patch adds is indented like its siblings. Comments and blank
-lines are not kept.
+The file keeps its own writing through that round trip: its
+indentation (four-space documents stay four-space, kubectl's sequences
+stay at their key's column), its comments and blank lines, and each
+value as it was spelled (`cpu: 100m`, `enabled: yes`, `name: "app"`).
+So the diff shows the lines the patch names and no others. What the
+patch adds is indented like its siblings.
 
 `Http.query` sends the QUERY method (RFC 10008). QUERY is idempotent
 by definition, so wrapping `Http.query` in `retry attempts=5` is

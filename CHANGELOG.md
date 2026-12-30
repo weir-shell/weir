@@ -4,6 +4,14 @@
 
 ### Changed
 
+- **A patched YAML document keeps its comments.**
+  `Yaml.parse |> Yaml.merge p |> to yaml` dropped every comment and
+  blank line. They are now written back where they were, with a
+  leading `---` if the file had one. A comment stays with the entry
+  it belongs to: a value the patch replaces keeps the comment on its
+  line, a removed entry takes its comments with it, and an added
+  entry lands after the comments of the one before it. Comments
+  written in a `yaml patch` block itself are still not carried over.
 - **A patched YAML document keeps its scalars as written.** A value
   the patch leaves alone was still rewritten by weir's quoting rule:
   `cpu: 100m`, `clusterIP: 10.0.0.1`, `- --port=80`, `enabled: yes`

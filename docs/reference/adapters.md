@@ -604,8 +604,16 @@ changes only the lines it names:
   string keeps the quotes it had (`'x'`, `"x"`), and a null written
   `null` or `~` stays that. What a patch writes is quoted by weir's own
   rule, so a new `tag: 9f91e45` comes out as `"9f91e45"`.
-- Comments, blank lines and a leading `---` are not kept. A quoted
-  string folded over several lines is written on one.
+- Comments, blank lines and a leading `---` are kept. A comment
+  belongs to the line it sits above, or to the entry above it when it
+  sits deeper than the line that follows; one that ends a line belongs
+  to that line. So a value the patch replaces keeps its line's comment
+  (`newTag: v2   # pinned`), a removed entry takes its comments with
+  it, and what a patch adds lands after the comments of the entry
+  before it. A block scalar's lines are its text, `#` or not.
+- Not kept: extra spaces after a key's colon, blank lines at the end
+  of the file, and the line breaks of a quoted string folded over
+  several lines (it is written on one).
 
 ## Which types serialize automatically
 

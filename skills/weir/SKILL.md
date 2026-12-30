@@ -1283,10 +1283,11 @@ print $"{Map.ofPairs [((2, "b"), 1); ((1, "z"), 2)] |> Map.keys}"
   upserts by the marker line's `by=<key>`; scalars replace; the `$-`
   tombstone removes. The file round-trip: `File.read f |> Yaml.parse
   |> Yaml.merge p |> to yaml |> File.write f` — the document keeps
-  its own indentation (four-space maps, sequences at their key's
-  column), what the patch adds sits as its siblings do, and comments
-  and blank lines are dropped. See docs/reference/adapters.md,
-  "Editing YAML".
+  its own writing: indentation (four-space maps, sequences at their
+  key's column), comments and blank lines, and each untouched value
+  as spelled (`100m`, `yes`, `"app"`); what the patch adds sits as its
+  siblings do and is quoted by weir's rule. See
+  docs/reference/adapters.md, "Editing YAML".
 - Drafting types: `Json.inferShape`/`Yaml.inferShape`/
   `Table.inferShape : seq<string> -> string` return declaration text
   drafted from a sample (a draft you edit — check never infers from
