@@ -3653,6 +3653,64 @@ let multilineLambdaTests =
             | Ok [ ll ] -> Expect.equal ll.Text "let f = [1] |> Seq.map (fun x -> x + 1)" ""
             | other -> failtest $"unexpected: {other}"
         }
+        test "a `)` line that closes a paren of the body's own leaves a body let pending [D:lambda-body-paren]" {
+            Expect.equal
+                (asm [
+                    "xs |> Seq.iter (fun x ->"
+                    "    let y = inc ("
+                    "        x"
+                    "    )"
+                    "    print y)"
+                ])
+                "xs |> Seq.iter (fun x -> let y = inc ( x ) in print y)"
+                "the let's value spans the paren; its body follows"
+
+            match Weir.Assemble.assemble [ 1, "xs |> Seq.iter (fun x ->"; 2, "    let y = inc x"; 3, ")" ] with
+            | Error e -> Expect.stringContains e "line 2: this let needs a body" "the lambda's own closer still asks"
+            | other -> failtest $"expected the body error, got {other}"
+        }
+        test "a match inside a lambda that has closed is no outer arm's to wrap [D:arm-owner-scope]" {
+            Expect.equal
+                (asm [
+                    "let r ="
+                    "    match a with"
+                    "    | 1 -> xs |> Seq.map (fun x ->"
+                    "            match x with"
+                    "            | 2 -> 10"
+                    "            | _ -> 20) |> Seq.sum"
+                    "    | _ -> 0"
+                ])
+                "let r = match a with | 1 -> xs |> Seq.map (fun x -> match x with | 2 -> 10 | _ -> 20) |> Seq.sum | _ -> 0"
+                "the stage after the lambda stays after it"
+
+            cleanIn
+                "o.weir"
+                [
+                    "let xs = [2; 3]"
+                    "let a = 1"
+                    "let r ="
+                    "    match a with"
+                    "    | 1 -> xs |> Seq.map (fun x ->"
+                    "            match x with"
+                    "            | 2 -> 10"
+                    "            | _ -> 20) |> Seq.sum"
+                    "    | _ -> 0"
+                    "print $\"{r}\""
+                ]
+                "and the program checks"
+
+            Expect.equal
+                (asm [
+                    "let f v t ="
+                    "    match v with"
+                    "    | 1 -> match t with"
+                    "           | 2 -> 0"
+                    "           | _ -> 1"
+                    "    | _ -> 2"
+                ])
+                "let f v t = match v with | 1 -> (match t with | 2 -> 0 | _ -> 1) | _ -> 2"
+                "an inline match still open at the outer arm is still closed by it"
+        }
         test "a line left of the opener errors naming the lambda (F# errors too: FS0058)" {
             match Weir.Assemble.assemble [ 1, "let f ="; 2, "    [1] |> Seq.map (fun x ->"; 3, "  x + 1)" ] with
             | Error e -> Expect.stringContains e "left of the lambda '(' opened at line 2" ""

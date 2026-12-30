@@ -9441,6 +9441,36 @@ WEOF
 out=$($BIN "$mldir/spine.weir")
 expect "command block-let inside a multiline lambda (spine)" "tag b" "$out"
 
+# a `)` line that closes a paren of the body's own is not the lambda's
+# closer: a body let whose value it ends still takes its body below
+# [D:lambda-body-paren]
+cat > "$mldir/bodyparen.weir" <<'WEOF'
+let inc x = x + 1
+[1; 2] |> Seq.iter (fun x ->
+    let y = inc (
+        x
+    )
+    print $"{y}")
+WEOF
+out=$($BIN "$mldir/bodyparen.weir" 2>&1) || fail "a paren closed on its own line inside a lambda body must leave the let pending: $out"
+[ "$out" = "2
+3" ] || fail "the body-paren lambda drifted: $out"
+
+# a match inside a lambda that has closed is no outer arm's to wrap: the
+# stage after the lambda stays after it [D:arm-owner-scope]
+cat > "$mldir/owner.weir" <<'WEOF'
+let pick a =
+    match a with
+    | 1 -> [2; 3] |> Seq.map (fun x ->
+            match x with
+            | 2 -> 10
+            | _ -> 20) |> Seq.sum
+    | _ -> 0
+print $"{pick 1} {pick 2}"
+WEOF
+out=$($BIN "$mldir/owner.weir" 2>&1) || fail "a stage after a lambda that ends in a match must stay outside it: $out"
+[ "$out" = "30 0" ] || fail "the stage after the lambda drifted: $out"
+
 rm -rf "$mldir"
 
 # ---- shared flags by containment [D:shared-flags] ----

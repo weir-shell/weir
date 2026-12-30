@@ -2263,6 +2263,15 @@ let assembleWith (onMisaligned: int -> int -> unit) (numbered: (int * string) li
                     Ends = ends
             }
 
+        // an arm group's `match` goes with the group [D:arm-owner-scope]:
+        // the owners that stay are those whose bare arm group is still open
+        let liveOwners (groups: (int * int * bool * int) list) (owners: (int * int) list) =
+            match owners with
+            | [] -> []
+            | _ ->
+                owners
+                |> List.filter (fun (g, _) -> groups |> List.exists (fun (pg, _, fwd, _) -> pg = g && not fwd))
+
         let folded =
             numbered
             |> List.fold
@@ -2685,6 +2694,14 @@ let assembleWith (onMisaligned: int -> int -> unit) (numbered: (int * string) li
                                                                 else
                                                                     kept
 
+                                                            let pipeGroups =
+                                                                if popped.IsEmpty then
+                                                                    p.PipeGroups
+                                                                else
+                                                                    p.PipeGroups
+                                                                    |> List.skipWhile (fun (g, _, _, _) -> g > backTo)
+                                                                    |> List.filter (fun (_, _, _, d) -> d <= depth)
+
                                                             Ok(
                                                                 Some {
                                                                     joinedP with
@@ -2696,15 +2713,8 @@ let assembleWith (onMisaligned: int -> int -> unit) (numbered: (int * string) li
                                                                             p.Compounds
                                                                             |> List.filter (fun (_, _, d) ->
                                                                                 d <= depth)
-                                                                        PipeGroups =
-                                                                            if popped.IsEmpty then
-                                                                                p.PipeGroups
-                                                                            else
-                                                                                p.PipeGroups
-                                                                                |> List.skipWhile (fun (g, _, _, _) ->
-                                                                                    g > backTo)
-                                                                                |> List.filter (fun (_, _, _, d) ->
-                                                                                    d <= depth)
+                                                                        PipeGroups = pipeGroups
+                                                                        ArmOwners = liveOwners pipeGroups p.ArmOwners
                                                                         LastWasPipe =
                                                                             if popped.IsEmpty then
                                                                                 p.LastWasPipe
@@ -2854,15 +2864,24 @@ let assembleWith (onMisaligned: int -> int -> unit) (numbered: (int * string) li
                                                 Error
                                                     $"line {lineNo}: this line sits left of the lambda '(' opened at line {oline} — close the paren first"
                                             else
-                                                // a body let still needs its body before the paren
-                                                match p.Lets |> List.tryFind (fun (k, _) -> k > oindent) with
+                                                let depth = p.ParenDepth + parenDelta piece
+
+                                                let popped, kept =
+                                                    p.Lambdas |> List.partition (fun (_, _, d0, _) -> d0 >= depth)
+
+                                                // a body let still needs its body before the
+                                                // lambda's paren; a `)` that closes a paren of
+                                                // the body's own leaves it pending
+                                                // [D:lambda-body-paren]
+                                                let innerLet =
+                                                    match List.tryLast popped with
+                                                    | Some(_, oi, _, _) ->
+                                                        p.Lets |> List.tryFind (fun (k, _) -> k > oi)
+                                                    | None -> None
+
+                                                match innerLet with
                                                 | Some(_, letLine) -> noBody letLine
                                                 | None ->
-                                                    let depth = p.ParenDepth + parenDelta piece
-
-                                                    let popped, kept =
-                                                        p.Lambdas |> List.partition (fun (_, _, d0, _) -> d0 >= depth)
-
                                                     let kept =
                                                         if lambdaOpens piece then
                                                             (lineNo, indent, depth - 1, p.StmtLevel) :: kept
@@ -2877,6 +2896,11 @@ let assembleWith (onMisaligned: int -> int -> unit) (numbered: (int * string) li
                                                         | ps ->
                                                             let (_, _, _, restore) = List.last ps
                                                             restore
+
+                                                    let pipeGroups =
+                                                        p.PipeGroups
+                                                        |> List.skipWhile (fun (g, _, _, _) -> g > backTo)
+                                                        |> List.filter (fun (_, _, _, d) -> d <= depth)
 
                                                     bracketFold lineNo indent p.Brackets piece
                                                     |> Result.bind (fun brackets ->
@@ -2904,10 +2928,8 @@ let assembleWith (onMisaligned: int -> int -> unit) (numbered: (int * string) li
                                                                 Compounds =
                                                                     p.Compounds
                                                                     |> List.filter (fun (_, _, d) -> d <= depth)
-                                                                PipeGroups =
-                                                                    p.PipeGroups
-                                                                    |> List.skipWhile (fun (g, _, _, _) -> g > backTo)
-                                                                    |> List.filter (fun (_, _, _, d) -> d <= depth)
+                                                                PipeGroups = pipeGroups
+                                                                ArmOwners = liveOwners pipeGroups p.ArmOwners
                                                                 LastWasPipe = false
                                                                 Brackets = brackets
                                                         }
@@ -3192,7 +3214,7 @@ let assembleWith (onMisaligned: int -> int -> unit) (numbered: (int * string) li
                                                                     // group so a following `|>` aligns
                                                                     // as a pipeline [D:match-pipe-offside]
                                                                     PipeGroups = pipeGroups
-                                                                    ArmOwners = owners
+                                                                    ArmOwners = liveOwners pipeGroups owners
                                                                     // a group this line's `)` closed ends the
                                                                     // pipe run: the next pipe opens afresh
                                                                     LastWasPipe =
@@ -3355,6 +3377,21 @@ let assembleWith (onMisaligned: int -> int -> unit) (numbered: (int * string) li
                                                             $"line {lineNo}: this line dedents below the open block but aligns with no enclosing statement — align it with the statement it continues, or with the block level it should follow"
                                                     else
 
+                                                        // the first body line of a dangling arm
+                                                        // resolves its body column
+                                                        // [D:match-pipe-offside]
+                                                        let pipeGroups =
+                                                            (match p.PipeGroups with
+                                                             | (g, bc, false, d) :: rest when
+                                                                 bc = System.Int32.MaxValue
+                                                                 && p.PrevDangles
+                                                                 && indent > g
+                                                                 ->
+                                                                 (g, indent, false, d) :: rest
+                                                             | pg -> pg)
+                                                            |> List.skipWhile (fun (g, _, _, _) -> g > lastIndent)
+                                                            |> List.filter (fun (_, _, _, d) -> d <= depth)
+
                                                         bracketFold lineNo indent p.Brackets piece
                                                         |> Result.bind (fun brackets ->
                                                             closeBodiesAbove brackets.Length {
@@ -3372,22 +3409,8 @@ let assembleWith (onMisaligned: int -> int -> unit) (numbered: (int * string) li
                                                                     ArmOwners =
                                                                         p.ArmOwners
                                                                         |> List.skipWhile (fun (g, _) -> g >= indent)
-                                                                    PipeGroups =
-                                                                        // the first body line of a
-                                                                        // dangling arm resolves its body
-                                                                        // column [D:match-pipe-offside]
-                                                                        (match p.PipeGroups with
-                                                                         | (g, bc, false, d) :: rest when
-                                                                             bc = System.Int32.MaxValue
-                                                                             && p.PrevDangles
-                                                                             && indent > g
-                                                                             ->
-                                                                             (g, indent, false, d) :: rest
-                                                                         | pg -> pg)
-                                                                        |> List.skipWhile (fun (g, _, _, _) ->
-                                                                            g > lastIndent)
-                                                                        |> List.filter (fun (_, _, _, d) ->
-                                                                            d <= depth)
+                                                                        |> liveOwners pipeGroups
+                                                                    PipeGroups = pipeGroups
                                                                     LastWasPipe = false
                                                             }
                                                             |> Result.map (fun q -> Some q, acc, blankSinceHead))

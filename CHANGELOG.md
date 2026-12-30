@@ -49,6 +49,18 @@
   record whose field is a `list<string>`: "expected list<string>, got
   seq<string>". The member's exported type now leaves the kind to the
   caller, as a plain annotated `let` and every builtin already did.
+- **A `)` on its own line inside a multi-line lambda no longer ends a
+  `let` early.** In a `(fun x ->` body, a `let` whose value spans
+  lines and closes its own paren on a separate line (`let y = f (`,
+  the argument, then `)`) was refused with "this let needs a body",
+  although the body followed. Only the lambda's own closing paren
+  asks for that now.
+- **A pipeline stage after a lambda that ends in a `match` stays
+  outside the lambda.** With the lambda inside an outer `match` arm
+  and its closing `)` followed by `|> stage` on the same line, the
+  next outer arm moved that stage into the lambda. The program was
+  refused with a type error, or, where the stage fits both, ran with
+  the stage applied per element.
 
 ## v0.0.119
 
