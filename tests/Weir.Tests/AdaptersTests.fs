@@ -4654,6 +4654,7 @@ let httpTests =
                     TimeoutMs = 10000L
                     Insecure = false
                     Guard = guard
+                    Listen = None
                 }
 
                 Weir.Http.send System.Threading.CancellationToken.None req
@@ -4734,11 +4735,95 @@ let httpTests =
                     TimeoutMs = 10000L
                     Insecure = false
                     Guard = Some Weir.Http.nonPublic
+                    Listen = None
                 })
             with
             | Error(_, Weir.Http.AddressRefused("127.0.0.1", "a loopback address")) -> ()
             | Error(m, _) -> failtest m
             | Ok _ -> failtest "the stream path connected"
+        }
+        test "a listener hears every hop, the headers on the wire and the end [D:http-log]" {
+            let target, _ =
+                rawServe (fun _ ->
+                    "HTTP/1.1 200 OK\r\nSet-Cookie: sid=abc\r\nContent-Length: 2\r\nConnection: close\r\n\r\nhi")
+
+            let first, _ =
+                rawServe (fun _ ->
+                    $"HTTP/1.1 303 See Other\r\nLocation: http://127.0.0.1:{target}/next\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+
+            let listen () =
+                let heard = System.Collections.Concurrent.ConcurrentQueue<string>()
+
+                let names (headers: unit -> (string * string) list) =
+                    headers ()
+                    |> List.map (fun (k, _) -> k.ToLowerInvariant())
+                    |> List.sort
+                    |> String.concat ","
+
+                let listener: Weir.Http.Listener = {
+                    Sending = fun m u headers -> heard.Enqueue $"> {m} {u} [{names headers}]"
+                    Received = fun status headers -> heard.Enqueue $"< {status} [{names headers}]"
+                    Ended =
+                        fun r ->
+                            heard.Enqueue(
+                                match r with
+                                | Ok status -> $"= {status}"
+                                | Error why -> $"! {why}"
+                            )
+                }
+
+                heard, listener
+
+            let send (method: string) (url: string) (body: (string * string) option) =
+                let heard, listener = listen ()
+
+                let req: Weir.Http.Req = {
+                    Method = method
+                    Url = url
+                    Headers = [ "X-Key", "k" ]
+                    SensitiveHeaders = Set.empty
+                    Body = body
+                    TimeoutMs = 10000L
+                    Insecure = false
+                    Guard = None
+                    Listen = Some listener
+                }
+
+                Weir.Http.send System.Threading.CancellationToken.None req |> ignore
+                List.ofSeq heard
+
+            Expect.equal
+                (send "POST" $"http://127.0.0.1:{first}/a" (Some("text/plain", "x")))
+                [
+                    $"> POST http://127.0.0.1:{first}/a [content-type,user-agent,x-key]"
+                    "< 303 [connection,content-length,location]"
+                    $"> GET http://127.0.0.1:{target}/next [user-agent,x-key]"
+                    "< 200 [connection,content-length,set-cookie]"
+                    "= 200"
+                ]
+                "each hop as it is sent, with what the wire carries, then the end"
+
+            let dead =
+                let l = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0)
+                l.Start()
+                let port = (l.LocalEndpoint :?> System.Net.IPEndPoint).Port
+                l.Stop()
+                port
+
+            Expect.equal
+                (send "GET" $"http://127.0.0.1:{dead}/" None)
+                [
+                    $"> GET http://127.0.0.1:{dead}/ [user-agent,x-key]"
+                    $"! 127.0.0.1:{dead} refused the connection — nothing is listening there"
+                ]
+                "a failure ends it in the failure's words"
+
+            Expect.equal
+                (send "GET" "ftp://example.invalid/" None)
+                [
+                    "! 'ftp://example.invalid/' uses the 'ftp' scheme — Http sends to http:// and https:// URLs only"
+                ]
+                "a URL that is never sent still ends"
         }
         test "publicOnly is a request field, off by default [D:http-public-only]" {
             Expect.equal (run "Http.defaults.publicOnly") (VBool false) "off unless asked"
@@ -4770,6 +4855,7 @@ let httpTests =
                     TimeoutMs = 10000L
                     Insecure = false
                     Guard = None
+                    Listen = None
                 }
 
                 match Weir.Http.send System.Threading.CancellationToken.None req with
@@ -4831,6 +4917,7 @@ let httpTests =
                         TimeoutMs = 10000L
                         Insecure = insecure
                         Guard = None
+                        Listen = None
                     }
 
                     match Weir.Http.send System.Threading.CancellationToken.None req with
@@ -7942,6 +8029,7 @@ let serveTests =
                     TimeoutMs = 10000L
                     Insecure = false
                     Guard = None
+                    Listen = None
                 }
 
                 match Weir.Http.send System.Threading.CancellationToken.None req with

@@ -499,8 +499,10 @@ print $"""say "{v}" with a \ backslash"""
   true }` disables TLS verification for one request; `{ req with
   publicOnly = true }` refuses loopback, private, link-local and
   metadata addresses at every hop (for a URL from outside the
-  script). A redirect from https to http is never followed. A body
-  that may never end is `req |> Http.stream |> Http.lines` (lazy
+  script). A redirect from https to http is never followed. At
+  `WEIR_LOG=debug` each send logs one stderr line (method, URL, hops,
+  status, time); at `trace` its headers too, credentials as `***`. A
+  body that may never end is `req |> Http.stream |> Http.lines` (lazy
   lines, once).
   Parallel fetches are `urls |> Seq.pmap (fun u -> Http.send
   (Http.get u))`. See docs/reference/http.md and docs/GUIDE.md,

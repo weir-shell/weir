@@ -2281,6 +2281,16 @@ What a request carries, and what is refused before it is sent:
   checked is the one connected to. A request the environment's proxy
   would carry is refused too, since weir can't see where the proxy
   connects; a host listed in `NO_PROXY` goes direct and is checked.
+- **The log**: at `WEIR_LOG=debug` each send writes one line to
+  stderr when it ends, with every redirect it followed:
+  `debug Http: POST https://a.example/x -> 307 https://b.example/x -> 201 in 310ms`.
+  A send that fails ends its line with the error. At `trace` each
+  request line and header (`>`) and each response status and header
+  (`<`) is written as it happens. Masked as `***`: `auth`, every
+  `secretHeaders` value, plain `Authorization`, `Proxy-Authorization`
+  and `Cookie` headers, and `Set-Cookie` in a response. A URL's
+  `user:pass@` is redacted; a token in a query string is not. Bodies
+  are never logged. At the default level nothing is written.
 - **Proxies** come from `HTTP_PROXY`/`HTTPS_PROXY`. `NO_PROXY` is read
   as curl reads it: `example.com` or `.example.com` covers the host
   and its subdomains, trailing dots are ignored, a non-ASCII host

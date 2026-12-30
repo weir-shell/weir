@@ -1198,6 +1198,11 @@ error, and an `Env.load` field of that type reads `LOG_LEVEL=debug`
 in any letter case. The setting belongs to the
 script's own process; a command it starts still reads `WEIR_LOG`.
 
+weir writes a few lines of its own at these levels: each `Http` send
+at `debug`, with its headers at `trace`
+([`Http` on the wire](GUIDE.md#http-on-the-wire)), and a nested
+fan-out that its lower ceiling holds back, at `debug`.
+
 `printerr` and `fail` always print, whatever the level. There is
 deliberately no `Log.error`, because an environment variable should
 never be able to hide an error message. Logging never writes to
