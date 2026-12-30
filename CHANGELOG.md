@@ -1,5 +1,18 @@
 # Changelog
 
+## v0.0.120
+
+### Fixed
+
+- **A `pub let` parameter written `seq<T>` takes a list through a
+  helper too.** A module member such as
+  `pub let scan (files: seq<string>) : bool` took a list when called
+  directly, but a helper with no annotations that passed it a record's
+  field (`let detected cfg = M.scan cfg.files`) was refused for a
+  record whose field is a `list<string>`: "expected list<string>, got
+  seq<string>". The member's exported type now leaves the kind to the
+  caller, as a plain annotated `let` and every builtin already did.
+
 ## v0.0.119
 
 ### Added

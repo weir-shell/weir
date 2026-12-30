@@ -10810,10 +10810,16 @@ let private typecheckAgainstSigCore (env: TypeEnv) (sigTy: Ty) (expr: Expr) : Re
                             |> List.map (fun (v, ps) -> v, ps |> List.map (fun (_, p) -> p.Cls) |> Set.ofList)
                             |> Map.ofList
 
+                        // a parameter written `seq<T>` takes a sequence of
+                        // either kind from a caller, as a builtin's does
+                        // [D:list-type]: the body was checked with it lazy,
+                        // and the exported type leaves the kind to the call
+                        let exported = kindOpenParams sigTy
+
                         let scheme = {
-                            Forall = Set.ofList sigVars
+                            Forall = tyVars exported
                             Cs = cs
-                            Ty = sigTy
+                            Ty = exported
                             RowOrigins = Map.empty
                             HoleDefaults = []
                         }

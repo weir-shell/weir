@@ -256,6 +256,50 @@ let listKindTests =
             Expect.equal (ty "let f xs = xs == [1] in f") "list<int> -> bool" "unwritten, the demand is inferred"
             Expect.equal (ty "let f () : seq<int> = [1; 2] in f ()") "seq<int>" "a result written seq is one"
         }
+        test "a pub let's parameter written seq<T> takes either kind too, through a helper nothing annotates" {
+            withTempDir "weir-listkind" (fun td ->
+                let m = Path.Combine(td, "m.weir")
+
+                File.WriteAllLines(
+                    m,
+                    [
+                        "module"
+                        "pub let scan (files: seq<string>) (exts: seq<string>) : bool = Seq.isEmpty files && Seq.isEmpty exts"
+                        "pub let rows (n: int) : seq<int> = [1..n]"
+                        "pub let fits (ys: list<int>) : bool = ys == [1]"
+                    ]
+                )
+
+                let importing (lines: string list) =
+                    errorsOf (Path.Combine(td, "s.weir")) ("import \"m.weir\" as M" :: lines)
+
+                Expect.isEmpty
+                    (importing [
+                        "type Cfg = { fs: list<string>; es: Option<list<string>> }"
+                        "let pick cfg f dv = cfg |> Option.bind f |> Option.defaultValue dv"
+                        "let detected cfg = M.scan cfg.fs []"
+                        "let viaOption cfg d = M.scan (pick cfg (fun c -> c.es) d) []"
+                        "let lazyToo = M.scan (Seq.range 0 1 3 |> Seq.map (fun n -> $\"{n}\")) [\"x\"]"
+                        "print $\"{detected { fs = [\"x\"]; es = None }} {viaOption (Some { fs = []; es = None }) [\"d\"]} {lazyToo}\""
+                    ])
+                    "a record's list field reaches the parameter through a row-typed helper"
+
+                Expect.stringContains
+                    (importing [ "print $\"{M.rows 2 == [1; 2]}\"" ] |> String.concat " ")
+                    "'==' is not defined for seq<int>"
+                    "a result written seq stays one for the importer"
+
+                Expect.equal
+                    (importing [ "print $\"{M.fits (Seq.range 0 1 3)}\"" ])
+                    [ "expected list<int>, got seq<int>" ]
+                    "a parameter written list still demands one"
+
+                Expect.stringContains
+                    (errorsOf m [ "module"; "pub let same (xs: seq<int>) : bool = xs == [1]" ]
+                     |> String.concat " ")
+                    "'==' is not defined for seq<int>"
+                    "and inside the member the written seq is never a list")
+        }
         test "an anonymous record holds data: one shape is one type, and a lazy field is refused" {
             Expect.equal (ty "{| xs = [1; 2] |}") "{| xs: list<int> |}" "the literal"
 
