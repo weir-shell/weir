@@ -417,6 +417,29 @@ let private plainKeys =
 
 let private markPlainKey (key: string) = plainKeys.AddOrUpdate(key, null)
 
+// a block read from a document remembers how far right of its owner it
+// sat [D:yaml-layout]: a key's value counts columns from the key, a
+// sequence item's content from its dash — by node identity, weakly, as
+// a plain key's spelling is
+let private blockOffsets =
+    System.Runtime.CompilerServices.ConditionalWeakTable<Node, obj>()
+
+let private sitsAt (offset: int) (node: Node) : Node =
+    match node with
+    | NSeq _
+    | NMap _
+    | NBlock _ -> blockOffsets.AddOrUpdate(node, box offset)
+    | NScalar _
+    | NNull _ -> ()
+
+    node
+
+/// the columns a block read from a document sat right of its key or dash
+let blockOffset (node: Node) : int option =
+    match blockOffsets.TryGetValue node with
+    | true, o -> Some(unbox<int> o)
+    | _ -> None
+
 let private isQuotedKey (line: string) =
     let t = line.TrimStart yamlWs
     t.StartsWith "\"" || t.StartsWith "'"
@@ -638,7 +661,11 @@ let private blockScalar
                 last <- last - 1
 
             let body = extracted[.. last - 1] |> String.concat "\n"
-            Ok(NBlock((if keep then body + "\n" else body), headerNo))
+
+            Ok(
+                NBlock((if keep then body + "\n" else body), headerNo)
+                |> sitsAt (cIndent - parentIndent)
+            )
 
 /// The last content line's number, for the extent-consistency guard
 let private blockLastNo (raw: (int * string)[]) (headerNo: int) (parentIndent: int) : int =
@@ -845,6 +872,7 @@ let rec private parseBlock
                                                     lines[i + 1 .. j - 1]
 
                                             parseBlock rawSrc shifted 0 shifted.Length col (depth + 1)
+                                            |> Result.map (sitsAt (col - indent))
 
                                         match (if j = i + 1 then emptyFlow no inline' else None) with
                                         | Some node ->
@@ -959,15 +987,13 @@ let rec private parseBlock
 
                                                 if seqValue then
                                                     parseBlock rawSrc lines (i + 1) jSeq indent (depth + 1)
+                                                    |> Result.map (sitsAt 0)
                                                 elif rest.Trim yamlWs = "" then
                                                     if j > i + 1 then
-                                                        parseBlock
-                                                            rawSrc
-                                                            lines
-                                                            (i + 1)
-                                                            j
-                                                            (indentOf (snd lines[i + 1]))
-                                                            (depth + 1)
+                                                        let col = indentOf (snd lines[i + 1])
+
+                                                        parseBlock rawSrc lines (i + 1) j col (depth + 1)
+                                                        |> Result.map (sitsAt (col - indent))
                                                     else
                                                         Ok(NNull no)
                                                 else

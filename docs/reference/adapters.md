@@ -203,8 +203,13 @@ shape.
 - A seq of pairs or `DMap` holding a key twice is refused by `to yaml`
   and `to json`, naming the key. Reading JSON into a seq of pairs keeps
   the last value of a repeated key, at the first key's position.
-- A multiline string is written as a block scalar.
-- A seq inside a seq nests block-wise under a bare `-`. Empty
+- A multiline string is written as a block scalar (`|`, or `|-` when
+  it ends without a line break), its later lines indented as they are.
+  It is written quoted, with `\n` escapes, when its first line starts
+  with a space or tab, when it ends in more than one line break, or
+  when it holds other control characters.
+- A seq inside a seq nests block-wise under a bare `-`; one a document
+  wrote on its dash's line (`- - x`) is written back there. Empty
   collections are written as `[]` and `{}` at any depth, so `Some []`
   reads back as `Some []`.
 - Record fields are written in declaration order; a `DMap` keeps the
@@ -580,6 +585,22 @@ rules:
 There is no in-place edit function. Write the round trip as a pipeline
 so the change stays visible:
 `File.read f |> Yaml.parse |> Yaml.merge p |> to yaml |> File.write f`.
+
+The document keeps its indentation through that round trip, so a patch
+changes only the lines it names:
+
+- Each mapping and sequence is written as far right of its key, or of
+  its dash, as it was read. A four-space document stays four-space,
+  kubectl's sequences stay at their key's column, and `-   name: app`
+  keeps its gap. A block scalar's content keeps its indentation too.
+- What a patch adds was never read, so it sits as its siblings do: a
+  new item like the items beside it, a new nested mapping like the
+  mappings beside it. With no sibling to follow it takes the
+  indentation of the collection it lands in, then the document's
+  first, then two columns.
+- A node built or moved in weir code follows the same rule.
+- Comments, blank lines and a leading `---` are not kept, and a string
+  is quoted only when it needs to be.
 
 ## Which types serialize automatically
 

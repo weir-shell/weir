@@ -42,6 +42,9 @@ payloads += ["- x", "? y", ": z", "[a]", "{a: b}", "#c", "a: b", "a #b",
 payloads += [" lead", "trail ", "  both  ", "a\n b", "\ta", "a\t",
              "a\n   ", "a\n \n", " \n x", "\n", "\n\n", "a\n\n", "a\nb",
              "a\nb\n", "a\nb\n\n", "  a\nb", " lead\nrest"]
+# a block whose later lines indent against the first [D:block-scalar-indent]
+payloads += ["- op: add\n  path: /x\n  value: y", "a\n  b\n c\n", "a\n\tb", "a\n\n  b",
+             "\na\n b", "a\n b\n", "a\n\t\nb", "a\n  \n  b\n", "\n a\nb", "a\n#b\n  # c"]
 payloads += ["a\rb", "a\r\nb", "a\u0085b", "a\u2028b", "a\u2029b", "\r", "\u2028"]
 payloads += ["a\x01b", "\x1b[31mred\x1b[0m", "\x7f", "a\x1fb"]
 payloads += ["\U0001F600", "a\U0001F600b\u2028\U0001F600"]

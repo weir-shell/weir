@@ -13182,3 +13182,193 @@ let jsonBinderTests =
                 "binder"
         }
     ]
+
+let yamlLayoutTests =
+    // a document read without a type writes back at its own indentation
+    // [D:yaml-layout]; a block scalar whose later lines indent stays a
+    // block [D:block-scalar-indent]
+    let text v =
+        forceSeq v
+        |> List.map (function
+            | VStr s -> s
+            | v -> failtest $"expected text, got {formatValue v}")
+        |> String.concat "\n"
+
+    let lit (lines: string list) =
+        "["
+        + (lines
+           |> List.map (fun l -> "\"" + l.Replace("\\", "\\\\").Replace("\"", "\\\"") + "\"")
+           |> String.concat "; ")
+        + "]"
+
+    // a self-checking script: it `fail`s on any wrong value
+    let runs (lines: string list) label =
+        let td =
+            Path.Combine(Path.GetTempPath(), "weir-ylayout-" + System.Guid.NewGuid().ToString "N")
+
+        Directory.CreateDirectory td |> ignore
+
+        try
+            let f = Path.Combine(td, "v.weir")
+            File.WriteAllLines(f, lines)
+            Expect.isEmpty (errorMsgsIn "v.weir" lines) $"{label}: checks clean"
+            Expect.equal (Weir.Script.run f []) 0 $"{label}: runs clean"
+        finally
+            Directory.Delete(td, true)
+
+    let writes (want: string list) = [
+        $"let want = {lit want}"
+        "if (got |> Str.join \"\\n\") <> (want |> Str.join \"\\n\") then fail (got |> Str.join \"\\n\")"
+    ]
+
+    testList "yaml layout" [
+        test "an untouched document writes back the lines it read [D:yaml-layout]" {
+            for label, doc in
+                [
+                    "sequences at the key's column",
+                    [
+                        "spec:"
+                        "  containers:"
+                        "  - name: app"
+                        "    env:"
+                        "    - name: A"
+                        "      value: x"
+                        "  - name: side"
+                    ]
+                    "four columns",
+                    [
+                        "metadata:"
+                        "    name: app"
+                        "    labels:"
+                        "        tier: web"
+                        "resources:"
+                        "    - a.yaml"
+                        "    - b.yaml"
+                    ]
+                    "a four-column dash", [ "items:"; "-   name: a"; "    ports:"; "    -   port: 80"; "-   name: b" ]
+                    "each block its own",
+                    [ "a:"; "   b:"; "        c: 1"; "   d:"; "     - 1"; "     - 2"; "e:"; "- x" ]
+                    "block scalars",
+                    [
+                        "data:"
+                        "    run.sh: |"
+                        "        if x; then"
+                        "          y"
+                        ""
+                        "        fi"
+                        "    list:"
+                        "        - |-"
+                        "            one"
+                        "              two"
+                    ]
+                    "a sequence on its dash's line", [ "matrix:"; "  - - 1"; "    - 2"; "  -   - 3" ]
+                ] do
+                Expect.equal (run (lit doc + " |> Yaml.parse |> to yaml") |> text) (String.concat "\n" doc) label
+        }
+        test "a patch changes the lines it names; what it adds sits as its siblings do [D:yaml-layout]" {
+            runs
+                ([
+                    "let doc = [\"spec:\"; \"    containers:\"; \"    -   name: app\"; \"        image: v1\"; \"    paused: false\"; \"hooks:\"; \"- cmd: a\"] |> Yaml.parse"
+                    "let p = yaml patch by=name"
+                    "    spec:"
+                    "        containers:"
+                    "            - name: app"
+                    "              image: v2"
+                    "              env:"
+                    "                  - name: A"
+                    "            - name: side"
+                    "        volumes:"
+                    "            - name: v"
+                    "        strategy:"
+                    "            type: Recreate"
+                    "    hooks:"
+                    "        - cmd: b"
+                    "let got = doc |> Yaml.merge p |> to yaml"
+                 ]
+                 @ writes [
+                     "spec:"
+                     "    containers:"
+                     "    -   name: app"
+                     "        image: v2"
+                     "        env:"
+                     "        -   name: A"
+                     "    -   name: side"
+                     "    paused: false"
+                     "    volumes:"
+                     "    -   name: v"
+                     "    strategy:"
+                     "        type: Recreate"
+                     "hooks:"
+                     "- cmd: a"
+                     "- cmd: b"
+                 ])
+                "patch"
+        }
+        test "with no place to follow a block takes the document's step, else two columns [D:yaml-layout]" {
+            let patch = [
+                "let p = yaml patch"
+                "    m:"
+                "        k: v"
+                "    s:"
+                "        - x"
+                "        - z: 1"
+            ]
+
+            runs
+                (patch
+                 @ [ "let got = [\"a: 1\"] |> Yaml.parse |> Yaml.merge p |> to yaml" ]
+                 @ writes [ "a: 1"; "m:"; "  k: v"; "s:"; "  - x"; "  - z: 1" ])
+                "a flat document"
+
+            runs
+                (patch
+                 @ [ "let got = [\"a:\"; \"    b: 1\"] |> Yaml.parse |> Yaml.merge p |> to yaml" ]
+                 @ writes [ "a:"; "    b: 1"; "m:"; "    k: v"; "s:"; "    - x"; "    - z: 1" ])
+                "a sequence sits where a mapping would"
+        }
+        test "the place survives try and a coded record around the node, as a number's text does [D:yaml-layout]" {
+            runs
+                ([
+                    "type Stamped = { [<Iso8601>] at: Instant; body: DNode }"
+                    "let src = [\"volumes:\"; \"- name: v\"; \"  mode: 0644\"]"
+                    "let body = match src |> Yaml.parse |> try result with | Ok d -> d | Error e -> fail e"
+                    "let got = { at = Instant.parse \"2026-08-14T12:00:00Z\"; body = body } |> to yaml"
+                 ]
+                 @ writes [
+                     "at: \"2026-08-14T12:00:00Z\""
+                     "body:"
+                     "  volumes:"
+                     "  - name: v"
+                     "    mode: 0644"
+                 ])
+                "try and codec"
+        }
+        test "a place that cannot hold where the node now stands is not kept [D:yaml-layout]" {
+            runs
+                ([
+                    "let inner = match [\"k:\"; \"- a\"; \"- b\"] |> Yaml.parse with | DMap pairs -> pairs |> Seq.map snd |> Seq.head | _ -> DNull"
+                    "let got = DSeq [inner; inner] |> to yaml"
+                    "if (got |> Yaml.parse |> to json |> Str.join \"\") <> \"[[\\\"a\\\",\\\"b\\\"],[\\\"a\\\",\\\"b\\\"]]\" then fail \"reads back\""
+                 ]
+                 @ writes [ "-"; "  - a"; "  - b"; "-"; "  - a"; "  - b" ])
+                "a sequence read at its key's column, now an item"
+        }
+        test "to yaml: a later line's indentation stays in a block; the first line's falls back [D:block-scalar-indent]" {
+            Expect.equal
+                (run "[(\"a\", \"- op: add\\n  path: /x\\n\"); (\"b\", \"x\\n\\ty\\n \\nz\")] |> to yaml"
+                 |> text)
+                "a: |\n  - op: add\n    path: /x\nb: |-\n  x\n  \ty\n   \n  z"
+                "block form"
+
+            Expect.equal
+                (run
+                    "([(\"a\", \"- op: add\\n  path: /x\\n\")] |> to yaml |> from yaml {| a: string |}).a == \"- op: add\\n  path: /x\\n\"")
+                (VBool true)
+                "and reads back"
+
+            Expect.equal
+                (run "[(\"a\", \"\\n lead\\nrest\")] |> to yaml" |> text)
+                "a: \"\\n lead\\nrest\""
+                "an indented first content line still quotes"
+        }
+    ]

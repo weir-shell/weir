@@ -7945,12 +7945,14 @@ File.read f |> Seq.iter print
 WEOF
 out=$(cd "$ydir" && $BIN patch.weir)
 expect "yaml patch: undeclared fields survive the RMW" "namespace: prod" "$out"
+# the document keeps its own indentation [D:yaml-layout]: four columns
+# here, for the item the patch adds too
 expect "yaml patch: keyed upsert + keyed tombstone under by=" 'images:
-  - name: app
-    newTag: v3' "$out"
+    - name: app
+      newTag: v3' "$out"
 expect "yaml patch: scalar append + scalar tombstone" 'resources:
-  - deployment.yaml
-  - service.yaml' "$out"
+    - deployment.yaml
+    - service.yaml' "$out"
 echo "$out" | grep -qF "name: db" && fail "keyed tombstone must remove the db image" || true
 echo "$out" | grep -qF "retired.yaml" && fail "scalar tombstone must remove retired.yaml" || true
 # idempotency: applying the same patch again changes nothing
@@ -7964,7 +7966,43 @@ yerr2=$($BIN -e 'let d = yaml
     gone: $-
 print "no"' 2>&1) && fail "a plain district must refuse a tombstone" || true
 echo "$yerr2" | grep -qF "only inside a \`yaml patch\` district" || fail "the tombstone scope teaches: $yerr2"
-echo "e2e ok: yaml patch — kustomization RMW (upsert/append/tombstones, unknown keys kept, idempotent), render+scope laws"
+# a kubectl-shaped document [D:yaml-layout] [D:block-scalar-indent]:
+# sequences at their key's column, a four-column item, a block scalar
+# whose later lines indent — an untouched round trip is the same bytes,
+# and a patch changes only the lines it names
+cat > "$ydir/kust.yaml" <<'YEOF'
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: apps
+patches:
+- patch: |-
+    - op: add
+      path: /metadata/annotations/client-id
+      value: 01a2c5d6
+  target:
+    kind: ServiceAccount
+    name: app-sa
+images:
+-   name: app
+    newTag: v1
+YEOF
+cat > "$ydir/layout.weir" <<'WEOF'
+let src = File.read "kust.yaml"
+let same = src |> Yaml.parse |> to yaml
+if (same |> Str.join "\n") <> (src |> Str.join "\n") then fail "an untouched round trip rewrote the document"
+let p = yaml patch by=name
+    images:
+        - name: app
+          newTag: v2
+        - name: db
+          newTag: v9
+src |> Yaml.parse |> Yaml.merge p |> to yaml |> Seq.iter print
+WEOF
+out=$(cd "$ydir" && $BIN layout.weir) || fail "the layout round trip must run: $out"
+[ "$out" = "$(sed 's/newTag: v1/newTag: v2/' "$ydir/kust.yaml")
+-   name: db
+    newTag: v9" ] || fail "a patch must change only the lines it names, at the document's own indentation: $out"
+echo "e2e ok: yaml patch — kustomization RMW (upsert/append/tombstones, unknown keys kept, idempotent, layout kept), render+scope laws"
 # check == run for patch districts [D:yaml-nodes]: check's assume path
 # once claimed the `yaml patch …` marker line as a command and the
 # district body then failed as statements, while the same file ran

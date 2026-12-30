@@ -8499,7 +8499,9 @@ let rec private yamlMerge (by: string) (patch: Value) (target: Value) : Value =
                             | None -> acc)
                 (ymapPairs tpairs)
 
+        // the merged node stands where its target stood [D:yaml-layout]
         VUnion("DMap", Some(VSeq(merged |> List.map (fun (k, v) -> VTuple [ VStr k; v ]) |> List.toSeq)))
+        |> yamlKeepLayout target
     | VUnion("DSeq", Some(VSeq pitems)), VUnion("DSeq", Some(VSeq titems)) ->
         let merged =
             pitems
@@ -8540,7 +8542,7 @@ let rec private yamlMerge (by: string) (patch: Value) (target: Value) : Value =
                             | None -> acc)
                 (List.ofSeq titems)
 
-        VUnion("DSeq", Some(VSeq(List.toSeq merged)))
+        VUnion("DSeq", Some(VSeq(List.toSeq merged))) |> yamlKeepLayout target
     // a structured patch over a different target shape replaces it
     // fresh (the source-shape-wins law); scalars replace outright
     | p, _ -> fresh p |> Option.defaultValue (VUnion("DNull", None))

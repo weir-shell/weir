@@ -3230,6 +3230,26 @@ let rec private encodeCoded (where: string) (c: Codec) (v: Value) : Value =
     | ByteCount, VSize b -> VInt b
     | _ -> unreachable $"the declaration law fits [<{codecName c}>] to {formatValue v}"
 
+// a block node read from a document remembers how far right of its key
+// or dash it sat, by node identity as a number's text is, and `to yaml`
+// writes it there [D:yaml-layout]; a node built in weir has no place
+let private yamlBlockOffset =
+    System.Runtime.CompilerServices.ConditionalWeakTable<Value, obj>()
+
+let private yamlSits (node: Value) : int option =
+    match yamlBlockOffset.TryGetValue node with
+    | true, o -> Some(unbox<int> o)
+    | _ -> None
+
+/// `into` stands where `from` stood: a rebuilt node keeps the place the
+/// one it replaces was read at [D:yaml-layout]
+let yamlKeepLayout (from: Value) (into: Value) : Value =
+    match yamlBlockOffset.TryGetValue from with
+    | true, o -> yamlBlockOffset.AddOrUpdate(into, o)
+    | _ -> ()
+
+    into
+
 // every coded field in a value, encoded — both writers render the
 // result, so json and yaml cannot disagree on a codec
 let rec private encodeTree (fmt: string) (codecs: Map<string, Map<string, Codec>>) (v: Value) : Value =
@@ -3248,7 +3268,16 @@ let rec private encodeTree (fmt: string) (codecs: Map<string, Map<string, Codec>
                     | Some c -> f, encodeCoded $"to {fmt}: field '{f}'" c fv
                     | None -> f, encodeTree fmt codecs fv)
             )
-        | VUnion(case, Some payload) -> VUnion(case, Some(encodeTree fmt codecs payload))
+        // a node the walk leaves alone keeps its identity, and a rebuilt
+        // one its place: what a read node remembers rides both
+        // [D:yaml-number-text] [D:yaml-layout]
+        | VUnion(case, Some payload) ->
+            let encoded = encodeTree fmt codecs payload
+
+            if obj.ReferenceEquals(payload, encoded) then
+                v
+            else
+                yamlKeepLayout v (VUnion(case, Some encoded))
         | VSeq items -> VSeq(items |> Seq.map (encodeTree fmt codecs))
         | VTuple items -> VTuple(items |> List.map (encodeTree fmt codecs))
         | VMap entries -> VMap(entries |> Map.map (fun _ ev -> encodeTree fmt codecs ev))
@@ -4644,22 +4673,30 @@ let rec yamlNodeValue (node: Yaml.Node) : Value =
     // the typeless read [D:yaml-nodes]: parsed structure into the
     // public DNode union — no tombstone or patch ctor can ever come
     // from here
-    match node with
-    | Yaml.NNull _ -> VUnion("DNull", None)
-    | Yaml.NBlock(text, _) -> VUnion("DStr", Some(VStr text))
-    | Yaml.NScalar(raw, quoted, _) -> yamlScalarValue raw quoted
-    | Yaml.NSeq(items, _) -> VUnion("DSeq", Some(VSeq(items |> List.map yamlNodeValue |> List.toSeq)))
-    | Yaml.NMap(entries, _) ->
-        VUnion(
-            "DMap",
-            Some(
-                VSeq(
-                    entries
-                    |> List.map (fun (k, v) -> VTuple [ VStr k; yamlNodeValue v ])
-                    |> List.toSeq
+    let value =
+        match node with
+        | Yaml.NNull _ -> VUnion("DNull", None)
+        | Yaml.NBlock(text, _) -> VUnion("DStr", Some(VStr text))
+        | Yaml.NScalar(raw, quoted, _) -> yamlScalarValue raw quoted
+        | Yaml.NSeq(items, _) -> VUnion("DSeq", Some(VSeq(items |> List.map yamlNodeValue |> List.toSeq)))
+        | Yaml.NMap(entries, _) ->
+            VUnion(
+                "DMap",
+                Some(
+                    VSeq(
+                        entries
+                        |> List.map (fun (k, v) -> VTuple [ VStr k; yamlNodeValue v ])
+                        |> List.toSeq
+                    )
                 )
             )
-        )
+
+    // the place the block was read at rides the node [D:yaml-layout]
+    match Yaml.blockOffset node with
+    | Some offset -> yamlBlockOffset.AddOrUpdate(value, box offset)
+    | None -> ()
+
+    value
 
 // a binder refusal on its way out [D:validated-types]: the path grows
 // as it passes each mapping field and sequence item, and the adapter's
@@ -5478,12 +5515,16 @@ and private jsonFromRaw (fmt: string) (seqOf: bool) (mapOf: bool) (top: JsonTop)
 // existing rule — same as to json); DMap preserves its own order (the
 // user-controlled escape). A None field omits its key; a None element
 // renders `null` (both per the json-option split).
+// A block carries the place its node was read at, when it has one
+// [D:yaml-layout]: the lines are laid out once the whole tree is known.
 type private Rendered =
     | Inline of string
-    | Block of string list
+    // a mapping's entries, each rendered key with its value
+    | MapBlock of entries: (string * Rendered) list * sits: int option
+    | SeqBlock of items: Rendered list * sits: int option
     // a literal block scalar [D:block-scalars]: the header rides the
     // key/item line, content lines indent one level under it
-    | BlockScalar of header: string * content: string list
+    | BlockScalar of header: string * content: string list * sits: int option
 
 // a string renders as a block scalar when it holds newlines (and no
 // wilder control characters) [D:block-scalars]; the form is
@@ -5505,25 +5546,27 @@ let private renderString (s: string) : Rendered =
     // multiple trailing newlines have no block form in the subset (`|+`
     // is rejected) — they fall back to the quoted-with-escapes spelling:
     // valid, exact, round-trips; every legal string stays renderable
-    // [D:content-bytes]. A content line starting with space/tab also
-    // falls back: block content indentation is detected from the first
-    // non-empty line, and the explicit indentation indicator that a
-    // leading-whitespace line needs is outside the subset — block form
-    // there writes YAML the subset refuses to read
-    let noIndentedContent =
+    // [D:content-bytes]. A first content line starting with space/tab
+    // also falls back: block content indentation is detected from the
+    // first non-empty line, so its leading space would be read as
+    // indentation, and the indicator that says otherwise is not
+    // written. A later line indents freely against the first
+    // [D:block-scalar-indent]
+    let firstLineFlush =
         s.Split '\n'
-        |> Array.forall (fun l -> not (l.StartsWith " " || l.StartsWith "\t"))
+        |> Array.tryFind (fun l -> l <> "")
+        |> Option.forall (fun l -> not (l.StartsWith " " || l.StartsWith "\t"))
 
     if
         s.Contains '\n'
         && tame
         && s.TrimEnd '\n' <> ""
         && not (s.EndsWith "\n\n")
-        && noIndentedContent
+        && firstLineFlush
     then
         let keep = s.EndsWith "\n"
         let body = if keep then s.Substring(0, s.Length - 1) else s
-        BlockScalar((if keep then "|" else "|-"), body.Split '\n' |> List.ofArray)
+        BlockScalar((if keep then "|" else "|-"), body.Split '\n' |> List.ofArray, None)
     else
         Inline(Yaml.renderScalar s)
 
@@ -5537,8 +5580,9 @@ let private renderString (s: string) : Rendered =
 // the stack cannot reach. The guard turns the crash into a clean error.
 let private yamlMaxDepth = 100
 
-let private indent2 (lines: string list) =
-    lines |> List.map (fun l -> if l = "" then "" else "  " + l)
+let private indentBy (n: int) (lines: string list) =
+    let pad = String.replicate n " "
+    lines |> List.map (fun l -> if l = "" then "" else pad + l)
 
 let rec private yamlRender
     (renames: Map<string, Map<string, string>>)
@@ -5553,43 +5597,26 @@ let rec private yamlRender
     // a None record field omits its key [D:json-option]'s yaml face; a
     // None pair value is the entry's data and writes null, as to json
     // does [D:yaml-pair-none]
-    let renderMapWith (omitNone: bool) (entries: (string * Value * Yaml.Shape option) list) : string list =
+    let renderMapWith (omitNone: bool) (entries: (string * Value * Yaml.Shape option) list) : (string * Rendered) list =
         entries
-        |> List.collect (fun (k, v, g) ->
+        |> List.choose (fun (k, v, g) ->
             match v with
-            | VUnion("None", None) when omitNone -> []
-            | _ ->
-                let key = Yaml.renderKey k
-
-                match yamlRender renames unions (depth + 1) g v with
-                | Inline "" -> [ $"{key}:" ]
-                | Inline s -> [ $"{key}: {s}" ]
-                | Block lines -> $"{key}:" :: indent2 lines
-                | BlockScalar(h, content) -> $"{key}: {h}" :: indent2 content)
+            | VUnion("None", None) when omitNone -> None
+            | _ -> Some(Yaml.renderKey k, yamlRender renames unions (depth + 1) g v))
 
     let renderMap = renderMapWith true
 
-    let renderSeq (g: Yaml.Shape option) (items: Value list) : string list =
-        items
-        |> List.collect (fun item ->
-            match yamlRender renames unions (depth + 1) g item with
-            | Inline "" -> [ "- null" ]
-            | Inline s -> [ $"- {s}" ]
-            // a sequence item nests block-wise under a bare `-`
-            // [D:yaml-empty-typed] — the compact `- - x` is outside the
-            // subset the reader takes
-            | Block(first :: _ as lines) when first = "-" || first.StartsWith "- " -> "-" :: indent2 lines
-            | Block lines ->
-                match lines with
-                | [] -> [ "-" ]
-                | first :: rest -> ($"- {first}") :: (rest |> List.map (fun l -> "  " + l))
-            | BlockScalar(h, content) -> ($"- {h}") :: indent2 content)
+    let renderSeq (g: Yaml.Shape option) (items: Value list) : Rendered list =
+        items |> List.map (yamlRender renames unions (depth + 1) g)
 
     // a mapping whose every entry is omitted (an all-None record) is the
     // empty flow mapping — never no text at all, which reads back as
     // null and drops a stream document [D:yaml-empty-doc]
-    let mapping (lines: string list) =
-        if lines.IsEmpty then Inline "{}" else Block lines
+    let mapping (entries: (string * Rendered) list) =
+        if entries.IsEmpty then
+            Inline "{}"
+        else
+            MapBlock(entries, None)
 
     // the child guides [D:yaml-empty-typed]
     let recGuide (g: Yaml.Shape option) (f: string) =
@@ -5621,7 +5648,10 @@ let rec private yamlRender
     | VUnion("DStr", Some(VStr s)) ->
         match yamlPlainText v with
         | Some t -> Inline t
-        | None -> renderString s
+        | None ->
+            match renderString s with
+            | BlockScalar(header, content, _) -> BlockScalar(header, content, yamlSits v)
+            | rendered -> rendered
     | VUnion("DInt", Some(VInt n)) -> Inline(yamlPlainText v |> Option.defaultWith (fun () -> string n))
     | VUnion("DFloat", Some(VFloat f)) -> Inline(yamlPlainText v |> Option.defaultWith (fun () -> yamlFloat f))
     | VUnion("DBool", Some(VBool b)) -> Inline(if b then "true" else "false")
@@ -5630,7 +5660,7 @@ let rec private yamlRender
     // round-trip [D:yaml-empty-flow] — a bare `key:` reads back as null
     | VUnion("DSeq", Some(VSeq items)) when Seq.isEmpty items -> Inline "[]"
     | VUnion("DMap", Some(VSeq pairs)) when Seq.isEmpty pairs -> Inline "{}"
-    | VUnion("DSeq", Some(VSeq items)) -> Block(renderSeq None (List.ofSeq items))
+    | VUnion("DSeq", Some(VSeq items)) -> SeqBlock(renderSeq None (List.ofSeq items), yamlSits v)
     | VUnion("DMap", Some(VSeq pairs)) ->
         let entries =
             pairs
@@ -5641,7 +5671,7 @@ let rec private yamlRender
             |> List.ofSeq
 
         refuseDupKeys "to yaml" (entries |> List.map (fun (k, _, _) -> k))
-        Block(renderMap entries)
+        MapBlock(renderMap entries, yamlSits v)
     | VUnion("Some", Some inner) ->
         let g =
             match guide with
@@ -5682,7 +5712,7 @@ let rec private yamlRender
             | None -> []
             | Some v -> unreachable $"the declaration law rejects a tagged payload of {formatValue v}"
 
-        Block(renderMap ((tagField, VStr tagValue, None) :: payloadEntries))
+        MapBlock(renderMap ((tagField, VStr tagValue, None) :: payloadEntries), None)
     | VRecord(rname, fields) ->
         // wire keys on the yaml wire too [D:wire-keys]
         mapping (renderMap (wireEntries rname fields guide))
@@ -5712,8 +5742,143 @@ let rec private yamlRender
             | Some(Yaml.SPairs _) -> Inline "{}"
             | _ -> Inline "[]"
         else
-            Block(renderSeq itemGuide items)
+            SeqBlock(renderSeq itemGuide items, None)
     | v -> unreachable $"the checker rejects 'to yaml' on {formatValue v}"
+
+// how far right a block sits when its node remembers no place: a
+// mapping and a sequence under their key, an item's content after its
+// dash [D:yaml-layout]
+type private YamlSteps = {
+    Mapping: int
+    Sequence: int
+    Item: int
+}
+
+// the document's own steps — the first place of each kind it remembers,
+// so what a patch adds is indented as the rest is; weir's two columns
+// where it remembers none. A sequence no document placed sits where a
+// mapping would
+let private yamlSteps (doc: Rendered) : YamlSteps =
+    let map, seq, dash = ref None, ref None, ref None
+
+    let first (slot: int option ref) (least: int) (sits: int option) =
+        if slot.Value.IsNone then
+            slot.Value <- sits |> Option.filter (fun n -> n >= least)
+
+    let rec inside (r: Rendered) =
+        match r with
+        | MapBlock(entries, _) ->
+            for _, value in entries do
+                match value with
+                | MapBlock(_, sits) -> first map 1 sits
+                | SeqBlock(_, sits) -> first seq 0 sits
+                | Inline _
+                | BlockScalar _ -> ()
+
+                inside value
+        | SeqBlock(items, _) ->
+            for item in items do
+                match item with
+                | MapBlock(_, sits)
+                | SeqBlock(_, sits) -> first dash 2 sits
+                | Inline _
+                | BlockScalar _ -> ()
+
+                inside item
+        | Inline _
+        | BlockScalar _ -> ()
+
+    inside doc
+
+    let mapStep =
+        map.Value
+        |> Option.orElse (seq.Value |> Option.filter (fun n -> n > 0))
+        |> Option.defaultValue 2
+
+    {
+        Mapping = mapStep
+        Sequence = defaultArg seq.Value mapStep
+        Item = defaultArg dash.Value 2
+    }
+
+// a block's lines: each nested block as far right of its key or dash as
+// its node was read. A block with no place of its own sits as its
+// siblings do, else as the block around it, else by the document's
+// steps [D:yaml-layout]. A place that cannot hold where the node now
+// stands (a sequence read at its key's column, now an item) is not kept
+let rec private yamlLines (steps: YamlSteps) (r: Rendered) : string list =
+    let held (least: int) (sits: int option) =
+        sits |> Option.filter (fun n -> n >= least)
+
+    match r with
+    | Inline s -> [ s ]
+    | BlockScalar(header, content, sits) ->
+        header :: indentBy (held 1 sits |> Option.defaultValue steps.Mapping) content
+    | MapBlock(entries, _) ->
+        let sibling (pick: Rendered -> int option) (step: int) =
+            entries |> List.tryPick (snd >> pick) |> Option.defaultValue step
+
+        let steps = {
+            steps with
+                Mapping =
+                    sibling
+                        (function
+                        | MapBlock(_, sits) -> held 1 sits
+                        | _ -> None)
+                        steps.Mapping
+                Sequence =
+                    sibling
+                        (function
+                        | SeqBlock(_, sits) -> held 0 sits
+                        | _ -> None)
+                        steps.Sequence
+        }
+
+        entries
+        |> List.collect (fun (key, value) ->
+            match value with
+            | Inline "" -> [ $"{key}:" ]
+            | Inline s -> [ $"{key}: {s}" ]
+            | BlockScalar(header, content, sits) ->
+                $"{key}: {header}"
+                :: indentBy (held 1 sits |> Option.defaultValue steps.Mapping) content
+            | MapBlock(_, sits) ->
+                let n = held 1 sits |> Option.defaultValue steps.Mapping
+                $"{key}:" :: indentBy n (yamlLines { steps with Mapping = n } value)
+            | SeqBlock(_, sits) ->
+                let n = held 0 sits |> Option.defaultValue steps.Sequence
+                $"{key}:" :: indentBy n (yamlLines { steps with Sequence = n } value))
+    | SeqBlock(items, _) ->
+        let steps = {
+            steps with
+                Item =
+                    items
+                    |> List.tryPick (function
+                        | MapBlock(_, sits)
+                        | SeqBlock(_, sits) -> held 2 sits
+                        | _ -> None)
+                    |> Option.defaultValue steps.Item
+        }
+
+        items
+        |> List.collect (fun item ->
+            match item with
+            | Inline "" -> [ "- null" ]
+            | Inline s -> [ $"- {s}" ]
+            | BlockScalar(header, content, sits) ->
+                $"- {header}"
+                :: indentBy (held 1 sits |> Option.defaultValue steps.Item) content
+            // a sequence no document placed on its dash's line nests
+            // block-wise under a bare `-` [D:yaml-empty-typed], two
+            // columns in — the one place the reader takes a block there
+            | SeqBlock(_, sits) when (held 2 sits).IsNone -> "-" :: indentBy 2 (yamlLines steps item)
+            | MapBlock(_, sits)
+            | SeqBlock(_, sits) ->
+                let n = held 2 sits |> Option.defaultValue steps.Item
+
+                match yamlLines { steps with Item = n } item with
+                | [] -> [ "-" ]
+                | first :: rest -> ("-" + String.replicate (n - 1) " " + first) :: indentBy n rest)
 
 let private yamlToLines
     (renames: Map<string, Map<string, string>>)
@@ -5723,13 +5888,12 @@ let private yamlToLines
     : string list =
     // the string ceiling crossed while rendering is refused in weir's
     // words [D:int-narrowing]
-    match guardStrBuild "to yaml" (fun () -> yamlRender renames unions 0 guide v) with
-    // a null document is the word, never empty text [D:yaml-empty-doc] —
-    // the bare inline is a mapping value's form (`key:`), not a document's
-    | Inline "" -> [ "null" ]
-    | Inline s -> [ s ]
-    | Block lines -> lines
-    | BlockScalar(h, content) -> h :: indent2 content
+    guardStrBuild "to yaml" (fun () ->
+        match yamlRender renames unions 0 guide v with
+        // a null document is the word, never empty text [D:yaml-empty-doc] —
+        // the bare inline is a mapping value's form (`key:`), not a document's
+        | Inline "" -> [ "null" ]
+        | doc -> yamlLines (yamlSteps doc) doc)
 
 let private yamlToImpl
     (renames: Map<string, Map<string, string>>)
@@ -9354,7 +9518,11 @@ and private forceValue (v: Value) : Value =
     // node remembers ride it [D:yaml-node-bigint]
     | VUnion(c, Some p) ->
         let p' = forceValue p
-        if obj.ReferenceEquals(p, p') then v else VUnion(c, Some p')
+
+        if obj.ReferenceEquals(p, p') then
+            v
+        else
+            yamlKeepLayout v (VUnion(c, Some p'))
     | VTuple xs -> VTuple(List.map forceValue xs)
     | VMap m -> VMap(Map.map (fun _ x -> forceValue x) m)
     | v -> v

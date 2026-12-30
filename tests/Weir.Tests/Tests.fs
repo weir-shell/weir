@@ -47,6 +47,7 @@ let allTests =
         hunt3BehaviorTests
         hunt3r5FormatTests
         hunt3r6FormatTests
+        yamlLayoutTests
         hunt3r7SafetyTests
         docsBinaryTests
         hunt2CheckerTests

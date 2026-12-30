@@ -98,6 +98,28 @@
   lives in exactly one module prints that member's docs, in `weir doc`
   and `#help` alike; before it was a miss that named the module. A
   name several modules hold (`parse`) still lists them and exits 1.
+- **A patched YAML document keeps its indentation.**
+  `File.read f |> Yaml.parse |> Yaml.merge p |> to yaml` wrote the
+  whole file in weir's own layout, two columns with sequences indented
+  under their key, so a one-line patch showed up as a whole-file diff.
+  Now each mapping, sequence and block scalar is written as far right
+  of its key or dash as it was read: a four-space document stays
+  four-space, kubectl's sequences stay at their key's column, and
+  `-   name: app` keeps its gap. What the patch adds sits as its
+  siblings do. Comments and blank lines are still dropped. A typed
+  write (`record |> to yaml`) is unchanged.
+- **`to yaml` keeps a multi-line string with indented lines as a
+  block.** A string such as a kustomize `patch: |-` body, whose later
+  lines are indented, was written as one quoted line of `\n` escapes.
+  It is now a literal block. A string whose first line starts with a
+  space or tab is still written quoted.
+
+### Fixed
+
+- **A `DNode` beside a coded field keeps its numbers' text.** Writing
+  a record that holds both a codec field (`[<Iso8601>]` and the like)
+  and a `DNode` rewrote the node's numbers by value, so a document's
+  `mode: 0644` came out as `644`.
 
 ## v0.0.118
 
