@@ -14965,6 +14965,26 @@ HANGEOF
     echo "$out" | grep -qF "timed out after 1s reaching 127.0.0.1" || fail "timeout must name itself and the duration: $out"
     echo "$out" | grep -qF "canceled" && fail "the .NET cancellation text must not reach a user: $out" || true
 
+    # publicOnly [D:http-public-only]: a non-public address is refused
+    # before any connection — a literal, a name that resolves to one, the
+    # metadata address, the stream path — and so is a request the
+    # environment's proxy would carry
+    out=$($BIN -e 'Http.send { Http.get "http://127.0.0.1:1/never" with publicOnly = true }' 2>&1) && fail "publicOnly must refuse a loopback literal" || true
+    echo "$out" | grep -qF "127.0.0.1 is a loopback address — the request connects to public addresses only (publicOnly = true)" || fail "publicOnly must name the address, its kind and the field: $out"
+    echo "$out" | grep -qF "refused the connection" && fail "publicOnly must refuse before it connects: $out" || true
+    out=$($BIN -e 'Http.send { Http.get "http://localhost:1/never" with publicOnly = true }' 2>&1) && fail "publicOnly must refuse a name that resolves to loopback" || true
+    echo "$out" | grep -qE "localhost resolves to (127\.0\.0\.1|::1), a loopback address" || fail "publicOnly must name the address the host resolved to: $out"
+    out=$(env http_proxy=http://127.0.0.1:1 HTTP_PROXY=http://127.0.0.1:1 NO_PROXY= no_proxy= "$BIN" -e 'Http.send { Http.get "http://169.254.169.254/latest/meta-data/" with publicOnly = true; timeout = 2s }' 2>&1) && fail "publicOnly must refuse the metadata address" || true
+    echo "$out" | grep -qF "169.254.169.254 is the cloud metadata address" || fail "an address literal is named for what it is, under a proxy too: $out"
+    out=$($BIN -e '{ Http.get "http://[::1]:1/never" with publicOnly = true } |> Http.stream |> Http.lines |> Seq.iter print' 2>&1) && fail "publicOnly must refuse on the stream path" || true
+    echo "$out" | grep -qF "[::1] is a loopback address" || fail "the stream path must refuse an IPv6 loopback literal: $out"
+    out=$(env http_proxy=http://127.0.0.1:1 HTTP_PROXY=http://127.0.0.1:1 NO_PROXY= no_proxy= "$BIN" -e 'Http.send { Http.get "http://example.invalid/" with publicOnly = true }' 2>&1) && fail "publicOnly must refuse a request the proxy would carry" || true
+    echo "$out" | grep -qF "the environment's proxy 127.0.0.1:1 would make the connection to example.invalid" || fail "publicOnly must name the proxy and the host: $out"
+    echo "$out" | grep -qF "(publicOnly = true)" || fail "the proxy refusal must name the field: $out"
+    out=$(env http_proxy=http://127.0.0.1:1 HTTP_PROXY=http://127.0.0.1:1 NO_PROXY=127.0.0.1 no_proxy=127.0.0.1 "$BIN" -e 'Http.send { Http.get "http://127.0.0.1:1/never" with publicOnly = true }' 2>&1) && fail "a NO_PROXY host must still meet the guard" || true
+    echo "$out" | grep -qF "127.0.0.1 is a loopback address" || fail "a host NO_PROXY sends direct is judged by its address: $out"
+    echo "e2e ok: Http publicOnly (loopback literal, resolved name, metadata, stream path, env proxy; refused before any connection)"
+
     # insecure: TLS verification is on by default and off per-request when
     # asked [D:http-s2] — a self-signed server the default rejects and
     # insecure = true accepts (openssl-guarded)
@@ -14983,7 +15003,10 @@ HANGEOF
 import http.server, ssl, sys
 class H(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
+        if self.path == "/down":
+            self.send_response(307); self.send_header("Location", "http://127.0.0.1:1/plain"); self.send_header("Content-Length", "0"); self.end_headers(); return
         self.send_response(200); self.end_headers(); self.wfile.write(b"secure-ok")
+    do_POST = do_GET
     def log_message(self, *a): pass
 srv = http.server.HTTPServer(("127.0.0.1", int(sys.argv[1])), H)
 ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
@@ -15005,6 +15028,16 @@ print \$"insecure-status={r.status}"
 WEOF
         out=$($BIN "$hdir/ins.weir" 2>&1) || { kill $tsrv 2>/dev/null || true; fail "insecure=true must accept the self-signed cert: $out"; }
         echo "$out" | grep -qF "insecure-status=200" || { kill $tsrv 2>/dev/null || true; fail "insecure did not connect: $out"; }
+        # a redirect from https to http is not followed
+        # [D:redirect-downgrade]: the 307 would resend the body in the
+        # clear; the error names the target, and nothing connects to it
+        cat > "$hdir/down.weir" <<WEOF
+let r = Http.send { Http.post "https://127.0.0.1:$tport/down" with insecure = true; body = Text "secret-body" }
+print \$"status={r.status}"
+WEOF
+        out=$($BIN "$hdir/down.weir" 2>&1) && { kill $tsrv 2>/dev/null || true; fail "an https to http redirect must raise: $out"; } || true
+        echo "$out" | grep -qF "127.0.0.1 redirected to http://127.0.0.1:1/plain — a redirect from https to http is not followed" || { kill $tsrv 2>/dev/null || true; fail "the downgrade refusal must name the target: $out"; }
+        echo "$out" | grep -qF "refused the connection" && { kill $tsrv 2>/dev/null || true; fail "the http hop must not be attempted: $out"; } || true
         # a redirect whose TARGET fails names the target's host, not the
         # healthy origin — the TLS repair included (localhost here is the
         # self-signed server, 127.0.0.1 the redirector)
@@ -15028,7 +15061,7 @@ REOF
         out=$($BIN -e 'Http.send (Http.get "http://127.0.0.1:'"$rtls"'/dead")' 2>&1) && { kill $tsrv $trsrv 2>/dev/null || true; fail "a redirect to a dead port must raise"; } || true
         echo "$out" | grep -qF "localhost:1 refused the connection" || { kill $tsrv $trsrv 2>/dev/null || true; fail "the refusal must name the redirect target's host and port: $out"; }
         kill $tsrv $trsrv 2>/dev/null || true
-        echo "e2e ok: Http insecure (default rejects a self-signed cert, insecure=true accepts — per-request); a failing redirect target is the host named"
+        echo "e2e ok: Http insecure (default rejects a self-signed cert, insecure=true accepts — per-request); an https to http redirect is not followed; a failing redirect target is the host named"
     else
         echo "e2e SKIP: openssl absent — Http insecure TLS pin not run" >&2
     fi

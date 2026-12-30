@@ -496,8 +496,12 @@ print $"""say "{v}" with a \ backslash"""
   Http.header "etag" : Option<string>`; `secretHeaders` for
   credential headers. `url |> Http.withQuery [(k, v)]` encodes a
   query string. `timeout` defaults to 30s; `{ req with insecure =
-  true }` disables TLS verification for one request. A body that may
-  never end is `req |> Http.stream |> Http.lines` (lazy lines, once).
+  true }` disables TLS verification for one request; `{ req with
+  publicOnly = true }` refuses loopback, private, link-local and
+  metadata addresses at every hop (for a URL from outside the
+  script). A redirect from https to http is never followed. A body
+  that may never end is `req |> Http.stream |> Http.lines` (lazy
+  lines, once).
   Parallel fetches are `urls |> Seq.pmap (fun u -> Http.send
   (Http.get u))`. See docs/reference/http.md and docs/GUIDE.md,
   "`Http` on the wire".
@@ -1858,7 +1862,7 @@ the checker's own environment — same contract as above:
 - type `FileRow`: { `name` `kind` `target` `bytes` `modified` `hidden` `path` }
 - type `HttpBody`: `NoBody` `RawJson` `Text` `Lines` `Events` `Form`
 - type `HttpMethod`: `Get` `Post` `Put` `Delete` `Patch` `Head` `Options` `Query` `Other`
-- type `HttpRequest`: { `method` `url` `auth` `headers` `secretHeaders` `body` `timeout` `insecure` }
+- type `HttpRequest`: { `method` `url` `auth` `headers` `secretHeaders` `body` `timeout` `insecure` `publicOnly` }
 - type `HttpResponse`: { `status` `headers` `body` }
 - type `HttpStream`: { `status` `headers` `id` }
 - type `HttpServerRequest`: { `method` `path` `query` `headers` `body` }

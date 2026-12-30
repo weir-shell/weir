@@ -4556,6 +4556,206 @@ let httpTests =
                     "request header 'Content-Length' cannot be sent — it frames the body, which the transport does on its own (the length is taken from the body itself); drop it"
                     $"refused by name before the send ({v})"
         }
+        // ---- the address guard [D:http-public-only] ----
+        test "an address is public or it has a kind [D:http-public-only]" {
+            let kind (a: string) =
+                Weir.Http.nonPublic (System.Net.IPAddress.Parse a)
+
+            for a, k in
+                [
+                    "127.0.0.1", "a loopback address"
+                    "127.255.255.254", "a loopback address"
+                    "10.1.2.3", "a private address"
+                    "172.16.0.1", "a private address"
+                    "172.31.255.255", "a private address"
+                    "192.168.1.1", "a private address"
+                    "169.254.169.254", "the cloud metadata address"
+                    "169.254.1.1", "a link-local address"
+                    "168.63.129.16", "a cloud platform address"
+                    "100.64.0.1", "a shared (carrier-grade NAT) address"
+                    "100.100.100.200", "a shared (carrier-grade NAT) address"
+                    "0.0.0.0", "a 'this network' address"
+                    "192.0.0.192", "a protocol-assignment address"
+                    "192.0.2.1", "a documentation address"
+                    "198.18.0.1", "a benchmarking address"
+                    "224.0.0.1", "a multicast address"
+                    "255.255.255.255", "a reserved address"
+                    "::1", "a loopback address"
+                    "::", "the unspecified address"
+                    "::ffff:127.0.0.1", "a loopback address"
+                    "::ffff:10.0.0.1", "a private address"
+                    "::7f00:1", "an IPv4-compatible address"
+                    "64:ff9b::7f00:1", "a loopback address (127.0.0.1 inside an IPv6 address)"
+                    "2002:a00:1::1", "a private address (10.0.0.1 inside an IPv6 address)"
+                    "64:ff9b:1::1", "a local-use translation address"
+                    "fc00::1", "a private (unique local) address"
+                    "fd00:ec2::254", "a private (unique local) address"
+                    "fe80::1", "a link-local address"
+                    "fec0::1", "a site-local address"
+                    "ff02::1", "a multicast address"
+                    "2001:db8::1", "a documentation address"
+                    "3fff::1", "a documentation address"
+                    "2001::1", "a protocol-assignment address"
+                    "100::1", "a discard-only address"
+                    "4000::1", "outside the global unicast range"
+                ] do
+                Expect.equal (kind a) (Some k) a
+
+            for a in
+                [
+                    "1.1.1.1"
+                    "8.8.8.8"
+                    "172.15.255.255"
+                    "172.32.0.1"
+                    "192.167.255.255"
+                    "192.169.0.1"
+                    "169.253.255.255"
+                    "100.63.255.255"
+                    "100.128.0.1"
+                    "198.17.255.255"
+                    "198.20.0.1"
+                    "223.255.255.255"
+                    "::ffff:8.8.8.8"
+                    "64:ff9b::808:808"
+                    "2002:808:808::1"
+                    "2606:4700:4700::1111"
+                    "2001:4860:4860::8888"
+                    "2a00:1450:4001::1"
+                ] do
+                Expect.equal (kind a) None a
+        }
+        test "a guarded request connects only where its guard allows, at every hop [D:http-public-only]" {
+            let ok = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nhi"
+            let target, targetSeen = rawServe (fun _ -> ok)
+
+            // set once the redirect has been served: from then on the
+            // guard refuses, so only the hop's connection meets a refusal
+            let armed = ref false
+
+            let first, firstSeen =
+                rawServe (fun head ->
+                    armed.Value <- true
+
+                    let host =
+                        if head.StartsWith "GET /name" then
+                            "localhost"
+                        else
+                            "127.0.0.1"
+
+                    $"HTTP/1.1 302 Found\r\nLocation: http://{host}:{target}/next\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+
+            let send (url: string) (guard: (System.Net.IPAddress -> string option) option) =
+                let req: Weir.Http.Req = {
+                    Method = "GET"
+                    Url = url
+                    Headers = []
+                    SensitiveHeaders = Set.empty
+                    Body = None
+                    TimeoutMs = 10000L
+                    Insecure = false
+                    Guard = guard
+                }
+
+                Weir.Http.send System.Threading.CancellationToken.None req
+
+            match send $"http://127.0.0.1:{target}/" (Some Weir.Http.nonPublic) with
+            | Error(m, Weir.Http.AddressRefused("127.0.0.1", "a loopback address")) ->
+                Expect.equal
+                    m
+                    "127.0.0.1 is a loopback address — the request connects to public addresses only"
+                    "a literal is named as what it is"
+            | r -> failtestf "loopback literal: %A" r
+
+            match send $"http://localhost:{target}/" (Some Weir.Http.nonPublic) with
+            | Error(m, Weir.Http.AddressRefused(("127.0.0.1" | "::1") as a, "a loopback address")) ->
+                Expect.equal
+                    m
+                    $"localhost resolves to {a}, a loopback address — the request connects to public addresses only"
+                    "a name is named with the address it gave"
+            | r -> failtestf "loopback name: %A" r
+
+            Expect.isTrue targetSeen.IsEmpty "refused before any connection"
+
+            match send $"http://127.0.0.1:{target}/" (Some(fun _ -> None)) with
+            | Ok r -> Expect.equal (r.Status, r.Body) (200, "hi") "an allowed address is connected to and answers"
+            | Error(m, _) -> failtest m
+
+            Expect.equal targetSeen.Count 1 "the one request"
+
+            let onceArmed (_: System.Net.IPAddress) =
+                if armed.Value then Some "a refused test address" else None
+
+            // the hop names a host: the guard meets it where the name is
+            // resolved, at the connection
+            match send $"http://127.0.0.1:{first}/name" (Some onceArmed) with
+            | Error(m, Weir.Http.AddressRefused(("127.0.0.1" | "::1") as a, "a refused test address")) ->
+                Expect.equal
+                    m
+                    $"localhost resolves to {a}, a refused test address — the request connects to public addresses only"
+                    "the hop's connection is refused"
+            | r -> failtestf "the redirect hop to a name: %A" r
+
+            Expect.equal firstSeen.Count 1 "the first hop was made"
+            Expect.equal targetSeen.Count 1 "the refused hop never connected"
+
+            // the hop is written as an address: judged before it is sent
+            armed.Value <- false
+
+            match send $"http://127.0.0.1:{first}/literal" (Some onceArmed) with
+            | Error(m, Weir.Http.AddressRefused("127.0.0.1", "a refused test address")) ->
+                Expect.equal
+                    m
+                    "127.0.0.1 is a refused test address — the request connects to public addresses only"
+                    "the hop is refused"
+            | r -> failtestf "the redirect hop to an address: %A" r
+
+            Expect.equal firstSeen.Count 2 "the first hop was made again"
+            Expect.equal targetSeen.Count 1 "and the refused hop never connected"
+
+            let dead =
+                let l = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0)
+                l.Start()
+                let port = (l.LocalEndpoint :?> System.Net.IPEndPoint).Port
+                l.Stop()
+                port
+
+            match send $"http://127.0.0.1:{dead}/" (Some(fun _ -> None)) with
+            | Error(_, Weir.Http.Refused port) ->
+                Expect.equal port dead "a refused connect keeps its words through the guard"
+            | r -> failtestf "dead port: %A" r
+
+            match
+                (Weir.Http.openStream System.Threading.CancellationToken.None {
+                    Method = "GET"
+                    Url = $"http://127.0.0.1:{target}/"
+                    Headers = []
+                    SensitiveHeaders = Set.empty
+                    Body = None
+                    TimeoutMs = 10000L
+                    Insecure = false
+                    Guard = Some Weir.Http.nonPublic
+                })
+            with
+            | Error(_, Weir.Http.AddressRefused("127.0.0.1", "a loopback address")) -> ()
+            | Error(m, _) -> failtest m
+            | Ok _ -> failtest "the stream path connected"
+        }
+        test "publicOnly is a request field, off by default [D:http-public-only]" {
+            Expect.equal (run "Http.defaults.publicOnly") (VBool false) "off unless asked"
+
+            let ex =
+                Expect.throwsC
+                    (fun () ->
+                        run "Http.send { Http.get \"http://127.0.0.1:9/\" with publicOnly = true }"
+                        |> ignore)
+                    id
+
+            Expect.equal
+                ex.Message
+                "127.0.0.1 is a loopback address — the request connects to public addresses only (publicOnly = true)"
+                "the refusal names the field that set the guard"
+        }
+
         test "an explicit Content-Type replaces the body kind's: exactly one on the wire [D:http-content-type-override]" {
             let port, seen =
                 rawServe (fun _ -> "HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
@@ -4569,6 +4769,7 @@ let httpTests =
                     Body = Some body
                     TimeoutMs = 10000L
                     Insecure = false
+                    Guard = None
                 }
 
                 match Weir.Http.send System.Threading.CancellationToken.None req with
@@ -4629,6 +4830,7 @@ let httpTests =
                         Body = None
                         TimeoutMs = 10000L
                         Insecure = insecure
+                        Guard = None
                     }
 
                     match Weir.Http.send System.Threading.CancellationToken.None req with
@@ -7739,6 +7941,7 @@ let serveTests =
                     Body = None
                     TimeoutMs = 10000L
                     Insecure = false
+                    Guard = None
                 }
 
                 match Weir.Http.send System.Threading.CancellationToken.None req with

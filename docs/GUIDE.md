@@ -2231,8 +2231,10 @@ Parallel requests use pieces you already know:
 
 The timeout defaults to 30s, because a request with no timeout is
 the classic way to hang a CI job. And `Http` checks the types of your
-request, not where it goes: guarding against SSRF and building URLs
-safely is up to you ([SECURITY.md](../SECURITY.md)).
+request, not where it goes. When the URL comes from outside the
+script, set `publicOnly = true` so the request can't be pointed at
+`localhost` or a metadata address; building URLs safely is still up to
+you ([SECURITY.md](../SECURITY.md)).
 
 ### `Http` on the wire
 
@@ -2267,7 +2269,18 @@ What a request carries, and what is refused before it is sent:
   every `secretHeaders` name, and plain `Authorization`,
   `Proxy-Authorization` and `Cookie` headers are dropped. Past 50 hops
   the request fails as a redirect loop. A transport error names the
-  host that failed, which may be the redirect's target.
+  host that failed, which may be the redirect's target. A redirect
+  from `https` to `http` is not followed: the request fails, naming
+  the target.
+- **`publicOnly = true`** makes weir resolve the host itself and
+  connect only to a public address, at the first URL and at every
+  redirect. Refused, with an error naming the address and its kind:
+  loopback, private, link-local, carrier-grade NAT, cloud metadata and
+  the other special-purpose ranges, in IPv4 and IPv6, including an
+  IPv4 address carried inside an IPv6 one. The address that was
+  checked is the one connected to. A request the environment's proxy
+  would carry is refused too, since weir can't see where the proxy
+  connects; a host listed in `NO_PROXY` goes direct and is checked.
 - **Proxies** come from `HTTP_PROXY`/`HTTPS_PROXY`. `NO_PROXY` is read
   as curl reads it: `example.com` or `.example.com` covers the host
   and its subdomains, trailing dots are ignored, a non-ASCII host

@@ -31,6 +31,11 @@ type Req = {
     // TLS verification off for this request [D:http-s2]: a loud
     // per-request opt-out for self-signed clusters — never global
     Insecure: bool
+    // the address guard [D:http-public-only]: asked of every address a
+    // connection of this request would go to, the first URL's and each
+    // redirect hop's — Some names the kind of address and refuses it.
+    // None for a request without a guard
+    Guard: (Net.IPAddress -> string option) option
 }
 
 type Resp = {
@@ -71,12 +76,28 @@ type TransportError =
     // the environment names a proxy for the scheme the runtime cannot
     // use (a malformed URL, a port past 65535) [D:proxy-env-malformed]
     | ProxyEnvUnusable of var: string * value: string
+    // a redirect from https to an http URL, never followed
+    // [D:redirect-downgrade]
+    | RedirectDowngrade of target: string
+    // the request's guard refused the address its connection would go
+    // to: the address, and the kind it is [D:http-public-only]
+    | AddressRefused of address: string * kind: string
+    // a guarded request the environment's proxy would carry — the
+    // address the proxy connects to is not weir's to see
+    // [D:http-public-only]
+    | GuardedViaProxy of proxy: string
 
 // raised inside send when the body's declared charset is unknown — the
 // catch turns it into UnknownCharset, never the cannot-reach umbrella
 exception private CharsetUnknown of string * int
 
 exception private TooManyRedirects of int * string
+
+exception private DowngradeRefused of string
+
+exception private GuardRefused of string * string
+
+exception private GuardProxy of string
 
 let private rootMessage (ex: exn) : string =
     let rec inner (e: exn) =
@@ -260,6 +281,18 @@ let transportMessage (host: string) (err: TransportError) : string =
         $"{host} answered {status} with a body in charset '{Weir.Types.quoteData cs}', which weir cannot decode — weir decodes utf-8, utf-16, utf-32, us-ascii and iso-8859-1; a mislabelled body is never guessed at"
     | RedirectLoop(hops, last) ->
         $"{host}: still redirecting after {hops} hops (the last at {Weir.Types.quoteData (redactUrl last)}) — a redirect loop"
+    | RedirectDowngrade target ->
+        $"{host} redirected to {Weir.Types.quoteData (redactUrl target)} — a redirect from https to http is not followed (the request would leave TLS); request that URL itself if it is meant"
+    | AddressRefused(address, kind) ->
+        let names =
+            if String.Equals(host.Trim('[', ']'), address, StringComparison.OrdinalIgnoreCase) then
+                $"{host} is {kind}"
+            else
+                $"{host} resolves to {address}, {kind}"
+
+        $"{names} — the request connects to public addresses only"
+    | GuardedViaProxy proxy ->
+        $"the request connects to public addresses only, but the environment's proxy {proxy} would make the connection to {host}, and the address a proxy reaches cannot be checked — list the host in NO_PROXY to connect directly"
 
 /// two URLs share an origin [D:secret-redirect] iff scheme, host and port
 /// all match (a port change is a different origin — the same rule the BCL
@@ -288,6 +321,9 @@ let private maxRedirects = 50
 type Hop =
     /// go on to this URL with these headers
     | Follow of url: string * headers: (string * string) list
+    /// a redirect from https to this http URL: never followed
+    /// [D:redirect-downgrade]
+    | Downgrade of url: string
     /// a redirect, with the hops already spent
     | Exhausted
     /// not a redirect: the answer
@@ -296,8 +332,9 @@ type Hop =
 /// the one rule both of weir's clients follow [D:secret-redirect]
 /// [D:contract-redirect]: a redirect status with a Location is followed up
 /// to `limit` hops; a relative Location resolves against the current URL;
-/// and on a hop to another origin every `sensitive` header (names
-/// lowercased) is left behind, as the BCL leaves Authorization
+/// on a hop to another origin every `sensitive` header (names
+/// lowercased) is left behind, as the BCL leaves Authorization; and a hop
+/// from https to http is not taken [D:redirect-downgrade]
 let nextHop
     (limit: int)
     (sensitive: Set<string>)
@@ -315,15 +352,22 @@ let nextHop
             let fromUri = Uri curUrl
             let nextUri = if loc.IsAbsoluteUri then loc else Uri(fromUri, loc)
 
-            let kept =
-                if sameOrigin fromUri nextUri || Set.isEmpty sensitive then
-                    headers
-                else
-                    headers
-                    |> List.filter (fun (k, _) -> not (sensitive.Contains(k.ToLowerInvariant())))
+            if fromUri.Scheme = Uri.UriSchemeHttps && nextUri.Scheme = Uri.UriSchemeHttp then
+                Downgrade(nextUri.ToString())
+            else
+                let kept =
+                    if sameOrigin fromUri nextUri || Set.isEmpty sensitive then
+                        headers
+                    else
+                        headers
+                        |> List.filter (fun (k, _) -> not (sensitive.Contains(k.ToLowerInvariant())))
 
-            Follow(nextUri.ToString(), kept)
+                Follow(nextUri.ToString(), kept)
     | _ -> Final
+
+/// end a request at a hop that is not taken [D:redirect-downgrade];
+/// `transportFailure` words it
+let refuseDowngrade (target: string) : unit = raise (DowngradeRefused target)
 
 // every valid Duration is honoured as a timeout [D:long-waits]: .NET
 // timers (HttpClient.Timeout, CancelAfter) take at most Int32.MaxValue
@@ -665,17 +709,20 @@ let urlUnsendable (url: string) : string option =
 let useEnvProxy (handler: HttpClientHandler) : unit =
     handler.Proxy <- EnvNoProxy(HttpClient.DefaultProxy)
 
+/// the proxy the environment gives `url`, None when it goes direct
+let private envProxyFor (url: string) : Uri option =
+    try
+        let p = EnvNoProxy(HttpClient.DefaultProxy) :> Net.IWebProxy
+        let u = Uri url
+        if p.IsBypassed u then None else Option.ofObj (p.GetProxy u)
+    with _ ->
+        None
+
 /// a transport failure's words and case [D:transport-words]. Through a
 /// proxy, weir's socket only ever reaches the proxy, so a refused or
 /// unresolved connect names the proxy, not the target [D:proxy-err-names-proxy]
 let private viaProxyFailure (timeoutMs: int64) (url: string) (ex: exn) : string * TransportError =
-    let proxy =
-        try
-            let p = EnvNoProxy(HttpClient.DefaultProxy) :> Net.IWebProxy
-            let u = Uri url
-            if p.IsBypassed u then None else Option.ofObj (p.GetProxy u)
-        with _ ->
-            None
+    let proxy = envProxyFor url
 
     let direct () =
         let err = classifyTransport timeoutMs (failingPort url) ex
@@ -710,15 +757,181 @@ let private viaProxyFailure (timeoutMs: int64) (url: string) (ex: exn) : string 
         | _ -> direct ()
 
 let transportFailure (timeoutMs: int64) (url: string) (ex: exn) : string * TransportError =
+    // weir's own refusals, wherever the runtime wrapped them
     let rec unusable (e: exn) =
         match e with
         | null -> None
         | ProxyEnvBad(var, value) -> Some(ProxyEnvUnusable(var, value))
+        | DowngradeRefused target -> Some(RedirectDowngrade target)
+        | GuardRefused(address, kind) -> Some(AddressRefused(address, kind))
+        | GuardProxy proxy -> Some(GuardedViaProxy proxy)
         | e -> unusable e.InnerException
 
     match unusable ex with
     | Some err -> transportMessage (failingHost url) err, err
     | None -> viaProxyFailure timeoutMs url ex
+
+// the special-purpose blocks of the IANA registries (RFC 6890 and its
+// updates) [D:http-public-only]; the first match names the address
+let private specialBlocks =
+    lazy
+        ([
+            "169.254.169.254/32", "the cloud metadata address"
+            "168.63.129.16/32", "a cloud platform address"
+            "0.0.0.0/8", "a 'this network' address"
+            "10.0.0.0/8", "a private address"
+            "100.64.0.0/10", "a shared (carrier-grade NAT) address"
+            "127.0.0.0/8", "a loopback address"
+            "169.254.0.0/16", "a link-local address"
+            "172.16.0.0/12", "a private address"
+            "192.0.0.0/24", "a protocol-assignment address"
+            "192.0.2.0/24", "a documentation address"
+            "192.88.99.0/24", "a reserved address"
+            "192.168.0.0/16", "a private address"
+            "198.18.0.0/15", "a benchmarking address"
+            "198.51.100.0/24", "a documentation address"
+            "203.0.113.0/24", "a documentation address"
+            "224.0.0.0/4", "a multicast address"
+            "240.0.0.0/4", "a reserved address"
+            "::/128", "the unspecified address"
+            "::1/128", "a loopback address"
+            "::/96", "an IPv4-compatible address"
+            "64:ff9b:1::/48", "a local-use translation address"
+            "100::/64", "a discard-only address"
+            "2001::/23", "a protocol-assignment address"
+            "2001:db8::/32", "a documentation address"
+            "3fff::/20", "a documentation address"
+            "fc00::/7", "a private (unique local) address"
+            "fe80::/10", "a link-local address"
+            "fec0::/10", "a site-local address"
+            "ff00::/8", "a multicast address"
+         ]
+         |> List.map (fun (block, kind) -> Net.IPNetwork.Parse block, kind))
+
+// the prefixes that carry an IPv4 address, with where its four bytes
+// sit: NAT64's well-known prefix and 6to4
+let private carriers =
+    lazy
+        ([ "64:ff9b::/96", 12; "2002::/16", 2 ]
+         |> List.map (fun (block, at) -> Net.IPNetwork.Parse block, at))
+
+let private globalUnicast = lazy (Net.IPNetwork.Parse "2000::/3")
+
+/// why an address is not a public one, or None [D:http-public-only]: a
+/// special-purpose block, an IPv4 address carried inside an IPv6 one
+/// judged as that IPv4 address, or IPv6 outside global unicast
+let rec nonPublic (address: Net.IPAddress) : string option =
+    if address.IsIPv4MappedToIPv6 then
+        nonPublic (address.MapToIPv4())
+    else
+        match specialBlocks.Value |> List.tryFind (fun (block, _) -> block.Contains address) with
+        | Some(_, kind) -> Some kind
+        | None when address.AddressFamily = Net.Sockets.AddressFamily.InterNetworkV6 ->
+            match carriers.Value |> List.tryFind (fun (block, _) -> block.Contains address) with
+            | Some(_, at) ->
+                let inner = Net.IPAddress(Array.sub (address.GetAddressBytes()) at 4)
+
+                nonPublic inner
+                |> Option.map (fun kind -> $"{kind} ({inner} inside an IPv6 address)")
+            | None when globalUnicast.Value.Contains address -> None
+            | None -> Some "outside the global unicast range"
+        | None -> None
+
+/// connect a guarded request [D:http-public-only]: the name is resolved
+/// here, the guard asked of every address, and the socket opened to an
+/// address that passed — the address checked is the address connected
+/// to, whatever the name answers a moment later
+let private guardedConnect
+    (guard: Net.IPAddress -> string option)
+    (host: string)
+    (port: int)
+    (cancel: Threading.CancellationToken)
+    : Threading.Tasks.Task<IO.Stream> =
+    Microsoft.FSharp.Core.CompilerServices.StateMachineHelpers.__runtimeAsyncReturn (
+        let addresses =
+            Runtime.CompilerServices.AsyncHelpers.Await(Net.Dns.GetHostAddressesAsync(host, cancel))
+
+        let allowed = addresses |> Array.filter (fun a -> (guard a).IsNone)
+
+        if allowed.Length = 0 then
+            match
+                addresses
+                |> Array.tryPick (fun a -> guard a |> Option.map (fun kind -> a, kind))
+            with
+            | Some(a, kind) -> raise (GuardRefused(a.ToString(), kind))
+            | None -> raise (Net.Sockets.SocketException(int Net.Sockets.SocketError.HostNotFound))
+
+        let mutable stream: IO.Stream = null
+        let mutable failure: exn = null
+        let mutable i = 0
+
+        while isNull stream && i < allowed.Length do
+            let socket =
+                new Net.Sockets.Socket(Net.Sockets.SocketType.Stream, Net.Sockets.ProtocolType.Tcp)
+
+            try
+                socket.NoDelay <- true
+
+                Runtime.CompilerServices.AsyncHelpers.Await(
+                    socket.ConnectAsync(Net.IPEndPoint(allowed[i], port), cancel).AsTask()
+                )
+
+                stream <- new Net.Sockets.NetworkStream(socket, true) :> IO.Stream
+            with ex ->
+                socket.Dispose()
+                failure <- ex
+
+            i <- i + 1
+
+        if isNull stream then
+            Runtime.ExceptionServices.ExceptionDispatchInfo.Throw failure
+
+        stream
+    )
+
+/// the handler a request goes through: redirects are weir's to follow
+/// [D:secret-redirect], the environment's proxy applies, the platform's
+/// TLS verdict stands unless insecure [D:http-s2], and a guarded request
+/// connects through its guard [D:http-public-only]. `certChecked` is set
+/// when a certificate reaches validation [D:tls-handshake-vs-trust]
+let private requestHandler (req: Req) (certChecked: bool ref) : SocketsHttpHandler =
+    let handler = new SocketsHttpHandler()
+    handler.AllowAutoRedirect <- false
+    handler.Proxy <- EnvNoProxy(HttpClient.DefaultProxy)
+
+    handler.SslOptions.RemoteCertificateValidationCallback <-
+        (fun _ _ _ errors ->
+            certChecked.Value <- true
+            req.Insecure || errors = Net.Security.SslPolicyErrors.None)
+
+    match req.Guard with
+    | Some guard ->
+        handler.ConnectCallback <-
+            (fun context cancel ->
+                Threading.Tasks.ValueTask<IO.Stream>(
+                    guardedConnect guard context.DnsEndPoint.Host context.DnsEndPoint.Port cancel
+                ))
+    | None -> ()
+
+    handler
+
+/// what a guarded request is refused for before it is sent
+/// [D:http-public-only]: a host written as an address is judged as that
+/// address, proxy or not; any other host the environment's proxy would
+/// carry is refused, since weir's socket would reach the proxy and never
+/// the address the proxy connects to
+let private checkGuardProxy (req: Req) (url: string) : unit =
+    match req.Guard with
+    | None -> ()
+    | Some guard ->
+        match Net.IPAddress.TryParse(Uri(url).IdnHost) with
+        | true, address ->
+            guard address
+            |> Option.iter (fun kind -> raise (GuardRefused(address.ToString(), kind)))
+        | _ -> ()
+
+        envProxyFor url
+        |> Option.iter (fun proxy -> raise (GuardProxy $"{proxy.Host}:{proxy.Port}"))
 
 /// send the request. Status is data — a 4xx/5xx is Ok with that status,
 /// never an Error [D:http]. Error is transport failure only, classified
@@ -821,15 +1034,7 @@ and private sendCheckedAsync
             // the platform's TLS verdict [D:http-s2]. Auto-redirect is
             // off so weir controls the credential-drop on an origin change
             // [D:secret-redirect] — the BCL would re-send secretHeaders.
-            use handler = new HttpClientHandler()
-            handler.AllowAutoRedirect <- false
-            useEnvProxy handler
-
-            handler.ServerCertificateCustomValidationCallback <-
-                (fun _ _ _ errors ->
-                    certChecked.Value <- true
-                    req.Insecure || errors = Net.Security.SslPolicyErrors.None)
-
+            use handler = requestHandler req certChecked
             use client = new HttpClient(handler)
             // the deadline rides a token, never client.Timeout's 24.8-day
             // ceiling [D:long-waits]; cancelled when the send returns
@@ -857,6 +1062,7 @@ and private sendCheckedAsync
 
             while go do
                 checkEnvProxy curUrl
+                checkGuardProxy req curUrl
                 let msg = buildMessage curMethod curUrl curHeaders curBody
                 certChecked.Value <- false
 
@@ -885,6 +1091,9 @@ and private sendCheckedAsync
                         curBody <- None
 
                     curUrl <- nextUrl
+                | Downgrade target ->
+                    resp.Dispose()
+                    refuseDowngrade target
                 | Exhausted ->
                     resp.Dispose()
                     raise (TooManyRedirects(hops, curUrl))
@@ -1060,7 +1269,7 @@ let private openStreamCheckedAsync
     Microsoft.FSharp.Core.CompilerServices.StateMachineHelpers.__runtimeAsyncReturn (
         let mutable curUrl = req.Url
         let certChecked = ref false
-        let handler = new HttpClientHandler()
+        let handler = requestHandler req certChecked
         let client = new HttpClient(handler)
         let cts = new Threading.CancellationTokenSource()
         let mutable live: HttpResponseMessage = null
@@ -1080,14 +1289,6 @@ let private openStreamCheckedAsync
         let idleMs = max 1L (min req.TimeoutMs maxTimerMs)
 
         try
-            handler.AllowAutoRedirect <- false
-            useEnvProxy handler
-
-            handler.ServerCertificateCustomValidationCallback <-
-                (fun _ _ _ errors ->
-                    certChecked.Value <- true
-                    req.Insecure || errors = Net.Security.SslPolicyErrors.None)
-
             client.Timeout <- Threading.Timeout.InfiniteTimeSpan
             use _cut = cancel.Register(fun () -> cts.Cancel())
             cts.CancelAfter(TimeSpan.FromMilliseconds(float idleMs))
@@ -1101,6 +1302,7 @@ let private openStreamCheckedAsync
 
             while go do
                 checkEnvProxy curUrl
+                checkGuardProxy req curUrl
                 let msg = buildMessage curMethod curUrl curHeaders curBody
                 certChecked.Value <- false
 
@@ -1127,6 +1329,9 @@ let private openStreamCheckedAsync
                         curBody <- None
 
                     curUrl <- nextUrl
+                | Downgrade target ->
+                    resp.Dispose()
+                    refuseDowngrade target
                 | Exhausted ->
                     resp.Dispose()
                     raise (TooManyRedirects(hops, curUrl))

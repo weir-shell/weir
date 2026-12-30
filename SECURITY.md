@@ -227,6 +227,22 @@ It does not cover:
   link-local and cloud metadata addresses. A script that fetches a URL
   taken from its arguments is a server-side request forgery risk
   wherever it runs with privileges.
+- **`publicOnly = true` is the guard for such a request.** weir
+  resolves the host itself and connects only to a public address, at
+  the first URL and at every redirect. Loopback, private, link-local,
+  carrier-grade NAT, cloud metadata and the other special-purpose
+  ranges are refused, in IPv4 and IPv6, including an IPv4 address
+  carried inside an IPv6 one. The address checked is the address
+  connected to, so a name that changes its answer between the check
+  and the connection gains nothing. A request the environment's proxy
+  would carry is refused, because weir can't see where the proxy
+  connects. It is off by default, since scripts that call `localhost`
+  are common. It does not judge a public address: an internal service
+  published on one is reachable. It covers `Http`, not a `curl` the
+  script runs.
+- **A redirect from `https` to `http` is never followed.** The request
+  fails, naming the target. Other redirects are followed, up to 50,
+  and credentials are dropped when the origin changes.
 - **You build the URL.** `Http.withQuery` percent-encodes the query
   string. Nothing encodes the path for you: `$"{base}/{input}"` can
   escape with `../`. `Str.urlEncode input` encodes one segment, slashes

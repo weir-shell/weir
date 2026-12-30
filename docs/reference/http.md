@@ -39,6 +39,7 @@ There is one constructor per method: `get`, `post`, `put`, `delete`,
 | `body` | `HttpBody` | `NoBody` |
 | `timeout` | `Duration` | `30s` |
 | `insecure` | `bool`; `true` accepts a certificate that is not trusted | `false` |
+| `publicOnly` | `bool`; `true` connects to public addresses only | `false` |
 
 A body is `NoBody`, `Text string`, `Json value` (sent as `to json`
 renders it), `RawJson lines` (JSON already rendered) or `Form pairs`
@@ -48,9 +49,20 @@ set wins.
 `url |> Http.withQuery [("q", "a b")]` adds a percent-encoded query
 string.
 
+Set `publicOnly = true` on a request whose URL comes from outside the
+script. weir then resolves the host itself and refuses a loopback,
+private, link-local or cloud metadata address, at the first URL and at
+every redirect:
+
+```weir
+let fetched = Http.send { Http.get "http://169.254.169.254/latest/" with publicOnly = true } |> try result
+print $"{fetched}"
+```
+
 What is sent and what is refused before sending (default headers,
-redirects, proxies, credentials across origins) is listed in the
-guide under [`Http` on the wire](../GUIDE.md#http-on-the-wire).
+redirects, proxies, credentials across origins, the addresses
+`publicOnly` refuses) is listed in the guide under
+[`Http` on the wire](../GUIDE.md#http-on-the-wire).
 
 ## Sending
 

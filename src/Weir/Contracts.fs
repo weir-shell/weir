@@ -1115,6 +1115,9 @@ let fetchBytesWith (headers: (string * string) list) (url: string) : Result<byte
                 hops <- hops + 1
                 curHeaders <- kept
                 curUrl <- nextUrl
+            | Http.Downgrade target ->
+                resp.Dispose()
+                Http.refuseDowngrade target
             | Http.Exhausted
             | Http.Final ->
                 result <- resp

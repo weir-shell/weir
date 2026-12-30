@@ -62,7 +62,7 @@ let source = [
     // one server-sent event with its id [D:serve-event-id]
     "type ServerEvent = { id: string; data: string }"
     "type HttpBody = NoBody | RawJson of seq<string> | Text of string | Lines of seq<string> | Events of seq<ServerEvent> | Form of seq<string * string>"
-    "type HttpRequest = { method: HttpMethod; url: string; auth: Auth; headers: seq<string * string>; secretHeaders: seq<string * Secret>; body: HttpBody; timeout: Duration; insecure: bool }"
+    "type HttpRequest = { method: HttpMethod; url: string; auth: Auth; headers: seq<string * string>; secretHeaders: seq<string * Secret>; body: HttpBody; timeout: Duration; insecure: bool; publicOnly: bool }"
     "type HttpResponse = { status: int; headers: list<string * string>; body: list<string> }"
     // an open response [D:http-stream]: the body is read through Http.lines
     "type HttpStream = { status: int; headers: list<string * string>; id: int }"

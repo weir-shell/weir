@@ -2,8 +2,29 @@
 
 ## v0.0.120
 
+### Added
+
+- **`publicOnly = true` on a request refuses non-public addresses.**
+  For a URL that comes from outside the script:
+  `Http.send { Http.get url with publicOnly = true }`. weir resolves
+  the host itself and connects only to a public address, at the first
+  URL and at every redirect. Loopback, private, link-local,
+  carrier-grade NAT, cloud metadata and the other special-purpose
+  ranges are refused, in IPv4 and IPv6, with an error naming the
+  address and its kind. The address checked is the one connected to,
+  so DNS rebinding gains nothing. A request the environment's proxy
+  would carry is refused, since the proxy makes the connection. Off by
+  default. The field is new on `HttpRequest`: a request written as a
+  whole record literal, rather than `{ Http.defaults with … }` or
+  `Http.get url`, now needs it.
+
 ### Changed
 
+- **A redirect from `https` to `http` is no longer followed.** The
+  request fails and names the target. Before, weir followed it, and a
+  307 or 308 resent the body unencrypted. This applies to `Http.send`,
+  `Http.expect`, `Http.stream` and to the files `weir module`,
+  `weir schema` and `weir lock restore` download.
 - **A patched YAML document keeps its comments.**
   `Yaml.parse |> Yaml.merge p |> to yaml` dropped every comment and
   blank line. They are now written back where they were, with a
