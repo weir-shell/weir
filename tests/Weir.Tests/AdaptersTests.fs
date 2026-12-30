@@ -732,6 +732,80 @@ let boundaryTests =
                 "weir's own reader reads the string back"
         }
 
+        test "to yaml: a digit head no reader types writes plain [D:yaml-digit-head]" {
+            let written (items: string list) =
+                let pairs =
+                    items |> List.mapi (fun i s -> $"(\"k{i}\", \"{s}\")") |> String.concat "; "
+
+                run $"[{pairs}] |> to yaml"
+                |> forceSeq
+                |> List.map (function
+                    | VStr l -> l.Substring(l.IndexOf ": " + 2)
+                    | v -> failwithf "%A" v)
+
+            let plain = [
+                "9f91e45"
+                "1.2.3"
+                "100m"
+                "512Mi"
+                "10.0.0.1"
+                "3rd"
+                "1e5f"
+                "0b1c2d3"
+                "0xg"
+                "2026-12"
+                "2026-12-30-rc1"
+                "1-2"
+                "5m30s"
+                "+1x"
+                ".5x"
+            ]
+
+            Expect.equal (written plain) plain "a string to every reader, so no quotes"
+
+            let typed = [
+                "8080"
+                "1.20"
+                "12e4567"
+                "0e12345"
+                "1e"
+                "1."
+                "007"
+                "0x1f"
+                "0X1F"
+                "0B11"
+                "0O17"
+                "1_000"
+                "1_e5"
+                "1,000"
+                "1,000.5"
+                "8080:80"
+                "12:34:56.7"
+                "2026-12-30"
+                "2026-1-2"
+                "2026-12-30T10:00:00Z"
+                "2026-1-2 3:4:5"
+                "+1"
+                "+0x1f"
+                ".5"
+                ".e5"
+                "+.5e3"
+            ]
+
+            Expect.equal (written typed) (typed |> List.map (fun s -> $"\"{s}\"")) "some reader's number or timestamp"
+
+            Expect.equal
+                (run "[(\"9f91e45\", 1); (\"8080\", 2)] |> to yaml" |> forceSeq)
+                [ VStr "9f91e45: 1"; VStr "\"8080\": 2" ]
+                "keys follow the same law"
+
+            Expect.equal
+                (run
+                    "show ([(\"a\", \"9f91e45\"); (\"b\", \"1.2.3\"); (\"c\", \"100m\")] |> to yaml |> from yaml {| a: DNode; b: DNode; c: DNode |})")
+                (VStr "{ a = DStr \"9f91e45\"; b = DStr \"1.2.3\"; c = DStr \"100m\" }")
+                "weir's own reader reads each back a string"
+        }
+
         test "to yaml: a None pair value writes null, the key kept [D:yaml-pair-none]" {
             Expect.equal
                 (run "[(\"a\", None); (\"b\", Some 1)] |> to yaml" |> forceSeq)
@@ -13425,7 +13499,7 @@ let yamlLayoutTests =
                     "    added: 1e5x"
                     "let got = [\"a: yes\"; \"tag: 9f91e45\"; \"keep: 100m\"] |> Yaml.parse |> Yaml.merge p |> to yaml"
                  ]
-                 @ writes [ "a: \"no\""; "tag: abc1234"; "keep: 100m"; "added: \"1e5x\"" ])
+                 @ writes [ "a: \"no\""; "tag: abc1234"; "keep: 100m"; "added: 1e5x" ])
                 "what a patch writes takes the law; what it leaves keeps its spelling"
         }
         test "a plain spelling is kept only where it reads back as that scalar in any position [D:yaml-spelling]" {

@@ -36,6 +36,15 @@ payloads += ["+.5", "-.5", "+.5e3", "-.5E-3", "._5", "+._5", "1.", "-1.", "+1", 
              "+1:20", "1_0.5", "2001-12-14", "2001-12-14t21:59:43.10-05:00",
              "Infinity", "-Infinity", "NaN", "inf", "nan", "1e400",
              "y", "Y", "n", "N", "<<", "=", ".", "+", "-.", "+."]
+# digit heads [D:yaml-digit-head]: the ones no reader types (a short SHA,
+# a version, a quantity, an address) beside the forms one reader or
+# another does — either-case prefixes, `_` and `,` separators, one-digit
+# time fields, an impossible date
+payloads += ["9f91e45", "1.2.3", "100m", "512Mi", "10.0.0.1", "3rd", "5m30s", "1e5x", "1.5.",
+             "0xg", "0b1c2d3", "2026-12", "2026-12-30-rc1", "1-2",
+             "0X1F", "0B11", "0O17", "1,000", "1,000.5", "1_e5", "1_.5", "1e_+5", "0_x1f", "+0_o17", "+_1", "0_7", "1__0", "08",
+             "8080:80", "1:60", "190:20:30.15", "12e4567", "0e12345", "1e", "1e+", ".e5", ".e+5",
+             "0x", "0b", "0o", "2026-1-2", "2026-1-2 3:4:5", "2026-1-2T3:4:5Z", "2026-13-45"]
 payloads += ["- x", "? y", ": z", "[a]", "{a: b}", "#c", "a: b", "a #b",
              "&anchor", "*alias", "!tag", "|", "|-", ">", "%YAML", "---",
              "...", "@x", "`x", "'a'", '"a"', "a'b", 'a"b', "\\", "\\n", "a:"]
@@ -85,9 +94,34 @@ RESOLVERS = [re.compile(r) for r in [
     r"^[0-9][0-9][0-9][0-9]-[0-9][0-9]?-[0-9][0-9]?(?:(?:[Tt]|[ \t]+)[0-9][0-9]?:[0-9][0-9]:[0-9][0-9](?:\.[0-9]*)?(?:[ \t]*(?:Z|[-+][0-9][0-9]?(?::[0-9][0-9])?))?)?$",
     r"^(?:<<|=)$",
 ]]
+# Psych (Ruby): its legacy integers and its floats take `,` as a digit
+# separator, its times one-digit hours [D:yaml-digit-head]
+RESOLVERS += [re.compile(r, re.ASCII) for r in [
+    r"^(?:[-+]?0b[_,]*[0-1][0-1_,]*|[-+]?0[_,]*[0-7][0-7_,]*|[-+]?(?:0|[1-9](?:[0-9]|,[0-9]|_[0-9])*)|[-+]?0x[_,]*[0-9a-fA-F][0-9a-fA-F_,]*)$",
+    r"^[-+]?(?:[0-9][0-9_,]*)?\.[0-9]*(?:[eE][-+][0-9]+)?$",
+    r"^-?\d{4}-\d{1,2}-\d{1,2}(?:[Tt]|\s+)\d{1,2}:\d\d:\d\d(?:\.\d*)?(?:\s*(?:Z|[-+]\d{1,2}:?(?:\d\d)?))?$",
+    r"^\d{4}-(?:1[012]|0\d|\d)-(?:[12]\d|3[01]|0\d|\d)$",
+    r"^[-+]?[0-9][0-9_]*(?::[0-5]?[0-9]){1,2}(?:\.[0-9_]*)?$",
+]]
+# go-yaml (v2 and v3) drops every `_` before it reads a number, takes a
+# base prefix in either case (strconv.ParseInt, base 0), and reads its
+# timestamps with one-digit fields [D:yaml-digit-head]
+GO_INT = re.compile(r"^[-+]?(?:0[bB][01]+|0[oO][0-7]+|0[xX][0-9a-fA-F]+|[0-9]+)$")
+GO_FLOAT = re.compile(r"^[-+]?(?:\.[0-9]+|[0-9]+(?:\.[0-9]*)?)(?:[eE][-+]?[0-9]+)?$")
+GO_TIME = re.compile(r"^[0-9]{4}-[0-9]{1,2}-[0-9]{1,2}(?:[Tt][0-9]{1,2}:[0-9]{1,2}:[0-9]{1,2}(?:[.,][0-9]+)?(?:Z|[-+][0-9]{2}:[0-9]{2})| [0-9]{1,2}:[0-9]{1,2}:[0-9]{1,2}(?:[.,][0-9]+)?)?$")
+def goTyped(text):
+    if text[:1] == ".":
+        return bool(GO_FLOAT.match(text))
+    if text == "" or text[0] not in "+-0123456789":
+        return False
+    plain = text.replace("_", "")
+    return bool(GO_TIME.match(text) or GO_INT.match(plain) or GO_FLOAT.match(plain))
 def plainTyped(text):
     # "." alone and a bare sign are strings in every reader (Psych special-cases ".")
-    return text not in (".", "+.", "-.") and any(r.match(text) for r in RESOLVERS)
+    return text not in (".", "+.", "-.") and (any(r.match(text) for r in RESOLVERS) or goTyped(text))
+# two-sided control on the models themselves
+assert all(plainTyped(t) for t in ["0X1F", "1,000", "1_e5", "0_x1f", "+_1", "2026-1-2 3:4:5", "08", "12e4567"])
+assert not any(plainTyped(t) for t in ["9f91e45", "1.2.3", "100m", "10.0.0.1", "0xg", "2026-12"])
 
 with tempfile.NamedTemporaryFile("w", suffix=".weir", delete=False, encoding="utf-8") as f:
     f.write("\n".join(script) + "\n")
@@ -151,8 +185,82 @@ for i, p in enumerate(payloads):
         print(f"JSON PARSE-FAIL {p!r}: {type(e).__name__}\n  doc: {jdoc!r}", file=sys.stderr)
         fails += 1
 
-if fails:
-    print(f"interop-referee: {fails} failure(s) over {len(payloads)} payloads", file=sys.stderr)
+# the digit-head sweep [D:yaml-digit-head]: seeded strings over the
+# characters numbers and timestamps are written with. One weir writes
+# plain must be that string to PyYAML and miss every resolver above; a
+# sweep that came out all quoted or all plain measured nothing
+import random
+rng = random.Random(7)
+ALPHABET = "0123456789" * 3 + "__,..::+-eExXoObBafTtZ mK"
+def digitHead():
+    head = rng.choice(["", "", "", "+", "+_", "."]) + rng.choice("0123456789")
+    return head + "".join(rng.choice(ALPHABET) for _ in range(rng.randint(1, 11)))
+sweep = sorted({digitHead() for _ in range(20000)})
+
+with tempfile.NamedTemporaryFile("w", suffix=".txt", delete=False, encoding="utf-8") as f:
+    f.write("".join(base64.b64encode(p.encode()).decode() + "\n" for p in sweep))
+    data = f.name
+with tempfile.NamedTemporaryFile("w", suffix=".weir", delete=False, encoding="utf-8") as f:
+    f.write("\n".join([
+        "type T = { A: string }",
+        "let isStr y p = match y with | DStr s -> s == p | _ -> false",
+        f'File.read "{data}" |> Seq.iter (fun b64 ->',
+        "    let p = Str.fromBase64 b64",
+        "    let doc = { A = p } |> to yaml",
+        "    let key = [(p, 1)] |> to yaml",
+        "    let self = (doc |> from yaml T).A == p && isStr (doc |> from yaml {| A: DNode |}).A p",
+        '    print (Str.join " " [Str.toBase64 (Str.join "\\n" doc); Str.toBase64 (Str.join "\\n" key); (if self then "self" else "drift")]))',
+    ]) + "\n")
+    path = f.name
+
+try:
+    r = subprocess.run([BIN, path], capture_output=True, text=True, timeout=300)
+finally:
+    os.unlink(path)
+    os.unlink(data)
+
+if r.returncode != 0:
+    print(f"interop-referee: the digit-head sweep exited {r.returncode}:\n{r.stderr[:2000]}", file=sys.stderr)
     sys.exit(1)
 
-print(f"interop-referee ok: {len(payloads)} payloads round-trip through PyYAML and json")
+lines = r.stdout.splitlines()
+if len(lines) != len(sweep):
+    print(f"interop-referee: the digit-head sweep expected {len(sweep)} lines, got {len(lines)}", file=sys.stderr)
+    sys.exit(1)
+
+plain = 0
+for p, line in zip(sweep, lines):
+    y64, k64, self = line.split(" ")
+    ydoc = base64.b64decode(y64).decode() + "\n"
+    kdoc = base64.b64decode(k64).decode() + "\n"
+    if self != "self":
+        print(f"WEIR SELF-ROUNDTRIP FAIL {p!r}\n  doc: {ydoc!r}", file=sys.stderr)
+        fails += 1
+    if not ydoc.startswith("A: ") or not kdoc.endswith(": 1\n"):
+        print(f"SWEEP SHAPE {p!r}\n  doc: {ydoc!r} key doc: {kdoc!r}", file=sys.stderr)
+        fails += 1
+        continue
+    for scalar in (ydoc[len("A: "):-1], kdoc[:-len(": 1\n")]):
+        if not scalar.startswith('"'):
+            plain += 1
+            if plainTyped(scalar):
+                print(f"PLAIN RESOLVES AS NON-STRING {p!r} -> {scalar!r}", file=sys.stderr)
+                fails += 1
+    try:
+        got = (yaml.safe_load(ydoc)["A"], list(yaml.safe_load(kdoc).keys()))
+        if got != (p, [p]):
+            print(f"YAML MISMATCH {p!r} -> {got!r}\n  doc: {ydoc!r} key doc: {kdoc!r}", file=sys.stderr)
+            fails += 1
+    except Exception as e:
+        print(f"YAML PARSE-FAIL {p!r}: {type(e).__name__}\n  doc: {ydoc!r} key doc: {kdoc!r}", file=sys.stderr)
+        fails += 1
+
+if not (len(sweep) // 5 < plain < 2 * len(sweep) - len(sweep) // 5):
+    print(f"interop-referee: the digit-head sweep wrote {plain} of {2 * len(sweep)} scalars plain — it measures nothing", file=sys.stderr)
+    fails += 1
+
+if fails:
+    print(f"interop-referee: {fails} failure(s) over {len(payloads)} payloads and {len(sweep)} digit heads", file=sys.stderr)
+    sys.exit(1)
+
+print(f"interop-referee ok: {len(payloads)} payloads and {len(sweep)} digit heads round-trip through PyYAML and json")

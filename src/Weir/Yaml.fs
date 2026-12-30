@@ -1384,21 +1384,48 @@ let parseDocsWritten (numbered: (int * string) list) : Result<Node list * Writte
 
 // ---- the render-side scalar law -------------------------------------------
 
-// the resolvers' number heads [D:yaml-plain-resolvers]: after an
-// optional sign, a digit (1.1/1.2 ints, floats, sexagesimals,
-// timestamps) or a dot before a digit or `_` (`.5`, `+.5e3`, `-._1`);
-// weir's own reader (Int64/Double parse) is checked directly so the
-// write side can never drift from it
-let private looksNumeric (s: string) =
-    let r =
-        if s.Length > 0 && (s[0] = '-' || s[0] = '+') then
-            s.Substring 1
-        else
-            s
+// the resolvers' number and timestamp forms [D:yaml-plain-resolvers],
+// each wider than any one reader's [D:yaml-digit-head]: `_` and `,`
+// count as digits (go-yaml drops the first before it reads, Psych the
+// second), a base prefix is either case, an exponent needs no digits,
+// a date takes any tail
+let private typedForm =
+    lazy
+        (let d = "[0-9_,]"
 
-    (r.Length > 0
-     && (System.Char.IsDigit r[0]
-         || (r[0] = '.' && r.Length > 1 && (System.Char.IsDigit r[1] || r[1] = '_'))))
+         System.Text.RegularExpressions.Regex(
+             "^[-+]?(?:"
+             + $"[0-9]{d}*(?:\\.{d}*)?(?:[eE][-+]?{d}*)?"
+             + $"|\\.(?:{d}+(?:[eE][-+]?{d}*)?|[eE][-+]?{d}*)"
+             + "|0(?:[bB][01_,]*|[oO][0-7_,]*|[xX][0-9a-fA-F_,]*)"
+             + $"|[0-9]{d}*(?::{d}*)+(?:\\.{d}*)?"
+             + "|[0-9]{4}-[0-9]{1,2}-[0-9]{1,2}(?:[Tt \\t].*)?"
+             + ")\\z",
+             System.Text.RegularExpressions.RegexOptions.CultureInvariant
+         ))
+
+// a head only a number or a timestamp has — an optional sign, then a
+// digit or a dot — and a form some reader types [D:yaml-digit-head]: a
+// digit head that fits none (a short SHA, a version, a quantity, an
+// address) is a string to every reader. A signed or digit-headed text
+// is asked again with its `_` dropped, as go-yaml reads it (`0_x1f`,
+// `+_1`, `1e_+5`). weir's own reader (Int64/Double parse) is checked
+// directly so the write side can never drift from it
+let private looksNumeric (s: string) =
+    let typed (t: string) =
+        let h =
+            if t.Length > 1 && (t[0] = '-' || t[0] = '+') then
+                t[1]
+            else
+                (if t.Length > 0 then t[0] else ' ')
+
+        ((h >= '0' && h <= '9') || h = '.') && typedForm.Value.IsMatch t
+
+    typed s
+    || (s.Length > 1
+        && ((s[0] >= '0' && s[0] <= '9') || s[0] = '+' || s[0] = '-')
+        && s.Contains '_'
+        && typed (s.Replace("_", "")))
     || fst (System.Int64.TryParse s)
     || fst (
         System.Double.TryParse(

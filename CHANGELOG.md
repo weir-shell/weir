@@ -21,6 +21,15 @@
   for a boolean or a number, so this also stops a patch from changing
   what those mean to it. What a patch itself writes is quoted as
   before.
+- **`to yaml` no longer quotes every string that starts with a
+  digit.** A short SHA (`9f91e45`), a version (`1.2.3`), a quantity
+  (`100m`, `512Mi`) and an address (`10.0.0.1`) are strings to every
+  YAML reader, and are now written plain. A string some reader takes
+  for a number or a date is still quoted: `8080`, `1.20`, `12e4567`,
+  `0x1F`, `1_000`, `8080:80`, `2026-12-30`. Two forms the old rule
+  let through are now quoted too: `+_1`, which go-yaml reads as the
+  number 1 because it drops underscores, and `.e5`, which fits YAML
+  1.1's float pattern.
 - **In the REPL, Tab indents a blank continuation line, and a block
   marker opens a level.** On a line after the first, with only spaces
   before the cursor, Tab moves on to the next multiple of 4; before it

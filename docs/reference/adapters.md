@@ -223,10 +223,17 @@ shape.
 Strings that any YAML 1.1 or 1.2 reader would type differently are
 quoted, keys included:
 
-- number forms: `007`, `1e5`, `+.5`
+- number forms: `007`, `1e5`, `+.5`, `0x1F`, `1_000`, `1,000`,
+  `8080:80`
+- dates and timestamps: `2026-12-30`
 - booleans: `yes`, `on`, `y`, `N`, …
 - the null forms, `.inf`, `.nan`
 - the merge and value keys `<<` and `=`
+
+A string that starts with a digit but is none of these stays plain: a
+short SHA (`9f91e45`), a version (`1.2.3`), a quantity (`100m`), an
+address (`10.0.0.1`). A SHA that happens to spell a number (`12e4567`,
+`0e12345`, `1234567`) is quoted.
 
 Keys are strings (`Yaml.parse` reads `200:` as the key "200"). A key
 the document wrote plain is written back plain, so an untouched round
@@ -603,7 +610,8 @@ changes only the lines it names:
   it: a plain `yes`, `100m`, `10.0.0.1` or `--port=80` stays plain, a
   string keeps the quotes it had (`'x'`, `"x"`), and a null written
   `null` or `~` stays that. What a patch writes is quoted by weir's own
-  rule, so a new `tag: 9f91e45` comes out as `"9f91e45"`.
+  rule: a new `enabled: yes` comes out as `"yes"`, and a new
+  `tag: 9f91e45` stays plain, since no reader takes it for a number.
 - Comments, blank lines and a leading `---` are kept. A comment
   belongs to the line it sits above, or to the entry above it when it
   sits deeper than the line that follows; one that ends a line belongs
