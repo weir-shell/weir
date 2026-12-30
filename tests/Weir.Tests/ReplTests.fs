@@ -387,6 +387,13 @@ let completionTests =
                     "type T ="
                     "let z = // a comment"
                     "retry 3 times"
+                    // a district's body sits deeper than its marker line [D:repl-tab-indent]
+                    "let p = yaml patch"
+                    "let p = yaml patch by=name"
+                    "    let d = yaml"
+                    "let h = <<<"
+                    "print $<<<"
+                    "let t = $$<<< // a note"
                 ] do
                 Expect.isTrue (Weir.Assemble.opensIndentedBody t) t
 
@@ -405,6 +412,9 @@ let completionTests =
                     "print 1"
                     "match x with"
                     "    match x with"
+                    "kubectl get po -o yaml"
+                    "xs |> to yaml"
+                    "print \"<<<"
                     ""
                 ] do
                 Expect.isFalse (Weir.Assemble.opensIndentedBody t) t

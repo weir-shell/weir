@@ -339,6 +339,20 @@ t, d = run([("let a =", 0.2), ("\r", 0.3), ("  ", 0.2), ("\x7f", 0.2), ("1", 0.2
 if "let a =\\n    1" not in hist(d) or "let b =\\n    2" not in hist(d):
     failures.append(f"Backspace must dedent an all-space prefix to the previous multiple of 4, only there: {hist(d)!r}")
 
+# a district marker opens a level [D:repl-tab-indent]: the block's lines
+# sit deeper than the line its marker ends, so no manual spaces
+t, d = run([("let h = <<<", 0.2), ("\r", 0.3), ("d-a", 0.2), ("\x1b\r", 0.3), ("d-b", 0.2), ("\r", 0.3),
+            ("\x7f", 0.2), ("print (h |> Seq.map Str.toUpper |> Str.join \"+\")", 0.2), ("\x1b\r", 0.8), ("#quit\r", 0.3)])
+if 'let h = <<<\\n    d-a\\n    d-b\\nprint' not in "".join(hist(d)) or "D-A+D-B" not in t:
+    failures.append(f"Enter after a district marker must open a level: {hist(d)!r} {t[-300:]!r}")
+
+# Tab in a continuation line's leading blanks is the indent key, to the
+# next multiple of 4 [D:repl-tab-indent]; after text it still completes
+t, d = run([("let total =", 0.2), ("\x1b\r", 0.3), ("\x7f", 0.2), ("\t", 0.3), ("\t", 0.3), ("\x7f", 0.2),
+            ("[1; 2; 3] |> Seq.su", 0.2), ("\t", 0.6), ("\x1b\r", 0.6), ("total * 7\r", 0.6), ("#quit\r", 0.3)])
+if "let total =\\n    [1; 2; 3] |> Seq.sum" not in "".join(hist(d)) or "\n42\r\n" not in t:
+    failures.append(f"Tab must indent in a continuation line's leading blanks and complete after text: {hist(d)!r} {t[-300:]!r}")
+
 # a paste (one write) keeps its own indentation: the newline has input
 # queued behind it, so it carries nothing
 t, d = run([("within tmp d\n    print (Str.toUpper \"p-a\")\n    print (Str.toUpper \"p-b\")\x1b\r", 0.8), ("#quit\r", 0.3)])

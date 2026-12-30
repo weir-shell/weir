@@ -845,7 +845,8 @@ let dangleOpensBlock (piece: string) : bool =
 /// looks like an opener at EOL: a line ending inside a string, a
 /// comparison (`==` `<=` `>=` `!=`), an `=` inside an unclosed `{`
 /// (a record field), a word ender glued to an identifier, and the
-/// `with` of a match that starts its line
+/// `with` of a match that starts its line. A line that ends in a
+/// district marker (`<<<`, `yaml`) opens one too
 let opensIndentedBody (before: string) : bool =
     if Scan.endsInsideString before then
         false
@@ -872,13 +873,18 @@ let opensIndentedBody (before: string) : bool =
         // a match's arms sit at its own column when it starts the line
         let matchHead = t.TrimStart().StartsWith "match " && t.EndsWith " with"
 
-        t <> ""
-        && dangleOpensBlock (t.TrimStart())
-        && not gluedWord
-        && not comparison
-        && not fieldEq
-        && not held
-        && not matchHead
+        // a district's body sits deeper than the line its marker ends
+        // [D:repl-tab-indent]
+        let district = isYamlMarkerPiece (t.Trim()) || isHeredocMarkerPiece (t.Trim())
+
+        district
+        || (t <> ""
+            && dangleOpensBlock (t.TrimStart())
+            && not gluedWord
+            && not comparison
+            && not fieldEq
+            && not held
+            && not matchHead)
 
 /// A line-end district marker of any kind — the mask below and the
 /// REPL share classifyPiece's marker rules through these predicates.

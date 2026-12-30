@@ -2,6 +2,15 @@
 
 ## v0.0.120
 
+### Changed
+
+- **In the REPL, Tab indents a blank continuation line, and a block
+  marker opens a level.** On a line after the first, with only spaces
+  before the cursor, Tab moves on to the next multiple of 4; before it
+  did nothing there. Enter after a line that ends in `<<<`, `yaml` or
+  `yaml patch` starts the new line one level deeper, where the block's
+  lines have to sit.
+
 ### Fixed
 
 - **A helper with no annotations takes a record's list wherever it

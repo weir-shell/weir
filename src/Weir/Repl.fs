@@ -1289,7 +1289,7 @@ let keyBindings: (string list * string) list = [
     [ "Home"; "Ctrl+A" ], "start of the line"
     [ "End"; "Ctrl+E" ], "end of the line"
     [ "Up"; "Down" ], "move between lines; Up on the first line recalls history"
-    [ "Tab" ], "complete the word under the cursor"
+    [ "Tab" ], "complete the word under the cursor; in a continuation line's leading spaces, on one indent level"
     [ "Ctrl+R" ], "search history (fzf when installed)"
     [ "Ctrl+W"; "Ctrl+U"; "Ctrl+K" ], "cut the previous word / to line start / to line end"
     [ "Ctrl+Y" ], "paste the last cut text"
@@ -2614,6 +2614,14 @@ let private readLineTty () : string option =
                     // the draft comes back composed if it left composed
                     if histIdx = history.Count then
                         asked <- draftAsked
+            | ConsoleKey.Tab when row > 0 && cur().ToString().Substring(0, col).Trim() = "" ->
+                // in a continuation line's leading blanks Tab is the indent
+                // key: on to the next multiple of 4, as Backspace goes back
+                // to the previous one [D:repl-tab-indent]
+                let stop = (col / 4 + 1) * 4
+                cur().Insert(col, String(' ', stop - col)) |> ignore
+                col <- stop
+                redraw ()
             | ConsoleKey.Tab ->
                 // completion operates on the current line (per-line machinery)
                 let text = cur().ToString()

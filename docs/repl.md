@@ -1026,10 +1026,13 @@ level (4 spaces) deeper when that line opens a body: it ends in `=`,
 `<=`, `>=`, `!=`), a record field's `=` inside an open `{`, and text
 inside a string or comment don't count, and neither does the `with`
 of a `match` that starts its line: its arms go at the `match`'s own
-indentation.
+indentation. A line that ends in a block marker (`<<<`, `yaml`,
+`yaml patch`) opens a level too: the block's lines sit deeper than it.
 
 - <kbd>Backspace</kbd> in the leading spaces goes back one level (4
   columns); that's how you end a block.
+- <kbd>Tab</kbd> in the leading spaces of a line after the first goes
+  on one level, to the next multiple of 4. Anywhere else it completes.
 - A paste is inserted whole, with exactly its own indentation, and
   nothing runs until you say so — even when its first line is a
   complete statement: <kbd>Enter</kbd> for one pasted line,
@@ -1066,7 +1069,7 @@ submitted or added to history).
 | <kbd>Home</kbd> / <kbd>Ctrl+A</kbd> | go to the start of the line |
 | <kbd>End</kbd> / <kbd>Ctrl+E</kbd> | go to the end of the line |
 | <kbd>Up</kbd> / <kbd>Down</kbd> | move between lines; <kbd>Up</kbd> on the first line recalls history |
-| <kbd>Tab</kbd> | complete the word under the cursor (see [Tab completion](#tab-completion)) |
+| <kbd>Tab</kbd> | complete the word under the cursor (see [Tab completion](#tab-completion)); in the leading spaces of a line after the first, go on one indent level (to the next multiple of 4) |
 | <kbd>Ctrl+R</kbd> | history search (uses fzf when installed; each entry is shown on one line, joined with ⏎) |
 | <kbd>Ctrl+W</kbd> / <kbd>Ctrl+U</kbd> / <kbd>Ctrl+K</kbd> | cut the previous word / to the start of the line / to the end of the line, saving it for <kbd>Ctrl+Y</kbd> |
 | <kbd>Ctrl+Y</kbd> | paste the last cut text at the cursor. Cut text is kept for the whole session, so you can cut on one line and paste into a later one. (To copy from *elsewhere*, use your terminal's mouse selection; weir does not read the OS clipboard.) |
