@@ -458,6 +458,27 @@ let sizes =
 sizes |> Seq.iter print
 ```
 
+When the lambda is the last thing on its line you can leave the
+parentheses out. The indented lines are still its body, and the first
+line back at the starting line's indentation ends it:
+
+```weir
+let total =
+    [("a", 1); ("b", 2)]
+    |> Seq.map fun (name, n) ->
+        let doubled = n * 2
+        doubled + Str.length name
+    |> Seq.sum
+
+print $"{total}"
+```
+
+`|> Seq.sum` lines up with `|> Seq.map`, so it is the next stage of
+the pipeline. Indented to line up with `let doubled`, it would be part
+of the lambda instead. A lambda that fits on one line keeps its
+parentheses. [Statements](reference/statements.md#a-lambda-at-the-end-of-a-line)
+has the details.
+
 `>>` composes functions left to right, so you can pass a chain of
 steps as one function: `Seq.map (Str.trim >> Str.toLower)`. One
 precedence rule to know, the same as in F#: `|>` and `>>` have equal

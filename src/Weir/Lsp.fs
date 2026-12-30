@@ -674,16 +674,25 @@ let private inYamlBlock (lines: string[]) (idx: int) : bool =
 
     lines[idx].Trim() <> "" && under idx
 
+// the segment of a physical line that holds a column: its last one that
+// starts left of it — a line cut at a block lambda's paren has two
+// [D:block-lambda]
+let private segmentAt (ll: Assemble.LogicalLine) (line: int) (col: int) : (int * int) option =
+    ll.Segments
+    |> List.fold
+        (fun found (js, physLine, indent) ->
+            if physLine = line && col > indent then
+                Some(js, indent)
+            else
+                found)
+        None
+
 // find the containing logical line among all assembled lines
 let private logicalAt (lls: Assemble.LogicalLine list) (line: int) (col: int) =
     lls
     |> List.tryPick (fun ll ->
-        ll.Segments
-        |> List.tryPick (fun (js, physLine, indent) ->
-            if physLine = line && col > indent then
-                Some(ll, js + (col - 1 - indent) + 1)
-            else
-                None))
+        segmentAt ll line col
+        |> Option.map (fun (js, indent) -> ll, js + (col - 1 - indent) + 1))
 
 // the statements the editor answers from [D:block-recovery]: the
 // checked ones and the partials (errored, with a recovered tree), in
@@ -700,12 +709,8 @@ let private withPartials
 let private toLogical (stmts: (Assemble.LogicalLine * Statements.CheckedStatement) list) (line: int) (col: int) =
     stmts
     |> List.tryPick (fun (ll, chk) ->
-        ll.Segments
-        |> List.tryPick (fun (js, physLine, indent) ->
-            if physLine = line && col > indent then
-                Some(ll, chk, js + (col - 1 - indent) + 1)
-            else
-                None))
+        segmentAt ll line col
+        |> Option.map (fun (js, indent) -> ll, chk, js + (col - 1 - indent) + 1))
 
 /// the statement open at the cursor, cut there, with the env it checks
 /// in: (env, text before the cursor, text after). The containing logical

@@ -1,5 +1,32 @@
 # Changelog
 
+## v0.0.121
+
+### Added
+
+- **A multi-line lambda argument needs no parentheses.** End the line
+  with `fun x ->` and indent the body below it; the first line back at
+  that line's indentation ends the lambda.
+
+  ```weir
+  let total =
+      carts
+      |> Seq.map fun cart ->
+          cart
+          |> Seq.where (fun item -> item <> "pear")
+          |> Seq.length
+      |> Seq.sum
+  ```
+
+  A `|>` at the body's column belongs to the lambda; one at the column
+  of the line that opened it is the next stage of the outer pipeline.
+  A line between the two columns is an error, as is a lambda with
+  nothing indented below it, or a `)`, `]` or `}` on a body line that
+  closes something opened before the lambda. A lambda that fits on one
+  line keeps its parentheses, and so does `function`. The `(fun x ->`
+  form is unchanged. One thing to know: a command whose last words are
+  an unquoted `fun … ->` now starts a lambda; quote them.
+
 ## v0.0.120
 
 ### Added

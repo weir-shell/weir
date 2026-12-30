@@ -3935,6 +3935,400 @@ let multilineLambdaTests =
         }
     ]
 
+let blockLambdaTests =
+    let asmErr lines' =
+        match Weir.Assemble.assemble (lines' |> List.mapi (fun i l -> i + 1, l)) with
+        | Error e -> e
+        | Ok lls -> failtest $"expected a layout error, got {lls |> List.map _.Text}"
+
+    testList "Block lambdas [D:block-lambda]" [
+        test "a line-end fun passed as an argument takes the deeper lines; a line back at its column ends it" {
+            Expect.equal
+                (asm [ "xs |> Seq.iter fun r ->"; "    print r" ])
+                "xs |> Seq.iter (fun r -> print r)"
+                "the statement's end ends it"
+
+            Expect.equal
+                (asm [ "let v ="; "    xs |> Seq.iter fun r ->"; "        print r"; "    3" ])
+                (asmSib "let v = xs |> Seq.iter (fun r -> print r) ; 3")
+                "a sibling at the opener's column follows it"
+
+            Expect.equal
+                (asm [
+                    "let f () ="
+                    "    let ys = xs |> Seq.map fun x ->"
+                    "        x + 1"
+                    "    ys"
+                ])
+                "let f () = let ys = xs |> Seq.map (fun x -> x + 1) in ys"
+                "a block let closes behind it"
+
+            Expect.equal
+                (asm [
+                    "let v ="
+                    "    if c then xs |> Seq.map fun x ->"
+                    "        x"
+                    "    else"
+                    "        ys"
+                ])
+                "let v = if c then xs |> Seq.map (fun x -> x) else ys"
+                "an else at the opener's column"
+        }
+        test "a pipe at the body's column stays in the lambda, one at the opener's column follows it" {
+            Expect.equal
+                (asm [
+                    "xs"
+                    "|> Seq.map fun x ->"
+                    "    x"
+                    "    |> inc"
+                    "    |> inc"
+                    "|> Seq.sum"
+                    "|> show"
+                ])
+                "xs |> Seq.map (fun x -> x |> inc |> inc) |> Seq.sum |> show"
+                "the two columns"
+
+            Expect.equal
+                (asm [
+                    "xs"
+                    "|> Seq.map fun x ->"
+                    "    x + 1"
+                    "|> Seq.where fun x ->"
+                    "    x > 1"
+                    "|> Seq.sum"
+                ])
+                "xs |> Seq.map (fun x -> x + 1) |> Seq.where (fun x -> x > 1) |> Seq.sum"
+                "the stage that ends one opens the next"
+
+            Expect.equal
+                (asm [ "let n = xs |> Seq.map fun x ->"; "    x + 1"; "|> Seq.sum" ])
+                "let n = xs |> Seq.map (fun x -> x + 1) |> Seq.sum"
+                "a column-0 pipe continues the statement after a lambda opened mid-line"
+
+            Expect.stringContains
+                (asmErr [
+                    "let n ="
+                    "    xs"
+                    "    |> Seq.map fun x ->"
+                    "        x + 1"
+                    "      |> Seq.sum"
+                ])
+                "sits between the lambda opened at line 3 (column 4) and its body (column 8)"
+                "a third column belongs to neither"
+
+            Expect.stringContains
+                (asmErr [
+                    "let n ="
+                    "    xs"
+                    "      |> Seq.map fun x ->"
+                    "          x + 1"
+                    "    |> Seq.sum"
+                ])
+                "indented off its siblings"
+                "the pipe after it aligns with the opener's group"
+        }
+        test "lambdas nest: one line ends every lambda it is not deeper than" {
+            Expect.equal
+                (asm [
+                    "xs |> Seq.collect fun a ->"
+                    "    a |> Seq.map fun b ->"
+                    "        let c = b + 1"
+                    "        c * 2"
+                    "|> Seq.sum"
+                ])
+                "xs |> Seq.collect (fun a -> a |> Seq.map (fun b -> let c = b + 1 in c * 2)) |> Seq.sum"
+                ""
+
+            Expect.equal
+                (asm [
+                    "xs |> Seq.iter fun a ->"
+                    "    a |> Seq.iter (fun b ->"
+                    "        print b)"
+                    "    print \"row\""
+                ])
+                (asmSib "xs |> Seq.iter (fun a -> a |> Seq.iter (fun b -> print b) ; print \"row\")")
+                "an own-paren lambda inside one"
+        }
+        test "the body is a block: its own parens, compounds, arms and text blocks end inside it" {
+            Expect.equal
+                (asm [
+                    "let f () ="
+                    "    xs |> Seq.iter fun x ->"
+                    "        let y = inc ("
+                    "            x"
+                    "        )"
+                    "        print y"
+                    "    3"
+                ])
+                (asmSib "let f () = xs |> Seq.iter (fun x -> let y = inc ( x ) in print y) ; 3")
+                "a `)` line in the body closes the body's own paren"
+
+            Expect.equal
+                (asm [
+                    "let f v ="
+                    "    match v with"
+                    "    | 1 -> xs |> Seq.map fun x ->"
+                    "        match x with"
+                    "        | 2 -> 0"
+                    "        | _ -> 1"
+                    "    | _ -> []"
+                ])
+                "let f v = match v with | 1 -> xs |> Seq.map (fun x -> match x with | 2 -> 0 | _ -> 1) | _ -> []"
+                "the outer arm ends the lambda, the inner match with it"
+
+            Expect.equal
+                (asm [
+                    "let f () ="
+                    "    xs |> Seq.iter fun x ->"
+                    "        print <<<"
+                    "            a"
+                    "    3"
+                ])
+                (asmSib (
+                    "let f () = xs |> Seq.iter (fun x -> print <<<"
+                    + Weir.Parser.sibSepStr
+                    + "a"
+                    + Weir.Parser.districtCloseStr
+                    + ") ; 3"
+                ))
+                "a text block the body ends in ends first"
+        }
+        test "inside a paren or a bracket entry the line that ends the entry ends the lambda" {
+            Expect.equal
+                (asm [
+                    "let f () ="
+                    "    Seq.length ("
+                    "        xs |> Seq.map fun x ->"
+                    "            x"
+                    "    )"
+                ])
+                "let f () = Seq.length ( xs |> Seq.map (fun x -> x) )"
+                "a closer line back at the opener's column"
+
+            Expect.equal
+                (asm [
+                    "let c = {"
+                    "    names = users |> Seq.map fun u ->"
+                    "        u.name"
+                    "    count = 3"
+                    "}"
+                ])
+                (asmField "let c = { names = users |> Seq.map (fun u -> u.name) ; count = 3 }")
+                "the next field"
+
+            Expect.equal
+                (asm [ "let fs = ["; "    xs |> Seq.map fun x ->"; "        x + 1"; "]" ])
+                "let fs = [ xs |> Seq.map (fun x -> x + 1) ]"
+                "the closer"
+        }
+        test "only an argument: a fun that heads its expression, or has its own paren, reads as before" {
+            Expect.equal (asm [ "let f = fun x ->"; "    x + 1" ]) "let f = fun x -> x + 1" "after ="
+
+            Expect.equal
+                (asm [ "let f c ="; "    if c then fun x ->"; "        x + 1"; "    else id" ])
+                "let f c = if c then fun x -> x + 1 else id"
+                "after a keyword"
+
+            Expect.equal
+                (asm [ "xs |> Seq.iter (fun r ->"; "    print r)" ])
+                "xs |> Seq.iter (fun r -> print r)"
+                "the own-paren form"
+
+            Expect.equal
+                (asm [ "let s = \"first"; "    use map fun x ->"; "    done\"" ])
+                "let s = \"first use map fun x -> done\""
+                "a line of a literal that spans lines"
+
+            Expect.equal
+                (asm [ "let s = $\"a {n"; "    |> pick fun x ->"; "        x} b\"" ])
+                "let s = $\"a {n |> pick fun x -> x} b\""
+                "nor a line inside a hole"
+
+            Expect.equal
+                (asm [ "let s = \"a\" + f \"b\""; "    |> Seq.map fun x ->"; "        x" ])
+                "let s = \"a\" + f \"b\" |> Seq.map (fun x -> x)"
+                "after literals that closed, a line opens one"
+
+            Expect.equal (Weir.Assemble.blockLambdaAt "xs |> Seq.map fun x ->") (Some 14) "an argument"
+            Expect.equal (Weir.Assemble.blockLambdaAt "retry 3 fun () ->") (Some 8) "after a literal"
+            Expect.equal (Weir.Assemble.blockLambdaAt "f (g x) fun (a, b) ->") (Some 8) "after a closer"
+            Expect.equal (Weir.Assemble.blockLambdaAt "f true fun x ->") (Some 7) "true ends an expression"
+            Expect.equal (Weir.Assemble.blockLambdaAt "xs |> fun x ->") None "after an operator"
+            Expect.equal (Weir.Assemble.blockLambdaAt "| A -> fun x ->") None "after an arm's arrow"
+            Expect.equal (Weir.Assemble.blockLambdaAt "fun x ->") None "at the line's start"
+            Expect.equal (Weir.Assemble.blockLambdaAt "f fun x -> x") None "a lambda that ends on its line"
+            Expect.equal (Weir.Assemble.blockLambdaAt "print \"have fun x ->\"") None "inside a string"
+
+            Expect.equal
+                (Weir.Assemble.blockLambdaAt "f fun x -> g fun y ->")
+                (Some 13)
+                "the fun the line-end arrow belongs to"
+        }
+        test "the layout slips are refused" {
+            Expect.stringContains
+                (asmErr [ "xs |> Seq.iter fun x ->"; "print \"next\"" ])
+                "line 1: this lambda has no body — its lines go below it, indented deeper than column 0"
+                "nothing deeper below"
+
+            Expect.stringContains
+                (asmErr [ "let n = Seq.length (xs |> Seq.map fun x ->"; "    x + 1)" ])
+                "line 2: a ')' on this line closes a paren opened before the lambda at line 1"
+                "a `)` never ends one"
+
+            Expect.stringContains
+                (asmErr [ "let c = {"; "    a = xs |> Seq.map fun x ->"; "        x + 1 }" ])
+                "line 3: a closer on this line ends a bracket opened before the lambda at line 2"
+                "nor a bracket's closer on a body line"
+
+            Expect.stringContains
+                (asmErr [
+                    "let f () ="
+                    "    xs |> Seq.iter fun x ->"
+                    "        let y = x + 1"
+                    "    3"
+                ])
+                "line 3: this let needs a body"
+                "a body let needs its body before the lambda ends"
+
+            Expect.stringContains
+                (asmErr [ "let f () ="; "    xs |> Seq.iter fun x ->"; "        print (show"; "    3" ])
+                "line 4: this line ends the lambda opened at line 2 (it sits at or left of column 4) while a '(' opened in its body is still open"
+                "a body paren still open"
+
+            Expect.stringContains
+                (asmErr [
+                    "let f () ="
+                    "    xs |> Seq.iter fun x ->"
+                    "        ys |> Seq.iter (fun y ->"
+                    "            print y"
+                    "    )"
+                ])
+                "line 5: this line ends the lambda opened at line 2 (it sits at or left of column 4) while the lambda '(' opened at line 3 is still open"
+                "an own-paren lambda in the body closes deeper than the opener"
+
+            Expect.stringContains
+                (asmErr [
+                    "let f () ="
+                    "    xs |> Seq.iter fun x ->"
+                    "        if x then"
+                    "            print 1"
+                    "          print 2"
+                ])
+                "dedents below the open block"
+                "the body keeps the dedent floor"
+        }
+        test "every column of the opener's line maps to itself" {
+            let src = [
+                "let total ="
+                "    carts"
+                "    |> Seq.map fun (name, items) ->"
+                "        items |> Seq.length"
+                "    |> Seq.sum"
+            ]
+
+            match Weir.Assemble.assemble (src |> List.mapi (fun i l -> i + 1, l)) with
+            | Ok [ ll ] ->
+                let segs = List.toArray ll.Segments
+
+                segs
+                |> Array.iteri (fun i (js, _, _) ->
+                    for j in js .. ll.Ends[i] - 1 do
+                        let line, col = Weir.Assemble.translate ll (j + 1)
+                        Expect.equal src[line - 1].[col - 1] ll.Text[j] $"joined {j}")
+
+                // the paren the opener was given is no column of its own: it reads as the fun's
+                let paren = ll.Text.IndexOf "(fun"
+                Expect.equal (Weir.Assemble.translate ll (paren + 1)) (3, 16) "the assembler's paren"
+            | other -> failtest $"unexpected: {other}"
+        }
+        test "a checked program: diagnostics, hover and recovery read the source's columns" {
+            let lines = [
+                "let carts = [(\"a\", [1; 2]); (\"b\", [3])]"
+                "let total ="
+                "    carts"
+                "    |> Seq.map fun (name, items) ->"
+                "        let n = items |> Seq.length"
+                "        if name == \"a\" then n else 0"
+                "    |> Seq.sum"
+                "print $\"{total}\""
+            ]
+
+            cleanIn "b.weir" lines "the paren-free form checks"
+            Expect.equal (Weir.Lsp.hoverType lines 4 21) (Some "string") "a parameter on the opener's line"
+            Expect.equal (Weir.Lsp.hoverType lines 4 27) (Some "list<int>") "the second one"
+            Expect.equal (Weir.Lsp.hoverType lines 5 13) (Some "n : int") "a body binder"
+            Expect.equal (Weir.Lsp.definitionFor lines 6 12) (Some(4, 21, 4)) "a use in the body finds the parameter"
+
+            Expect.equal
+                (Weir.Lsp.referencesFor "b.weir" lines 4 21 true)
+                (Some [ (4, 21, 4); (6, 12, 4) ])
+                "and the parameter finds its use"
+
+            let bad = [
+                "let xs = [1; 2]"
+                "let ys = xs |> Seq.map fun (a, b) ->"
+                "    a + b"
+                "print $\"{ys}\""
+            ]
+
+            let own = [
+                "let xs = [1; 2]"
+                "let ys = xs |> Seq.map (fun (a, b) ->"
+                "    a + b)"
+                "print $\"{ys}\""
+            ]
+
+            let at (ls: string list) =
+                let d = firstErrorIn "c.weir" ls
+                d.Line, d.Col
+
+            Expect.equal
+                (at bad)
+                (fst (at own), snd (at own) - 1)
+                "an error on the opener's line sits one column left of the own-paren form's"
+
+            let orphan =
+                errorMsgsIn "o.weir" [
+                    "let xs = [1; 2]"
+                    "let n = Seq.length (xs |> Seq.map fun x ->"
+                    "    x + 1)"
+                    "print $\"{n}\""
+                ]
+                |> List.filter (fun m -> m.Contains "lambda")
+
+            Expect.equal orphan.Length 1 $"the line recovery drops leaves no second lambda error: {orphan}"
+        }
+        test "a program in the paren-free form runs as its own-paren twin" {
+            let free = [
+                "let carts = [[\"apple\"; \"pear\"]; [\"milk\"]]"
+                "let named = carts |> Seq.collect fun cart ->"
+                "    cart |> Seq.map fun item ->"
+                "        let up = Str.toUpper item"
+                "        $\"<{up}>\""
+                "|> Str.join \",\""
+                "print named"
+            ]
+
+            let own = [
+                "let carts = [[\"apple\"; \"pear\"]; [\"milk\"]]"
+                "let named = carts |> Seq.collect (fun cart ->"
+                "    cart |> Seq.map (fun item ->"
+                "        let up = Str.toUpper item"
+                "        $\"<{up}>\"))"
+                "|> Str.join \",\""
+                "print named"
+            ]
+
+            let texts (ls: string list) =
+                match Weir.Assemble.assemble (ls |> List.mapi (fun i l -> i + 1, l)) with
+                | Ok lls -> lls |> List.map _.Text
+                | Error e -> failtest e
+
+            Expect.equal (texts free) (texts own) "the same logical lines"
+            cleanIn "r.weir" free "and it checks"
+        }
+    ]
+
 let bracketLambdaBodyTests =
     testList "Lambda bodies in bracket entries [D:bracket-lambda-body]" [
         test "a block let in a record field's lambda body closes with `in`; the next field splits at the field sentinel" {

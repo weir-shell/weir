@@ -784,8 +784,13 @@ let private formatLinesCore (lineOffset: int) (body: string list) : Result<strin
                     for ll in formattedLogical do
                         let mutable prefix = Assemble.stringStart
 
+                        // a line cut at a block lambda's paren has two
+                        // segments [D:block-lambda]: it is read once
+                        let mutable seen = -1
+
                         for (_, pl, _) in ll.Segments do
-                            let i = pl - 1 - lineOffset
+                            let i = if pl = seen then -1 else pl - 1 - lineOffset
+                            seen <- pl
 
                             if i >= 0 && i < arr.Length then
                                 if Assemble.isInsideString prefix then

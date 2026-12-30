@@ -188,6 +188,7 @@ type RenderCfg = {
     InlineBracket: int -> bool // Stroustrup bid -> inline bracket spelling
     JoinBlock: int -> bool // block bid -> single-line `;` join
     SingleLambda: int -> bool // lambda bid -> single-line `;`/`in` spelling
+    BlockLambda: int -> bool // lambda bid -> the paren-free spelling [D:block-lambda]
     SplatEcho: string -> bool
 } // echo marker -> $@[literal] spelling
 
@@ -197,6 +198,7 @@ let defaultCfg = {
     InlineBracket = (fun _ -> false)
     JoinBlock = (fun _ -> false)
     SingleLambda = (fun _ -> false)
+    BlockLambda = (fun _ -> false)
     SplatEcho = (fun _ -> false)
 }
 
@@ -694,6 +696,12 @@ let renderTagged (cfg: RenderCfg) (p: Program) : (string * bool) list =
 
             if cfg.SingleLambda bid then
                 emit ind $"[{elemsTxt}] |> Seq.iter (fun {param} -> {letLine} in {p1} ; {p2})"
+            elif cfg.BlockLambda bid then
+                emit ind $"[{elemsTxt}] |> Seq.iter fun {param} ->"
+                let bodyInd = ind + 4 + extra bid
+                emit bodyInd letLine
+                emit bodyInd p1
+                emit bodyInd p2
             else
                 emit ind $"[{elemsTxt}] |> Seq.iter (fun {param} ->"
                 let bodyInd = ind + 4 + extra bid
@@ -712,6 +720,15 @@ let renderTagged (cfg: RenderCfg) (p: Program) : (string * bool) list =
 
             if cfg.SingleLambda bid then
                 emit ind $"let {bindName name} = [{elemsTxt}] |> Seq.map (fun {param} -> {letLine} in {res}) |> Seq.sum"
+            elif cfg.BlockLambda bid then
+                emit ind $"let {bindName name} ="
+                let stageInd = ind + 4
+                emit stageInd $"[{elemsTxt}]"
+                emit stageInd $"|> Seq.map fun {param} ->"
+                let bodyInd = stageInd + 4 + extra bid
+                emit bodyInd letLine
+                emit bodyInd res
+                emit stageInd "|> Seq.sum"
             else
                 emit ind $"let {bindName name} ="
                 let stageInd = ind + 4
@@ -1893,6 +1910,11 @@ module Transform =
     let lambdaSingle (rnd: Random) (p: Program) : string list option =
         withSites rnd (lambdaBids p) (fun f -> { defaultCfg with SingleLambda = f }) p
 
+    // own-paren multiline lambda <-> the paren-free form [D:block-lambda]:
+    // the body's column and the line after it carry what the `)` did
+    let lambdaBlock (rnd: Random) (p: Program) : string list option =
+        withSites rnd (lambdaBids p) (fun f -> { defaultCfg with BlockLambda = f }) p
+
     // splat-of-literal <-> inline words [D:argv-splat]: `echo $@[a; b]`
     // ≡ `echo a b`, byte-identical
     let splatInline (rnd: Random) (p: Program) : string list option =
@@ -1909,6 +1931,7 @@ module Transform =
         let brackets = sub (bracketBids p)
         let joins = sub (joinBids p)
         let lambdas = sub (lambdaBids p)
+        let blockLambdas = sub (lambdaBids p)
         let echos = sub (echoMarkers p)
 
         let extraBid, k =
@@ -1925,6 +1948,7 @@ module Transform =
             InlineBracket = brackets.Contains
             JoinBlock = joins.Contains
             SingleLambda = lambdas.Contains
+            BlockLambda = blockLambdas.Contains
             SplatEcho = echos.Contains
         }
 

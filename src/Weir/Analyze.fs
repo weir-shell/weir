@@ -415,7 +415,16 @@ let private analyzeLinesBare
                 |> Option.map (fun i -> i + 1)
                 |> Option.defaultValue 1
 
-            assemblyDiags.Add(plainDiag (if line > 0 then line else 1) col "error" "layout" message)
+            // a block lambda whose first line recovery dropped has its
+            // error already [D:block-lambda]
+            let orphaned =
+                message.StartsWith "this lambda has no body"
+                && (numbered
+                    |> List.tryFind (fun (n, raw) -> n > line && classifyLine raw = LineKind.Code)
+                    |> Option.exists (fun (n, _) -> not (input |> List.exists (fun (m, _) -> m = n))))
+
+            if not orphaned then
+                assemblyDiags.Add(plainDiag (if line > 0 then line else 1) col "error" "layout" message)
 
             match misaligned.Value with
             | Some(l, c) when l = line ->

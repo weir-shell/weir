@@ -8733,7 +8733,71 @@ let c = {
 }
 c.write 1' 2>&1) && fail "a body let with no body must be refused: $blb"
 echo "$blb" | grep -qF "this let needs a body" || fail "the let-needs-a-body teaching drifted: $blb"
+
 echo "e2e ok: bracket lambda bodies — record fields, list elements and anonymous fields take statement bodies; a bodiless let is refused"
+
+# block lambdas [D:block-lambda]: a lambda argument whose arrow ends its
+# line needs no parentheses — the deeper lines are its body, a pipe at the
+# body's column stays inside, one back at the opener's column follows it
+blk=$($BIN -e 'let carts = [["apple"; "pear"]; ["milk"]]
+let inside =
+    carts
+    |> Seq.map fun cart ->
+        cart
+        |> Seq.where (fun i -> i <> "pear")
+        |> Seq.length
+    |> Seq.toList
+print $"{inside}"
+let total =
+    carts
+    |> Seq.map fun cart ->
+        cart |> Seq.length
+    |> Seq.sum
+print $"{total}"
+carts |> Seq.iter fun cart ->
+    let n = cart |> Seq.length
+    echo $n items
+let named = carts |> Seq.collect fun cart ->
+    cart |> Seq.map fun item ->
+        let up = Str.toUpper item
+        $"<{up}>"
+|> Str.join ","
+print named' 2>&1) || fail "a paren-free lambda argument must take the deeper lines: $blk"
+[ "$blk" = "[1; 1]
+3
+2 items
+1 items
+<APPLE>,<PEAR>,<MILK>" ] || fail "block lambda output drifted: $blk"
+# the same lines with the lambdas in their own parens are the same program
+own=$($BIN -e 'let carts = [["apple"; "pear"]; ["milk"]]
+let total =
+    carts
+    |> Seq.map (fun cart ->
+        cart |> Seq.length)
+    |> Seq.sum
+print $"{total}"' 2>&1) || fail "the own-paren twin must run: $own"
+[ "$own" = "3" ] || fail "the own-paren twin drifted: $own"
+# the layout slips are refused before anything runs, each naming its lines
+blk=$($BIN -e 'print "ran"
+[1] |> Seq.iter fun x ->
+print "next"' 2>&1) && fail "a lambda with nothing below it must be refused: $blk"
+echo "$blk" | grep -qF "this lambda has no body" || fail "the no-body refusal drifted: $blk"
+echo "$blk" | grep -q "^ran" && fail "a layout error must run nothing: $blk"
+blk=$($BIN -e 'let n =
+    [1; 2]
+    |> Seq.map fun x ->
+        x + 1
+      |> Seq.sum
+print $"{n}"' 2>&1) && fail "a pipe between the two columns must be refused: $blk"
+echo "$blk" | grep -qF "sits between the lambda opened at line 3 (column 4) and its body (column 8)" || fail "the between-columns refusal drifted: $blk"
+blk=$($BIN -e 'let n = Seq.length ([1; 2] |> Seq.map fun x ->
+    x + 1)
+print $"{n}"' 2>&1) && fail "a paren closing over an open block lambda must be refused: $blk"
+echo "$blk" | grep -qF "closes a paren opened before the lambda at line 1" || fail "the closing-paren refusal drifted: $blk"
+# on one line the parentheses stay, and the refusal says so
+blk=$($BIN -e 'print $"{[1; 2] |> Seq.map fun x -> x + 1}"' 2>&1) && fail "a one-line lambda argument keeps its parens: $blk"
+echo "$blk" | grep -qF "keeps its parentheses" || fail "the one-line teaching drifted: $blk"
+echo "e2e ok: block lambdas — a paren-free lambda argument takes the deeper lines, a pipe at its column follows it, the layout slips are refused"
 
 # a bracket opened at the end of a `|>`, arm or `else` line continues below
 # it [D:multiline-brackets]: line breaks separate, the closer sits anywhere

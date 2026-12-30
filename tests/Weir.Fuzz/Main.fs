@@ -422,6 +422,9 @@ let tests =
 
         metamorphic "multiline lambdas and their single-line form agree" (fun rnd p -> Transform.lambdaSingle rnd p)
 
+        metamorphic "own-paren lambdas and their paren-free form agree [D:block-lambda]" (fun rnd p ->
+            Transform.lambdaBlock rnd p)
+
         metamorphic "splat-of-literal and inline words agree [D:argv-splat]" (fun rnd p -> Transform.splatInline rnd p)
 
         // the laws must hold under composition, not just one at a

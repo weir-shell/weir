@@ -353,6 +353,13 @@ t, d = run([("let total =", 0.2), ("\x1b\r", 0.3), ("\x7f", 0.2), ("\t", 0.3), (
 if "let total =\\n    [1; 2; 3] |> Seq.sum" not in "".join(hist(d)) or "\n42\r\n" not in t:
     failures.append(f"Tab must indent in a continuation line's leading blanks and complete after text: {hist(d)!r} {t[-300:]!r}")
 
+# a lambda argument that ends its line opens a level [D:block-lambda]:
+# its body goes below, and a pipe back at the first line's column follows it
+t, d = run([("[1; 2] |> Seq.map fun x ->", 0.2), ("\r", 0.3), ("x * 10", 0.2), ("\x1b\r", 0.3),
+            ("\x7f", 0.2), ("|> Seq.sum", 0.2), ("\x1b\r", 0.8), ("#quit\r", 0.3)])
+if '[1; 2] |> Seq.map fun x ->\\n    x * 10\\n|> Seq.sum' not in "".join(hist(d)) or "\n30\r\n" not in t:
+    failures.append(f"a paren-free lambda must open a level and end at the dedent: {hist(d)!r} {t[-300:]!r}")
+
 # a paste (one write) keeps its own indentation: the newline has input
 # queued behind it, so it carries nothing
 t, d = run([("within tmp d\n    print (Str.toUpper \"p-a\")\n    print (Str.toUpper \"p-b\")\x1b\r", 0.8), ("#quit\r", 0.3)])

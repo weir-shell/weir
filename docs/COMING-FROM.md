@@ -620,13 +620,13 @@ that has a `name` field, and it's checked before the script runs.
 $(git log --oneline -1) |> Seq.map Str.toUpper |> print
 ```
 
-**The one thing that will catch you out:** there are no trailing
-blocks. A lambda is an ordinary argument in parentheses:
+**The one thing that will catch you out:** a block is a lambda, and
+on one line a lambda is an ordinary argument in parentheses:
 `xs.each { |x| … }` becomes `xs |> Seq.iter (fun x -> …)`. For a
-multi-line body, end the line with `(fun x ->`, put the body in an
-indented block below, and close it with `)`. The block-passing feel
-survives in `retry`, `poll` and `within`, which each take an indented
-block directly.
+multi-line body, end the line with `fun x ->` and put the body in an
+indented block below; the first line back at the starting indentation
+ends it. `retry`, `poll` and `within` each take an indented block
+directly.
 
 **Not here, and what to write instead:**
 

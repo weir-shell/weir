@@ -178,6 +178,7 @@ let allTests =
         statementLetTests
         multilineLambdaTests
         bracketLambdaBodyTests
+        blockLambdaTests
         moduleErrorOnceTests
         semanticTokenTests
         blockRecoveryTests

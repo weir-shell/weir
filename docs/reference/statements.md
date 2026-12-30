@@ -109,6 +109,45 @@ To run something after an `if`, put it on its own line (or wrap the
 `if` in parentheses). A command line takes no `;`: put one command per
 line (an unquoted `;` there is a check error; `";"` is an argument).
 
+## A lambda at the end of a line
+
+A lambda passed as an argument needs no parentheses when its `->` ends
+the line. The deeper lines below are its body. The first line that is
+not deeper than the line the lambda started on ends it, and so does the
+end of the statement:
+
+```weir
+let total =
+    [["apple"; "pear"]; ["milk"]]
+    |> Seq.map fun cart ->
+        cart
+        |> Seq.where (fun item -> item <> "pear")
+        |> Seq.length
+    |> Seq.sum
+
+print $"{total}"
+```
+
+The two `|>` lines under `cart` sit at the body's column, so they
+belong to the lambda. `|> Seq.sum` is back at the column of
+`|> Seq.map`, so it is the next stage of the outer pipeline. It reads
+exactly as `Seq.map (fun cart -> …)` followed by `|> Seq.sum`.
+
+The column is all that separates the two, so weir is strict about it:
+
+- A line between the two columns, deeper than the lambda's line but
+  left of its body, is an error.
+- A lambda with no deeper line below it is an error.
+- A `)`, `]` or `}` that closes something opened before the lambda
+  cannot sit on a body line. Put it on its own line, back at the
+  lambda's column or left of it.
+
+This applies to a lambda that is an argument: `Seq.map fun x ->`,
+`retry 3 fun () ->`. One that fits on its line keeps its parentheses
+(`Seq.map (fun x -> x + 1)`), and so does one that takes more arguments
+after it. A lambda that is a whole value, as in `let f = fun x ->` or a
+record field, never needed them. `function` still takes parentheses.
+
 ## `match` arms and a trailing `|>`
 
 What a `|>` on its own line after a match arm does depends on its

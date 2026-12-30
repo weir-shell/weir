@@ -677,6 +677,9 @@ let private keywordMsg (w: string) : string =
         "'rec' is a keyword — weir has no `let rec`: repeat with `for` or a Seq function, and walk a tree or a graph with `Tree.fold`, `Tree.walk` or `Graph.reach`"
     | "mutable" ->
         "'mutable' is a keyword — weir has no mutable bindings: bind the new value with another `let`, or carry it through `Seq.fold` or a loop's `from`"
+    // a lambda argument that ends on its line [D:block-lambda]
+    | "fun" ->
+        "'fun' is a keyword — a lambda passed as an argument keeps its parentheses when it ends on its line: `f (fun x -> …)`; with the '->' at the line's end its body is the deeper lines below, and the parentheses can go"
     | _ -> $"'{w}' is a keyword"
 
 let private notKeyword (w: string) =

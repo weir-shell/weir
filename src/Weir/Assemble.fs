@@ -675,6 +675,65 @@ let lambdaDangles (piece: string) : bool =
 
         last = 1
 
+/// The block lambda's opener [D:block-lambda]: a line ends with the `->`
+/// of a `fun` that is an argument — an expression ends just before it,
+/// no `(` of its own opens it. The deeper lines below are its body; the
+/// index is the `fun`'s.
+let blockLambdaAt (piece: string) : int option =
+    let t = piece.TrimEnd()
+
+    if not (t.EndsWith "->") || not (lambdaDangles t) then
+        None
+    else
+        let isIdent (c: char) =
+            System.Char.IsLetterOrDigit c || c = '_'
+
+        // the last `fun` word outside strings: lambdaDangles made the
+        // trailing arrow its own
+        let at =
+            foldOutsideStrings
+                (fun (found: int) i c ->
+                    if
+                        c = 'f'
+                        && i + 3 < t.Length
+                        && t[i + 1] = 'u'
+                        && t[i + 2] = 'n'
+                        && t[i + 3] = ' '
+                        && (i = 0 || not (isIdent t[i - 1]))
+                    then
+                        i
+                    else
+                        found)
+                -1
+                t
+
+        if at <= 0 then
+            None
+        else
+            let before = t.Substring(0, at).TrimEnd()
+
+            if before = "" then
+                None
+            else
+                let last = before[before.Length - 1]
+
+                let word =
+                    let mutable s = before.Length
+
+                    while s > 0 && isIdent before[s - 1] do
+                        s <- s - 1
+
+                    before.Substring s
+
+                // a keyword ends no expression — `then fun x ->` heads one
+                let endsExpr =
+                    if word <> "" then
+                        word = "true" || word = "false" || not (Parser.isKeyword word)
+                    else
+                        last = ')' || last = ']' || last = '}' || last = '"' || last = '\''
+
+                if endsExpr then Some at else None
+
 /// A piece that dangles a block open at EOL: the next deeper line
 /// starts a statement of that block (the lambda restore level rides
 /// this) [D:multiline-lambda].
@@ -1716,6 +1775,17 @@ let private armDistrict (marker: MarkerKind) (indent: int) (lineNo: int) : Distr
         OutdentedComment = None
     })
 
+// an open block lambda [D:block-lambda]: the opener's line and indent,
+// the body's column (MaxValue until its first line), whether a pipe at
+// the opener's column is its sibling, and the brackets open at the opener
+type private Block = {
+    Line: int
+    Indent: int
+    Body: int
+    Pipe: bool
+    Brackets: int
+}
+
 type private Pend = {
     Buf: PendBuf
     Lets: (int * int) list
@@ -1755,6 +1825,13 @@ type private Pend = {
     // first [D:multiline-lambda] — popped by paren balance; the user's
     // `)` is the closer
     Lambdas: (int * int * int * int) list
+    // the open lambdas among them that no paren of the source opened,
+    // innermost first [D:block-lambda] — a line back at the opener's
+    // column closes one, never a `)`
+    Blocks: Block list
+    // the string a later line would start in [D:block-lambda]: a line
+    // inside a literal or a hole opens no lambda
+    Str: StringState
     // still-open brackets (kind, opening line, sibling-entry column)
     // [D:multiline-brackets] [D:field-alignment]
     Brackets: (char * int * int option) list
@@ -2005,11 +2082,20 @@ let private bufToLL (b: PendBuf) : LogicalLine =
 // [D:recovery-physical-indent]
 let withPhysicalIndents (indents: Map<int, int>) (ll: LogicalLine) : LogicalLine =
     if ll.Segments |> List.exists (fun (_, l, _) -> indents.ContainsKey l) then
+        // a line cut at a block lambda's paren has two segments
+        // [D:block-lambda]: both move by what its first one moves
+        let firstOf =
+            ll.Segments
+            |> List.fold (fun m (_, l, i) -> if Map.containsKey l m then m else Map.add l i m) Map.empty
+
         {
             ll with
                 Segments =
                     ll.Segments
-                    |> List.map (fun (js, l, i) -> js, l, indents.TryFind l |> Option.defaultValue i)
+                    |> List.map (fun (js, l, i) ->
+                        match indents.TryFind l with
+                        | Some phys -> js, l, phys + (i - firstOf[l])
+                        | None -> js, l, i)
                 PosIndex = null
         }
     else
@@ -2030,6 +2116,25 @@ let private bufNew (text: string) (lineNo: int) (indent: int) : PendBuf =
         LastSegStart = segStart
         Heads = HeadTrack()
     }
+
+// the paren a block lambda's opener was given is the assembler's, not
+// the line's [D:block-lambda]: the newest segment is cut there, so every
+// column of the line still maps to itself. `k` is the paren's offset in
+// the line's own text; the blanks that led to it end the first part
+let private splitAtBlock (b: PendBuf) (k: int) : PendBuf =
+    match b.Segments, b.Ends with
+    | (js, l, i) :: srest, e :: erest when k > 0 ->
+        let mutable stop = js + k
+
+        while stop > js && b.Sb[stop - 1] = ' ' do
+            stop <- stop - 1
+
+        {
+            b with
+                Segments = (js + k + 1, l, i + k) :: (js, l, i) :: srest
+                Ends = e :: stop :: erest
+        }
+    | _ -> b
 
 let private applyJoin (j: Join) (b: PendBuf) (piece: string) (lineNo: int) (indent: int) : PendBuf =
     // joinedStart derives from bufLen at the same point the old code read
@@ -2202,27 +2307,106 @@ let assembleWith (onMisaligned: int -> int -> unit) (numbered: (int * string) li
                 Error $"line {line}: this list's {kind} is still open when the statement ends — close the bracket"
             | [] -> Error "unreachable: bracketOpen on an empty stack"
 
-        let close (current: Pend option) acc =
-            match current with
-            | Some p when not p.Brackets.IsEmpty -> braceOpen p
-            | Some { Lambdas = (oline, _, _, _) :: _ } ->
-                Error $"line {oline}: this lambda's '(' is still open when the statement ends — close the paren"
-            | Some {
-                       District = Some {
-                                           Active = None
-                                           MarkerLine = mLine
-                                           Marker = m
-                                       }
-                   } ->
-                let what =
-                    match m with
-                    | MarkerKind.Heredoc -> "'<<<'"
-                    | _ -> "'yaml'"
+        let needsBlock (mLine: int) (m: MarkerKind) =
+            let what =
+                match m with
+                | MarkerKind.Heredoc -> "'<<<'"
+                | _ -> "'yaml'"
 
-                Error $"line {mLine}: line-end {what} needs an indented block below it"
-            | Some { Lets = (_, letLine) :: _ } -> noBody letLine
-            | Some p -> Ok(bufToLL p.Buf :: acc)
-            | None -> Ok acc
+            Error $"line {mLine}: line-end {what} needs an indented block below it"
+
+        // a block lambda ends [D:block-lambda]: the paren its opener was
+        // given closes and the levels the lambda opened over come back,
+        // as at an own-paren lambda's `)` line. `openParen` words the
+        // refusal of a body paren still open there; without it the
+        // statement is ending and the parser names the paren
+        let closeBlock (openParen: (Block -> string) option) (p: Pend) : Result<Pend, string> =
+            match p.Blocks, p.Lambdas with
+            | b :: blocks, (oline, _, d0, restore) :: lambdas when oline = b.Line ->
+                if b.Body = System.Int32.MaxValue then
+                    // inside a bracket entry the body clears the entry's
+                    // column too [D:bracket-lambda-body]
+                    let floor =
+                        match p.Brackets with
+                        | (_, _, Some c) :: _ when p.Brackets.Length = b.Brackets -> max c b.Indent
+                        | _ -> b.Indent
+
+                    Error
+                        $"line {b.Line}: this lambda has no body — its lines go below it, indented deeper than column {floor}"
+                elif p.ParenDepth <> d0 + 1 && openParen.IsSome then
+                    Error(openParen.Value b)
+                else
+                    match p.District, p.Lets |> List.tryFind (fun (k, _) -> k > b.Indent) with
+                    | Some {
+                               Active = None
+                               MarkerLine = mLine
+                               Marker = m
+                           },
+                      _ -> needsBlock mLine m
+                    | _, Some(_, letLine) -> noBody letLine
+                    | district, None ->
+                        // a district the body ends in ends first
+                        // [D:district-terminates]
+                        let buf =
+                            match district with
+                            | Some _ -> bufAppend p.Buf Parser.districtCloseStr
+                            | None -> p.Buf
+
+                        Ok {
+                            p with
+                                Buf = bufAppend buf ")"
+                                District = None
+                                Blocks = blocks
+                                Lambdas = lambdas
+                                ParenDepth = p.ParenDepth - 1
+                                LastIndent = restore
+                                StmtLevel = restore
+                                PrevDangles = false
+                                Compounds = p.Compounds |> List.filter (fun (_, _, d) -> d <= d0)
+                                PipeGroups =
+                                    p.PipeGroups
+                                    |> List.skipWhile (fun (g, _, _, _) -> g > b.Indent)
+                                    |> List.filter (fun (_, _, _, d) -> d <= d0)
+                                ArmOwners = p.ArmOwners |> List.skipWhile (fun (g, _) -> g > b.Indent)
+                                LastWasPipe = b.Pipe
+                        }
+            | _ -> Ok p
+
+        // the innermost lambdas, while they are block lambdas `ends` picks
+        let rec closeBlocksWhere
+            (openParen: (Block -> string) option)
+            (ends: Block -> bool)
+            (p: Pend)
+            : Result<Pend, string> =
+            match p.Blocks, p.Lambdas with
+            | b :: _, (oline, _, _, _) :: _ when oline = b.Line && ends b ->
+                closeBlock openParen p |> Result.bind (closeBlocksWhere openParen ends)
+            | _ -> Ok p
+
+        let close (current: Pend option) acc =
+            // a block lambda ends with its statement [D:block-lambda]
+            let ended =
+                match current with
+                | Some p when p.Brackets.IsEmpty && not p.Blocks.IsEmpty ->
+                    closeBlocksWhere None (fun _ -> true) p |> Result.map Some
+                | other -> Ok other
+
+            ended
+            |> Result.bind (fun current ->
+                match current with
+                | Some p when not p.Brackets.IsEmpty -> braceOpen p
+                | Some { Lambdas = (oline, _, _, _) :: _ } ->
+                    Error $"line {oline}: this lambda's '(' is still open when the statement ends — close the paren"
+                | Some {
+                           District = Some {
+                                               Active = None
+                                               MarkerLine = mLine
+                                               Marker = m
+                                           }
+                       } -> needsBlock mLine m
+                | Some { Lets = (_, letLine) :: _ } -> noBody letLine
+                | Some p -> Ok(bufToLL p.Buf :: acc)
+                | None -> Ok acc)
 
         let districtLineCheck lineNo (cls: PieceClass) =
             if cls.Kind = PieceKind.LetHead then
@@ -2272,6 +2456,51 @@ let assembleWith (onMisaligned: int -> int -> unit) (numbered: (int * string) li
                 owners
                 |> List.filter (fun (g, _) -> groups |> List.exists (fun (pg, _, fwd, _) -> pg = g && not fwd))
 
+        // once a line is in [D:block-lambda]: the block lambda it opened is
+        // on record, its segment cut at the paren it was given; and no
+        // closer of the line ended what a still-open block lambda sits in
+        let blockLine (blockAt: int option) (lineNo: int) (piece: string) (q: Pend) : Result<Pend, string> =
+            // district content is bytes: its quotes open nothing
+            let q =
+                match q.Buf.Content with
+                | l :: _ when l = lineNo -> q
+                | _ when not (isInsideString q.Str) && piece.IndexOf '"' < 0 && piece.IndexOf '\'' < 0 -> q
+                | _ -> {
+                    q with
+                        Str = stringStep q.Str ("\n" + piece)
+                  }
+
+            let q =
+                match blockAt, q.Lambdas with
+                | Some k, (oline, oindent, _, _) :: _ when oline = lineNo -> {
+                    q with
+                        Buf = splitAtBlock q.Buf k
+                        Blocks =
+                            {
+                                Line = lineNo
+                                Indent = oindent
+                                Body = System.Int32.MaxValue
+                                Pipe = q.LastWasPipe
+                                Brackets = q.Brackets.Length
+                            }
+                            :: q.Blocks
+                  }
+                | _ -> q
+
+            match
+                q.Blocks
+                |> List.tryFind (fun b -> not (q.Lambdas |> List.exists (fun (l, _, _, _) -> l = b.Line)))
+            with
+            | Some b ->
+                Error
+                    $"line {lineNo}: a ')' on this line closes a paren opened before the lambda at line {b.Line}, which is still open — that lambda ends at the first line back at column {b.Indent}: put the ')' there, or parenthesize the lambda"
+            | None ->
+                match q.Blocks |> List.tryFind (fun b -> q.Brackets.Length < b.Brackets) with
+                | Some b ->
+                    Error
+                        $"line {lineNo}: a closer on this line ends a bracket opened before the lambda at line {b.Line}, which is still open — put the closer on its own line, or parenthesize the lambda"
+                | None -> Ok q
+
         let folded =
             numbered
             |> List.fold
@@ -2297,9 +2526,14 @@ let assembleWith (onMisaligned: int -> int -> unit) (numbered: (int * string) li
                         // the col-0 rule suspends while a lambda's paren is
                         // open [D:multiline-lambda]: the closer (or the leak
                         // guard) owns those lines
+                        // a block lambda ends with its statement instead
+                        // [D:block-lambda]
                         let inOpenLambda =
                             match current with
-                            | Some p -> not p.Lambdas.IsEmpty
+                            | Some p ->
+                                p.Lambdas
+                                |> List.exists (fun (l, _, _, _) ->
+                                    not (p.Blocks |> List.exists (fun b -> b.Line = l)))
                             | None -> false
 
                         if System.String.IsNullOrWhiteSpace raw then
@@ -2466,6 +2700,15 @@ let assembleWith (onMisaligned: int -> int -> unit) (numbered: (int * string) li
                                         else
                                             code.Substring indent
 
+                                    // a block lambda's opener reads as the
+                                    // own-paren form from here on [D:block-lambda]
+                                    let blockAt = if isInsideString p.Str then None else blockLambdaAt piece
+
+                                    let piece =
+                                        match blockAt with
+                                        | Some k -> piece.Insert(k, "(")
+                                        | None -> piece
+
                                     let cls = classifyPiece piece
 
                                     // close the lambda bodies of bracket entries that have
@@ -2487,6 +2730,13 @@ let assembleWith (onMisaligned: int -> int -> unit) (numbered: (int * string) li
                                                 match
                                                     p.Lambdas |> List.tryFind (fun (_, oi, _, _) -> oi >= entryCol)
                                                 with
+                                                // a closer this line carries ended the
+                                                // bracket under a block lambda [D:block-lambda]
+                                                | Some(oline, _, _, _) when
+                                                    p.Blocks |> List.exists (fun b -> b.Line = oline)
+                                                    ->
+                                                    Error
+                                                        $"line {lineNo}: a closer on this line ends a bracket opened before the lambda at line {oline}, which is still open — put the closer on its own line, or parenthesize the lambda"
                                                 | Some(oline, _, _, _) ->
                                                     Error
                                                         $"line {oline}: this lambda's '(' is still open when its field/element ends — close the paren"
@@ -2540,8 +2790,16 @@ let assembleWith (onMisaligned: int -> int -> unit) (numbered: (int * string) li
                                             ->
                                             stmt p
                                         | (_, _, _) :: _ when bodyOpen ->
-                                            // the next entry or the closer ends the body
-                                            closeBodiesAbove (p.Brackets.Length - 1) p |> Result.bind go
+                                            // the next entry or the closer ends the body,
+                                            // and the block lambdas opened in it
+                                            // [D:block-lambda]
+                                            closeBlocksWhere
+                                                (Some(fun b ->
+                                                    $"line {lineNo}: this line ends the field/element holding the lambda opened at line {b.Line} while a '(' opened in the lambda's body is still open — close the paren first"))
+                                                (fun b -> b.Brackets >= p.Brackets.Length)
+                                                p
+                                            |> Result.bind (closeBodiesAbove (p.Brackets.Length - 1))
+                                            |> Result.bind go
                                         | (kind, _, entryCol) :: _ ->
                                             // bracket continuation: a line break after a
                                             // field/element is a separator. The predicates
@@ -2726,7 +2984,18 @@ let assembleWith (onMisaligned: int -> int -> unit) (numbered: (int * string) li
                                                             ))
                                         | [] -> stmt p
 
+                                    // a block lambda's first line sets its body column
+                                    // [D:block-lambda]
                                     and stmt (p: Pend) =
+                                        match p.District, p.Blocks with
+                                        | None, b :: rest when b.Body = System.Int32.MaxValue && indent > b.Indent ->
+                                            stmtIn {
+                                                p with
+                                                    Blocks = { b with Body = indent } :: rest
+                                            }
+                                        | _ -> stmtIn p
+
+                                    and stmtIn (p: Pend) =
                                         match p.District with
                                         | Some({ Active = None; Yaml = true } as dst) when indent > dst.MarkerIndent ->
                                             // the first yaml line fixes the block base; it rides
@@ -2791,13 +3060,7 @@ let assembleWith (onMisaligned: int -> int -> unit) (numbered: (int * string) li
                                                    Active = None
                                                    MarkerLine = mLine
                                                    Marker = m
-                                               } ->
-                                            let what =
-                                                match m with
-                                                | MarkerKind.Heredoc -> "'<<<'"
-                                                | _ -> "'yaml'"
-
-                                            Error $"line {mLine}: line-end {what} needs an indented block below it"
+                                               } -> needsBlock mLine m
                                         | Some({ Active = Some d } as dst) when indent > dst.MarkerIndent ->
                                             if cls.Kind = PieceKind.PipeHead then
                                                 Ok(
@@ -2845,15 +3108,44 @@ let assembleWith (onMisaligned: int -> int -> unit) (numbered: (int * string) li
                                                     Buf = bufAppend p.Buf Parser.districtCloseStr
                                                     LastIndent = dst.MarkerIndent
                                             }
+                                        // a block lambda's body sits deeper than its opener
+                                        // [D:block-lambda]: a line back at the opener's
+                                        // column, or left of it, ends the lambda and is read
+                                        // again; one between the two columns belongs to
+                                        // neither
+                                        | None when
+                                            (match p.Blocks with
+                                             | b :: _ -> indent <= b.Indent || indent < b.Body
+                                             | [] -> false)
+                                            ->
+                                            let b = List.head p.Blocks
+
+                                            if indent > b.Indent then
+                                                onMisaligned lineNo b.Body
+
+                                                Error
+                                                    $"line {lineNo}: this line sits between the lambda opened at line {b.Line} (column {b.Indent}) and its body (column {b.Body}) — put it at column {b.Body} to stay in the lambda, or at column {b.Indent} to follow it"
+                                            else
+                                                let stillOpen (what: string) =
+                                                    $"line {lineNo}: this line ends the lambda opened at line {b.Line} (it sits at or left of column {b.Indent}) while {what} is still open — close the paren first"
+
+                                                match p.Lambdas with
+                                                | (oline, _, _, _) :: _ when oline <> b.Line ->
+                                                    Error(stillOpen $"the lambda '(' opened at line {oline}")
+                                                | _ ->
+                                                    closeBlock (Some(fun _ -> stillOpen "a '(' opened in its body")) p
+                                                    |> Result.bind go
                                         // the multiline lambda's closer and leak guard
                                         // [D:multiline-lambda]: a `)`-headed line continues
                                         // the statement at any indent; any other line at or
                                         // left of the opener is a leak (the error names the
-                                        // opener)
+                                        // opener). A block lambda has no closer: a `)` in
+                                        // its body is the body's own [D:block-lambda]
                                         | None when
-                                            (match p.Lambdas with
-                                             | (_, oindent, _, _) :: _ -> cls.ClosesParen || indent < oindent
-                                             | [] -> false)
+                                            (match p.Lambdas, p.Blocks with
+                                             | (oline, _, _, _) :: _, b :: _ when oline = b.Line -> false
+                                             | (_, oindent, _, _) :: _, _ -> cls.ClosesParen || indent < oindent
+                                             | [], _ -> false)
                                             ->
                                             let (oline, oindent, _, _) = List.head p.Lambdas
 
@@ -3370,8 +3662,13 @@ let assembleWith (onMisaligned: int -> int -> unit) (numbered: (int * string) li
                                                         // bracket reaches here only through an
                                                         // entry's lambda body, where the floor holds
                                                         // [D:bracket-lambda-body])
-                                                        && List.isEmpty p.Lambdas
-                                                        && p.ParenDepth = 0
+                                                        && ((List.isEmpty p.Lambdas && p.ParenDepth = 0)
+                                                            // a block lambda's body is a block
+                                                            // like any other [D:block-lambda]
+                                                            || (match p.Lambdas, p.Blocks with
+                                                                | (oline, _, d0, _) :: _, b :: _ ->
+                                                                    oline = b.Line && p.ParenDepth = d0 + 1
+                                                                | _ -> false))
                                                     then
                                                         Error
                                                             $"line {lineNo}: this line dedents below the open block but aligns with no enclosing statement — align it with the statement it continues, or with the block level it should follow"
@@ -3416,7 +3713,20 @@ let assembleWith (onMisaligned: int -> int -> unit) (numbered: (int * string) li
                                                             |> Result.map (fun q -> Some q, acc, blankSinceHead))
 
                                     go p
+                                    |> Result.bind (fun (current, acc, blank) ->
+                                        match current with
+                                        | Some q ->
+                                            blockLine blockAt lineNo piece q
+                                            |> Result.map (fun q -> Some q, acc, blank)
+                                        | None -> Ok(current, acc, blank))
                         else
+                            let blockAt = blockLambdaAt raw
+
+                            let raw =
+                                match blockAt with
+                                | Some k -> raw.Insert(k, "(")
+                                | None -> raw
+
                             let rawT = raw.TrimEnd()
                             let cls = classifyPiece rawT
 
@@ -3447,8 +3757,8 @@ let assembleWith (onMisaligned: int -> int -> unit) (numbered: (int * string) li
                             accR
                             |> Result.bind (fun acc ->
                                 bracketFold lineNo 0 [] rawT
-                                |> Result.map (fun brackets ->
-                                    Some {
+                                |> Result.bind (fun brackets ->
+                                    {
                                         Buf =
                                             match joinedBuf with
                                             | Some b -> applyJoin JSpace b rawT lineNo 0
@@ -3473,6 +3783,8 @@ let assembleWith (onMisaligned: int -> int -> unit) (numbered: (int * string) li
                                                  [ (lineNo, 0, parenDelta rawT - 1, 0) ]
                                              else
                                                  [])
+                                        Blocks = []
+                                        Str = stringStart
                                         PipeGroups = []
                                         ArmOwners = []
                                         LastWasPipe = false
@@ -3485,9 +3797,9 @@ let assembleWith (onMisaligned: int -> int -> unit) (numbered: (int * string) li
                                                  (brackets.Length, c, 0)
                                                ]
                                              | _ -> [])
-                                    },
-                                    acc,
-                                    false)))
+                                    }
+                                    |> blockLine blockAt lineNo rawT
+                                    |> Result.map (fun q -> Some q, acc, false))))
                 (Ok(None, [], false))
 
         folded

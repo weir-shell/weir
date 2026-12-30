@@ -913,6 +913,44 @@ refs
         print $"done {r}")
 ```
 
+- PAREN-FREE: a lambda ARGUMENT whose `->` ends its line needs no
+  parens — `xs |> Seq.map fun x ->`. The deeper lines are its body; the
+  first line back at the opener line's column (or left of it), or the
+  statement's end, ends it. So a `|>` at the body's column is INSIDE the
+  lambda and one at the opener's column is the outer pipeline's next
+  stage; a line between the two columns is a layout error, as is a
+  lambda with nothing deeper below it. A `)`/`]`/`}` closing something
+  opened BEFORE the lambda goes on its own line, never on a body line.
+  A one-line lambda keeps its parens (`Seq.map (fun x -> x + 1)`), as
+  does one followed by more arguments, and `function`.
+
+```weir
+let total =
+    [["apple"; "pear"]; ["milk"]]
+    |> Seq.map fun cart ->
+        cart
+        |> Seq.where (fun item -> item <> "pear")
+        |> Seq.length
+    |> Seq.sum
+print $"{total}"
+```
+
+```weir-error
+// on one line the parens stay
+let ys = [1; 2] |> Seq.map fun x -> x + 1
+print $"{ys}"
+```
+
+```weir-error
+// `|> Seq.sum` sits between the lambda's column (4) and its body's (8)
+let total =
+    [1; 2]
+    |> Seq.map fun x ->
+        x + 1
+      |> Seq.sum
+print $"{total}"
+```
+
 - `if c then a else b` is an expression; `else` is mandatory unless the
   then-branch is unit (`if ok then print "yes"` is a valid statement).
   `elif` chains as in F# (`if / elif / elif / else`) — pure spelling
