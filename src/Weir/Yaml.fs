@@ -71,6 +71,35 @@ let nodeLine (n: Node) =
     | NSeq(_, l)
     | NMap(_, l) -> l
 
+// What a parse keeps of how the document was written, for a reader
+// that keeps the nodes (`Yaml.parse`, a typed read holding a `DNode`).
+// A block remembers how far right of its owner it sat [D:yaml-layout]:
+// a key's value counts columns from the key, a sequence item's content
+// from its dash. A scalar the document did not write as weir would
+// remembers its token [D:yaml-spelling]. By node identity, per parse.
+type Written() =
+    member val Offsets = System.Collections.Generic.Dictionary<Node, int>(HashIdentity.Reference)
+    member val Tokens = System.Collections.Generic.Dictionary<Node, string>(HashIdentity.Reference)
+
+let private sitsAt (written: Written option) (offset: int) (node: Node) : Node =
+    match written, node with
+    | Some w, (NSeq _ | NMap _ | NBlock _) -> w.Offsets[node] <- offset
+    | _ -> ()
+
+    node
+
+/// the columns a block sat right of its key or dash
+let sitsOf (written: Written) (node: Node) : int option =
+    match written.Offsets.TryGetValue node with
+    | true, offset -> Some offset
+    | _ -> None
+
+/// the token a quoted scalar or a written null was read from
+let tokenOf (written: Written) (node: Node) : string option =
+    match written.Tokens.TryGetValue node with
+    | true, token -> Some token
+    | _ -> None
+
 // ---- lexical helpers ------------------------------------------------------
 
 // YAML's white space is space and tab alone [D:yaml-ws]: a plain scalar
@@ -329,11 +358,21 @@ let scalarCore (raw: string) : Result<(string * bool) option, string> =
     else
         Ok(Some(t, false))
 
-let private parseScalar (lineNo: int) (raw: string) : Result<Node, string> =
+let private parseScalar (written: Written option) (lineNo: int) (raw: string) : Result<Node, string> =
+    // a quoted scalar and a null written out keep their token
+    // [D:yaml-spelling]; a plain scalar's text is its own
+    let spelled (node: Node) =
+        match written with
+        | Some w when raw.Trim yamlWs <> "" -> w.Tokens[node] <- raw.Trim yamlWs
+        | _ -> ()
+
+        node
+
     match scalarCore raw with
     | Error msg -> Error $"line {lineNo}: {msg}"
-    | Ok None -> Ok(NNull lineNo)
-    | Ok(Some(text, quoted)) -> Ok(NScalar(text, quoted, lineNo))
+    | Ok None -> Ok(spelled (NNull lineNo))
+    | Ok(Some(text, true)) -> Ok(spelled (NScalar(text, true, lineNo)))
+    | Ok(Some(text, false)) -> Ok(NScalar(text, false, lineNo))
 
 // the only flow forms the block-only subset admits [D:yaml-empty-flow]:
 // the empty collections `{}` and `[]` (inner whitespace tolerated),
@@ -416,19 +455,6 @@ let private plainKeys =
     System.Runtime.CompilerServices.ConditionalWeakTable<string, obj>()
 
 let private markPlainKey (key: string) = plainKeys.AddOrUpdate(key, null)
-
-// a block read from a document remembers how far right of its owner it
-// sat [D:yaml-layout]: a key's value counts columns from the key, a
-// sequence item's content from its dash. Collected per parse, by node
-// identity, and only for a reader that keeps the nodes
-type Places = System.Collections.Generic.Dictionary<Node, int>
-
-let private sitsAt (places: Places option) (offset: int) (node: Node) : Node =
-    match places, node with
-    | Some table, (NSeq _ | NMap _ | NBlock _) -> table[node] <- offset
-    | _ -> ()
-
-    node
 
 let private isQuotedKey (line: string) =
     let t = line.TrimStart yamlWs
@@ -591,7 +617,7 @@ let blockHeader (rest: string) : Result<bool, string> option =
 /// none; interior blanks become newlines; more-indented lines keep
 /// their extra indentation.
 let private blockScalar
-    (places: Places option)
+    (written: Written option)
     (raw: (int * string)[])
     (headerNo: int)
     (parentIndent: int)
@@ -655,7 +681,7 @@ let private blockScalar
 
             Ok(
                 NBlock((if keep then body + "\n" else body), headerNo)
-                |> sitsAt places (cIndent - parentIndent)
+                |> sitsAt written (cIndent - parentIndent)
             )
 
 /// The last content line's number, for the extent-consistency guard
@@ -704,7 +730,7 @@ let private opensFlow (b: string) = b.StartsWith "{" || b.StartsWith "["
 // [D:block-scalars], because inside a block those dropped lines are bytes.
 // `depth` counts the mapping/sequence nesting level [D:yaml-depth].
 let rec private parseBlock
-    (places: Places option)
+    (written: Written option)
     (rawSrc: (int * string)[])
     (lines: (int * string)[])
     (start: int)
@@ -736,7 +762,7 @@ let rec private parseBlock
             | Some(n2, _) ->
                 Error
                     $"line {n2}: this line is inside the block scalar's extent but outside its content (a dedented line above it ended the block)"
-            | None -> blockScalar places rawSrc no parentIndent keep indicator
+            | None -> blockScalar written rawSrc no parentIndent keep indicator
 
         // a quoted value whose closing quote sits on a later line
         // [D:quoted-fold]: the continuation lines belong to the scalar and
@@ -860,7 +886,7 @@ let rec private parseBlock
                                             else
                                                 indent + 2
 
-                                        parseBlock places rawSrc lines (i + 1) j col (depth + 1)
+                                        parseBlock written rawSrc lines (i + 1) j col (depth + 1)
                                     else
                                         let inlineT = inline'.TrimStart(yamlWs)
 
@@ -870,8 +896,8 @@ let rec private parseBlock
                                                     [| no, String.replicate col " " + inlineT |]
                                                     lines[i + 1 .. j - 1]
 
-                                            parseBlock places rawSrc shifted 0 shifted.Length col (depth + 1)
-                                            |> Result.map (sitsAt places (col - indent))
+                                            parseBlock written rawSrc shifted 0 shifted.Length col (depth + 1)
+                                            |> Result.map (sitsAt written (col - indent))
 
                                         match (if j = i + 1 then emptyFlow no inline' else None) with
                                         | Some node ->
@@ -899,7 +925,7 @@ let rec private parseBlock
                                             // the block-only teaching fires [D:yaml-empty-flow]
                                             (let t = inline'.Trim(yamlWs) in t.StartsWith "{" || t.StartsWith "[")
                                             ->
-                                            parseScalar no inline'
+                                            parseScalar written no inline'
                                         | None ->
 
                                             match splitKeyR inline' with
@@ -918,7 +944,7 @@ let rec private parseBlock
                                                         Error
                                                             $"line {no}: a scalar sequence item cannot have a nested block"
                                                     else
-                                                        parseScalar no inline'
+                                                        parseScalar written no inline'
 
                             match itemR with
                             | Error e -> Error e
@@ -929,7 +955,7 @@ let rec private parseBlock
                 // populated flow opening a line would otherwise be mis-split
                 // into a key `{a` — the block-only teaching fires
                 // [D:yaml-empty-flow]
-                parseScalar firstNo firstBody
+                parseScalar written firstNo firstBody
             else
                 match splitKeyR firstBody with
                 | Error msg -> Error $"line {firstNo}: {msg}"
@@ -952,7 +978,7 @@ let rec private parseBlock
                                 Error
                                     $"line {no}: a '- ' sequence item cannot sit among a mapping's keys — put the sequence under a key of its own ('items:' on the line above)"
                             elif opensFlow (raw.Substring indent) then
-                                match parseScalar no (raw.Substring indent) with
+                                match parseScalar written no (raw.Substring indent) with
                                 | Error e -> Error e
                                 | Ok _ -> Error $"line {no}: expected 'key: value' in this mapping"
                             else
@@ -985,14 +1011,14 @@ let rec private parseBlock
                                             | None ->
 
                                                 if seqValue then
-                                                    parseBlock places rawSrc lines (i + 1) jSeq indent (depth + 1)
-                                                    |> Result.map (sitsAt places 0)
+                                                    parseBlock written rawSrc lines (i + 1) jSeq indent (depth + 1)
+                                                    |> Result.map (sitsAt written 0)
                                                 elif rest.Trim yamlWs = "" then
                                                     if j > i + 1 then
                                                         let col = indentOf (snd lines[i + 1])
 
-                                                        parseBlock places rawSrc lines (i + 1) j col (depth + 1)
-                                                        |> Result.map (sitsAt places (col - indent))
+                                                        parseBlock written rawSrc lines (i + 1) j col (depth + 1)
+                                                        |> Result.map (sitsAt written (col - indent))
                                                     else
                                                         Ok(NNull no)
                                                 else
@@ -1005,7 +1031,8 @@ let rec private parseBlock
                                                         else
                                                             emptyFlow no rest
                                                             |> Option.map Ok
-                                                            |> Option.defaultWith (fun () -> parseScalar no rest)
+                                                            |> Option.defaultWith (fun () ->
+                                                                parseScalar written no rest)
 
                                         match valueR with
                                         | Error e -> Error e
@@ -1024,11 +1051,11 @@ let rec private parseBlock
                         else
                             emptyFlow firstNo firstBody
                             |> Option.map Ok
-                            |> Option.defaultWith (fun () -> parseScalar firstNo firstBody)
+                            |> Option.defaultWith (fun () -> parseScalar written firstNo firstBody)
 
 /// Parse numbered raw lines into documents (`---` separated, indent-0
 /// separators only; a leading `---` is allowed, a `...` ends a document)
-let private parseDocsRaw (places: Places option) (numbered: (int * string) list) : Result<Node list, string> =
+let private parseDocsRaw (written: Written option) (numbered: (int * string) list) : Result<Node list, string> =
     let content =
         numbered
         |> List.filter (fun (no, raw) ->
@@ -1079,7 +1106,7 @@ let private parseDocsRaw (places: Places option) (numbered: (int * string) list)
                     else
                         let baseIndent = indentOf (snd d[0])
 
-                        match parseBlock places rawArr d 0 d.Length baseIndent 0 with
+                        match parseBlock written rawArr d 0 d.Length baseIndent 0 with
                         | Error e -> Error e
                         | Ok node -> build (node :: acc) rest
 
@@ -1111,18 +1138,13 @@ let numberLines (elements: seq<string>) : (int * string) list =
 let parseDocs (numbered: (int * string) list) : Result<Node list, string> =
     parseDocsRaw None numbered |> Result.mapError Weir.Types.quoteData
 
-/// `parseDocs`, with the columns each block sat right of its key or dash
-/// [D:yaml-layout]
-let parseDocsPlaced (numbered: (int * string) list) : Result<Node list * (Node -> int option), string> =
-    let places = Places(HashIdentity.Reference)
+/// `parseDocs`, with what the parse keeps of how the document was
+/// written [D:yaml-layout] [D:yaml-spelling]
+let parseDocsWritten (numbered: (int * string) list) : Result<Node list * Written, string> =
+    let written = Written()
 
-    parseDocsRaw (Some places) numbered
-    |> Result.map (fun docs ->
-        docs,
-        fun node ->
-            match places.TryGetValue node with
-            | true, offset -> Some offset
-            | _ -> None)
+    parseDocsRaw (Some written) numbered
+    |> Result.map (fun docs -> docs, written)
     |> Result.mapError Weir.Types.quoteData
 
 // ---- the render-side scalar law -------------------------------------------
@@ -1226,6 +1248,25 @@ let private structuralQuote (s: string) =
 
 let private needsQuote (s: string) =
     structuralQuote s || ambiguousPlain.Contains s || looksNumeric s // "007", "1e5", "1.5" must not re-read as numbers
+
+/// A plain scalar's text that reads back as that scalar wherever a value
+/// is written — after a key, as a sequence item, as a document — so the
+/// quotes weir would add are about a reader's type alone, and what a
+/// document wrote plain can stand [D:yaml-spelling]. A flag (`--port=80`,
+/// `-v`) is one; a dash and a blank opens a sequence and is not
+let plainKeeps (s: string) : bool =
+    let flag =
+        s.Length > 1
+        && s[0] = '-'
+        && s[1] <> ' '
+        && s[1] <> '\t'
+        && not (s.StartsWith "---")
+        && not (structuralQuote ("x" + s.Substring 1))
+
+    s <> ""
+    && s[0] <> ':'
+    && not (s.Contains "\t#")
+    && (flag || not (structuralQuote s))
 
 /// Render a string scalar per the quoting law [D:yaml-v1]: plain when a
 /// reader cannot mis-type it, double-quoted otherwise — the

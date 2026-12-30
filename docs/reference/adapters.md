@@ -159,7 +159,7 @@ the two disagree, so `to yaml` writes it back unchanged.
 | `1e5`, `+.5`, `3.10` | float | text kept (1.1 reads `1e5`, `+.5` as strings; a short git SHA can be `1e5`) |
 | `1e400` | too large for a float | a `DStr` that writes plain |
 | `0x`/`0o`/decimal integer beyond int64 | — | a `DFloat` |
-| `1_000`, `0b101`, `1:20` | string (1.1-only forms) | a string; `to yaml` quotes it so 1.1 readers agree |
+| `1_000`, `0b101`, `1:20` | string (1.1-only forms) | a string; one read from a document is written back as it was, one built in weir is quoted so 1.1 readers agree |
 
 For a leading zero in an `int` field, write `0o644` (octal), `644`
 (decimal), or quote it (string). `to json` writes the value: a float
@@ -599,8 +599,13 @@ changes only the lines it names:
   indentation of the collection it lands in, then the document's
   first, then two columns.
 - A node built or moved in weir code follows the same rule.
-- Comments, blank lines and a leading `---` are not kept, and a string
-  is quoted only when it needs to be.
+- A scalar the patch leaves alone is written as the document wrote
+  it: a plain `yes`, `100m`, `10.0.0.1` or `--port=80` stays plain, a
+  string keeps the quotes it had (`'x'`, `"x"`), and a null written
+  `null` or `~` stays that. What a patch writes is quoted by weir's own
+  rule, so a new `tag: 9f91e45` comes out as `"9f91e45"`.
+- Comments, blank lines and a leading `---` are not kept. A quoted
+  string folded over several lines is written on one.
 
 ## Which types serialize automatically
 

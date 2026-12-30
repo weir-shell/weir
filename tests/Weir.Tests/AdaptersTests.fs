@@ -12058,10 +12058,21 @@ let hunt3r5FormatTests =
                 "a typed int reads the core forms"
 
             Expect.equal
+                (run ("show (" + lit [ "big: 1_000"; "bits: 0b101"; "time: 1:20" ] + " |> Yaml.parse)"))
+                (VStr "DMap ([(\"big\", DStr \"1_000\"); (\"bits\", DStr \"0b101\"); (\"time\", DStr \"1:20\")])")
+                "1.1-only forms are 1.2 strings"
+
+            Expect.equal
                 (run (lit [ "big: 1_000"; "bits: 0b101"; "time: 1:20" ] + " |> Yaml.parse |> to yaml")
                  |> text)
-                "big: \"1_000\"\nbits: \"0b101\"\ntime: \"1:20\""
-                "1.1-only forms are 1.2 strings, quoted for 1.1 readers"
+                "big: 1_000\nbits: 0b101\ntime: 1:20"
+                "and an untouched one keeps the document's spelling [D:yaml-spelling]"
+
+            Expect.equal
+                (run "DMap [(\"big\", DStr \"1_000\"); (\"time\", DStr \"1:20\")] |> to yaml"
+                 |> text)
+                "big: \"1_000\"\ntime: \"1:20\""
+                "one built in weir is quoted for 1.1 readers"
 
             Expect.equal
                 (run "DMap [(\"s\", DStr \".inf\")] |> to yaml |> Str.join \"\"")
@@ -13361,6 +13372,124 @@ let yamlLayoutTests =
                  ]
                  @ writes [ "-"; "  - a"; "  - b"; "-"; "  - a"; "  - b" ])
                 "a sequence read at its key's column, now an item"
+        }
+        test "an untouched scalar is written as the document wrote it [D:yaml-spelling]" {
+            let doc = [
+                "a: yes"
+                "tag: 9f91e45"
+                "version: 1.27.0"
+                "cpu: 100m"
+                "ip: 10.0.0.1"
+                "n: null"
+                "t: ~"
+                "e:"
+                "b: True"
+                "args:"
+                "- --port=80"
+                "- -v"
+                "- 512Mi"
+                "- 2026-01-01"
+                "- ~"
+                "q: \"quoted\""
+                "s: 'single'"
+                "esc: \"a\\nb\""
+                "apos: 'it''s'"
+                "num: \"123\""
+            ]
+
+            Expect.equal
+                (run (lit doc + " |> Yaml.parse |> to yaml") |> text)
+                (String.concat "\n" doc)
+                "plain, quoted either way, and a null written out"
+
+            Expect.equal
+                (run (lit [ "a: yes"; "q: 'x'"; "n: ~" ] + " |> Yaml.parse |> to json") |> text)
+                "{\"a\":\"yes\",\"q\":\"x\",\"n\":null}"
+                "the values are what they were: a string, a string, null"
+
+            Expect.equal
+                (run (
+                    "("
+                    + lit [ "a: yes"; "tag: 9f91e45" ]
+                    + " |> from yaml {| a: string; tag: DNode |}) |> to yaml"
+                 )
+                 |> text)
+                "a: \"yes\"\ntag: 9f91e45"
+                "a typed field is a weir string and takes the law; a DNode field keeps its node"
+
+            runs
+                ([
+                    "let p = yaml patch"
+                    "    a: no"
+                    "    tag: abc1234"
+                    "    added: 1e5x"
+                    "let got = [\"a: yes\"; \"tag: 9f91e45\"; \"keep: 100m\"] |> Yaml.parse |> Yaml.merge p |> to yaml"
+                 ]
+                 @ writes [ "a: \"no\""; "tag: abc1234"; "keep: 100m"; "added: \"1e5x\"" ])
+                "what a patch writes takes the law; what it leaves keeps its spelling"
+        }
+        test "a plain spelling is kept only where it reads back as that scalar in any position [D:yaml-spelling]" {
+            let readsBack (doc: string) (text: string) =
+                match Weir.Yaml.parseDocs (Weir.Yaml.numberLines [ doc ]) with
+                | Ok [ Weir.Yaml.NScalar(t, false, _) ] -> t = text
+                | Ok [ Weir.Yaml.NMap([ (_, Weir.Yaml.NScalar(t, false, _)) ], _) ] -> t = text
+                | Ok [ Weir.Yaml.NSeq([ Weir.Yaml.NScalar(t, false, _) ], _) ] -> t = text
+                | _ -> false
+
+            for t in
+                [
+                    "yes"
+                    "9f91e45"
+                    "1.27.0"
+                    "100m"
+                    "10.0.0.1"
+                    "--port=80"
+                    "-v"
+                    "2026-01-01"
+                    "12:30"
+                    "1_000"
+                    "True"
+                    "="
+                    "<<"
+                    "a b"
+                    "nginx:1.27"
+                    "~/x"
+                ] do
+                Expect.isTrue (Weir.Yaml.plainKeeps t) $"kept: {t}"
+                Expect.isTrue (readsBack $"k: {t}" t) $"{t} after a key"
+                Expect.isTrue (readsBack $"- {t}" t) $"{t} as an item"
+                Expect.isTrue (readsBack t t) $"{t} as a document"
+
+            for t in
+                [
+                    ""
+                    "-"
+                    "- x"
+                    "---"
+                    "..."
+                    "a: b"
+                    "a:"
+                    ":x"
+                    "a #b"
+                    "a\t#b"
+                    "#c"
+                    "[a]"
+                    "{a: b}"
+                    "|"
+                    ">x"
+                    "'a"
+                    "\"a"
+                    "*a"
+                    "&a"
+                    "!a"
+                    "%a"
+                    "@a"
+                    "`a"
+                    "? a"
+                    " a"
+                    "a "
+                ] do
+                Expect.isFalse (Weir.Yaml.plainKeeps t) $"not kept: {t}"
         }
         test "from yaml: a block below a bare dash reads at its own column" {
             Expect.equal

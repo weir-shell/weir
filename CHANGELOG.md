@@ -4,6 +4,15 @@
 
 ### Changed
 
+- **A patched YAML document keeps its scalars as written.** A value
+  the patch leaves alone was still rewritten by weir's quoting rule:
+  `cpu: 100m`, `clusterIP: 10.0.0.1`, `- --port=80`, `enabled: yes`
+  and `tag: 9f91e45` all gained quotes, `name: "app"` lost them, and
+  `x: null` or `x: ~` became `x:`. Each is now written back as the
+  document wrote it. A YAML 1.1 reader takes a plain `yes` or `1_000`
+  for a boolean or a number, so this also stops a patch from changing
+  what those mean to it. What a patch itself writes is quoted as
+  before.
 - **In the REPL, Tab indents a blank continuation line, and a block
   marker opens a level.** On a line after the first, with only spaces
   before the cursor, Tab moves on to the next multiple of 4; before it

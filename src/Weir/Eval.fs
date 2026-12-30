@@ -3241,6 +3241,18 @@ let private yamlSits (node: Value) : int option =
     | true, o -> Some(unbox<int> o)
     | _ -> None
 
+// a scalar node read from a document that the document did not spell
+// as weir would remembers its token, by node identity as a number's
+// text is, and `to yaml` writes it back [D:yaml-spelling]: a plain
+// `yes` or `100m`, a string the document quoted, a null it wrote out
+let private yamlScalarToken =
+    System.Runtime.CompilerServices.ConditionalWeakTable<Value, string>()
+
+let private yamlTokenOf (node: Value) : string option =
+    match yamlScalarToken.TryGetValue node with
+    | true, t -> Some t
+    | _ -> None
+
 let private yamlPlaced (sits: int option) (node: Value) : Value =
     match sits with
     | Some offset -> yamlBlockOffset.AddOrUpdate(node, box offset)
@@ -4676,30 +4688,53 @@ let yamlScalarValue (raw: string) (quoted: bool) : Value =
                     withSourceText raw (VUnion("DStr", Some(VStr raw)))
                 | Error _ -> VUnion("DStr", Some(VStr raw))
 
-let rec yamlNodeValue (placed: Yaml.Node -> int option) (node: Yaml.Node) : Value =
+let rec yamlNodeValue (written: Yaml.Written option) (node: Yaml.Node) : Value =
     // the typeless read [D:yaml-nodes]: parsed structure into the
     // public DNode union — no tombstone or patch ctor can ever come
     // from here. A block's node carries the place it was read at
-    // [D:yaml-layout]
+    // [D:yaml-layout], a scalar's the token the document wrote where
+    // weir would write another [D:yaml-spelling]
+    let sits () =
+        written |> Option.bind (fun w -> Yaml.sitsOf w node)
+
+    let spelled (token: string option) (wouldWrite: string) (value: Value) : Value =
+        match token with
+        | Some t when t <> wouldWrite -> yamlScalarToken.AddOrUpdate(value, t)
+        | _ -> ()
+
+        value
+
     match node with
-    | Yaml.NNull _ -> VUnion("DNull", None)
-    | Yaml.NBlock(text, _) -> yamlPlaced (placed node) (VUnion("DStr", Some(VStr text)))
-    | Yaml.NScalar(raw, quoted, _) -> yamlScalarValue raw quoted
+    | Yaml.NNull _ ->
+        VUnion("DNull", None)
+        |> spelled (written |> Option.bind (fun w -> Yaml.tokenOf w node)) ""
+    | Yaml.NBlock(text, _) -> yamlPlaced (sits ()) (VUnion("DStr", Some(VStr text)))
+    | Yaml.NScalar(raw, quoted, _) ->
+        match written, yamlScalarValue raw quoted with
+        | Some w, (VUnion("DStr", Some(VStr s)) as value) when (yamlPlainText value).IsNone ->
+            let token =
+                if quoted then Yaml.tokenOf w node
+                elif Yaml.plainKeeps raw then Some raw
+                else None
+
+            // a string with a line break would be written as a block
+            spelled token (if s.Contains '\n' then "" else Yaml.renderScalar s) value
+        | _, value -> value
     | Yaml.NSeq(items, _) ->
-        VUnion("DSeq", Some(VSeq(items |> List.map (yamlNodeValue placed) |> List.toSeq)))
-        |> yamlPlaced (placed node)
+        VUnion("DSeq", Some(VSeq(items |> List.map (yamlNodeValue written) |> List.toSeq)))
+        |> yamlPlaced (sits ())
     | Yaml.NMap(entries, _) ->
         VUnion(
             "DMap",
             Some(
                 VSeq(
                     entries
-                    |> List.map (fun (k, v) -> VTuple [ VStr k; yamlNodeValue placed v ])
+                    |> List.map (fun (k, v) -> VTuple [ VStr k; yamlNodeValue written v ])
                     |> List.toSeq
                 )
             )
         )
-        |> yamlPlaced (placed node)
+        |> yamlPlaced (sits ())
 
 // a binder refusal on its way out [D:validated-types]: the path grows
 // as it passes each mapping field and sequence item, and the adapter's
@@ -4780,9 +4815,9 @@ type private Dialect = {
     Quoted: string
     // what follows the refusal of an unquoted scalar in a string field
     Unquoted: string
-    // where the parse placed a block, for a `DNode` the read keeps
-    // [D:yaml-layout]
-    Placed: Yaml.Node -> int option
+    // what the parse kept of the document's writing, for a `DNode` the
+    // read keeps [D:yaml-layout] [D:yaml-spelling]
+    Written: Yaml.Written option
 }
 
 let private yamlDialect = {
@@ -4791,7 +4826,7 @@ let private yamlDialect = {
     Json = false
     Quoted = "a quoted scalar"
     Unquoted = ""
-    Placed = fun _ -> None
+    Written = None
 }
 
 // a JSON subtree as a `DNode` [D:json-yaml-field]: a number is DInt when
@@ -5047,7 +5082,11 @@ let rec private yamlConvertWith (d: Dialect) (shape: Yaml.Shape) (node: Yaml.Nod
     // the opaque `DNode` field reads structure whole [D:yaml-empty-flow]
     // — an empty `{}` is DMap [], an empty `[]` is DSeq [], and any
     // node passes through
-    | Yaml.SNode, n -> if d.Json then jsonNodeValue n else yamlNodeValue d.Placed n
+    | Yaml.SNode, n ->
+        if d.Json then
+            jsonNodeValue n
+        else
+            yamlNodeValue d.Written n
     | shape, node when d.Json ->
         let want =
             match shape with
@@ -5153,8 +5192,13 @@ and private yamlFromRaw (shape: Yaml.Shape) (stream: bool) : Value =
 
             let parsed, yamlConvert =
                 if keepsNodes then
-                    match Yaml.parseDocsPlaced numbered with
-                    | Ok(docs, placed) -> Ok docs, yamlConvertWith { yamlDialect with Placed = placed }
+                    match Yaml.parseDocsWritten numbered with
+                    | Ok(docs, written) ->
+                        Ok docs,
+                        yamlConvertWith {
+                            yamlDialect with
+                                Written = Some written
+                        }
                     | Error msg -> Error msg, yamlConvert
                 else
                     Yaml.parseDocs numbered, yamlConvert
@@ -5276,7 +5320,7 @@ and private tomlFromRaw (shape: Yaml.Shape) : Value =
                     Json = false
                     Quoted = "the value"
                     Unquoted = " — a TOML string is quoted; quote the value, or declare the field's own type"
-                    Placed = fun _ -> None
+                    Written = None
                 }
 
                 yamlLocated "from toml" (fun () -> yamlConvertWith dialect shape doc.Root)
@@ -5402,7 +5446,7 @@ let private jsonDialect = {
     Json = true
     Quoted = "the value"
     Unquoted = ""
-    Placed = fun _ -> None
+    Written = None
 }
 
 let private jsonKindOf (node: Yaml.Node) : string =
@@ -5832,7 +5876,7 @@ let rec private yamlRender
     // the canonical text [D:wire-table], quoted when YAML would misread it
     | VUuid g -> renderString (formatUuid g)
     | VUnion("DStr", Some(VStr s)) ->
-        match yamlPlainText v with
+        match yamlPlainText v |> Option.orElse (yamlTokenOf v) with
         | Some t -> Inline t
         | None ->
             match renderString s with
@@ -5841,7 +5885,7 @@ let rec private yamlRender
     | VUnion("DInt", Some(VInt n)) -> Inline(yamlPlainText v |> Option.defaultWith (fun () -> string n))
     | VUnion("DFloat", Some(VFloat f)) -> Inline(yamlPlainText v |> Option.defaultWith (fun () -> yamlFloat f))
     | VUnion("DBool", Some(VBool b)) -> Inline(if b then "true" else "false")
-    | VUnion("DNull", None) -> Inline ""
+    | VUnion("DNull", None) -> Inline(yamlTokenOf v |> Option.defaultValue "")
     // empty DNode collections render as the empty flow forms so they
     // round-trip [D:yaml-empty-flow] — a bare `key:` reads back as null
     | VUnion("DSeq", Some(VSeq items)) when Seq.isEmpty items -> Inline "[]"
