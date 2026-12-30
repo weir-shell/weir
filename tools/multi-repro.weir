@@ -220,7 +220,7 @@ let serveFixture port dir = $<<<
             HttpServerResponse {{
                 status = 200
                 headers = []
-                body = Events ([1; 2] |> Seq.map (fun i -> if i == 1 then "first" else fail "producer died") |> Seq.map (fun d -> {{ id = ""; data = d }}))
+                body = Events ([1; 2] |> Seq.ofList |> Seq.map (fun i -> if i == 1 then "first" else fail "producer died") |> Seq.map (fun d -> {{ id = ""; data = d }}))
             }}
         | "/echo" ->
             let hdrs = req.headers |> Seq.map (fun (k, v) -> $"{{k}}={{v}}") |> Str.join " "
@@ -396,7 +396,7 @@ let f34Probe d vpath =
 
         let f3child = runChild f3Path
         let child = runChild fixturePath
-        let logLines = File.read logPath |> Seq.freeze
+        let logLines = File.read logPath
         let logText = logLines |> Str.join "\n"
         let benignArrived = logText |> Str.contains "X-Benign"
         let forged = logText |> Str.contains "Injected"
@@ -522,12 +522,11 @@ within tmp d
     record vpath "control-sees-broken" (verdictOf (cbSaid == "BROKEN") "control OK (the channel can report failure)" "*** CONTROL FAILED")
 
     print ""
-    let verdicts = File.read vpath |> Seq.freeze
+    let verdicts = File.read vpath
     let bad =
         verdicts
         |> Seq.where (fun l ->
             (l |> Str.contains "REPRODUCES") || (l |> Str.contains "CONTROL FAILED") || (l |> Str.contains "SKIP"))
-        |> Seq.freeze
 
     if bad |> Seq.isEmpty then
         print "ALL FINDINGS FIXED"

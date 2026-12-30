@@ -114,7 +114,7 @@ let diagOf r = outOf r + "\n" + errOf r
 let codeOf { exitCode = c } = c
 
 let failing cases =
-    cases |> Seq.where (fun (_, ok) -> not ok) |> Seq.map fst |> Seq.freeze
+    cases |> Seq.where (fun (_, ok) -> not ok) |> Seq.map fst |> Seq.toList
 
 let hx s = Bytes.toHex (Str.toUtf8 s)
 
@@ -123,7 +123,7 @@ let msOf f =
     let r = f ()
     (Duration.toMillis (Instant.now () - t0), r)
 
-let linesOf p = if File.exists p then File.read p |> Seq.freeze else []
+let linesOf p = if File.exists p then File.read p else []
 
 let oneLine s = s |> Str.trim |> Str.replace "\n" " | "
 
@@ -142,13 +142,12 @@ let markOf secs k = $"{secs}.{Self.pid}{k}"
 let sleepersOf mark =
     let r = ps -eo "pid=,stat=,args=" | complete
     r.stdout
-    |> Seq.map (fun l -> l |> Str.fields |> Seq.freeze)
+    |> Seq.map (fun l -> l |> Str.fields)
     |> Seq.where (fun f -> (f |> Seq.length) == 4 && f[2] == "sleep" && f[3] == mark)
     |> Seq.map (fun f -> (f[0], f[1]))
-    |> Seq.freeze
 
 let reap mark =
-    let pids = sleepersOf mark |> Seq.map fst |> Seq.freeze
+    let pids = sleepersOf mark |> Seq.map fst
     if not (Seq.isEmpty pids) then
         let _k = kill -9 $@pids | complete
         ()
@@ -382,14 +381,14 @@ let ptyRun d secs args steps =
     within cd d
         let r = steps | timeout 120 python3 -I $py $secs env $@noProxy $"TMPDIR={d}" $@args | complete
         if codeOf r <> 0 then fail $"the pty driver failed (exit {codeOf r}): {errOf r}"
-        let ls = r.stdout |> Seq.freeze
-        let ints s = s |> Str.fields |> Seq.map Str.toInt |> Seq.freeze
+        let ls = r.stdout
+        let ints s = s |> Str.fields |> Seq.map Str.toInt
         {
             text = outOf r
             code = fieldOf ls "EXIT" |> Option.defaultValue "none"
             exitMs = fieldOf ls "EXITMS" |> Option.map Str.toInt |> Option.defaultValue -1
             sent = fieldOf ls "SENT" |> Option.map ints |> Option.defaultValue []
-            statuses = ls |> Seq.choose (fun l -> if l |> Str.startsWith "STATUS " then Some (Str.sub 7 (Str.length l - 7) l) else None) |> Seq.freeze
+            statuses = ls |> Seq.choose (fun l -> if l |> Str.startsWith "STATUS " then Some (Str.sub 7 (Str.length l - 7) l) else None)
             ttyMode = fieldOf ls "TTYMODE" |> Option.defaultValue "none"
         }
 
@@ -414,7 +413,7 @@ let replEnv d =
     [$"HOME={h}"; $"XDG_CONFIG_HOME={h}/.config"; $"XDG_STATE_HOME={h}/.state"; $"XDG_DATA_HOME={h}/.data"; $"XDG_CACHE_HOME={h}/.cache"; "NO_COLOR=1"]
 
 // the same as a pty argv
-let replArgv d = Seq.append ["env"] (Seq.append (replEnv d) [cli.bin]) |> Seq.freeze
+let replArgv d = Seq.append ["env"] (Seq.append (replEnv d) [cli.bin])
 
 type SigRun = { rc: string; ms: int; left: int; out: seq<string>; err: string; summary: string }
 
@@ -455,7 +454,7 @@ let fGen d schemas body =
                 let add = runIn proj "30" ["schema"; "add"; $"http://127.0.0.1:{port}/{n}.json"; "--as"; n]
                 let gen = runIn proj "30" ["schema"; "types"; n]
                 (n, (add, gen)))
-            |> Seq.freeze
+            |> Seq.toList
         body results)
 
 let fText d n = linesOf $"{d}/p-{n}/.weir/types/{n}.weir"
@@ -465,7 +464,7 @@ let fTypeOf n = Str.toUpper (Str.sub 0 1 n) + Str.sub 1 (Str.length n - 1) n
 // the drafted type has the field `f: ty` (one line of a record body)
 let fHasField lines f ty = lines |> Seq.exists (fun l -> Str.trim l == $"{f}: {ty}")
 
-let fNotes lines f = lines |> Seq.where (fun l -> (l |> Str.startsWith "// note:") && (l |> Str.contains $" {f}:")) |> Seq.freeze
+let fNotes lines f = lines |> Seq.where (fun l -> (l |> Str.startsWith "// note:") && (l |> Str.contains $" {f}:")) |> Seq.toList
 
 // read one JSON document through the generated type and write it back
 let fRead d n doc =
@@ -480,7 +479,7 @@ let fAddGen (add, gen) = ($"add/gen succeed (exit {codeOf add}/{codeOf gen}: {di
 // a child script's run, its stdout lines
 let fRun d name src =
     let r = runIn d "30" [put d name src]
-    (r, r.stdout |> Seq.freeze)
+    (r, r.stdout)
 
 
 // ---- H3R5-E1: an unwritable stderr aborts weir (SIGABRT) ---------------------
@@ -501,7 +500,7 @@ let e1Run d name redir lines =
     within cd d
         let r = sh -c $"ulimit -c 0; unset HTTP_PROXY http_proxy HTTPS_PROXY https_proxy ALL_PROXY all_proxy NO_PROXY no_proxy; TMPDIR='{d}' '{cli.bin}' '{p}' {redir}; echo RC=$?" | complete
         let rc = r.stdout |> Seq.tryPick (function | Regex @"^RC=(\d+)$" c -> Some (Str.toInt c) | _ -> None) |> Option.defaultValue -1
-        (rc, r.stdout |> Seq.where (fun l -> not (l |> Str.startsWith "RC=")) |> Seq.freeze)
+        (rc, r.stdout |> Seq.where (fun l -> not (l |> Str.startsWith "RC=")))
 
 // the neighbours: stdout-only work with stderr on /dev/full exits 0; a fail
 // with a writable stderr exits 1 and says why
@@ -582,7 +581,6 @@ let c13Py =
         |> Str.replace "if done: code = os.waitstatus_to_exitcode(status); exitms = ms()" "if done: code = os.waitstatus_to_exitcode(status); exitms = ms(); core = os.WCOREDUMP(status)"
         |> Str.replace "out = b\"\"; code = None;" "out = b\"\"; core = False; code = None;"
         |> Str.replace "print(\"EXITMS\", exitms)" "print(\"EXITMS\", exitms); print(\"CORE\", int(core))")
-    |> Seq.freeze
 
 // a tmp scope, a cleanup running a marked command, an outer cleanup; the log
 // takes the tmp dir's path
@@ -608,7 +606,7 @@ let c13Want = ["BODY DONE"; "cleanup start"; "cleanup end"; "outer cleanup"]
 let c13Log d =
     let ls = linesOf $"{d}/log"
     let tmpGone = ls |> Seq.tryPick (function | Regex @"^TMP (.*)$" t -> Some (not (Dir.exists t)) | _ -> None) |> Option.defaultValue false
-    (ls |> Seq.where (fun l -> not (l |> Str.startsWith "TMP ")) |> Seq.freeze, tmpGone)
+    (ls |> Seq.where (fun l -> not (l |> Str.startsWith "TMP ")), tmpGone)
 
 // a pid-directed SIGTERM in the same cleanup: whole, outer cleanup, tmp gone
 let ctlCTermTeardown d =
@@ -628,7 +626,7 @@ let h3r5c13 d =
             let x = ["WAIT cleanup-armed"; "HEX 1c"; "SLEEP 3500"] | timeout 60 python3 -I $py "15" env $@noProxy $"TMPDIR={td}" $cli.bin (put td "q.weir" (c13Fixture mark)) $"{td}/log" | complete
             if codeOf x <> 0 then fail $"the pty driver failed (exit {codeOf x}): {errOf x}"
             x
-    let ls0 = r.stdout |> Seq.freeze
+    let ls0 = r.stdout
     let code = fieldOf ls0 "EXIT" |> Option.defaultValue "none"
     let core = fieldOf ls0 "CORE" |> Option.defaultValue "?"
     Duration.sleep 300ms
@@ -727,7 +725,7 @@ let c15Run d name mark lines sig =
     let py = put d "c15.py" c15Py
     within cd d
         let r = timeout 40 python3 -I $py $sig "20" $mark env $@noProxy $"TMPDIR={d}" $cli.bin (put d name lines) | complete
-        let ls = r.stdout |> Seq.freeze
+        let ls = r.stdout
         (fieldOf ls "FOUND" == Some "1", fieldOf ls "EXIT" |> Option.defaultValue "none", outOf r)
 
 // the neighbour: SIGINT in the same shape settles (no "command failed")
@@ -906,7 +904,7 @@ let h3r5c18 d =
 // Late work prints in uppercase (Str.toUpper) so the typed echo never matches
 let c21Session d entry after =
     let typed = [pastedEntry entry]
-    let steps = Seq.concat [[promptReady]; typed; ["WAIT ARMED"; ctrlC; $"SLEEP {after}"; typedLine "print (Str.toUpper \"still-here\")"; "SLEEP 1000"; "HEX 04"; "SLEEP 500"]] |> Seq.freeze
+    let steps = Seq.concat [[promptReady]; typed; ["WAIT ARMED"; ctrlC; $"SLEEP {after}"; typedLine "print (Str.toUpper \"still-here\")"; "SLEEP 1000"; "HEX 04"; "SLEEP 500"]]
     ptyRun d "15" (replArgv d) steps
 
 let c21Cases d = [
@@ -927,7 +925,7 @@ let h3r5c21 d =
     |> Seq.map (fun (k, (label, after, entry, late)) ->
         let sd = $"{d}/r{k}"
         Dir.create sd
-        let run = c21Session sd (entry |> Seq.map (Str.replace $"{d}/" $"{sd}/") |> Seq.freeze) after
+        let run = c21Session sd (entry |> Seq.map (Str.replace $"{d}/" $"{sd}/")) after
         let t = run.text
         let wrote = File.exists $"{sd}/late.txt"
         ($"a REPL ^C {label}: the entry must end with exit 130, the rest unrun, the session alive (exit 130: {t |> Str.contains "exit 130"}, {late}: {t |> Str.contains late}, late write: {wrote}, STILL-HERE: {t |> Str.contains "STILL-HERE"})", (t |> Str.contains "exit 130") && not (t |> Str.contains late) && not wrote && (t |> Str.contains "STILL-HERE")))
@@ -1029,7 +1027,6 @@ let h3r5c22 d =
             else
                 let r = c22RaceRun d k op
                 ($"{label} on a peerless FIFO in a pfirst loser: the race win must cut it (exit {codeOf r}, out '{outOf r}')", codeOf r == 0 && outOf r == "r=timer"))
-        |> Seq.freeze
     let ed = $"{d}/exit"
     let ef = c22Fifo ed
     let ex = runIn ed "4" [put ed "exit.weir" c22Exit; ef; ed]
@@ -1240,7 +1237,7 @@ let eNp d pp np url =
 
 let ePair d body =
     withPy d "pair.py" ePairPy [] (fun line ->
-        match line |> Str.fields |> Seq.map Str.toInt |> Seq.freeze with
+        match line |> Str.fields |> Seq.map Str.toInt with
         | [pp; p4] -> body pp p4
         | _ -> fail $"the pair server said '{line}'")
 
@@ -1283,7 +1280,7 @@ let pPlan ops = Seq.concat [
     ["within cd (Self.args |> Seq.head)"; "    let pl ="; "        plan"]
     ops |> Seq.map (fun l -> "            " + l)
     ["    pl |> Plan.preview |> Seq.iter print"; "    print \"PREVIEWED\""; "    Plan.apply pl"; "    print \"APPLIED\""]
-] |> Seq.freeze
+] |> Seq.toList
 
 let pRun d name w ops =
     let r = runIn d "30" [put d $"{name}.weir" (pPlan ops); w]
@@ -1384,7 +1381,7 @@ let f2Tree d =
 let f2Script = [
     "let viaSh = sh -c \"echo L/../*.txt\" | text"
     "print $\"SH {viaSh}\""
-    "let hits = Path.glob \"L/../*.txt\" |> Seq.freeze"
+    "let hits = Path.glob \"L/../*.txt\" |> Seq.toList"
     "print $\"\"\"GLOB {hits |> Str.join \" \"}\"\"\""
     "hits |> Seq.iter (fun h -> print $\"\"\"READ {File.read h |> Str.join \"\" |> try |> Option.defaultValue \"failed\"}\"\"\")"
     "let inSh = sh -c \"cd L && echo ../*.txt\" | text"
@@ -1402,7 +1399,7 @@ let f2Inner g = (g |> Str.endsWith "inner.txt") && not (g |> Str.contains " ")
 let h3r5f2 d =
     let w = f2Tree d
     let r = runIn w "30" [put d "f2.weir" f2Script]
-    let ls = r.stdout |> Seq.freeze
+    let ls = r.stdout
     let shown = $"exit {codeOf r}, '{joined ls}', {errOf r |> oneLine}"
     failing [
         ($"""Path.glob "L/../*.txt" (L -> real/sub) must hit real/inner.txt, as sh's glob and File.* do ({shown})""", codeOf r == 0 && f2Inner (f2Field ls "GLOB") && (ls |> Seq.contains "READ inner"))
@@ -1482,7 +1479,6 @@ let sDiag r =
     let ls =
         (diagOf r) |> Str.split "\n"
         |> Seq.choose (fun l -> Str.trySplitOnce "]: " l |> Option.map (fun (_, t) -> Str.trySplitOnce " (#sig" t |> Option.map fst |> Option.defaultValue t))
-        |> Seq.freeze
     ls |> Str.join " | "
 
 // add the tool's sig, then each line must check clean (rc 0, no unknown flag)
@@ -1495,8 +1491,8 @@ let sLinesClean proj tool lines =
         |> Seq.map (fun (k, line) ->
             let r = sCheck proj tool k line
             ($"""'{line}' under the generated sig warns (exit {codeOf r}: {sDiag r})""", codeOf r == 0 && not (sFlagged r)))
-        |> Seq.freeze
-    Seq.append [addCase] lineCases |> Seq.freeze
+        |> Seq.toList
+    Seq.append [addCase] lineCases
 
 // one fake tool, its sig, the lines that must check clean
 let sFakeClean d key tool ver help lines =
@@ -1943,7 +1939,7 @@ let s1OldSig exhaustive = Seq.concat [
     ["module Curl"; "let version = \"curl 8.18.0\""; "type Cmd = {"]
     ["    [<Short \"f\">]"; "    fail: bool"; "    [<Short \"o\">]"; "    output: bool"; "    [<Short \"s\">]"; "    silent: bool"; "}"]
     (if exhaustive then ["let exhaustive = true"] else [])
-] |> Seq.freeze
+]
 
 let s1Proj d key exhaustive =
     let proj = sProj d key
@@ -1991,7 +1987,7 @@ let e2Run d k detach =
     (ms, r, left)
 
 let h3r5e2 d =
-    let runs = [(0, false); (1, true)] |> Seq.pmapWith 2 (fun (k, detach) -> (detach, e2Run d k detach)) |> Seq.freeze
+    let runs = [(0, false); (1, true)] |> Seq.pmapWith 2 (fun (k, detach) -> (detach, e2Run d k detach))
     runs
     |> Seq.collect (fun (detach, (ms, r, left)) ->
         let how = if detach then "a setsid daemon" else "a background child in the tool's group"
@@ -2034,7 +2030,6 @@ let h3r5e9 d =
             match l with
             | Regex @"^cwd=(.*) tmp=(.*) n=\s*(\d+)$" (c, t, n) -> (c <> t && n == "0", $"cwd is $TMPDIR: {c == t}, {n} entries")
             | _ -> (false, "unparsed"))
-        |> Seq.freeze
     let shown = seen |> Seq.map snd |> joined
     failing [
         ($"""weir sig add: every probe runs in a fresh temp dir, never $TMPDIR itself (exit {codeOf r}, per probe '{shown}')""", codeOf r == 0 && not (Seq.isEmpty seen) && (seen |> Seq.forall fst))
@@ -2052,24 +2047,23 @@ let e10Help k = ["Usage: x [opts]"; ""; "Options:"; $"  --only{k}   flag {k}"]
 
 let h3r5e10 d =
     let proj = sProj d "names"
-    let names = e10Pairs |> Seq.collect (fun (a, b) -> [a; b]) |> Seq.freeze
+    let names = e10Pairs |> Seq.collect (fun (a, b) -> [a; b])
     names |> Seq.indexed |> Seq.iter (fun (k, n) -> sTool proj n "" (e10Help k))
-    let adds = names |> Seq.map (fun n -> (n, sAdd proj n)) |> Seq.freeze
+    let adds = names |> Seq.map (fun n -> (n, sAdd proj n))
     let lock = linesOf $"{proj}/.weir/lock.json"
-    let arts = if Seq.isEmpty lock then [] else (lock |> from json SLock).artifacts |> Seq.where (fun a -> a.kind == "sig") |> Seq.freeze
+    let arts = if Seq.isEmpty lock then [] else (lock |> from json SLock).artifacts |> Seq.where (fun a -> a.kind == "sig") |> Seq.toList
     let pathOf n = arts |> Seq.tryFind (fun a -> a.name == n) |> Option.map (fun a -> a.path)
     let holds n k =
         match pathOf n with
         | Some p -> linesOf $"{proj}/.weir/{p}" |> Seq.exists (Str.contains $"only{k}")
         | None -> false
-    let addCases = adds |> Seq.map (fun (n, r) -> ($"weir sig add '{n}' (exit {codeOf r}: {diagOf r |> oneLine})", codeOf r == 0)) |> Seq.freeze
+    let addCases = adds |> Seq.map (fun (n, r) -> ($"weir sig add '{n}' (exit {codeOf r}: {diagOf r |> oneLine})", codeOf r == 0))
     let pairCases =
         e10Pairs
         |> Seq.indexed
         |> Seq.map (fun (i, (a, b)) ->
             let shown = $"{pathOf a} vs {pathOf b}"
             ($"'{a}' and '{b}' must keep two sig files, each its own tool's ({shown})", pathOf a <> None && pathOf a <> pathOf b && holds a (2 * i) && holds b (2 * i + 1)))
-        |> Seq.freeze
     Seq.append addCases pairCases |> failing
 
 // ---- H3R5-E11: a flood of help output is held whole --------------------------
@@ -2171,7 +2165,6 @@ let h3r5b2 d =
         |> Seq.map (fun k ->
             let v = b2Value ls k
             ($"to yaml writes the float {k} as '{v}', a string to YAML 1.1 readers (no dot)", codeOf r == 0 && b2Float1_1 v))
-        |> Seq.freeze
     Seq.append cases [($"""the exponent floats read back ('{joined ls}')""", ls |> Seq.contains "BACK true true true")] |> failing
 
 // ---- H3R5-B3: non-decimal YAML numbers become quoted strings ---------------------
@@ -2368,7 +2361,7 @@ let h3r5f5 d =
     fGen d [("en", f5Schema)] (fun res ->
         let (add, gen) = res |> Seq.head |> snd
         let t = fText d "en"
-        let noteOf f = fNotes t f |> Seq.freeze
+        let noteOf f = fNotes t f
         Seq.append [fAddGen (add, gen)] (
             [("kind", "the enum lacks null"); ("lvl", "the enum lacks null"); ("hn", "the type forbids null")]
             |> Seq.map (fun (f, why) ->
@@ -2413,7 +2406,7 @@ let f9Script v = [
     "type T = { s: string }"
     "let ls = Str.fromUtf8 (Bytes.fromHex \"e280a8\")"
     $"let v = {{ s = {v} }}"
-    "let y = v |> to yaml |> Seq.freeze"
+    "let y = v |> to yaml |> Seq.toList"
     "y |> File.write \"out.yaml\""
     "print $\"SAME {y |> from yaml T |> try result |> Result.map (fun b -> b == v) |> Result.defaultValue false}\""
 ]
@@ -2478,9 +2471,9 @@ let probesF = [
 
 // ---- the lists ---------------------------------------------------------------
 
-let controls = Seq.concat [controlsC; controlsD; controlsE; controlsS; controlsF] |> Seq.freeze
+let controls = Seq.concat [controlsC; controlsD; controlsE; controlsS; controlsF]
 
-let probes = Seq.concat [probesC; probesD; probesE; probesS; probesF] |> Seq.freeze
+let probes = Seq.concat [probesC; probesD; probesE; probesS; probesF]
 
 // a label word starting with the --only text; an id ending in a digit never
 // selects a longer number (H3R5-B1 is not H3R5-B10)
@@ -2541,12 +2534,11 @@ within tmp d
         probes |> Seq.where selected |> Seq.iter (runProbe vpath)
 
     print ""
-    let verdicts = File.read vpath |> Seq.freeze
+    let verdicts = File.read vpath
     let open =
         verdicts
         |> Seq.where (fun l ->
             (l |> Str.contains "REPRODUCES") || (l |> Str.contains "CONTROL FAILED") || (l |> Str.contains "SKIP"))
-        |> Seq.freeze
 
     let repro = verdicts |> Seq.where (fun l -> l |> Str.contains "REPRODUCES") |> Seq.length
     let skipped = verdicts |> Seq.where (fun l -> (l |> Str.startsWith "H3R5-") && (l |> Str.contains " SKIP")) |> Seq.length

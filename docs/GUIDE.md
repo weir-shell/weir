@@ -186,9 +186,12 @@ printf "%s %s\n" first
 
 ## Values and pipelines
 
-Sequences are lazy: a pipeline only computes the elements it
-actually needs. Ranges like `[1..10]` are lazy too, while a list
-literal like `[a; b; c]` is an ordinary value, built up front.
+There are two kinds of sequence, and a value's type says which it
+is. A `list<T>` is in memory: a list literal like `[a; b; c]`, a range
+like `[1..10]`, a file's lines. A `seq<T>` may be lazy: a command's
+output, a directory listing. A pipeline over a seq only computes the
+elements it actually needs; a pipeline over a list runs at once and
+gives a list.
 
 ```weir
 let big =
@@ -205,8 +208,9 @@ big |> print
 `Path` helper (`extension`, `fileName`, `stem`, `dir`, `combine`) to
 work with file names inside a pipeline.
 
-The `Seq` module has the F# functions you'd expect, and they're lazy
-by default:
+The `Seq` module has the F# functions you'd expect, for lists and
+seqs alike. Each keeps the kind it is given: lazy over a seq, done at
+once over a list.
 
 - transform: `map`, `where`, `collect`, `fold`, `reduce`, `scan`
 - order: `sort`, `sortBy`, `max`, `minBy`
@@ -258,7 +262,7 @@ touch notes.txt
 print $"{(here |> Seq.length) - before} new"
 
 let log = git log --oneline -n 10
-let snapshot = git log --oneline -n 10 |> Seq.freeze
+let snapshot = git log --oneline -n 10 |> Seq.toList
 print $"{log |> Seq.length} {snapshot |> Seq.length}"
 ```
 
@@ -271,7 +275,7 @@ These forms run right away instead:
 - the reifiers: `| line`, `| text`, `| bytes`, `| complete`,
   `| succeeds`, `| exitCode`, `| orFail`, a redirect (`> path`), and
   `| and`/`| or`
-- `Seq.freeze`, and anything else that reads the whole sequence
+- `Seq.toList`, and anything else that reads the whole sequence
   (`Seq.length`, `Seq.iter`, a `for` loop, `$@xs` in a command)
 - `$(…)` when something reads it at once, such as a command argument;
   on its own, `let x = $(cmd)` is the same lazy command
@@ -280,7 +284,7 @@ Everything else that touches commands or the filesystem stays lazy.
 What that means depends on where the `let` is:
 
 - In a script, nothing runs until the value is used, and the checker
-  warns if a command-backed value is used twice without `Seq.freeze`.
+  warns if a command-backed value is used twice without `Seq.toList`.
 - In the REPL, the echo of a lazy `let` shows its type and a hint and
   never runs it; type the name to run it ([repl.md](repl.md#what-the-echo-shows)).
 - In the init file and in modules, nothing may run while they load:
@@ -288,7 +292,7 @@ What that means depends on where the `let` is:
   is allowed; the eager forms, and passing the command to a function,
   are refused.
 
-[Types: seq](reference/types.md#seq) has the reference version.
+[Types: seq](reference/types.md#list-and-seq) has the reference version.
 
 ### Indexing and slicing
 
@@ -315,7 +319,7 @@ print $"{xs[^2..]}"   // [40; 50] — the last two
 ```
 
 You can slice **sequences, strings and `Bytes`**, and the result has
-the same type you started with. A sequence slice stays lazy, so a
+the same type you started with. A slice of a seq stays lazy, so a
 bounded slice of an infinite sequence still finishes. `Bytes` can be
 sliced (`b[1..3]`), but you can't index a single byte with `b[i]`;
 use `Bytes.sub start len` instead.
@@ -324,7 +328,8 @@ To count from the end, write `^n`, as in F#. It means length − n, so
 `xs[^1]` is the last element. It works in slices too: `xs[^3..^1]`
 counts from the end on both sides. Because `^n` needs the length, a
 slice that counts from the end has to read the whole sequence (like
-`Seq.last` does). Slices that only count from the start stay lazy.
+`Seq.last` does). Over a seq, slices that only count from the start
+stay lazy.
 
 Two things that don't exist: `xs.[i]` (weir indexes without the
 dot), and bracket indexing on a `Map` (use `Map.get k m`).
@@ -1416,14 +1421,14 @@ match Path.glob "*.md" with
 | [] -> print "no docs here"
 | docs -> docs |> Seq.sortBy (fun s -> s) |> Seq.iter print
 
-let pinned = Path.glob "*.md" |> Seq.freeze
+let pinned = Path.glob "*.md" |> Seq.toList
 print $"pinned: {pinned |> Seq.length}"
 ```
 
 To pass a whole sequence to a command, use `$@`. Ten files become ten
 arguments, and none of them is split on spaces:
 
-`git add $@(Path.glob "*.txt" |> Seq.freeze)`
+`git add $@(Path.glob "*.txt" |> Seq.toList)`
 
 To pass it as one argument instead, a line per element, use `$*`:
 `jira issue create --body $*todo`.
@@ -1432,7 +1437,7 @@ A relative pattern uses the directory you're in when the sequence is
 read, unless `Path.glob` was called inside `within cd`, which it then
 keeps. The sequence is lazy: the files are listed again each time
 it's read. To pin the list, say
-before you create or delete files, `Seq.freeze` the result first. For paths relative to the script itself rather than the
+before you create or delete files, `Seq.toList` the result first. For paths relative to the script itself rather than the
 current directory:
 
 `Path.glob $"{Self.scriptPath |> Path.dir}/fixtures/**/*.txt"`
@@ -1530,7 +1535,7 @@ Both read a monotonic clock in whole milliseconds, so a change to the
 system clock doesn't skew them, where `Instant.now () - start` is wall
 time. `measure` times what the function does. A command capture is
 lazy, so `fun () -> $(make)` returns at once with nothing run: end it
-with `| text`, `| complete` or `|> Seq.freeze`.
+with `| text`, `| complete` or `|> Seq.toList`.
 
 In a command line, `30s` is just text: `timeout 30s cmd` passes it
 through unchanged. Splicing a `Duration` value into a command is an
@@ -1865,7 +1870,7 @@ input to guess which one it is:
 | | reads | gives |
 |---|---|---|
 | `from json T` | one document, however many lines it spans | `T` |
-| `from jsonl T` | one document per line (NDJSON) | `seq<T>` |
+| `from jsonl T` | one document per line (NDJSON) | `list<T>` from a list of lines, `seq<T>` from a seq |
 
 Writing works the same way: `value |> to json` writes one compact
 document (a record becomes an object, a sequence an array), and
@@ -1894,7 +1899,7 @@ peers |> Seq.iter (fun p -> print $"{p.host}:{p.port}")
 ```
 
 If the whole document is a JSON *array*, as list endpoints usually
-return, say so in the type: `from json seq<Peer>` reads one `Peer`
+return, say so in the type: `from json list<Peer>` reads one `Peer`
 per element.
 
 ```weir
@@ -1903,7 +1908,7 @@ type Peer2 = { host: string }
 let arr = <<<
     [{"host": "a"}, {"host": "b"}]
 
-let hosts = arr |> from json seq<Peer2> |> Seq.map _.host
+let hosts = arr |> from json list<Peer2> |> Seq.map _.host
 hosts |> print
 ```
 
@@ -1940,7 +1945,7 @@ type Hook =
         | Ignored e -> print $"ignored {e}")
 ```
 
-The same union can read a mixed array (`from json seq<Hook>`), a YAML
+The same union can read a mixed array (`from json list<Hook>`), a YAML
 document (`from yaml Hook`), a record field, or a `Map` value.
 
 When you write it back, the tag is added as the first field:
@@ -1972,7 +1977,7 @@ for d in ["kind: Deployment"; "replicas: 3"; "---"; "kind: CronJob"] |> from yam
 
 Writing matches: `to yaml` on a sequence writes one document
 containing a YAML list (the YAML version of a JSON array, which
-reads back with `from yaml seq<T>`). `to yaml stream` writes the
+reads back with `from yaml list<T>`). `to yaml stream` writes the
 `---`-separated bundle that `from yaml stream T` reads.
 
 Fields can nest. A field can be any of these:
@@ -2101,7 +2106,7 @@ you.
   under the header is skipped when it's the first row after the
   header, so you don't get a junk row
   ([Adapters](reference/adapters.md#aligned-tables)).
-- If you read the result more than once, add `|> Seq.freeze` at the
+- If you read the result more than once, add `|> Seq.toList` at the
   end. Otherwise each read runs `kubectl` again, and the checker warns
   you about it.
 - Extra columns are ignored, and errors include the line and column.
@@ -2110,7 +2115,7 @@ you.
 Here's a real REPL session that cleans up every evicted pod:
 
 ```text
-weir> let pods = kubectl get po -A |> Seq.freeze
+weir> let pods = kubectl get po -A |> Seq.toList
 weir> #infer pods |> from table as Pod
 weir> pods |> from table Pod
        |> where (fun p -> p.status == "Evicted")
@@ -2118,8 +2123,8 @@ weir> pods |> from table Pod
        |> iter (fun (name, ns) -> kubectl delete po $name -n $ns)
 ```
 
-The `Seq.freeze` matters here. A `let` bound to a command stores the
-lazy sequence, not the output. Without `Seq.freeze`, `#infer` would
+The `Seq.toList` matters here. A `let` bound to a command stores the
+lazy sequence, not the output. Without `Seq.toList`, `#infer` would
 run `kubectl` once and `from table` would run it again, so you'd
 infer from one cluster state and delete from another. With it,
 `kubectl` runs once, and the sample, the filter and the pods you
@@ -2764,7 +2769,7 @@ invoke it as a command``.)
 
 A module `let` that runs a command while the module loads is an
 error too (`| line`, `| text` and the other reifiers,
-`|> Seq.freeze`); wrap it in a function. A plain command `let`, like
+`|> Seq.toList`); wrap it in a function. A plain command `let`, like
 `let log = git log -n 10`, is fine: it runs nothing until a script
 uses it, and runs again on every use. Modules only define things, and
 scripts run them.

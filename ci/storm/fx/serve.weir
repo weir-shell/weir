@@ -1,5 +1,5 @@
 // within serve: handlers with cleanups, a client firing requests, outer always
-let a = Self.args |> Seq.freeze
+let a = Self.args
 let log = a[0]
 let tag = a[1]
 let dir = a[2]

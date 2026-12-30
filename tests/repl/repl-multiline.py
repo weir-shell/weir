@@ -430,9 +430,9 @@ if "bytes =" not in p.stdout:
     failures.append(f"piped output must render records inline: {p.stdout!r}")
 
 # --- the echo rule [D:echo-rule]: forced tables render every row on a
-# tty; the unforced hint names Seq.freeze (never a rendering-changing
+# tty; the unforced hint names Seq.toList (never a rendering-changing
 # pipe) — the pty half of the rule's pins
-keys = [("cd \"%s\"\r" % d, 0.5), ("ls |> Seq.freeze\r", 0.9)]
+keys = [("cd \"%s\"\r" % d, 0.5), ("ls |> Seq.toList\r", 0.9)]
 t2, _ = run(keys)
 if "unforced" in t2:
     failures.append(f"a forced table must not carry the unforced hint: {t2[-300:]!r}")
@@ -443,16 +443,16 @@ if "pipe to" in t2:
 # at a tty (footer keeps the unforced sentence; the type with #types on
 # [D:repl-types]); other seq
 # types keep the literal; the piped surface keeps the literal exactly
-t3, _ = run([("[\"lineA\"; \"lineB\"] |> Seq.freeze\r", 0.9)])
+t3, _ = run([("[\"lineA\"; \"lineB\"] |> Seq.toList\r", 0.9)])
 if "\nlineA" not in t3 or "\nlineB" not in t3:
     failures.append(f"a string seq must echo as LINES at a tty: {t3[-300:]!r}")
-if '"lineB"] : seq' in t3:  # the RESULT literal (typed-line echoes contain the input text)
+if '"lineB"] : list' in t3:  # the RESULT literal (typed-line echoes contain the input text)
     failures.append(f"the tty echo must not show the literal for seq<string>: {t3[-300:]!r}")
 t4, _ = run([("[7; 8]\r", 0.9)])
 if "\n[7; 8]\r\n" not in t4:
     failures.append(f"other seq types keep the literal: {t4[-300:]!r}")
-p3 = subprocess.run([WEIR], input='["lineA"; "lineB"] |> Seq.freeze\n#quit\n', capture_output=True, text=True)
-if '["lineA"; "lineB"] : seq<string>' not in p3.stdout:
+p3 = subprocess.run([WEIR], input='["lineA"; "lineB"] |> Seq.toList\n#quit\n', capture_output=True, text=True)
+if '["lineA"; "lineB"] : list<string>' not in p3.stdout:
     failures.append(f"the piped surface keeps the literal byte-form: {p3.stdout!r}")
 
 # --- 9. piped input never enters the editor (untouched)

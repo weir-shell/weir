@@ -1,5 +1,5 @@
 // fan-outs and a race opened inside an always cleanup (cleanup-owns-its-cuts); the body is a piter
-let a = Self.args |> Seq.freeze
+let a = Self.args
 let log = a[0]
 let tag = a[1]
 let ev s = File.append log [s]

@@ -412,16 +412,16 @@ let boundaryTests =
                 "no elements, no documents"
         }
 
-        test "roundtrips pair by name [D:to-jsonl]: an array document reads back via from json seq<T>" {
+        test "roundtrips pair by name [D:to-jsonl]: an array document reads back via from json list<T>" {
             let src =
                 VSeq [
                     VRecord("JRow", [ "name", VStr "a"; "bytes", VInt 1L; "readOnly", VBool false ])
                 ]
 
             Expect.equal
-                (runWith [ "src", src ] "src |> to json |> from json seq<JRow> |> Seq.length")
+                (runWith [ "src", src ] "src |> to json |> from json list<JRow> |> Seq.length")
                 (VInt 1L)
-                "to json |> from json seq<T> — every adapter pairs with its own name"
+                "to json |> from json list<T> — every adapter pairs with its own name"
         }
 
         test "json boundary: null-in-required teaches Option; nested Option and Option-of-record reject [D:json-option]" {
@@ -505,10 +505,10 @@ let boundaryTests =
             | other -> failtest $"unexpected: {other}"
         }
 
-        test "the comprehension desugars to Seq.map |> Seq.freeze, bypassing EList [D:for-do]" {
+        test "the comprehension desugars to Seq.map |> Seq.toList, bypassing EList [D:for-do]" {
             // the session finding: same desugar path as the statement form —
             // list-literal inference (empty-list var, unification) untouched
-            expectParse "[for x in xs -> x * 2]" "(|seqFreeze (xs |> (|seqMap (funpat x (* x 2)))))"
+            expectParse "[for x in xs -> x * 2]" "(|seqToList (xs |> (|seqMap (funpat x (* x 2)))))"
             Expect.equal (run "[for x in [1; 2; 3] -> x * 10]" |> forceSeq) [ VInt 10L; VInt 20L; VInt 30L ] ""
         }
 
@@ -598,7 +598,7 @@ let boundaryTests =
                         $"Col: {col}\n"
                         $"'{src}' is located at the collecting token"
 
-            expectParse "[for x in xs -> x]" "(|seqFreeze (xs |> (|seqMap (funpat x x))))"
+            expectParse "[for x in xs -> x]" "(|seqToList (xs |> (|seqMap (funpat x x))))"
         }
 
         test "pfor is reserved; its head opens a block; a bare range teaches the list [D:pfor]" {
@@ -667,10 +667,10 @@ let boundaryTests =
             // the bless-note questions, answered by the existing machinery
             Expect.equal (run "show (DMap [(\"a\", DInt 1)])") (VStr "DMap ([(\"a\", DInt 1)])") "Show recurses"
 
-            Expect.stringContains
-                (checkErr "DStr \"a\" == DStr \"a\"").Message
-                "cannot be compared"
-                "Eq refuses via no-seq"
+            // a node is data [D:list-type]: its sequences are lists, so it compares
+            Expect.equal (run "DStr \"a\" == DStr \"a\"") (VBool true) "a node compares"
+            Expect.equal (run "DSeq [DInt 1; DStr \"x\"] == DSeq [DInt 1; DStr \"x\"]") (VBool true) "through its lists"
+            Expect.equal (run "DMap [(\"a\", DInt 1)] == DMap [(\"a\", DInt 2)]") (VBool false) "and differs"
         }
 
         test "to yaml: reverse-Norway quoting — no/007/1e5/mid-#/colon quote; multiline is a BLOCK [D:yaml-v1]" {
@@ -1268,7 +1268,7 @@ let boundaryTests =
                 ""
 
             Expect.stringContains
-                (checkErr "src |> from xml seq<XProj>").Message
+                (checkErr "src |> from xml list<XProj>").Message
                 "reads one document's root element — write from xml XProj"
                 "no seq/stream/Map wrap: XML has a single root"
 
@@ -1941,7 +1941,7 @@ let boundaryTests =
             | Ok(SLet(_, e)) ->
                 match typecheck env e with
                 | Ok te ->
-                    Expect.equal te.Ty (TSeq TStr) "a heredoc block types as seq<string>"
+                    Expect.equal (formatTy te.Ty) "list<string>" "a heredoc block types as list<string>"
 
                     match Weir.Eval.eval valueEnv te with
                     | Weir.Eval.VSeq items ->
@@ -2658,7 +2658,7 @@ let boundaryTests =
             // same string
             Expect.equal
                 (evalStr
-                    "let d = [\"k: 'a: b\"; \"  c\"; \"\"; \"  d '\"] |> from yaml QKV in d |> to yaml |> Seq.freeze |> show")
+                    "let d = [\"k: 'a: b\"; \"  c\"; \"\"; \"  d '\"] |> from yaml QKV in d |> to yaml |> Seq.toList |> show")
                 (VStr "[\"k: |-\"; \"  a: b c\"; \"  d \"]")
                 "the write side's own spelling, unchanged"
 
@@ -2718,7 +2718,7 @@ let boundaryTests =
                         "Json.inferShape [\"{\\\"labels\\\":{\\\"k8s-app\\\":\\\"a\\\",\\\"node.kubernetes.io/os\\\":\\\"b\\\",\\\"clean\\\":\\\"c\\\"}}\"]"
                 )
 
-            Expect.stringContains map "labels: seq<string * string>" "the label object drafts as the mapping"
+            Expect.stringContains map "labels: list<string * string>" "the label object drafts as the mapping"
             Expect.isFalse (map.Contains "Wire") "mapping keys are data — no wire attribute is drafted"
             Expect.stringContains map "mostly non-identifier keys" "the map note rides as a // line"
 
@@ -3076,7 +3076,10 @@ let boundaryTests =
 
             Expect.stringContains g.Text "hostIP: Option<string>" "nullable: true → Option"
             // additionalProperties object → the open mapping
-            Expect.stringContains g.Text "labels: Option<seq<string * string>>" "additionalProperties → seq<string * V>"
+            Expect.stringContains
+                g.Text
+                "labels: Option<list<string * string>>"
+                "additionalProperties → list<string * V>"
             // enum → string + a note listing the values
             Expect.stringContains g.Text "phase: Option<string>" "enum drafts string"
             Expect.stringContains g.Text "an enum of 'Pending', 'Running'" "the enum note lists the values"
@@ -3138,8 +3141,8 @@ let boundaryTests =
             // allOf of one-ref-plus-annotations flattens to the ref
             Expect.stringContains g.Text "metadata: Option<ObjectMeta>" "allOf-of-one-ref flattens; optional wraps"
             // array of refs
-            Expect.stringContains g.Text "containers: seq<Container>" "required array of refs"
-            Expect.stringContains g.Text "env: Option<seq<string>>" "optional scalar array"
+            Expect.stringContains g.Text "containers: list<Container>" "required array of refs"
+            Expect.stringContains g.Text "env: Option<list<string>>" "optional scalar array"
             // the top name defaults to the root ref's stem; --as overrides
             Expect.equal g.TopType "Pod" "root ref names the top"
             Expect.stringContains g.Text "module K8sPod" "module name derives from the schema name"
@@ -3175,7 +3178,7 @@ let boundaryTests =
 
             // a self-ref field drafts the opaque DNode with a note, and
             // `from json` reads the subtree whole [D:json-yaml-field]
-            Expect.stringContains cyc.Text "items: Option<seq<DNode>>" cyc.Text
+            Expect.stringContains cyc.Text "items: Option<list<DNode>>" cyc.Text
             Expect.stringContains cyc.Text "name: Option<string>" "the finite fields stay"
 
             Expect.stringContains
@@ -3224,7 +3227,7 @@ let boundaryTests =
                 | Error e -> e
                 | Ok g -> failtest $"expected a refusal, got {g.Text}"
 
-            Expect.stringContains mapTop "seq<string * string>" "an open-mapping top names the direct read spelling"
+            Expect.stringContains mapTop "list<string * string>" "an open-mapping top names the direct read spelling"
         }
 
         test "district mid-line #: the five cases — comment cut, quoted/hole/glued data, block bytes [D:district-hash]" {
@@ -3446,7 +3449,7 @@ let wireUnionTests =
             let n =
                 evalWith
                     kenv
-                    "[\"[{\\\"kind\\\":\\\"Ping\\\"},{\\\"kind\\\":\\\"Deployment\\\",\\\"replicas\\\":1}]\"] |> from json seq<KDoc> |> Seq.length"
+                    "[\"[{\\\"kind\\\":\\\"Ping\\\"},{\\\"kind\\\":\\\"Deployment\\\",\\\"replicas\\\":1}]\"] |> from json list<KDoc> |> Seq.length"
 
             Expect.equal n (VInt 2L) "seq<KDoc> reads a mixed array"
 
@@ -3547,7 +3550,7 @@ let wireUnionTests =
             Expect.equal
                 (evalWith
                     henv
-                    "[\"- a: 1\"; \"- a: 2\"; \"---\"; \"- a: 3\"] |> from yaml stream seq<SRow> |> Seq.length")
+                    "[\"- a: 1\"; \"- a: 2\"; \"---\"; \"- a: 3\"] |> from yaml stream list<SRow> |> Seq.length")
                 (VInt 2L)
                 "stream seq<T>: each document is a sequence document"
         }
@@ -3565,9 +3568,9 @@ let wireUnionTests =
                 "a record seq is one sequence document"
 
             Expect.equal
-                (evalWith henv "([{ a = 1 }; { a = 2 }] |> to yaml |> from yaml seq<YR>) |> Seq.length")
+                (evalWith henv "([{ a = 1 }; { a = 2 }] |> to yaml |> from yaml list<YR>) |> Seq.length")
                 (VInt 2L)
-                "to yaml |> from yaml seq<T> — the pairing that was crossed until now"
+                "to yaml |> from yaml list<T> — the pairing that was crossed until now"
 
             Expect.equal
                 (evalWith henv "[{ a = 9 }] |> to yaml stream" |> forceSeq)
@@ -3937,7 +3940,7 @@ let secretTests =
             Expect.equal (run "show (Secret.of \"x\" == Secret.of \"y\")") (VStr "false") "unequal"
 
             Expect.stringContains
-                (checkErr "[Secret.of \"x\"] |> Seq.sortBy (fun s -> s) |> Seq.freeze").Message
+                (checkErr "[Secret.of \"x\"] |> Seq.sortBy (fun s -> s) |> Seq.toList").Message
                 "cannot be ordered"
                 "Ord refused"
         }
@@ -4864,7 +4867,7 @@ let recursiveFieldTests =
             let te =
                 checkOk "[[\"{}\"]  |> from json {| a: {| b: int |} |}; [\"{}\"]  |> from json {| a: {| b: int |} |}]"
 
-            Expect.equal te.Ty (TSeq(TNamed("{| a: {| b: int |} |}", []))) "canonical names recurse"
+            Expect.equal (formatTy te.Ty) "list<{| a: {| b: int |} |}>" "canonical names recurse"
 
             // a refused type buried two deep still refuses with the dotted path
             let m = (checkErr "[\"\"] |> from json {| t: {| x: Bytes |} |}").Message
@@ -4937,7 +4940,7 @@ let jsonBoundaryTests =
                     e.Message
 
             Expect.stringContains m "from json: the top level is a JSON array, not an object" ""
-            Expect.stringContains m "declare seq<JRow> to read it" "the pointer is real now [D:from-json-seq]"
+            Expect.stringContains m "declare list<JRow> to read it" "the pointer is real now [D:from-json-seq]"
             Expect.isFalse (m.Contains "requested operation") "no System.Text.Json words"
         }
         test "a field's wrong value and a lone surrogate escape speak weir's words" {
@@ -5063,10 +5066,10 @@ let formatSurfaceTests =
     ]
 
 let fromJsonSeqTests =
-    // from json seq<Name> [D:from-json-seq]: the declared type decides
+    // from json list<Name> [D:from-json-seq]: the declared type decides
     // what the top level must be — never the input; only json admits
     // the wrap
-    testList "from json seq<Name> [D:from-json-seq]" [
+    testList "from json list<Name> [D:from-json-seq]" [
         test "reads a pretty-printed top-level array across elements — the acceptance" {
             let doc =
                 VSeq [
@@ -5076,14 +5079,14 @@ let fromJsonSeqTests =
                     VStr "]"
                 ]
 
-            match runWith [ "src", doc ] "src |> from json seq<JRow> |> map _.name" |> forceSeq with
+            match runWith [ "src", doc ] "src |> from json list<JRow> |> map _.name" |> forceSeq with
             | [ VStr "a"; VStr "b" ] -> ()
             | other -> failtest $"two rows expected: {other}"
         }
         test "an object document under seq<T> refuses, naming both shapes" {
             let m =
                 try
-                    runWith [ "src", VSeq [ VStr "{\"a\":1}" ] ] "src |> from json seq<JRow>"
+                    runWith [ "src", VSeq [ VStr "{\"a\":1}" ] ] "src |> from json list<JRow>"
                     |> forceSeq
                     |> ignore
 
@@ -5091,7 +5094,7 @@ let fromJsonSeqTests =
                 with e ->
                     e.Message
 
-            Expect.stringContains m "expected an array (the declared type is seq<JRow>); got an object" ""
+            Expect.stringContains m "expected an array (the declared type is list<JRow>); got an object" ""
             Expect.stringContains m "write from json JRow" "the way back"
         }
         test "a non-object array element refuses naming kind and position" {
@@ -5101,7 +5104,7 @@ let fromJsonSeqTests =
                         [
                             "src", VSeq [ VStr "[{\"name\": \"a\", \"bytes\": 1, \"readOnly\": false}, 7]" ]
                         ]
-                        "src |> from json seq<JRow>"
+                        "src |> from json list<JRow>"
                     |> forceSeq
                     |> ignore
 
@@ -5123,7 +5126,7 @@ let fromJsonSeqTests =
             let bad = "{\"name\": \"b\", \"bytes\": \"x\", \"readOnly\": false}"
 
             Expect.stringContains
-                (msgOf' ("[" + row + ", " + bad + "]") "src |> from json seq<JRow>")
+                (msgOf' ("[" + row + ", " + bad + "]") "src |> from json list<JRow>")
                 "line 1: [1].bytes: "
                 "a top-level element's field names its zero-based index"
 
@@ -5138,23 +5141,23 @@ let fromJsonSeqTests =
         test "the wrap is json+yaml: jsonl alone gates with the category teaching [D:yaml-seq]" {
 
             Expect.stringContains
-                (checkErr "[\"{}\"] |> from jsonl seq<FileRow>").Message
+                (checkErr "[\"{}\"] |> from jsonl list<FileRow>").Message
                 "'from jsonl T' already yields seq<T> — write from jsonl FileRow"
                 ""
         }
         test "the inner-name gate speaks in expectations, never an internal label" {
-            match Weir.Parser.parseExpr "[\"[]\"] |> from json seq<int>" with
+            match Weir.Parser.parseExpr "[\"[]\"] |> from json list<int>" with
             | Error m ->
                 Expect.stringContains
                     m
-                    "'int' inside seq< > is not a declared record name"
+                    "'int' inside list< > is not a declared record name"
                     "the designed teaching [D:adapter-slot-teach]"
 
                 Expect.isFalse (m.Contains "type name") "the old leaked label is retired"
             | Ok _ -> failtest "seq<int> must not parse into the slot"
         }
         test "the bare teaching names the seq form for json only" {
-            Expect.stringContains (checkErr "[\"x\"] |> from json").Message "or seq<FileRow> for a top-level array" ""
+            Expect.stringContains (checkErr "[\"x\"] |> from json").Message "or list<FileRow> for a top-level array" ""
 
             Expect.isFalse
                 ((checkErr "[\"x\"] |> from jsonl").Message.Contains "seq<FileRow>")
@@ -5163,11 +5166,11 @@ let fromJsonSeqTests =
         test "hover on the inner name renders the record's own shape (the enclosing-leak class)" {
             let lines = [
                 "type Peer = { host: string; port: int }"
-                "let xs = [\"[]\"] |> from json seq<Peer>"
+                "let xs = [\"[]\"] |> from json list<Peer>"
                 "print (show (xs |> Seq.length))"
             ]
 
-            match Weir.Lsp.hoverType lines 2 34 with
+            match Weir.Lsp.hoverType lines 2 35 with
             | Some h -> Expect.stringContains h "host: string" "the record shape, not the district's or seq's"
             | None -> failtest "the inner name must hover"
         }
@@ -5179,9 +5182,9 @@ let fromJsonSeqTests =
     ]
 
 let yamlSeqTests =
-    // from yaml seq<Name> + the stream retirement [D:yaml-seq]: one
+    // from yaml list<Name> + the stream retirement [D:yaml-seq]: one
     // document, the declared type names the top level, streams teach
-    testList "from yaml seq<Name> [D:yaml-seq]" [
+    testList "from yaml list<Name> [D:yaml-seq]" [
         test "from yaml splits joined elements, line numbers through the joined document" {
             let v =
                 runUnder
@@ -5218,7 +5221,7 @@ let yamlSeqTests =
         test "reads a top-level sequence document — the acceptance" {
             let e2 = env |> declare "type YH = { host: string }"
 
-            let src = "[\"- host: a\"; \"- host: b\"] |> from yaml seq<YH> |> Seq.map _.host"
+            let src = "[\"- host: a\"; \"- host: b\"] |> from yaml list<YH> |> Seq.map _.host"
 
             match Weir.Parser.parseStmt src with
             | Ok(SExpr expr) ->
@@ -5230,7 +5233,7 @@ let yamlSeqTests =
         test "a mapping under seq<T> points at the bare form" {
             let e2 = env |> declare "type YH = { host: string }"
 
-            match Weir.Parser.parseStmt "[\"host: a\"] |> from yaml seq<YH>" with
+            match Weir.Parser.parseStmt "[\"host: a\"] |> from yaml list<YH>" with
             | Ok(SExpr expr) ->
                 match Weir.Check.typecheck e2 expr with
                 | Ok te ->
@@ -5239,7 +5242,7 @@ let yamlSeqTests =
 
                     Expect.stringContains
                         ex.Message
-                        "expected a sequence at the top level (the declared type is seq<…>); got a mapping — write from yaml T"
+                        "expected a sequence at the top level (the declared type is list<…>); got a mapping — write from yaml T"
                         ""
                 | Error terr -> failtest (formatError terr)
             | other -> failtest $"unexpected: {other}"
@@ -5255,7 +5258,7 @@ let yamlSeqTests =
 
                     Expect.stringContains
                         ex.Message
-                        "the top level is a sequence, not a mapping — declare seq<YH> to read it"
+                        "the top level is a sequence, not a mapping — declare list<YH> to read it"
                         ""
                 | Error terr -> failtest (formatError terr)
             | other -> failtest $"unexpected: {other}"
@@ -5280,11 +5283,11 @@ let yamlSeqTests =
         test "hover on the inner name renders the record's shape — the LSP lift holds" {
             let lines = [
                 "type YH = { host: string }"
-                "let xs = [\"- host: a\"] |> from yaml seq<YH>"
+                "let xs = [\"- host: a\"] |> from yaml list<YH>"
                 "print (show (xs |> Seq.length))"
             ]
 
-            match Weir.Lsp.hoverType lines 2 41 with
+            match Weir.Lsp.hoverType lines 2 42 with
             | Some h -> Expect.stringContains h "host: string" "the record shape at the inner name"
             | None -> failtest "the inner name must hover"
         }
@@ -5436,7 +5439,7 @@ let floatBoundaryTests =
             let e = env |> declare "type FY = { rate: float; label: string }"
 
             let rendered =
-                match Weir.Check.typecheck e (parse "{ rate = 1.5; label = \"1.5\" } |> to yaml |> Seq.freeze") with
+                match Weir.Check.typecheck e (parse "{ rate = 1.5; label = \"1.5\" } |> to yaml |> Seq.toList") with
                 | Ok te -> eval valueEnv te
                 | Error terr -> failtest terr.Message
 
@@ -5555,7 +5558,7 @@ let anonRecordTests =
             let v =
                 runWith
                     [ "src", VSeq [ VStr "[{\"a\": 1}, {\"a\": 2}]" ] ]
-                    "src |> from json seq<{| a: int |}> |> Seq.map _.a"
+                    "src |> from json list<{| a: int |}> |> Seq.map _.a"
 
             Expect.equal (forceSeq v) [ VInt 1L; VInt 2L ] ""
         }
@@ -5564,7 +5567,7 @@ let anonRecordTests =
             let te =
                 checkOk "[[\"{}\"]  |> from json {| b: int; a: int |}; [\"{}\"]  |> from json {| a: int; b: int |}]"
 
-            Expect.equal te.Ty (TSeq(TNamed("{| a: int; b: int |}", []))) "one canonical name"
+            Expect.equal (formatTy te.Ty) "list<{| a: int; b: int |}>" "one canonical name"
 
             // a declared record with the same shape is a different type
             let declaredEnv = env |> declare "type T = { ip: string }"
@@ -5585,7 +5588,7 @@ let anonRecordTests =
 
             Expect.equal (forceSeq v) [ VInt 1L; VInt 2L ] ""
 
-            let m = (checkErr "[\"x\"] |> from jsonl seq<{| a: int |}>").Message
+            let m = (checkErr "[\"x\"] |> from jsonl list<{| a: int |}>").Message
             Expect.stringContains m "write from jsonl {| a: int |}" "the refusal names the bare form"
         }
         test "yaml takes the shape" {
@@ -5658,14 +5661,14 @@ let wireTableTests =
             [
                 $"type R = {{ t: {ty} }}"
                 $"let r = {{ t = {value} }}"
-                "let _j = [r] |> to json |> Seq.freeze"
+                "let _j = [r] |> to json |> Seq.toList"
             ]
             "yaml read", [ $"type R = {{ t: {ty} }}"; "let _x = [\"t: x\"] |> from yaml R" ]
             "yaml write",
             [
                 $"type R = {{ t: {ty} }}"
                 $"let r = {{ t = {value} }}"
-                "let _y = r |> to yaml |> Seq.freeze"
+                "let _y = r |> to yaml |> Seq.toList"
             ]
         ]
         |> List.map (fun (cell, lines) -> cell, (firstErr lines).Replace("JSON", "<fmt>").Replace("yaml", "<fmt>"))
@@ -5688,7 +5691,7 @@ let wireTableTests =
             let write fmt = [
                 "type R = { t: Secret }"
                 "let r = { t = Secret.of \"x\" }"
-                $"let _j = [r] |> to {fmt} |> Seq.freeze"
+                $"let _j = [r] |> to {fmt} |> Seq.toList"
             ]
 
             let j = (firstErr (write "json")).Replace("JSON", "<fmt>")
@@ -5779,7 +5782,7 @@ let wireCodecTests =
         }
         test "every codec round-trips through JSON and YAML; the wire shape is the declared encoding" {
             Expect.equal
-                (runIn te $"[ {value} ] |> to jsonl |> Seq.freeze")
+                (runIn te $"[ {value} ] |> to jsonl |> Seq.toList")
                 (VSeq [
                     VStr
                         "{\"at\":\"2026-08-14T12:00:00.250Z\",\"ms\":1786708800250,\"sec\":1786708800,\"took\":1500,\"every\":120,\"bytes\":1024,\"marks\":[5]}"
@@ -5789,7 +5792,7 @@ let wireCodecTests =
             let viaJson =
                 runIn
                     te
-                    $"let e = {value} in show ([e] |> to jsonl |> from jsonl CodecEv |> Seq.freeze |> Seq.head) == show e"
+                    $"let e = {value} in show ([e] |> to jsonl |> from jsonl CodecEv |> Seq.toList |> Seq.head) == show e"
 
             let viaYaml =
                 runIn te $"let e = {value} in show (e |> to yaml |> from yaml CodecEv) == show e"
@@ -5799,7 +5802,7 @@ let wireCodecTests =
         }
         test "JSON and YAML carry the same value per codec" {
             let y =
-                match runIn te $"{value} |> to yaml |> Seq.freeze" with
+                match runIn te $"{value} |> to yaml |> Seq.toList" with
                 | VSeq lines ->
                     lines
                     |> Seq.map (function
@@ -5826,9 +5829,9 @@ let wireCodecTests =
 
             for expr, want in
                 [
-                    "[{ t = Instant.parse \"2026-01-01T00:00:00.5Z\"; d = 1s }] |> to jsonl |> Seq.freeze",
+                    "[{ t = Instant.parse \"2026-01-01T00:00:00.5Z\"; d = 1s }] |> to jsonl |> Seq.toList",
                     "round it, or declare [<EpochMs>]"
-                    "{ t = Instant.parse \"2026-01-01T00:00:00Z\"; d = 1500ms } |> to yaml |> Seq.freeze",
+                    "{ t = Instant.parse \"2026-01-01T00:00:00Z\"; d = 1500ms } |> to yaml |> Seq.toList",
                     "round it, or declare [<Millis>]"
                 ] do
                 try
@@ -5874,7 +5877,7 @@ let wireCodecTests =
             Expect.stringContains m "Instant.epochMs" "the explicit conversion stays"
 
             let top =
-                checkMsgs [ "let _j = [Instant.now ()] |> to jsonl |> Seq.freeze" ] |> List.head
+                checkMsgs [ "let _j = [Instant.now ()] |> to jsonl |> Seq.toList" ] |> List.head
 
             Expect.isFalse (top.Contains "[<") "an element cannot carry an attribute — no attribute advice there"
         }
@@ -6014,7 +6017,7 @@ let mapStringTests =
                 with e ->
                     e.Message
 
-            Expect.stringContains m "the declared type is Map<string, JRow> — declare seq<JRow> to read an array" ""
+            Expect.stringContains m "the declared type is Map<string, JRow> — declare list<JRow> to read an array" ""
         }
         test "jsonl refuses the wrap with the shape teaching; yaml states the follow-up" {
             Expect.stringContains
@@ -6322,12 +6325,15 @@ let mapKeysTests =
                 "declaration"
         }
         test "seq, function and Map keys refuse; a generic key meets the class at the call" {
-            Expect.stringContains (errIn tiers "Map.ofPairs [([1], 1)]").Message "equatable" "seq"
+            // a list is a key [D:list-type]; a seq that may be lazy is not
+            Expect.equal (runIn tiers "Map.ofPairs [([1], 7)] |> Map.get [1]") (VInt 7L) "a list key"
+            Expect.stringContains (errIn tiers "Map.ofPairs [(Seq.ofList [1], 1)]").Message "equatable" "seq"
             Expect.stringContains (errIn tiers "Map.ofPairs [(Map.ofPairs [(1, 1)], 1)]").Message "equatable" "Map"
             Expect.stringContains (errIn tiers "Map.ofPairs [((fun x -> x + 1), 1)]").Message "equatable" "function"
 
             Expect.stringContains
-                (errIn tiers "let idx xs = xs |> Seq.map (fun x -> (x, 1)) |> Map.ofPairs in idx [[1]]").Message
+                (errIn tiers "let idx xs = xs |> Seq.map (fun x -> (x, 1)) |> Map.ofPairs in idx [Seq.ofList [1]]")
+                    .Message
                 "requires equatable values, got seq<int>"
                 "generic helper"
 
@@ -7988,7 +7994,7 @@ let serveTests =
                 Expect.isFalse (pullOf "Seq.initInfinite (fun i -> i * i)") "a pure one is the plain map"
 
                 expectValue
-                    "Seq.initInfinite (fun i -> Duration.sleep 1ms; i * 2) |> Seq.take 3 |> Seq.freeze"
+                    "Seq.initInfinite (fun i -> Duration.sleep 1ms; i * 2) |> Seq.take 3 |> Seq.toList"
                     (VSeq [ VInt 0L; VInt 2L; VInt 4L ])
             }
 
@@ -8131,7 +8137,7 @@ let validatedTypeTests =
                      "if raw <> \"A@B.C\" then fail raw"
                      expectIs "(Email.create \"nope\" |> try result)" "Error \"not an email: nope\""
                      expectIs "(Email.create \"nope\" |> try)" "None"
-                     "let all = [\"x@y\"; \"z\"] |> Seq.map (fun s -> Email.create s |> try result) |> Seq.map Result.isOk |> Seq.freeze"
+                     "let all = [\"x@y\"; \"z\"] |> Seq.map (fun s -> Email.create s |> try result) |> Seq.map Result.isOk |> Seq.toList"
                      expectIs "Seq.length (all |> Seq.where id)" "1"
                  ])
                 "create"
@@ -8417,14 +8423,14 @@ let validatedTypeTests =
                      expectErr "deep" "\"from json: line 1: users[0].email: not an email: x\""
                      "let opt = [\"{\\\"name\\\": \\\"a\\\", \\\"email\\\": \\\"a@b\\\", \\\"cc\\\": \\\"c\\\"}\"] |> from json User |> try result"
                      expectErr "opt" "\"from json: line 1: cc: not an email: c\""
-                     "let doc = [\"[\\\"M@N\\\", \\\"bad\\\"]\"] |> from json seq<Email> |> try result"
+                     "let doc = [\"[\\\"M@N\\\", \\\"bad\\\"]\"] |> from json list<Email> |> try result"
                      expectErr "doc" "\"from json: line 1: [1]: not an email: bad\""
                      "let one = [\"\\\"M@N\\\"\"] |> from json Email"
                      "let (Email m) = one"
                      "if m <> \"M@N\" then fail m"
                      "let keyed = [\"{\\\"k\\\": \\\"bad\\\"}\"] |> from json Map<string, Email> |> try result"
                      expectErr "keyed" "\"from json: line 1: [\\\"k\\\"]: not an email: bad\""
-                     "let lines = [\"{\\\"name\\\": \\\"a\\\", \\\"email\\\": \\\"x\\\"}\"] |> from jsonl User |> Seq.freeze |> try result"
+                     "let lines = [\"{\\\"name\\\": \\\"a\\\", \\\"email\\\": \\\"x\\\"}\"] |> from jsonl User |> Seq.toList |> try result"
                      expectErr "lines" "\"from jsonl: line 1: email: not an email: x\""
                  ])
                 "json"
@@ -8456,7 +8462,7 @@ let validatedTypeTests =
                      expectIs "(u |> to yaml |> Str.join \"|\")" "\"name: a|email: Q@W\""
                      "let wire = \"{\\\"name\\\":\\\" a \\\",\\\"email\\\":\\\"Mixed.Case@Example.ORG\\\"}\""
                      expectIs "([wire] |> from json User |> to json |> Seq.exactlyOne)" "wire"
-                     expectIs "(([u] |> to json |> from json seq<User> |> Seq.exactlyOne) == u)" "true"
+                     expectIs "(([u] |> to json |> from json list<User> |> Seq.exactlyOne) == u)" "true"
                  ])
                 "writers"
         }
@@ -8710,9 +8716,9 @@ let validatedTypeTests =
                          expectIs
                              "(e |> to json |> Seq.exactlyOne)"
                              $"\"{{\\\"{quoted}\\\":\\\"Start\\\",\\\"text\\\":\\\"A@B\\\"}}\""
-                         expectIs "(([e] |> to json |> from json seq<Ev> |> Seq.exactlyOne) == e)" "true"
+                         expectIs "(([e] |> to json |> from json list<Ev> |> Seq.exactlyOne) == e)" "true"
                          expectIs "((e |> to yaml |> from yaml Ev) == e)" "true"
-                         expectIs "(([Stop] |> to json |> from json seq<Ev> |> Seq.exactlyOne) == Stop)" "true"
+                         expectIs "(([Stop] |> to json |> from json list<Ev> |> Seq.exactlyOne) == Stop)" "true"
                          expectIs "((Stop |> to yaml |> from yaml Ev) == Stop)" "true"
                      ])
                     $"tag field '{tag}'"
@@ -8995,7 +9001,7 @@ let qualifiedTypeNameTests =
                     both
                     @ [
                         "let one = [\"{\\\"symbol\\\": \\\"s\\\"}\"] |> from json A.LangDefaults"
-                        "let many = [\"[]\"] |> from json seq<B.LangDefaults>"
+                        "let many = [\"[]\"] |> from json list<B.LangDefaults>"
                         "let keyed = [\"{}\"] |> from json Map<string, A.LangDefaults>"
                         "let anon = [\"{\\\"c\\\": {\\\"symbol\\\": \\\"w\\\"}}\"] |> from json {| c: A.LangDefaults |}"
                         "let y = [\"symbol: a\"; \"style: b\"] |> from yaml B.LangDefaults"
@@ -9048,7 +9054,7 @@ let qualifiedTypeNameTests =
                     [
                         "import \"a.weir\" as A"
                         "let x = LangDefaults { symbol = \"a\" }"
-                        "let y = [\"{}\"] |> from json seq<LangDefaults>"
+                        "let y = [\"{}\"] |> from json list<LangDefaults>"
                         "let z = { symbol = \"z\" }"
                         "let q = A.LangDefaults { symbol = \"q\" }"
                         "print $\"{x == A.make \"a\"} {y |> Seq.length} {z == q}\""
@@ -9458,7 +9464,7 @@ let csvTests =
             Expect.equal (Weir.Csv.line [ " pad"; "pad " ]) "\" pad\",\"pad \"" "outer space"
         }
         test "from csv reads rows by header: normalized names, Wire, extra columns, a missing Option column" {
-            Expect.equal (checkOkC "src |> from csv COrder").Ty (TSeq(TNamed("COrder", []))) "seq<T>"
+            Expect.equal (formatTy (checkOkC "src |> from csv COrder").Ty) "list<COrder>" "list<T>"
 
             Expect.equal
                 (runC
@@ -9589,10 +9595,10 @@ let csvTests =
                 "a Duration has no one CSV spelling — say which with [<Millis>] or [<Seconds>]"
 
             says "src |> from csv CUni" "'from csv' needs a row record; 'CUni' is a union"
-            says "src |> from csv seq<CText>" "'from csv CText' already yields seq<CText>"
+            says "src |> from csv list<CText>" "'from csv CText' already yields list<CText>"
             says "src |> from csv" "'from csv' needs a row record name"
             says "{ a = \"1\"; b = \"2\" } |> to csv" "'to csv' needs a seq of records (a row per element), got CText"
-            says "[1; 2] |> to csv" "'to csv' needs a seq of records (a row per element), got seq<int>"
+            says "[1; 2] |> to csv" "'to csv' needs a seq of records (a row per element), got list<int>"
             says "[{ a = [\"x\"] }] |> to csv" "type seq<string> is not admitted"
         }
         test "to csv writes the header and rows in declared order, quoting what needs it; the round trip holds" {
@@ -9766,8 +9772,8 @@ let csvTests =
             }
             test "a generic record's instance reads and writes as json's does [D:csv-hunt5]" {
                 Expect.equal
-                    (checkOkC "src |> from csv CGen<string>").Ty
-                    (TSeq(TNamed("CGen", [ TStr ])))
+                    (formatTy (checkOkC "src |> from csv CGen<string>").Ty)
+                    "list<CGen<string>>"
                     "the instance is the row type"
 
                 Expect.equal
@@ -9813,19 +9819,19 @@ let csvTests =
                     "type Small = Small of int"
                     "    validate n = if n > 9 then fail \"too big\""
                     "type U = { name: string; email: Email; n: Option<Small> }"
-                    "let ok = [\"name,email,n\"; \"ada,a@b,3\"] |> from csv U |> Seq.freeze"
+                    "let ok = [\"name,email,n\"; \"ada,a@b,3\"] |> from csv U |> Seq.toList"
                     "if show (Seq.head ok).email <> \"Email \\\"a@b\\\"\" then fail (show (Seq.head ok))"
                     "if (ok |> to csv |> Str.join \"/\") <> \"name,email,n/ada,a@b,3\" then fail \"write\""
-                    "match [\"name,email,n\"; \"ada,a@b,1\"; \"b,x,2\"] |> from csv U |> Seq.freeze |> try result with"
+                    "match [\"name,email,n\"; \"ada,a@b,1\"; \"b,x,2\"] |> from csv U |> Seq.toList |> try result with"
                     "| Error m when m == \"from csv: line 3: column 'email': not an email: x\" -> ()"
                     "| other -> fail (show other)"
-                    "match [\"name,email,n\"; \"ada,a@b,12\"] |> from csv U |> Seq.freeze |> try result with"
+                    "match [\"name,email,n\"; \"ada,a@b,12\"] |> from csv U |> Seq.toList |> try result with"
                     "| Error m when m == \"from csv: line 2: column 'n': too big\" -> ()"
                     "| other -> fail (show other)"
                     "type R = { user: string; n: int; tok: Secret }"
                     "let r = [\"user,n,tok\"; \"ada,1,hunter2\"] |> from csv R |> Seq.head"
                     "if Secret.reveal r.tok <> \"hunter2\" || show r.tok <> \"***\" then fail \"secret\""
-                    "match [\"user,n,tok\"; \"ada,xx,hunter2\"] |> from csv R |> Seq.freeze |> try result with"
+                    "match [\"user,n,tok\"; \"ada,xx,hunter2\"] |> from csv R |> Seq.toList |> try result with"
                     "| Error m when m == \"from csv: line 2: column 'n': expected int, got <excerpt withheld: the type holds a Secret>\" -> ()"
                     "| other -> fail (show other)"
                     // a codec's and a validator's message quote the cell: withheld too
@@ -9835,10 +9841,10 @@ let csvTests =
                     "    mail: Email"
                     "    tok: Secret"
                     "}"
-                    "match [\"at,mail,tok\"; \"hunter2,a@b,1\"] |> from csv T |> Seq.freeze |> try result with"
+                    "match [\"at,mail,tok\"; \"hunter2,a@b,1\"] |> from csv T |> Seq.toList |> try result with"
                     "| Error m when m == \"from csv: line 2: column 'at': [<EpochMs>] does not read this cell, <excerpt withheld: the type holds a Secret>\" -> ()"
                     "| other -> fail (show other)"
-                    "match [\"at,mail,tok\"; \"1,hunter2,x\"] |> from csv T |> Seq.freeze |> try result with"
+                    "match [\"at,mail,tok\"; \"1,hunter2,x\"] |> from csv T |> Seq.toList |> try result with"
                     "| Error m when m == \"from csv: line 2: column 'mail': the cell is refused by its type, <excerpt withheld: the type holds a Secret>\" -> ()"
                     "| other -> fail (show other)"
                 ]
@@ -9891,7 +9897,7 @@ let csvTests =
 
                 Expect.stringContains
                     (checkErrC "src |> from csv Map<string, int>").Message
-                    "a CSV file reads rows, not a keyed object — write from csv Row (it yields seq<Row>)"
+                    "a CSV file reads rows, not a keyed object — write from csv Row (it yields list<Row>)"
                     "a Map wrap names a row, not the value type"
             }
         ]
@@ -9948,7 +9954,7 @@ let fromTableTests =
     testList "from table [D:from-table]" [
         test "header-offset slicing reads kubectl-shaped rows; blank lines skip; the type is seq<T>" {
             let te = checkOkT "src |> from table TPod"
-            Expect.equal te.Ty (TSeq(TNamed("TPod", []))) "from table T : seq<string> -> seq<T>"
+            Expect.equal (formatTy te.Ty) "list<TPod>" "from table T : seq<string> -> list<T>"
 
             Expect.equal
                 (runT [ "src", podSample ] "src |> from table TPod")
@@ -10309,8 +10315,8 @@ let fromTableTests =
                 ""
 
             Expect.stringContains
-                (checkErrT "src |> from table seq<TPod>").Message
-                "'from table TPod' already yields seq<TPod> — write from table TPod"
+                (checkErrT "src |> from table list<TPod>").Message
+                "'from table TPod' already yields list<TPod> — write from table TPod"
                 "the jsonl precedent"
 
             Expect.stringContains
@@ -10574,10 +10580,10 @@ let fromNodeTests =
         test "the input is a node, and one node is one value" {
             let lines = types @ [ "let s = [\"name: x\"] |> from node Port"; "print (show s)" ]
             let msgs = errorMsgsIn "n.weir" lines
-            Expect.isTrue (msgs |> List.exists (fun m -> m.Contains "expected DNode, got seq<string>")) $"{msgs}"
+            Expect.isTrue (msgs |> List.exists (fun m -> m.Contains "expected DNode, got list<string>")) $"{msgs}"
 
             let many =
-                errorMsgsIn "m.weir" (types @ [ "let s = DSeq [] |> from node seq<Port>"; "print (show s)" ])
+                errorMsgsIn "m.weir" (types @ [ "let s = DSeq [] |> from node list<Port>"; "print (show s)" ])
 
             Expect.isTrue (many |> List.exists (fun m -> m.Contains "nodes |> Seq.map (from node Port)")) $"{many}"
         }
@@ -10804,7 +10810,7 @@ let tomlTests =
         }
         test "from toml refuses a seq, stream or Map top level" {
             Expect.stringContains
-                (checkErr "[\"a = 1\"] |> from toml seq<{| a: int |}>").Message
+                (checkErr "[\"a = 1\"] |> from toml list<{| a: int |}>").Message
                 "its top level is a table"
                 ""
         }
@@ -11069,9 +11075,9 @@ let hunt2CheckerTests =
                 runUnder
                     genv
                     (doc """[{"v":"a","type":"k"}]"""
-                     + " |> from json seq<GB<string>> |> Seq.map _.v |> Seq.head")
+                     + " |> from json list<GB<string>> |> Seq.map _.v |> Seq.head")
 
-            Expect.equal many (VStr "a") "from json seq<GB<string>> parses and reads"
+            Expect.equal many (VStr "a") "from json list<GB<string>> parses and reads"
 
             let w =
                 "{ one = { v = 1; kind = \"a\" }; two = { v = \"s\"; kind = \"b\" }; p = Some { v = true; kind = \"c\" } }"
@@ -11337,7 +11343,7 @@ let hunt3BehaviorTests =
             Expect.equal (runUnder yenv $"{empty} |> to yaml" |> text) "[]" "an empty top-level seq"
 
             Expect.equal
-                (runUnder yenv $"{empty} |> to yaml |> from yaml seq<YR> |> Seq.length")
+                (runUnder yenv $"{empty} |> to yaml |> from yaml list<YR> |> Seq.length")
                 (VInt 0L)
                 "it reads back"
 
@@ -11555,7 +11561,7 @@ let hunt3BehaviorTests =
             Expect.stringContains g "runs: Option<DNode>" "nullable once"
             Expect.stringContains g "env: Option<DNode>" "[object, string] → DNode"
             Expect.stringContains g "both: Option<DNode>" "[object, array] → DNode"
-            Expect.stringContains g "plain: Option<seq<string>>" "a nullable array stays an array"
+            Expect.stringContains g "plain: Option<list<string>>" "a nullable array stays an array"
 
             Expect.stringContains
                 g
@@ -11662,7 +11668,7 @@ let hunt3BehaviorTests =
 
             Expect.stringContains g "\n    a: Option<Base>\n" "ref, null"
             Expect.stringContains g "\n    b: Option<Base>\n" "null, ref"
-            Expect.stringContains g "\n    c: Option<seq<string>>\n" "array, null (oneOf)"
+            Expect.stringContains g "\n    c: Option<list<string>>\n" "array, null (oneOf)"
             Expect.stringContains g "\n    d: Option<D>\n" "null, object"
             Expect.stringContains g "\n    e: Option<int>\n" "a scalar as before"
             Expect.isFalse (g.Contains "FIRST variant") "no first-variant guess"
@@ -11849,7 +11855,7 @@ let hunt3BehaviorTests =
             Expect.isEmpty
                 (reenum [
                     "let xs = git ls-files"
-                    "let f () = xs |> Seq.freeze"
+                    "let f () = xs |> Seq.toList"
                     "let a = f ()"
                     "print $\"{a |> Seq.length}\""
                     "print $\"{a |> Seq.length}\""
@@ -11859,7 +11865,7 @@ let hunt3BehaviorTests =
             Expect.isEmpty
                 (reenum [
                     "let xs = git ls-files"
-                    "let g n = xs |> Seq.take n |> Seq.freeze"
+                    "let g n = xs |> Seq.take n |> Seq.toList"
                     "let a = 2 |> g"
                     "print $\"{a |> Seq.length}\""
                     "print $\"{a |> Seq.length}\""
@@ -11870,7 +11876,7 @@ let hunt3BehaviorTests =
             Expect.equal
                 (reenum [
                     "let xs = git ls-files"
-                    "let f () = xs |> Seq.freeze"
+                    "let f () = xs |> Seq.toList"
                     "let a = f ()"
                     "let b = f ()"
                     "print $\"{a |> Seq.length}\""
@@ -13108,8 +13114,8 @@ let jsonBinderTests =
             runs
                 (script [
                     "[\"{\"; \"  \\\"name\\\": \\\"a\\\",\"; \"  \\\"inner\\\": {\"; \"    \\\"n\\\": 1.5\"; \"  }\"; \"}\"] |> from json Row |> try result |> refused \"from json: line 4: inner.n: expected int, got '1.5' — declare the field float to read a decimal\""
-                    "[\"{\\\"n\\\": 1}\"; \"\"; \"{\\\"n\\\": true}\"] |> from jsonl Inner |> Seq.freeze |> try result |> refused \"from jsonl: line 3: n: expected int, got a boolean\""
-                    "[\"[{\\\"n\\\": 1}, 3]\"] |> from json seq<Inner> |> try result |> refused \"from json: line 1: [1]: expected an object (Inner), got a number\""
+                    "[\"{\\\"n\\\": 1}\"; \"\"; \"{\\\"n\\\": true}\"] |> from jsonl Inner |> Seq.toList |> try result |> refused \"from jsonl: line 3: n: expected int, got a boolean\""
+                    "[\"[{\\\"n\\\": 1}, 3]\"] |> from json list<Inner> |> try result |> refused \"from json: line 1: [1]: expected an object (Inner), got a number\""
                     "[\"3\"] |> from json Inner |> try result |> refused \"from json: the top level is a JSON number, not an object — from json T reads one object document, in: 3\""
                     "[\"{\\\"n\\\": [}\"] |> from json Inner |> try result |> refused \"from json: not valid JSON: {\\\"n\\\": [}\""
                 ])

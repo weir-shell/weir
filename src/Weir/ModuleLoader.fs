@@ -1233,6 +1233,11 @@ let rec loadModuleCachedWith
                                                  moduleBody)
                                         MayRebind = false
                                         DeadPrivate = deadPrivate
+                                        PureMembers =
+                                            finalTenv.PureBindings
+                                            |> Map.toSeq
+                                            |> Seq.choose (fun (n, isPure) -> if isPure then Some n else None)
+                                            |> Set.ofSeq
                                         Internals = {
                                             Members = hiddenMembers
                                             TypeNames = hiddenDefs |> List.map fst

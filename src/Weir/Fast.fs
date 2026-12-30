@@ -833,6 +833,15 @@ and private tyAtom (st: St) : Ty =
             else
                 let t = tySyn st
                 if st.Ok && strWs st ">" then TSeq t else refuse st
+        | "list" ->
+            ws st
+
+            if not (strWs st "<") then
+                refuse st
+            else
+                let t = tySyn st
+
+                if st.Ok && strWs st ">" then TSeqK(t, TData) else refuse st
         | w when keywords.Contains w -> refuse st
         | w ->
             let name =
@@ -2939,8 +2948,8 @@ and private fromExpr (st: St) : Expr =
                                 Some(FromMap(k, inner), false)
                             else
                                 refuse st
-                elif w = "seq" then
-                    st.I <- st.I + 3
+                elif w = "list" then
+                    st.I <- st.I + 4
                     ws st
 
                     if not (strWs st "<") then

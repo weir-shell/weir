@@ -859,10 +859,10 @@ let private echoMeta (s: string) =
 // it silently dropped data (the tail is printed after the lines, so it
 // stays visible). The meta also states the bound seq's state
 // [D:reenum-warning]: a command-backed unforced seq is echoed as this
-// meta alone, never enumerated [D:repl-let-echo-lazy]; a materialized
-// one is frozen; a pure lazy seq stays unannotated — silence is the
-// default. Both ride the one parenthetical, the state joined before the
-// truncation teaching.
+// meta alone, never enumerated [D:repl-let-echo-lazy]; a list says so
+// by its type, or by the word where types are off [D:list-type]; a pure
+// lazy seq stays unannotated. The state rides the one parenthetical,
+// joined before the truncation teaching.
 let letEchoMeta (types: bool) (name: string) (ty: Ty) (state: string option) (hint: string option) : string =
     let tail =
         match state, hint with
@@ -905,15 +905,12 @@ let noteCommandSeq (name: string) (te: Check.TypedExpr) (v: Eval.Value) =
         else
             Set.remove name commandSeqNames
 
-/// the bound seq's state for the meta line [D:reenum-warning]: the
-/// forcedItems probe (the one source echo and completion already share)
-/// decides frozen; a pure lazy seq stays unannotated, and a
-/// command-backed one never reaches the echo [D:repl-let-echo-lazy].
-/// Display only, tty-only — the piped meta bytes are pinned surface and
-/// never carry it.
-let letSeqState (v: Eval.Value) : string option =
-    match v with
-    | Eval.VSeq items when (Eval.forcedItems items).IsSome -> Some "frozen"
+/// a list says so where its type is not shown [D:list-type]: with types
+/// on the meta reads `xs : list<int>`; with them off, `xs (list)`.
+/// Display only, tty-only, like the command-backed note
+let letListState (types: bool) (ty: Ty) : string option =
+    match ty with
+    | TSeqK(_, kind) when not types && isDataKind kind -> Some "list"
     | _ -> None
 
 /// the echo of a command-backed `let`: the type and how to run it, never
@@ -3328,7 +3325,7 @@ let private ttyPresentation (cap: int option) (ty: Ty) ev =
     // zero body lines, the reason rides the footer
     elif Eval.echoBinary cap ev then
         Some([], Some "binary output — the echo refuses a terminal; redirect to a file, or print deliberately")
-    elif ty = TSeq TStr then
+    elif isSeqOf TStr ty then
         Eval.echoLines cap ev
     else
         Eval.echoTable cap (termWidth ()) ev
@@ -3461,7 +3458,7 @@ let private evalCheckedBody (source: string) (state: State) (chk: Statements.Che
                     // sanitized cells)
                     printPresented te.Ty lines
 
-                    echoMeta (letEchoMeta (echoTypes ()) name te.Ty (letSeqState v) hint)
+                    echoMeta (letEchoMeta (echoTypes ()) name te.Ty (letListState (echoTypes ()) te.Ty) hint)
                 | None ->
                     let struct (rendered, tail) = Eval.echoShown Console.IsOutputRedirected cap ev
 
@@ -4585,7 +4582,7 @@ let private evalSource (state: State) (source: string) : Result<string list, str
         match teOpt with
         | None -> Error "#infer: the source must be an expression that produces seq<string>"
         | Some te ->
-            if te.Ty <> TSeq TStr then
+            if not (isSeqOf TStr te.Ty) then
                 // the streamed-`it` misuse teach rides here too
                 // [D:repl-it]: `#infer it from yaml` after a streamed
                 // command reads a unit `it` — append the capture repair
@@ -4810,7 +4807,7 @@ let private inferNameRefusal (name: string) : string option =
         let inner = wrapped.Groups[1].Value
 
         Some
-            $"#infer: 'as' names the type to define, and that is one row's — write 'as {inner}'. For an array or jsonl sample the value then reads as 'seq<{inner}>'"
+            $"#infer: 'as' names the type to define, and that is one row's — write 'as {inner}'. An array sample then reads as 'list<{inner}>', a jsonl one as 'seq<{inner}>'"
     elif name <> "_" && (name = "" || not (Char.IsUpper name[0])) then
         Some $"#infer: the type name '{name}' must start with an uppercase letter ('_' auto-names)"
     elif
@@ -4889,7 +4886,7 @@ let private inferLetDirective (state: State) (rest: string) : State =
 
                                 let spelling =
                                     match fmt, node with
-                                    | (Infer.Json | Infer.Yaml), Infer.IArr _ -> $"seq<{name}>"
+                                    | (Infer.Json | Infer.Yaml), Infer.IArr _ -> $"list<{name}>"
                                     | _ -> name
 
                                 decls, notes, spelling)

@@ -172,12 +172,13 @@ stops at the buffer, not the end. Proved by pull-count pins, never by
 inspection. [D:value-headed-pipe]
 
 **Memoization vs materialization.** ⚠ The pair that caused real
-confusion. **Materialization** (`Seq.freeze`) runs a lazy seq to a concrete
+confusion. **Materialization** (`Seq.toList`) runs a lazy seq to a concrete
 list *once* and returns it — total, so an infinite source never returns.
 **Memoization** (`Seq.cache`) wraps a seq so re-enumeration reuses computed
-elements without re-running the generator. `freeze` changes the type
-(seq→list); `cache` keeps it (seq→seq). Retired names (`toList`) teach
-`freeze`. [D:seq-force] [D:seq-patterns]
+elements without re-running the generator. `Seq.toList` changes the type
+(`seq<T>` to `list<T>`); `cache` keeps it (seq→seq). Earlier names
+(`Seq.freeze`, `Seq.force`) teach `Seq.toList`. [D:list-type]
+[D:seq-patterns]
 
 **Totality.** A function returns a result on every input — never
 crashes, hangs, or silently mis-executes. weir's checker/assembler are

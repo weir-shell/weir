@@ -8,7 +8,7 @@ let counts =
     git ls-files "*.fs"
     |> Seq.where (fun f -> not (Str.startsWith "tests/toml-test/" f))
     |> Seq.map (fun f -> (f, File.read f |> Seq.length))
-    |> Seq.freeze
+    |> Seq.toList
 
 let group f =
     match Str.trySplitOnce "/" f with

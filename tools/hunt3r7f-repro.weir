@@ -106,14 +106,14 @@ let diagOf r = outOf r + "\n" + errOf r
 let codeOf { exitCode = c } = c
 
 let failing cases =
-    cases |> Seq.where (fun (_, ok) -> not ok) |> Seq.map fst |> Seq.freeze
+    cases |> Seq.where (fun (_, ok) -> not ok) |> Seq.map fst |> Seq.toList
 
 let msOf f =
     let t0 = Instant.now ()
     let r = f ()
     (Duration.toMillis (Instant.now () - t0), r)
 
-let linesOf p = if File.exists p then File.read p |> Seq.freeze else []
+let linesOf p = if File.exists p then File.read p else []
 
 let oneLine s = s |> Str.trim |> Str.replace "\n" " | "
 
@@ -137,10 +137,9 @@ let markOf secs k = $"{secs}.{Self.pid}{k}"
 let sleepersOf mark =
     let r = ps -eo "pid=,args=" | complete
     r.stdout
-    |> Seq.map (fun l -> l |> Str.fields |> Seq.freeze)
+    |> Seq.map (fun l -> l |> Str.fields)
     |> Seq.where (fun f -> (f |> Seq.length) == 3 && f[1] == "sleep" && f[2] == mark)
     |> Seq.map (fun f -> f[0])
-    |> Seq.freeze
 
 let reap mark =
     let pids = sleepersOf mark
@@ -275,7 +274,7 @@ let ptyRun d secs args steps =
     let py = put d "ptydrive.py" ptyPy
     within cd d
         let r = steps | timeout 120 python3 -I $py $secs env $@noProxy $"TMPDIR={d}" $@args | complete
-        let ls = r.stdout |> Seq.freeze
+        let ls = r.stdout
         { text = outOf r; code = fieldOf ls "EXIT" |> Option.defaultValue "none" }
 
 // ---- H3R7-T1-1: the shim's exec check is one interpreter deep ------------------
@@ -438,7 +437,7 @@ type T12Run = { rc: string; armed: bool; log: string; err: string }
 let t12Runs { stdout = so } =
     so
     |> Seq.choose (function | Regex @"^RUN rc=(\S+) armed=(\d) log=(.*?) err=(.*)$" (rc, a, l, e) -> Some { rc = rc; armed = a == "1"; log = l; err = e } | _ -> None)
-    |> Seq.freeze
+    |> Seq.toList
 
 let t12Left { stdout = so } =
     so |> Seq.tryPick (function | Regex @"^HOGS left=(\d+)$" n -> Some (Str.toInt n) | _ -> None) |> Option.defaultValue -1
@@ -484,7 +483,7 @@ let h3r7t12 d =
     let mark = markOf 30 72
     let (cl, l1, e1) = t12Batch d "cl" (t12Cleanup mark) lanes 4 nbox t12N 20000 mark
     let (tr, l2, e2) = t12Batch d "try" (t12Try mark) lanes 4 nbox t12N 20000 mark
-    let bad ok runs = runs |> Seq.where (fun x -> not (ok x)) |> Seq.freeze
+    let bad ok runs = runs |> Seq.where (fun x -> not (ok x)) |> Seq.toList
     let shown runs = runs[..1] |> Seq.map (fun x -> $"rc={x.rc} log '{x.log}' err '{x.err}'") |> joined
     let armed runs = runs |> Seq.where (fun x -> x.armed) |> Seq.length
     let bc = bad t12CleanupOk cl
@@ -518,7 +517,7 @@ let t13Py = <<<
 // command (each logs first), half a second later; the others park in a
 // marked sleep, through `| complete` or `$( )`
 let t13Script = <<<
-    let a = Self.args |> Seq.freeze
+    let a = Self.args |> Seq.toList
     let n = a |> Seq.head |> Str.toInt
     let shape = a |> Seq.item 1
     let mark = a |> Seq.item 2
@@ -595,7 +594,7 @@ let pPlan ops = Seq.concat [
     ["within cd (Self.args |> Seq.head)"; "    let pl ="; "        plan"]
     ops |> Seq.map (fun l -> "            " + l)
     ["    pl |> Plan.preview |> Seq.iter print"; "    print \"PREVIEWED\""; "    Plan.apply pl"; "    print \"APPLIED\""]
-] |> Seq.freeze
+] |> Seq.toList
 
 let pRun d name w ops =
     let r = runIn d "30" [put d $"{name}.weir" (pPlan ops); w]
@@ -716,15 +715,15 @@ let lspPy = <<<
 let lspAt d name src positions =
     let f = put d name src
     let py = put d "lsp.py" lspPy
-    let words = positions |> Seq.map (fun (l, c) -> $"{l}:{c}") |> Seq.freeze
+    let words = positions |> Seq.map (fun (l, c) -> $"{l}:{c}") |> Seq.toList
     let r = timeout 60 python3 -I $py $cli.bin $f $@words | complete
     positions
     |> Seq.map (fun (l, c) ->
         let row = r.stdout |> Seq.tryFind (Str.startsWith $"@{l}:{c} ")
         match row with
-        | Some x -> x |> Str.fields |> Seq.skip 1 |> Seq.freeze
+        | Some x -> x |> Str.fields |> Seq.skip 1
         | None -> fail $"the LSP client gave no row for {l}:{c} ({errOf r |> oneLine})")
-    |> Seq.freeze
+    |> Seq.toList
 
 // ---- H3R7-T2-4: `$` completion where `$` is literal ------------------------------
 
@@ -757,12 +756,12 @@ let t24Cases = [
     ("a // comment", ["echo a // $"], 0, 11)
 ]
 
-let t24Offered labels = labels |> Seq.where (fun l -> t24Names |> Seq.contains (l |> Str.split "." |> Seq.last)) |> Seq.freeze
+let t24Offered labels = labels |> Seq.where (fun l -> t24Names |> Seq.contains (l |> Str.split "." |> Seq.last)) |> Seq.toList
 
 // a command's `$` at top level offers the splice-able bindings
 let ctlPSpliceTop d =
     let base = t24Pre |> Seq.length
-    let res = lspAt d "c.weir" (Seq.append t24Pre ["echo $"] |> Seq.freeze) [(base, 6)]
+    let res = lspAt d "c.weir" (Seq.append t24Pre ["echo $"]) [(base, 6)]
     let got = t24Offered (res |> Seq.head)
     (got |> Seq.contains "vstr") && (got |> Seq.contains "vint") && not (got |> Seq.contains "vrec")
 
@@ -771,7 +770,7 @@ let h3r7t24 d =
     t24Cases
     |> Seq.indexed
     |> Seq.map (fun (k, (label, lines, l, c)) ->
-        let res = lspAt d $"t24-{k}.weir" (Seq.append t24Pre lines |> Seq.freeze) [(base + l, c)]
+        let res = lspAt d $"t24-{k}.weir" (Seq.append t24Pre lines) [(base + l, c)]
         let got = t24Offered (res |> Seq.head)
         ($"""`$` completion inside {label} must offer nothing — the `$` is literal there (offered '{got |> Str.join " "}')""", Seq.isEmpty got))
     |> failing
@@ -817,7 +816,7 @@ let bPairPy = <<<
 
 let bPair d body =
     withPy d "pair.py" bPairPy [] (fun line ->
-        match line |> Str.fields |> Seq.map Str.toInt |> Seq.freeze with
+        match line |> Str.fields |> Seq.map Str.toInt with
         | [pp; p4] -> body pp p4
         | _ -> fail $"the pair server said '{line}'")
 
@@ -872,7 +871,6 @@ let h3r7t31 d =
         |> Seq.map (fun (pw, tail) ->
             let r = runIn d "30" [s; $"http://deploy:{pw}@127.0.0.1:1/x"]
             ($"show / a hole / Plan.preview / the 'cannot reach' error of http://deploy:{pw}@127.0.0.1:1/x must never show the password (exit {codeOf r}: {diagOf r |> oneLine})", codeOf r == 0 && not (t31Leaks (diagOf r) (pw, tail))))
-        |> Seq.freeze
     let proj = bProj d "p"
     let add = runIn proj "30" ["schema"; "add"; "http://deploy:Tr0ub/4dorQ5@127.0.0.1:1/s.json"; "--as"; "s"]
     let addCase = ($"weir schema add of http://deploy:Tr0ub/4dorQ5@…: the error must never show the password (exit {codeOf add}: {diagOf add |> oneLine})", codeOf add <> 0 && not (t31Leaks (diagOf add) ("Tr0ub/4dorQ5", "4dorQ5")))
@@ -882,7 +880,6 @@ let h3r7t31 d =
         |> Seq.map (fun (proxy, tail) ->
             let r = runEnv d "30" [$"HTTP_PROXY={proxy}"; $"http_proxy={proxy}"] [send; "http://127.0.0.1:1/x"]
             ($"HTTP_PROXY={proxy} (malformed): the refusal must never show the password (exit {codeOf r}: {diagOf r |> oneLine})", codeOf r <> 0 && not (diagOf r |> Str.contains tail)))
-        |> Seq.freeze
     Seq.concat [shows; [addCase]; proxies] |> failing
 
 // ---- H3R7-T3-2: lock.json and sig files are rewritten in place ---------------------
@@ -1028,7 +1025,6 @@ let h3r7t33 d =
         let sinkCases =
             cases
             |> Seq.map (fun (label, r) -> ($"{label}, output piped: no raw ESC/BEL/CR (exit {codeOf r}: {visible (diagOf r)})", (diagOf r |> Str.trim) <> "" && not (rawCtl (diagOf r))))
-            |> Seq.freeze
         Seq.append [($"the fixture schema adds (exit {codeOf add}: {diagOf add |> oneLine})", codeOf add == 0)] sinkCases |> failing)
 
 // ---- H3R7-T3-4: schema add quotes a remote $ref raw ----------------------------------
@@ -1120,9 +1116,9 @@ let probesB = [
 
 // ---- the lists ---------------------------------------------------------------
 
-let controls = Seq.concat [controlsA; controlsP; controlsB] |> Seq.freeze
+let controls = Seq.concat [controlsA; controlsP; controlsB]
 
-let probes = Seq.concat [probesA; probesP; probesB] |> Seq.freeze
+let probes = Seq.concat [probesA; probesP; probesB]
 
 // a label word starting with the --only text; an id ending in a digit never
 // selects a longer number (H3R7-T1-1 is not a T1-10)
@@ -1183,12 +1179,11 @@ within tmp d
         probes |> Seq.where selected |> Seq.iter (runProbe vpath)
 
     print ""
-    let verdicts = File.read vpath |> Seq.freeze
+    let verdicts = File.read vpath
     let open =
         verdicts
         |> Seq.where (fun l ->
             (l |> Str.contains "REPRODUCES") || (l |> Str.contains "CONTROL FAILED") || (l |> Str.contains "SKIP"))
-        |> Seq.freeze
 
     let repro = verdicts |> Seq.where (fun l -> l |> Str.contains "REPRODUCES") |> Seq.length
     let skipped = verdicts |> Seq.where (fun l -> (l |> Str.startsWith "H3R7-") && (l |> Str.contains " SKIP")) |> Seq.length

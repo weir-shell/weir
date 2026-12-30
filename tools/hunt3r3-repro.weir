@@ -102,7 +102,7 @@ let codeOf { exitCode = c } = c
 let sigRc n rc = rc == $"-{n}" || rc == $"{128 + n}"
 
 let failing cases =
-    cases |> Seq.where (fun (_, ok) -> not ok) |> Seq.map fst |> Seq.freeze
+    cases |> Seq.where (fun (_, ok) -> not ok) |> Seq.map fst |> Seq.toList
 
 let hx s = Bytes.toHex (Str.toUtf8 s)
 
@@ -113,7 +113,7 @@ let msOf f =
     let r = f ()
     (Duration.toMillis (Instant.now () - t0), r)
 
-let linesOf p = if File.exists p then File.read p |> Seq.freeze else []
+let linesOf p = if File.exists p then File.read p else []
 
 let oneLine s = s |> Str.trim |> Str.replace "\n" " | "
 
@@ -149,13 +149,12 @@ let markOf secs k = $"{secs}.{Self.pid}{k}"
 let sleepersOf mark =
     let r = ps -eo "pid=,stat=,args=" | complete
     r.stdout
-    |> Seq.map (fun l -> l |> Str.fields |> Seq.freeze)
+    |> Seq.map (fun l -> l |> Str.fields)
     |> Seq.where (fun f -> (f |> Seq.length) == 4 && f[2] == "sleep" && f[3] == mark)
     |> Seq.map (fun f -> (f[0], f[1]))
-    |> Seq.freeze
 
 let reap mark =
-    let pids = sleepersOf mark |> Seq.map fst |> Seq.freeze
+    let pids = sleepersOf mark |> Seq.map fst
     if not (Seq.isEmpty pids) then
         let _k = kill -9 $@pids | complete
         ()
@@ -164,7 +163,7 @@ let reap mark =
 let basePort = 22000 + (Self.pid % 20) * 300
 
 let portCandidates off =
-    [0..19] |> Seq.map (fun i -> basePort + off * 20 + i) |> Seq.where (fun p -> not (Net.portOpen p))
+    [0..19] |> Seq.ofList |> Seq.map (fun i -> basePort + off * 20 + i) |> Seq.where (fun p -> not (Net.portOpen p))
 
 let lostBind msg = (msg |> Str.contains "cannot listen") || (msg |> Str.contains "Address already in use")
 
@@ -386,7 +385,7 @@ let typedLine s = $"HEX {hx s}0d"
 // the REPL's empty prompt: drawn when the line editor is reading
 let promptReady = @"WAITRE weir> \r"
 
-let ttyOf d args = ptyRun d "10" (Seq.append [cli.bin] args |> Seq.freeze) []
+let ttyOf d args = ptyRun d "10" (Seq.append [cli.bin] args |> Seq.toList) []
 
 // a REPL at a pty, its HOME and XDG dirs pinned to the probe dir
 let replRun d steps =
@@ -420,6 +419,7 @@ let sigRun d sig whenKind whenArg tmo mark args =
 let firstHit runs secs run =
     let t0 = Instant.now ()
     [1..runs]
+    |> Seq.ofList
     |> Seq.takeWhile (fun _ -> Instant.now () - t0 < Duration.s secs)
     |> Seq.map run
     |> Seq.tryPick (fun h -> h)
@@ -596,7 +596,7 @@ let viaProxy d pp url noProxyList =
 
 let withPair4 d body =
     withPy d ["pair4"] (fun line ->
-        match line |> Str.fields |> Seq.map Str.toInt |> Seq.freeze with
+        match line |> Str.fields |> Seq.map Str.toInt with
         | [pp; p4] -> body pp p4
         | _ -> fail $"pair4 server said '{line}'")
 
@@ -645,7 +645,7 @@ let e6Data = <<<
     let cr = Str.fromUtf8 (Bytes.fromHex "0d")
     let esc = Str.fromUtf8 (Bytes.fromHex "1b")
     let raw l = (l |> Str.contains cr) || (l |> Str.contains esc)
-    let doomed = Path.glob "crd/*" |> Seq.freeze
+    let doomed = Path.glob "crd/*" |> Seq.toList
     let pl =
         plan
             doomed |> Seq.iter File.delete
@@ -664,7 +664,7 @@ let h3r3e6 d =
     let has s = r.stdout |> Seq.contains s
     let rawIn o = (o |> Str.contains "id_rsa<CR>xx") || (o |> Str.contains "ak<ESC>[8mzz")
     let repl = replRun d [promptReady; typedLine "cd \"crd\""; promptReady; typedLine "ls"; promptReady; typedLine "Path.glob \"*\""; "SLEEP 1200"; "HEX 04"; "SLEEP 500"]
-    let echoE = ttyOf d ["-e"; "Path.glob \"crd/*\" |> Seq.freeze"]
+    let echoE = ttyOf d ["-e"; "Path.glob \"crd/*\" |> Seq.toList"]
     failing [
         ($"""the child ran (exit {codeOf r}, '{r.stdout |> Str.join " | "}')""", codeOf r == 0)
         ("Plan.preview's delete lines carry a file name's raw CR/ESC", has "preview=false")
@@ -723,7 +723,7 @@ let h3r3c1 d =
     let sd = $"{d}/serve"
     Dir.create sd
     let _c = put sd "cli.py" cliPy
-    let free = portCandidates 4 |> Seq.freeze
+    let free = portCandidates 4
     let ports = free[0..3]
     let serveHit =
         firstHit (ports |> Seq.length) 30 (fun i ->
@@ -743,7 +743,7 @@ let c2Fifo = <<<
     within
         [1; 2] |> Seq.piter (fun i ->
             File.append log [$"BODY DONE {i}"]
-            let xs = File.read fifo |> Seq.freeze
+            let xs = File.read fifo |> Seq.toList
             File.append log [$"LATE arm {i} {Seq.length xs}"])
     always
         File.append log ["END"]
@@ -802,7 +802,7 @@ let c4Fixture = <<<
             else
                 File.read f |> Seq.head)
     print $"race={a}"
-    let b = File.read f |> Seq.freeze
+    let b = File.read f |> Seq.toList
     print $"second read={b}"
 
 let fifoWriter = @"sleep 1.5; printf 'D1\nD2\n' > ff"
@@ -818,7 +818,7 @@ let ctlFifoRead d =
     let r =
         within cd d
             within proc wr = timeout 10 sh -c $now
-                runIn d "10" [put d "c.weir" ["let b = File.read (Self.args |> Seq.head) |> Seq.freeze"; "print $\"read={b}\""]; "ff"]
+                runIn d "10" [put d "c.weir" ["let b = File.read (Self.args |> Seq.head) |> Seq.toList"; "print $\"read={b}\""]; "ff"]
     outOf r |> Str.contains "\"D1\"; \"D2\""
 
 let h3r3c4 d =
@@ -1084,13 +1084,13 @@ let ctlYamlRoundTrip d =
 
 let f4Cases = [
     ("a seq<seq<int>> field", ["type T = { ys: seq<seq<int>> }"; "let v = { ys = [[1; 2]; [3]] }"; "let back = v |> to yaml |> from yaml T"])
-    ("a seq<seq<string>> in records in a top-level seq", ["type T = { m: seq<seq<string>> }"; "let v = [{ m = [[\"a\"; \"b\"]; [\"c\"]] }]"; "let back = v |> to yaml |> from yaml seq<T>"])
+    ("a seq<seq<string>> in records in a top-level seq", ["type T = { m: seq<seq<string>> }"; "let v = [{ m = [[\"a\"; \"b\"]; [\"c\"]] }]"; "let back = v |> to yaml |> from yaml list<T>"])
     ("a nested DSeq in a DNode field", ["type T = { v: DNode }"; "let v = { v = DSeq [DSeq [DInt 1; DInt 2]; DSeq [DStr \"x\"]] }"; "let back = v |> to yaml |> from yaml T"])
 ]
 
 let roundTrips d tag (label, src) =
     let check = "print $\"{(back |> to json |> Str.join \"\") == (v |> to json |> Str.join \"\")}\""
-    let r = runIn d "30" [put d $"{tag}.weir" (Seq.append src [check] |> Seq.freeze)]
+    let r = runIn d "30" [put d $"{tag}.weir" (Seq.append src [check] |> Seq.toList)]
     ($"{label} round-trips through to yaml (exit {codeOf r}: {diagOf r |> oneLine})", codeOf r == 0 && outOf r == "true")
 
 let h3r3f4 d = f4Cases |> Seq.indexed |> Seq.map (fun (i, c) -> roundTrips d $"f4-{i}" c) |> failing
@@ -1105,7 +1105,7 @@ let b1Cases = [
 
 let h3r3b1 d =
     let text = runIn d "30" [put d "b1t.weir" ["type C = { args: Option<seq<string>>; labels: Option<seq<string * string>> }"; "{ args = Some []; labels = Some [] } |> to yaml |> Seq.iter print"]]
-    let trips = b1Cases |> Seq.indexed |> Seq.map (fun (i, c) -> roundTrips d $"b1-{i}" c) |> Seq.freeze
+    let trips = b1Cases |> Seq.indexed |> Seq.map (fun (i, c) -> roundTrips d $"b1-{i}" c)
     let written = [
         ($"""Some [] writes as '{text.stdout |> Str.join " | "}' (want args: [] and labels: an empty flow mapping)""", codeOf text == 0 && (text.stdout |> Seq.contains "args: []") && (text.stdout |> Seq.contains "labels: {}"))
     ]
@@ -1132,7 +1132,7 @@ let withSchemas d schemas body =
                 let add = runIn proj "30" ["schema"; "add"; $"http://127.0.0.1:{port}/{n}.json"; "--as"; n]
                 let gen = runIn proj "30" ["schema"; "types"; n]
                 (n, (add, gen)))
-            |> Seq.freeze
+            |> Seq.toList
         body results)
 
 let genText d n = linesOf $"{d}/proj-{n}/.weir/types/{n}.weir"
@@ -1305,12 +1305,11 @@ within tmp d
         probes |> Seq.where selected |> Seq.iter (runProbe vpath)
 
     print ""
-    let verdicts = File.read vpath |> Seq.freeze
+    let verdicts = File.read vpath
     let open =
         verdicts
         |> Seq.where (fun l ->
             (l |> Str.contains "REPRODUCES") || (l |> Str.contains "CONTROL FAILED") || (l |> Str.contains "SKIP"))
-        |> Seq.freeze
 
     let repro = verdicts |> Seq.where (fun l -> l |> Str.contains "REPRODUCES") |> Seq.length
     let skipped = verdicts |> Seq.where (fun l -> (l |> Str.startsWith "H3R3-") && (l |> Str.contains " SKIP")) |> Seq.length

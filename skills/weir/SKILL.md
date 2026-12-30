@@ -79,7 +79,7 @@ print (show (Seq.length xs))
 print (show 1)
 ```
 - `Self` holds the script's own facts (script-only — absent in the
-  REPL and `-e`): `Self.args : seq<string>`, `Self.stdin :
+  REPL and `-e`): `Self.args : list<string>`, `Self.stdin :
   seq<string>` (the whole input, one enumeration), `Self.pid`,
   `Self.scriptPath` (this file's absolute path; an imported module
   sees its own — `Self.scriptPath |> Path.dir` is dirname-$0),
@@ -107,8 +107,8 @@ print (show 1)
   takes any record with those fields. Command-argument splices stay
   string/int/bool (plus `Uuid` and `Secret`). See
   docs/reference/interpolation.md.
-- `xs |> Seq.map print` does nothing (lazy) and is a check error as a
-  statement; use `xs |> Seq.iter print`.
+- `xs |> Seq.map print` is a check error as a statement (a discarded
+  value; over a seq it would never run); use `xs |> Seq.iter print`.
 
 ```weir
 let files = git ls-files
@@ -184,17 +184,17 @@ print (f 2)
   (`let bump r = { r with N = r.N + 1 }`) generalizes to any record
   with the field. A comma between fields is refused (F#
   silently makes the field a tuple there; weir refuses the trap).
-- User generics, F#'s spelling: `type Page<'a> = { items: seq<'a> }`,
+- User generics, F#'s spelling: `type Page<'a> = { items: list<'a> }`,
   `type Either<'a, 'e> = Left of 'a | Right of 'e`. Use sites infer
   the instance (`{ items = [1] }` is `Page<int>`); write it in a type
   position: fields, signatures, annotations and the adapter slot (`from json
-  Page<string>`, `seq<Page<int>>`). Refused: a bare generic name in
+  Page<string>`, `list<Page<int>>`). Refused: a bare generic name in
   the slot (`from json Page`), `from toml`/`xml`/`table`,
   `Env.load`/`Args.load`, a generic tagged union, and `to json` of a
   value whose instance is still open (write it at the call site).
 
 ```weir
-type Page<'a> = { items: seq<'a>; next: Option<string> }
+type Page<'a> = { items: list<'a>; next: Option<string> }
 let p = { items = [1; 2]; next = None }
 p |> to json |> Seq.iter print
 let q = ["{\"items\": [\"a\"]}"] |> from json Page<string>
@@ -743,9 +743,10 @@ print $"{twice} after {steps}"
   `for f in files do git add $f`). `pfor x in xs do body` is the
   parallel `for`, exactly `Seq.piter` (arms finish in any order and
   their output interleaves; effects only — collect with `Seq.pmap`;
-  refused inside `plan`). Comprehension: `[for x in xs -> e]` (eager,
-  no guard clause — `Seq.where` upstream). `[1..10]` ranges are lazy;
-  `[a; b; c]` lists are eager. Running totals are `xs |> Seq.fold
+  refused inside `plan`). Every bracket form is a list: `[a; b; c]`,
+  the comprehension `[for x in xs -> e]` (no guard clause —
+  `Seq.where` upstream) and the range `[1..10]` (`Seq.range 1 1 10`
+  is the lazy one). Running totals are `xs |> Seq.fold
   (fun state x -> ...) init` — state first in the folder, strict;
   several accumulators fold over a record or a tuple.
 
@@ -799,7 +800,7 @@ let first =
 print first
 ```
 - `Seq.last`, `Seq.rev`, `Seq.sort`/`sortDescending`, `Seq.countBy`
-  and `Seq.groupBy` force the whole source. `Option.orElse fallback
+  and `Seq.groupBy` read the whole source. `Option.orElse fallback
   opt` stays in Option (`defaultValue` unwraps); `Option.bind f opt`
   chains an Option-returning step. `Path.newTempDir ()` creates a
   directory that is yours to remove — `within tmp d` is the scoped
@@ -812,22 +813,63 @@ print first
   newline-ended), `File.writeText p s` the exact string; `File.append`
   and `appendText` are the appending twins. Every failure names its
   path.
-- `Seq.freeze` materializes (consume to completion, eager in-memory;
-  strict — not for infinite seqs). When to force: reuse (a
-  command-backed seq re-runs its process per enumeration — force
-  once, consume twice; `weir check` warns on the second pull of an
-  unforced command-backed binding, indirect pulls included;
-  the REPL echo of such a `let` never runs it)
-  and timing (a lazy `ls`/`Path.glob`/command
-  re-runs on each read, so files created after the `let` show up;
-  only an enclosing `within cd`/`within env` is captured where it was
-  written — outside any `within` it runs in the cwd/env current at the
-  read; force pins the data now). The
-  non-customer: a splat (`$@xs`) forces at spawn by necessity.
-- Concatenation is `Seq.append` (lazy; piped spelling puts the tail
+- Two sequence types, and the type says which. `list<T>` is in
+  memory: a bracket form, `Seq.toList`, a decoded array
+  (`from json list<T>`), and the builtins that return data
+  (`File.read`, `Str.split`, `Map.keys`, `Dir.list`, a `complete`'s
+  `stdout`). `seq<T>` may be lazy: a command's lines, `Path.glob`,
+  `Self.stdin`, `Seq.range`, `Seq.initInfinite`. A list is accepted
+  wherever a seq is; a `list<T>` parameter or field refuses a seq
+  (`expected list<int>, got seq<int>`). A written `seq<T>` on a
+  parameter takes either kind from its callers and is never a list
+  inside the function: `==` on it, or handing it to a `list<T>`
+  parameter, is a check error — write `list<T>` to demand one.
+  `weir check` warns on a `Seq.toList` given a list.
+- A `Seq` function keeps the kind. Over a list it runs at once and
+  gives a list — the function it takes runs once, at the binding.
+  Over a seq it is lazy — the function runs at each read. One that
+  reads two sequences (`append`, `zip`, `collect`'s results) gives a
+  list only when all of them are. A helper you write keeps the kind
+  the same way, by inference.
+- So `Seq.toList` is for a seq only (consume to completion; not for
+  an infinite one). Reuse: a command-backed seq re-runs its process
+  per read — `weir check` warns on the second read of one that is
+  not a list, indirect reads included, and the REPL echo of such a
+  `let` never runs it. Timing: a lazy `ls`/`Path.glob`/command reads
+  at each use, so files created after the `let` show up; only an
+  enclosing `within cd`/`within env` is captured where it was
+  written. `Seq.toList` pins the data now. A splat (`$@xs`) reads it
+  at spawn by necessity. `Seq.ofList` is the other door: a lazy view
+  of a list, for a pipeline that should stop early
+  (`xs |> Seq.ofList |> Seq.map slow |> Seq.head`). `weir check`
+  warns (`list-early-exit`) where one is missing: a function that is
+  not pure runs over a whole list ahead of a stage that stops early
+  (`Seq.head`, `Seq.tryFind`, `Seq.take`…), or a `Seq.takeWhile`
+  bound is asked of every element before the work after it runs.
+- A list compares (`==`), orders (`<`, `Seq.sort`, a `[<Ord n>]`
+  field) and keys a Map, element by element and the shorter first; a
+  seq does none of it (`Seq.equal a b` compares two, or
+  `Seq.toList`). A record compares when its sequence fields are
+  `list<T>`. The rest a `x :: rest` arm binds is a list when the
+  matched value is.
+
+```weir
+let xs = [3; 1; 2]
+let doubled = xs |> Seq.map (fun n -> n * 2)
+print $"{doubled == [6; 2; 4]}"
+let lazyOnes = Seq.range 1 1 3 |> Seq.map (fun n -> n * 2)
+let kept = lazyOnes |> Seq.toList
+print $"{kept == [2; 4; 6]} {[1; 2] < [1; 3]}"
+```
+
+```weir-error
+let total (xs: list<int>) = Seq.length xs
+print $"{total (Seq.range 1 1 3)}" // expected list<int>, got seq<int>
+```
+- Concatenation is `Seq.append` (piped spelling puts the tail
   in the pipe: `tail |> Seq.append head`).
-- The wider Seq surface is in the inventory, lazy unless its doc
-  says otherwise. Against priors: `collect` is flatMap, `where` is
+- The wider Seq surface is in the inventory; each member keeps the
+  kind unless its doc says otherwise. Against priors: `collect` is flatMap, `where` is
   filter (`Seq.filter` teaches it), `indexed |> map` is mapi,
   `chunkBySize` batches, `splitWhen pred` cuts blocks at marker
   elements (blank-line-separated text), `except` takes the exclusions
@@ -840,7 +882,7 @@ print first
   `Seq.fold (+) 0`. Admitted: `+ - * / % > < >= <= == <>`. Partial
   application refuses, except `(==)` and `(<>)`: `Seq.where ((<>)
   0)`.
-- Match-or-skip over a stream is `Seq.choose` (lazy):
+- Match-or-skip over a sequence is `Seq.choose`:
   the arm returns `Some out` or `None`, never a sentinel `""` to
   filter later. The natural pair with the `Regex` pattern:
 
@@ -995,7 +1037,7 @@ print "abcdef"[1..3]
   seq. The pattern is written at the call — a literal or
   `$"{dir}/*.md"`, a hole's value matching as it is;
   `Path.globPattern p` takes a pattern that is data. Relative
-  patterns resolve against the cwd at enumeration (`|> Seq.freeze`
+  patterns resolve against the cwd at enumeration (`|> Seq.toList`
   pins the answer before a `cd`).
 - Splice values into commands: `$x` is one word — a record field
   path too (`$cli.tag`, `$cli.out.dir`, `$@cli.files`, `^$cli.bin`);
@@ -1104,12 +1146,15 @@ within tmp d
 sh -c "exit 1" | or echo "fell back"
 echo built | and echo linked
 ```
-- Capture is in memory (`| complete`, `$()`, `Seq.freeze`): for
+- Capture is in memory (`| complete`, `$()`, `Seq.toList`): for
   gigabyte or endless output stream it (`|> Seq.iter`, `> file`); a
   single capture past ~2 GiB is a located error, never a truncation.
 - Typed output: `... |> from json T` needs `type T = { field: ty; ...
   }` declared first — or the shape written inline: `from json {| ip:
-  string |}` (`seq<{| ... |}>` for a top-level array). Use the
+  string |}` (`list<{| ... |}>` for a top-level array; an anonymous
+  record holds data, so a sequence in its shape is a list whichever
+  word wrote it, and a field that may be lazy is refused —
+  `Seq.toList` it). Use the
   anonymous form to read a foreign shape once; declare a type for
   your own data. The shape nests anywhere a type is written (`{| a:
   {| b: int |} |}`). The literal writes the same shape: `{| key = k;
@@ -1142,8 +1187,9 @@ print b.kind
 b |> to json |> Seq.iter print
 ```
 - `from json T` reads one document -> `T` (any number of lines);
-  `from json seq<T>` a top-level array -> `seq<T>`; `from jsonl T` one
-  document per element -> `seq<T>` (NDJSON). The declared type
+  `from json list<T>` a top-level array -> `list<T>`; `from jsonl T` one
+  document per line (NDJSON), keeping the kind of its lines: a list of
+  lines gives a `list<T>`, a seq a `seq<T>`. The declared type
   decides — nothing sniffs the input. Writing mirrors it: `value |>
   to json` writes one minified document (a seq is an array); `xs |>
   to jsonl` one per element, lazily.
@@ -1205,7 +1251,7 @@ hits |> Map.pairs |> Seq.iter (fun (l, n) -> print $"{l}={n}")
 print $"{Map.ofPairs [((2, "b"), 1); ((1, "z"), 2)] |> Map.keys}"
 ```
 
-- YAML: `from yaml T` reads one document -> `T`; `from yaml seq<T>`
+- YAML: `from yaml T` reads one document -> `T`; `from yaml list<T>`
   one top-level sequence; `from yaml stream T` a `---` stream, each
   document as T -> `seq<T>`. The field law is JSON's, minus `Map`.
   `value |> to yaml` writes one document, `xs |> to yaml stream` one
@@ -1292,7 +1338,7 @@ let refs =
 refs |> Seq.iter (fun r -> print r.Include)
 ```
 - CSV is a typed boundary both ways: `File.read "orders.csv" |> from
-  csv Order` reads RFC 4180 records into `seq<T>`; `rows |> to csv`
+  csv Order` reads RFC 4180 records into `list<T>`; `rows |> to csv`
   writes them back, lazily. Comma only; the first record is the
   header, required. A field reads the column whose normalized name
   matches (`orderId` reads `Order ID`); `[<Wire "HEADER">]` matches
@@ -1312,7 +1358,7 @@ orders |> Seq.where (fun o -> o.qty > 5) |> to csv |> Seq.iter print
 ```
 - Aligned tables are a read-only typed boundary: `kubectl get po |>
   from table Pod` reads one header row and aligned data rows into
-  `seq<T>`. Columns slice at header offsets (a spaced value survives;
+  `list<T>`. Columns slice at header offsets (a spaced value survives;
   a header boundary is 2+ spaces, so `CONTAINER ID` is one column); a
   row whose text runs across a column start (right-aligned `df`/`ps`)
   is refused. A field matches its header by normalized name
@@ -1493,12 +1539,13 @@ for { names = n } in [{ names = "a"; size = 1 }] do print n
   inclusive both ends and clamping (never a raise), on strings, seqs
   and Bytes, with open ends `xs[..b]`/`xs[a..]`. From the end is
   `^n`: `xs[^1]` the last element, `xs[..^2]` all but the last (a
-  from-end seq slice forces the sequence). String positions and
+  from-end seq slice reads the whole sequence). String positions and
   widths count Unicode code points; `Str.sub start len` is the
   offset-and-length form.
 - Membership: `Seq.contains x xs`, `Seq.exists`/`Seq.forall`.
-  Whole-seq comparison is `Seq.equal xs ys` — `==` is undefined for
-  seqs. Dedupe is `Seq.distinct` (first occurrence wins).
+  Two lists compare with `==`; `Seq.equal xs ys` compares any two
+  sequences (`==` is undefined for a seq that may be lazy). Dedupe is
+  `Seq.distinct` (first occurrence wins).
 - Argv: `Args.load T` (script-only) — the typed front door. Three
   shapes: a record of flags (`bool` = presence; `string`/`int` and
   the other scalars = required valued; `Option<T>` = optional valued;
@@ -1753,7 +1800,7 @@ contract, not the teaching: a member's signature, edges and example
 are `weir doc Module.member`.
 
 - `Args`: `flag` `load` `value`
-- `Diff`: `of` — `Diff.of expected actual`: one `-`/`+` pair of lines per difference with its path, none when equal; compares seqs, which `==` refuses
+- `Diff`: `of` — `Diff.of expected actual`: one `-`/`+` pair of lines per difference with its path, none when equal; compares seqs too, which `==` refuses
 - `Dir`: `copy` `create` `delete` `deleteAll` `exists` `list` `move` `stat`
 - `Duration`: `h` `m` `measure` `ms` `parse` `s` `sleep` `toMillis` `toSeconds` `tryParse`
 - `Env`: `fromFile` `get` `getOr` `load` `need` `ofPairs` `pair` `vars`
@@ -1785,7 +1832,7 @@ are `weir doc Module.member`.
 - `Color`: `red` `green` `yellow` `blue` `magenta` `cyan` `gray` `bold` `dim` `underline` `sgr` — each `string -> string`; the escape is emitted only at a terminal with colour on, so piped output stays plain. Nest to combine (`Color.bold (Color.red "!")`)
 - `Term`: `width` `title` — `Term.width () : int` (80 when there is no terminal); `Term.title : string -> unit`
 - `Self`: `args` `entryPath` `pid` `prompt` `scriptPath` `stdin` — `prompt` works everywhere: it writes its message to stderr and reads one stdin line (raises at end of input); the other five are script-only, absent in the REPL and `-e`
-- `Seq`: `append` `average` `choose` `chunkBySize` `collect` `concat` `contains` `countBy` `distinct` `distinctBy` `equal` `except` `exactlyOne` `exists` `find` `fold` `forall` `freeze` `groupBy` `head` `indexed` `initInfinite` `isEmpty` `item` `iter` `last` `length` `map` `max` `maxBy` `min` `minBy` `pairwise` `pfirst` `pfirstWith` `pick` `piter` `piterWith` `pmap` `pmapWith` `range` `reduce` `replicate` `rev` `scan` `skip` `skipWhile` `sort` `sortBy` `sortByDescending` `sortDescending` `splitWhen` `sum` `take` `takeWhile` `tryExactlyOne` `tryFind` `tryHead` `tryItem` `tryLast` `tryPick` `tryReduce` `where` `windowed` `zip`
+- `Seq`: `append` `average` `choose` `chunkBySize` `collect` `concat` `contains` `countBy` `distinct` `distinctBy` `equal` `except` `exactlyOne` `exists` `find` `fold` `forall` `groupBy` `head` `indexed` `initInfinite` `isEmpty` `item` `iter` `last` `length` `map` `max` `maxBy` `min` `minBy` `ofList` `pairwise` `pfirst` `pfirstWith` `pick` `piter` `piterWith` `pmap` `pmapWith` `range` `reduce` `replicate` `rev` `scan` `skip` `skipWhile` `sort` `sortBy` `sortByDescending` `sortDescending` `splitWhen` `sum` `take` `takeWhile` `toList` `tryExactlyOne` `tryFind` `tryHead` `tryItem` `tryLast` `tryPick` `tryReduce` `where` `windowed` `zip`
 - `Bytes`: `fromBase64` `fromHex` `hmacSha256` `length` `sha1` `sha256` `sub` `toBase64` `toHex` `tryFromBase64`
 - `Size`: `bytes` `parse` `toBytes` `tryParse`
 - `Str`: `contains` `endsWith` `fields` `fromBase64` `isEmpty` `isMatch` `join` `length` `nonEmpty` `padLeft` `padRight` `replace` `replicate` `rmatch` `rmatchAll` `rreplace` `rsplit` `rsplitOnce` `sha1` `sha256` `split` `splitOnce` `startsWith` `sub` `toBase64` `toInt` `toLower` `toUpper` `toUtf8` `trim` `trimEnd` `trimStart` `tryFromBase64` `tryFromUtf8` `tryIndexOf` `tryRsplitOnce` `trySplitOnce` `tryToInt` `urlDecode` `urlEncode` `fromUtf8` `width`

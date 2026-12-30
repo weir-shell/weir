@@ -200,8 +200,8 @@
       "members": [
         {
           "name": "of",
-          "signature": "Diff.of (expected: \u0027a) (actual: \u0027a) : seq\u003Cstring\u003E",
-          "summary": "Where two values of one type differ: a \u0060-\u0060 line (the first value) and a \u0060\u002B\u0060 line (the second) per difference, each naming the path to it (.field, [index], line N of a multi-line string). No lines when they are the same. It compares structurally, sequences included, which == refuses; both sides are read whole, so an endless sequence never finishes. A Secret that differs is shown as ***.",
+          "signature": "Diff.of (expected: \u0027a) (actual: \u0027a) : list\u003Cstring\u003E",
+          "summary": "Where two values of one type differ: a \u0060-\u0060 line (the first value) and a \u0060\u002B\u0060 line (the second) per difference, each naming the path to it (.field, [index], line N of a multi-line string). No lines when they are the same. It compares structurally, a seq included, which == refuses (== takes a list); both sides are read whole, so an endless sequence never finishes. A Secret that differs is shown as ***.",
           "example": "Diff.of {| name = \u0022ada\u0022; tags = [\u0022a\u0022; \u0022b\u0022] |} {| name = \u0022ada\u0022; tags = [\u0022a\u0022; \u0022c\u0022] |}",
           "pointer": null
         }
@@ -247,7 +247,7 @@
         },
         {
           "name": "list",
-          "signature": "Dir.list (path: string) : seq\u003Cstring\u003E",
+          "signature": "Dir.list (path: string) : list\u003Cstring\u003E",
           "summary": "The full paths of the directory\u0027s entries, both files and directories, sorted by name and read immediately. Filter with Seq.where and File.exists/Dir.exists; for a recursive listing use \u0060Path.glob \u0022**\u0022\u0060.",
           "example": "let d = Path.newTempDir ()\nprint $\u0022{Dir.list d |\u003E Seq.length}\u0022\nDir.delete d",
           "pointer": null
@@ -261,7 +261,7 @@
         },
         {
           "name": "stat",
-          "signature": "Dir.stat (path: string) : seq\u003CFileRow\u003E",
+          "signature": "Dir.stat (path: string) : list\u003CFileRow\u003E",
           "summary": "The directory\u0027s entries as FileRow values, the same rows ls shows, but for any directory (ls only lists the current one). Sorted by name and read immediately.",
           "example": "let d = Path.newTempDir ()\nprint $\u0022{Dir.stat d |\u003E Seq.length}\u0022\nDir.delete d",
           "pointer": null
@@ -290,7 +290,7 @@
           "signature": "Duration.measure (f: unit -\u003E \u0027a) : \u0027a * Duration",
           "summary": "Run the function and return its result with the time it took, in whole milliseconds on a monotonic clock (a wall-clock step does not skew it).",
           "example": "Duration.measure (fun () -\u003E Duration.sleep 20ms)",
-          "pointer": "It times what the function does. A command capture is lazy, so \u0060fun () -\u003E $(make)\u0060 returns at once with the command not yet run: end it with \u0060| text\u0060, \u0060| complete\u0060 or \u0060|\u003E Seq.freeze\u0060 to time the run."
+          "pointer": "It times what the function does. A command capture is lazy, so \u0060fun () -\u003E $(make)\u0060 returns at once with the command not yet run: end it with \u0060| text\u0060, \u0060| complete\u0060 or \u0060|\u003E Seq.toList\u0060 to time the run."
         },
         {
           "name": "ms",
@@ -348,7 +348,7 @@
       "members": [
         {
           "name": "fromFile",
-          "signature": "Env.fromFile (path: string) : seq\u003CEnvVar\u003E",
+          "signature": "Env.fromFile (path: string) : list\u003CEnvVar\u003E",
           "summary": "Read \u0060.env\u0060 lines (\u0060KEY=value\u0060) as EnvVar records.",
           "example": null,
           "pointer": null
@@ -376,9 +376,9 @@
         },
         {
           "name": "ofPairs",
-          "signature": "Env.ofPairs (pairs: seq\u003Cstring * string\u003E) : seq\u003CEnvVar\u003E",
+          "signature": "Env.ofPairs (pairs: seq\u003Cstring * string\u003E) : list\u003CEnvVar\u003E",
           "summary": "Build EnvVar records from name/value tuples. A name that is empty or contains \u0060=\u0060 is an error.",
-          "example": "Env.ofPairs [(\u0022K\u0022, \u0022V\u0022)] |\u003E Seq.freeze",
+          "example": "Env.ofPairs [(\u0022K\u0022, \u0022V\u0022)]",
           "pointer": null
         },
         {
@@ -392,7 +392,7 @@
           "name": "vars",
           "signature": "Env.vars : seq\u003CEnvVar\u003E",
           "summary": "Every environment variable as EnvVar records.",
-          "example": "Env.vars |\u003E Seq.freeze",
+          "example": "Env.vars |\u003E Seq.toList",
           "pointer": null
         }
       ]
@@ -458,7 +458,7 @@
         },
         {
           "name": "read",
-          "signature": "File.read (path: string) : seq\u003Cstring\u003E",
+          "signature": "File.read (path: string) : list\u003Cstring\u003E",
           "summary": "Read a file\u0027s lines. The whole file is read immediately.",
           "example": null,
           "pointer": null
@@ -620,7 +620,7 @@
       "members": [
         {
           "name": "reach",
-          "signature": "Graph.reach (keyOf: \u0027a -\u003E string) (neighbors: \u0027a -\u003E seq\u003C\u0027a\u003E) (start: \u0027a) : seq\u003C\u0027a\u003E",
+          "signature": "Graph.reach (keyOf: \u0027a -\u003E string) (neighbors: \u0027a -\u003E seq\u003C\u0027a\u003E) (start: \u0027a) : list\u003C\u0027a\u003E",
           "summary": "Every node reachable from a start node, breadth-first, each listed once; nodes with the same key count as one, so cycles are safe. The neighbors function defines the graph, so nothing has to be built up front.",
           "example": "Graph.reach (fun n -\u003E show n) (fun n -\u003E if n \u003C 3 then [n \u002B 1] else []) 1",
           "pointer": null
@@ -646,7 +646,7 @@
         },
         {
           "name": "expect",
-          "signature": "Http.expect (request: HttpRequest) : seq\u003Cstring\u003E",
+          "signature": "Http.expect (request: HttpRequest) : list\u003Cstring\u003E",
           "summary": "Send a request and return the response body as lines. Raises on a non-2xx status; the error names the method, url and status and includes the start of the body. Use \u0060Http.get url |\u003E Http.expect\u0060 for a simple read; requests built with \u0060with\u0060 work the same way. If you need to inspect an error response, use Http.send instead.",
           "example": null,
           "pointer": null
@@ -674,7 +674,7 @@
         },
         {
           "name": "headerAll",
-          "signature": "Http.headerAll (name: string) (resp: { headers: seq\u003Cstring * string\u003E; .. }) : seq\u003Cstring\u003E",
+          "signature": "Http.headerAll (name: string) (resp: { headers: seq\u003Cstring * string\u003E; .. }) : list\u003Cstring\u003E",
           "summary": "Every value of a header, in the order received, matching the name case-insensitively. Takes anything with a \u0060headers\u0060 field, as Http.header does. Use it for headers that can repeat (Set-Cookie). Empty when the header is missing.",
           "example": null,
           "pointer": null
@@ -918,9 +918,9 @@
         },
         {
           "name": "keys",
-          "signature": "Map.keys (m: Map\u003C\u0027k, \u0027a\u003E) : seq\u003C\u0027k\u003E",
+          "signature": "Map.keys (m: Map\u003C\u0027k, \u0027a\u003E) : list\u003C\u0027k\u003E",
           "summary": "The keys, sorted.",
-          "example": "Map.ofPairs [(\u0022b\u0022, 2); (\u0022a\u0022, 1)] |\u003E Map.keys |\u003E Seq.freeze",
+          "example": "Map.ofPairs [(\u0022b\u0022, 2); (\u0022a\u0022, 1)] |\u003E Map.keys",
           "pointer": null
         },
         {
@@ -932,9 +932,9 @@
         },
         {
           "name": "pairs",
-          "signature": "Map.pairs (m: Map\u003C\u0027k, \u0027a\u003E) : seq\u003C\u0027k * \u0027a\u003E",
+          "signature": "Map.pairs (m: Map\u003C\u0027k, \u0027a\u003E) : list\u003C\u0027k * \u0027a\u003E",
           "summary": "The entries as (key, value) pairs, key-sorted.",
-          "example": "Map.ofPairs [(\u0022b\u0022, 2); (\u0022a\u0022, 1)] |\u003E Map.pairs |\u003E Seq.freeze",
+          "example": "Map.ofPairs [(\u0022b\u0022, 2); (\u0022a\u0022, 1)] |\u003E Map.pairs",
           "pointer": null
         },
         {
@@ -953,9 +953,9 @@
         },
         {
           "name": "values",
-          "signature": "Map.values (m: Map\u003C\u0027k, \u0027a\u003E) : seq\u003C\u0027a\u003E",
+          "signature": "Map.values (m: Map\u003C\u0027k, \u0027a\u003E) : list\u003C\u0027a\u003E",
           "summary": "The values, in key-sorted order.",
-          "example": "Map.ofPairs [(\u0022b\u0022, 2); (\u0022a\u0022, 1)] |\u003E Map.values |\u003E Seq.freeze",
+          "example": "Map.ofPairs [(\u0022b\u0022, 2); (\u0022a\u0022, 1)] |\u003E Map.values",
           "pointer": null
         }
       ]
@@ -1096,14 +1096,14 @@
           "name": "glob",
           "signature": "Path.glob (pattern: string) : seq\u003Cstring\u003E",
           "summary": "The paths matching a glob pattern, lazily. The pattern is written at the call: a string literal, or an interpolated one where a value in a hole is matched exactly as it is, so a * in a value is a star in a file name and never widens the match. \u0060**\u0060 does not follow symlinks.",
-          "example": "Path.glob \u0022*.nope123\u0022 |\u003E Seq.freeze",
+          "example": "Path.glob \u0022*.nope123\u0022 |\u003E Seq.toList",
           "pointer": null
         },
         {
           "name": "globPattern",
           "signature": "Path.globPattern (pattern: string) : seq\u003Cstring\u003E",
           "summary": "Path.glob for a pattern that is data: the whole string is the pattern, so a * or [ anywhere in it is glob syntax. Use it for a pattern read from a config file or an argument; never build its argument from an untrusted value, which could widen the match. \u0060**\u0060 does not follow symlinks.",
-          "example": "Path.globPattern (Env.getOr \u0022NOTES_GLOB\u0022 \u0022*.nope123\u0022) |\u003E Seq.freeze",
+          "example": "Path.globPattern (Env.getOr \u0022NOTES_GLOB\u0022 \u0022*.nope123\u0022) |\u003E Seq.toList",
           "pointer": null
         },
         {
@@ -1211,14 +1211,14 @@
         },
         {
           "name": "ops",
-          "signature": "Plan.ops (plan: Plan) : seq\u003COp\u003E",
+          "signature": "Plan.ops (plan: Plan) : list\u003COp\u003E",
           "summary": "The operations recorded in a plan, in the order they were recorded, as a seq\u003COp\u003E. Useful for tests and inspection (\u0060plan \u003Cblock\u003E == [WriteFile(p, c)]\u0060); Op values can be compared and shown, with Secrets masked.",
           "example": null,
           "pointer": null
         },
         {
           "name": "preview",
-          "signature": "Plan.preview (plan: Plan) : seq\u003Cstring\u003E",
+          "signature": "Plan.preview (plan: Plan) : list\u003Cstring\u003E",
           "summary": "A readable description of a plan\u0027s operations, one line each. Nothing has been changed yet; only Plan.apply makes the changes. Secrets are masked.",
           "example": null,
           "pointer": null
@@ -1263,7 +1263,7 @@
         },
         {
           "name": "tail",
-          "signature": "Proc.tail (p: Proc) : seq\u003Cstring\u003E",
+          "signature": "Proc.tail (p: Proc) : list\u003Cstring\u003E",
           "summary": "The child\u0027s last ~100 lines of output (stderr first). You can read it while the process is still running.",
           "example": null,
           "pointer": "Errors from \u0060poll watch=\u2026\u0060 include this automatically."
@@ -1435,7 +1435,7 @@
       "members": [
         {
           "name": "args",
-          "signature": "Self.args : seq\u003Cstring\u003E",
+          "signature": "Self.args : list\u003Cstring\u003E",
           "summary": "The command-line arguments of the script that was run. The same in every module.",
           "example": null,
           "pointer": null
@@ -1483,9 +1483,9 @@
         {
           "name": "append",
           "signature": "Seq.append (xs: seq\u003C\u0027a\u003E) (ys: seq\u003C\u0027a\u003E) : seq\u003C\u0027a\u003E",
-          "summary": "Concatenate two sequences, lazily.",
-          "example": "Seq.append [1; 2] [3; 4] |\u003E Seq.freeze",
-          "pointer": null
+          "summary": "Concatenate two sequences. The result is a list when both are.",
+          "example": "Seq.append [1; 2] [3; 4]",
+          "pointer": "Keeps the kind: over a list it runs at once and gives a list; over a seq it stays lazy."
         },
         {
           "name": "average",
@@ -1497,30 +1497,30 @@
         {
           "name": "choose",
           "signature": "Seq.choose (f: \u0027a -\u003E Option\u003C\u0027b\u003E) (xs: seq\u003C\u0027a\u003E) : seq\u003C\u0027b\u003E",
-          "summary": "Apply a function that returns an Option and keep only the Some values, lazily.",
-          "example": "[1; 2; 3] |\u003E Seq.choose (fun x -\u003E if x \u003E 1 then Some x else None) |\u003E Seq.freeze",
-          "pointer": null
+          "summary": "Apply a function that returns an Option and keep only the Some values.",
+          "example": "[1; 2; 3] |\u003E Seq.choose (fun x -\u003E if x \u003E 1 then Some x else None)",
+          "pointer": "Keeps the kind: over a list it runs at once and gives a list; over a seq it stays lazy."
         },
         {
           "name": "chunkBySize",
-          "signature": "Seq.chunkBySize (n: int) (xs: seq\u003C\u0027a\u003E) : seq\u003Cseq\u003C\u0027a\u003E\u003E",
-          "summary": "Split into consecutive batches of at most n elements, lazily. The last batch may be shorter.",
-          "example": "[1; 2; 3; 4; 5] |\u003E Seq.chunkBySize 2 |\u003E Seq.map Seq.freeze |\u003E Seq.freeze",
-          "pointer": null
+          "signature": "Seq.chunkBySize (n: int) (xs: seq\u003C\u0027a\u003E) : seq\u003Clist\u003C\u0027a\u003E\u003E",
+          "summary": "Split into consecutive batches of at most n elements, each a list. The last batch may be shorter.",
+          "example": "[1; 2; 3; 4; 5] |\u003E Seq.chunkBySize 2",
+          "pointer": "Keeps the kind: over a list it runs at once and gives a list; over a seq it stays lazy."
         },
         {
           "name": "collect",
           "signature": "Seq.collect (f: \u0027a -\u003E seq\u003C\u0027b\u003E) (xs: seq\u003C\u0027a\u003E) : seq\u003C\u0027b\u003E",
-          "summary": "Map each element to a sequence and flatten the results into one, lazily (flatMap in other languages).",
-          "example": "[\u0022a\u003Cb\u0022; \u0022c\u0022] |\u003E Seq.collect (Str.split \u0022\u003C\u0022) |\u003E Seq.freeze",
-          "pointer": null
+          "summary": "Map each element to a sequence and flatten the results into one (flatMap in other languages).",
+          "example": "[\u0022a\u003Cb\u0022; \u0022c\u0022] |\u003E Seq.collect (Str.split \u0022\u003C\u0022)",
+          "pointer": "Keeps the kind: over a list it runs at once and gives a list; over a seq it stays lazy."
         },
         {
           "name": "concat",
           "signature": "Seq.concat (xss: seq\u003Cseq\u003C\u0027a\u003E\u003E) : seq\u003C\u0027a\u003E",
-          "summary": "Flatten a sequence of sequences into one, lazily.",
-          "example": "[[1; 2]; [3]] |\u003E Seq.concat |\u003E Seq.freeze",
-          "pointer": null
+          "summary": "Flatten a sequence of sequences into one. The result is a list when the outer sequence and every one in it are.",
+          "example": "[[1; 2]; [3]] |\u003E Seq.concat",
+          "pointer": "Keeps the kind: over a list it runs at once and gives a list; over a seq it stays lazy."
         },
         {
           "name": "contains",
@@ -1533,22 +1533,22 @@
           "name": "countBy",
           "signature": "Seq.countBy (key: \u0027a -\u003E \u0027b) (xs: seq\u003C\u0027a\u003E) : seq\u003C\u0027b * int\u003E",
           "summary": "Count the elements per key as (key, count) pairs, in the order each key is first seen. The whole input is read when the first pair is requested.",
-          "example": "[\u0022a\u0022; \u0022bb\u0022; \u0022c\u0022] |\u003E Seq.countBy Str.length |\u003E Seq.freeze",
-          "pointer": null
+          "example": "[\u0022a\u0022; \u0022bb\u0022; \u0022c\u0022] |\u003E Seq.countBy Str.length",
+          "pointer": "Keeps the kind: over a list it runs at once and gives a list; over a seq it stays lazy."
         },
         {
           "name": "distinct",
           "signature": "Seq.distinct (xs: seq\u003C\u0027a\u003E) : seq\u003C\u0027a\u003E",
           "summary": "Drop duplicate elements, keeping first order.",
-          "example": "[1; 1; 2] |\u003E Seq.distinct |\u003E Seq.freeze",
-          "pointer": null
+          "example": "[1; 1; 2] |\u003E Seq.distinct",
+          "pointer": "Keeps the kind: over a list it runs at once and gives a list; over a seq it stays lazy."
         },
         {
           "name": "distinctBy",
           "signature": "Seq.distinctBy (key: \u0027a -\u003E \u0027b) (xs: seq\u003C\u0027a\u003E) : seq\u003C\u0027a\u003E",
-          "summary": "Keep only the first element for each key, lazily. Like distinct, but compares by a key function.",
-          "example": "[\u0022a\u0022; \u0022bb\u0022; \u0022cc\u0022] |\u003E Seq.distinctBy Str.length |\u003E Seq.freeze",
-          "pointer": null
+          "summary": "Keep only the first element for each key. Like distinct, but compares by a key function.",
+          "example": "[\u0022a\u0022; \u0022bb\u0022; \u0022cc\u0022] |\u003E Seq.distinctBy Str.length",
+          "pointer": "Keeps the kind: over a list it runs at once and gives a list; over a seq it stays lazy."
         },
         {
           "name": "equal",
@@ -1568,8 +1568,8 @@
           "name": "except",
           "signature": "Seq.except (excluded: seq\u003C\u0027a\u003E) (xs: seq\u003C\u0027a\u003E) : seq\u003C\u0027a\u003E",
           "summary": "The elements of the sequence that are not in the excluded values, each kept once (a repeat is dropped, as F#\u0027s Seq.except does). The excluded values come first and are read in full on the first request; the sequence itself is read lazily.",
-          "example": "[1; 2; 3; 4] |\u003E Seq.except [2; 4] |\u003E Seq.freeze",
-          "pointer": null
+          "example": "[1; 2; 3; 4] |\u003E Seq.except [2; 4]",
+          "pointer": "Keeps the kind: over a list it runs at once and gives a list; over a seq it stays lazy."
         },
         {
           "name": "exists",
@@ -1600,18 +1600,11 @@
           "pointer": null
         },
         {
-          "name": "freeze",
-          "signature": "Seq.freeze (xs: seq\u003C\u0027a\u003E) : seq\u003C\u0027a\u003E",
-          "summary": "Evaluate a lazy sequence now and keep the results.",
-          "example": "[1; 2; 3] |\u003E Seq.map (fun x -\u003E x \u002B 1) |\u003E Seq.freeze",
-          "pointer": "Freeze a sequence you will read more than once, or to capture its contents now (such as a command\u0027s output or a directory listing) before something changes them."
-        },
-        {
           "name": "groupBy",
-          "signature": "Seq.groupBy (key: \u0027a -\u003E \u0027b) (xs: seq\u003C\u0027a\u003E) : seq\u003C\u0027b * seq\u003C\u0027a\u003E\u003E",
+          "signature": "Seq.groupBy (key: \u0027a -\u003E \u0027b) (xs: seq\u003C\u0027a\u003E) : seq\u003C\u0027b * list\u003C\u0027a\u003E\u003E",
           "summary": "Group elements by a key into (key, items) pairs, as in F#.",
-          "example": "[1; 2; 3] |\u003E Seq.groupBy (fun x -\u003E x) |\u003E Seq.freeze",
-          "pointer": null
+          "example": "[1; 2; 3] |\u003E Seq.groupBy (fun x -\u003E x)",
+          "pointer": "Keeps the kind: over a list it runs at once and gives a list; over a seq it stays lazy."
         },
         {
           "name": "head",
@@ -1623,15 +1616,15 @@
         {
           "name": "indexed",
           "signature": "Seq.indexed (xs: seq\u003C\u0027a\u003E) : seq\u003Cint * \u0027a\u003E",
-          "summary": "Pair every element with its zero-based index, lazily. For F#\u0027s mapi/iteri, use \u0060indexed |\u003E map\u0060/\u0060iter\u0060 on the pairs.",
-          "example": "[\u0022a\u0022; \u0022b\u0022] |\u003E Seq.indexed |\u003E Seq.freeze",
-          "pointer": null
+          "summary": "Pair every element with its zero-based index. For F#\u0027s mapi/iteri, use \u0060indexed |\u003E map\u0060/\u0060iter\u0060 on the pairs.",
+          "example": "[\u0022a\u0022; \u0022b\u0022] |\u003E Seq.indexed",
+          "pointer": "Keeps the kind: over a list it runs at once and gives a list; over a seq it stays lazy."
         },
         {
           "name": "initInfinite",
           "signature": "Seq.initInfinite (f: int -\u003E \u0027a) : seq\u003C\u0027a\u003E",
           "summary": "The endless sequence f 0, f 1, f 2, \u2026, computed lazily as it is read. Bound it with take, takeWhile or a slice before forcing it.",
-          "example": "Seq.initInfinite (fun i -\u003E i * i) |\u003E Seq.take 4 |\u003E Seq.freeze",
+          "example": "Seq.initInfinite (fun i -\u003E i * i) |\u003E Seq.take 4 |\u003E Seq.toList",
           "pointer": null
         },
         {
@@ -1672,9 +1665,9 @@
         {
           "name": "map",
           "signature": "Seq.map (f: \u0027a -\u003E \u0027b) (xs: seq\u003C\u0027a\u003E) : seq\u003C\u0027b\u003E",
-          "summary": "Apply a function to every element, lazily.",
-          "example": "[1; 2; 3] |\u003E Seq.map (fun x -\u003E x \u002B 1) |\u003E Seq.freeze",
-          "pointer": null
+          "summary": "Apply a function to every element.",
+          "example": "[1; 2; 3] |\u003E Seq.map (fun x -\u003E x \u002B 1)",
+          "pointer": "Keeps the kind: over a list it runs at once and gives a list; over a seq it stays lazy."
         },
         {
           "name": "max",
@@ -1705,11 +1698,18 @@
           "pointer": null
         },
         {
+          "name": "ofList",
+          "signature": "Seq.ofList (xs: seq\u003C\u0027a\u003E) : seq\u003C\u0027a\u003E",
+          "summary": "A lazy view of a list.",
+          "example": "[1; 2; 3] |\u003E Seq.ofList |\u003E Seq.map (fun x -\u003E x * 2) |\u003E Seq.head",
+          "pointer": "Sequence functions run at once over a list. Through this view they run only as far as the result is read, so a pipeline that stops early does no more work than it needs."
+        },
+        {
           "name": "pairwise",
           "signature": "Seq.pairwise (xs: seq\u003C\u0027a\u003E) : seq\u003C\u0027a * \u0027a\u003E",
           "summary": "Adjacent pairs: (e0,e1), (e1,e2), and so on.",
-          "example": "[1; 2; 3] |\u003E Seq.pairwise |\u003E Seq.freeze",
-          "pointer": null
+          "example": "[1; 2; 3] |\u003E Seq.pairwise",
+          "pointer": "Keeps the kind: over a list it runs at once and gives a list; over a seq it stays lazy."
         },
         {
           "name": "pfirst",
@@ -1750,21 +1750,21 @@
           "name": "pmap",
           "signature": "Seq.pmap (f: \u0027a -\u003E \u0027b) (xs: seq\u003C\u0027a\u003E) : seq\u003C\u0027b\u003E",
           "summary": "Map in parallel across worker threads.",
-          "example": "[1; 2; 3] |\u003E Seq.pmap (fun x -\u003E x \u002B 1) |\u003E Seq.freeze",
-          "pointer": "Results keep the input order. It runs eagerly with up to 64 workers; if several items fail, the error from the earliest item is the one reported."
+          "example": "[1; 2; 3] |\u003E Seq.pmap (fun x -\u003E x \u002B 1)",
+          "pointer": "Results keep the input order. It runs eagerly with up to 64 workers; if several items fail, the error from the earliest item is the one reported. Keeps the kind: over a list it runs at once and gives a list; over a seq it stays lazy."
         },
         {
           "name": "pmapWith",
           "signature": "Seq.pmapWith (n: int) (f: \u0027a -\u003E \u0027b) (xs: seq\u003C\u0027a\u003E) : seq\u003C\u0027b\u003E",
           "summary": "Seq.pmap with an explicit number of workers. Use it when the work is rate-limited or uses a lot of memory.",
-          "example": "[1; 2; 3] |\u003E Seq.pmapWith 2 (fun x -\u003E x \u002B 1) |\u003E Seq.freeze",
-          "pointer": "Plain \u0060pmap\u0060 uses fewer workers when parallel calls are nested; the n you give here is always used as is."
+          "example": "[1; 2; 3] |\u003E Seq.pmapWith 2 (fun x -\u003E x \u002B 1)",
+          "pointer": "Plain \u0060pmap\u0060 uses fewer workers when parallel calls are nested; the n you give here is always used as is. Keeps the kind: over a list it runs at once and gives a list; over a seq it stays lazy."
         },
         {
           "name": "range",
           "signature": "Seq.range (start: int) (step: int) (stop: int) : seq\u003Cint\u003E",
           "summary": "A lazy arithmetic range: start, step, stop.",
-          "example": "Seq.range 1 1 5 |\u003E Seq.freeze",
+          "example": "Seq.range 1 1 5 |\u003E Seq.toList",
           "pointer": null
         },
         {
@@ -1776,73 +1776,73 @@
         },
         {
           "name": "replicate",
-          "signature": "Seq.replicate (n: int) (x: \u0027a) : seq\u003C\u0027a\u003E",
-          "summary": "A sequence of n copies of a value, lazily. Raises on a negative count.",
-          "example": "Seq.replicate 3 \u0022x\u0022 |\u003E Seq.freeze",
+          "signature": "Seq.replicate (n: int) (x: \u0027a) : list\u003C\u0027a\u003E",
+          "summary": "A list of n copies of a value. Raises on a negative count.",
+          "example": "Seq.replicate 3 \u0022x\u0022",
           "pointer": null
         },
         {
           "name": "rev",
           "signature": "Seq.rev (xs: seq\u003C\u0027a\u003E) : seq\u003C\u0027a\u003E",
           "summary": "Reverse the sequence. The whole input is read when the first element is requested, so it cannot be used on an infinite sequence.",
-          "example": "[1; 2; 3] |\u003E Seq.rev |\u003E Seq.freeze",
-          "pointer": null
+          "example": "[1; 2; 3] |\u003E Seq.rev",
+          "pointer": "Keeps the kind: over a list it runs at once and gives a list; over a seq it stays lazy."
         },
         {
           "name": "scan",
           "signature": "Seq.scan (f: \u0027a -\u003E \u0027b -\u003E \u0027a) (init: \u0027a) (xs: seq\u003C\u0027b\u003E) : seq\u003C\u0027a\u003E",
-          "summary": "Like fold, but returns every intermediate accumulator, starting with the initial value, lazily.",
-          "example": "[1; 2; 3] |\u003E Seq.scan (\u002B) 0 |\u003E Seq.freeze",
-          "pointer": null
+          "summary": "Like fold, but returns every intermediate accumulator, starting with the initial value.",
+          "example": "[1; 2; 3] |\u003E Seq.scan (\u002B) 0",
+          "pointer": "Keeps the kind: over a list it runs at once and gives a list; over a seq it stays lazy."
         },
         {
           "name": "skip",
           "signature": "Seq.skip (n: int) (xs: seq\u003C\u0027a\u003E) : seq\u003C\u0027a\u003E",
-          "summary": "Drop the first n elements, keep the rest lazily.",
-          "example": "[1; 2; 3] |\u003E Seq.skip 1 |\u003E Seq.freeze",
-          "pointer": null
+          "summary": "Drop the first n elements, keep the rest.",
+          "example": "[1; 2; 3] |\u003E Seq.skip 1",
+          "pointer": "Keeps the kind: over a list it runs at once and gives a list; over a seq it stays lazy."
         },
         {
           "name": "skipWhile",
           "signature": "Seq.skipWhile (pred: \u0027a -\u003E bool) (xs: seq\u003C\u0027a\u003E) : seq\u003C\u0027a\u003E",
-          "summary": "Drop leading elements while the predicate holds, then return all the rest, lazily.",
-          "example": "[1; 2; 9; 1] |\u003E Seq.skipWhile (fun x -\u003E x \u003C 5) |\u003E Seq.freeze",
-          "pointer": null
+          "summary": "Drop leading elements while the predicate holds, then return all the rest.",
+          "example": "[1; 2; 9; 1] |\u003E Seq.skipWhile (fun x -\u003E x \u003C 5)",
+          "pointer": "Keeps the kind: over a list it runs at once and gives a list; over a seq it stays lazy."
         },
         {
           "name": "sort",
           "signature": "Seq.sort (xs: seq\u003C\u0027a\u003E) : seq\u003C\u0027a\u003E",
           "summary": "Sort the elements in ascending order (they must be comparable). The whole input is read when the first element is requested.",
-          "example": "[\u0022pear\u0022; \u0022apple\u0022] |\u003E Seq.sort |\u003E Seq.freeze",
-          "pointer": null
+          "example": "[\u0022pear\u0022; \u0022apple\u0022] |\u003E Seq.sort",
+          "pointer": "Keeps the kind: over a list it runs at once and gives a list; over a seq it stays lazy."
         },
         {
           "name": "sortBy",
           "signature": "Seq.sortBy (key: \u0027a -\u003E \u0027b) (xs: seq\u003C\u0027a\u003E) : seq\u003C\u0027a\u003E",
           "summary": "Order by a key projection.",
-          "example": "[3; 1; 2] |\u003E Seq.sortBy (fun x -\u003E x) |\u003E Seq.freeze",
-          "pointer": null
+          "example": "[3; 1; 2] |\u003E Seq.sortBy (fun x -\u003E x)",
+          "pointer": "Keeps the kind: over a list it runs at once and gives a list; over a seq it stays lazy."
         },
         {
           "name": "sortByDescending",
           "signature": "Seq.sortByDescending (key: \u0027a -\u003E \u0027b) (xs: seq\u003C\u0027a\u003E) : seq\u003C\u0027a\u003E",
           "summary": "Order by a key projection, descending.",
-          "example": "[1; 3; 2] |\u003E Seq.sortByDescending (fun x -\u003E x) |\u003E Seq.freeze",
-          "pointer": null
+          "example": "[1; 3; 2] |\u003E Seq.sortByDescending (fun x -\u003E x)",
+          "pointer": "Keeps the kind: over a list it runs at once and gives a list; over a seq it stays lazy."
         },
         {
           "name": "sortDescending",
           "signature": "Seq.sortDescending (xs: seq\u003C\u0027a\u003E) : seq\u003C\u0027a\u003E",
           "summary": "Sort the elements in descending order (they must be comparable). The whole input is read when the first element is requested.",
-          "example": "[1; 3; 2] |\u003E Seq.sortDescending |\u003E Seq.freeze",
-          "pointer": null
+          "example": "[1; 3; 2] |\u003E Seq.sortDescending",
+          "pointer": "Keeps the kind: over a list it runs at once and gives a list; over a seq it stays lazy."
         },
         {
           "name": "splitWhen",
-          "signature": "Seq.splitWhen (pred: \u0027a -\u003E bool) (xs: seq\u003C\u0027a\u003E) : seq\u003Cseq\u003C\u0027a\u003E\u003E",
-          "summary": "Split into blocks at each element the predicate marks, lazily: the marker is dropped and the elements between two markers are one block. Empty blocks are skipped, so repeated, leading and trailing markers add nothing. The way to read text whose records are separated by a line, such as a blank one.",
-          "example": "[\u0022a\u0022; \u0022b\u0022; \u0022\u0022; \u0022c\u0022] |\u003E Seq.splitWhen Str.isEmpty |\u003E Seq.map Seq.freeze |\u003E Seq.freeze",
-          "pointer": null
+          "signature": "Seq.splitWhen (pred: \u0027a -\u003E bool) (xs: seq\u003C\u0027a\u003E) : seq\u003Clist\u003C\u0027a\u003E\u003E",
+          "summary": "Split into blocks at each element the predicate marks, each block a list: the marker is dropped and the elements between two markers are one block. Empty blocks are skipped, so repeated, leading and trailing markers add nothing. The way to read text whose records are separated by a line, such as a blank one.",
+          "example": "[\u0022a\u0022; \u0022b\u0022; \u0022\u0022; \u0022c\u0022] |\u003E Seq.splitWhen Str.isEmpty",
+          "pointer": "Keeps the kind: over a list it runs at once and gives a list; over a seq it stays lazy."
         },
         {
           "name": "sum",
@@ -1854,16 +1854,23 @@
         {
           "name": "take",
           "signature": "Seq.take (n: int) (xs: seq\u003C\u0027a\u003E) : seq\u003C\u0027a\u003E",
-          "summary": "The first n elements, lazily; pairs with Seq.skip.",
-          "example": "[1; 2; 3] |\u003E Seq.take 2 |\u003E Seq.freeze",
-          "pointer": null
+          "summary": "The first n elements; pairs with Seq.skip.",
+          "example": "[1; 2; 3] |\u003E Seq.take 2",
+          "pointer": "Keeps the kind: over a list it runs at once and gives a list; over a seq it stays lazy."
         },
         {
           "name": "takeWhile",
           "signature": "Seq.takeWhile (pred: \u0027a -\u003E bool) (xs: seq\u003C\u0027a\u003E) : seq\u003C\u0027a\u003E",
-          "summary": "The leading elements for which the predicate holds, lazily; stops at the first one that fails.",
-          "example": "[1; 2; 9; 1] |\u003E Seq.takeWhile (fun x -\u003E x \u003C 5) |\u003E Seq.freeze",
-          "pointer": null
+          "summary": "The leading elements for which the predicate holds; stops at the first one that fails.",
+          "example": "[1; 2; 9; 1] |\u003E Seq.takeWhile (fun x -\u003E x \u003C 5)",
+          "pointer": "Keeps the kind: over a list it runs at once and gives a list; over a seq it stays lazy."
+        },
+        {
+          "name": "toList",
+          "signature": "Seq.toList (xs: seq\u003C\u0027a\u003E) : list\u003C\u0027a\u003E",
+          "summary": "Pull a sequence now and keep the result as a list.",
+          "example": "Seq.range 1 1 3 |\u003E Seq.toList",
+          "pointer": "A seq may be lazy: a command\u0027s output runs again on each read. A list is in memory, so read it as often as you like and compare it with \u0060==\u0060. Use this on a seq you will read more than once, or to capture its contents now (a command\u0027s output, a directory listing) before something changes them. A list is already one."
         },
         {
           "name": "tryExactlyOne",
@@ -1917,23 +1924,23 @@
         {
           "name": "where",
           "signature": "Seq.where (pred: \u0027a -\u003E bool) (xs: seq\u003C\u0027a\u003E) : seq\u003C\u0027a\u003E",
-          "summary": "Keep the elements a predicate accepts, lazily.",
-          "example": "[1; 2; 3] |\u003E Seq.where (fun x -\u003E x \u003E 1) |\u003E Seq.freeze",
-          "pointer": null
+          "summary": "Keep the elements a predicate accepts.",
+          "example": "[1; 2; 3] |\u003E Seq.where (fun x -\u003E x \u003E 1)",
+          "pointer": "Keeps the kind: over a list it runs at once and gives a list; over a seq it stays lazy."
         },
         {
           "name": "windowed",
-          "signature": "Seq.windowed (n: int) (xs: seq\u003C\u0027a\u003E) : seq\u003Cseq\u003C\u0027a\u003E\u003E",
-          "summary": "Sliding windows of n consecutive elements, produced lazily. A source shorter than n gives an empty sequence (there are no partial windows). The windows share the same cached elements. Raises when n \u003C= 0.",
-          "example": "[1; 2; 3] |\u003E Seq.windowed 2 |\u003E Seq.map Seq.freeze |\u003E Seq.freeze",
-          "pointer": null
+          "signature": "Seq.windowed (n: int) (xs: seq\u003C\u0027a\u003E) : seq\u003Clist\u003C\u0027a\u003E\u003E",
+          "summary": "Sliding windows of n consecutive elements, each a list. A source shorter than n gives an empty sequence (there are no partial windows). The windows share the same cached elements. Raises when n \u003C= 0.",
+          "example": "[1; 2; 3] |\u003E Seq.windowed 2",
+          "pointer": "Keeps the kind: over a list it runs at once and gives a list; over a seq it stays lazy."
         },
         {
           "name": "zip",
           "signature": "Seq.zip (xs: seq\u003C\u0027a\u003E) (ys: seq\u003C\u0027b\u003E) : seq\u003C\u0027a * \u0027b\u003E",
           "summary": "Pair two sequences element-wise, stopping at the shorter.",
-          "example": "Seq.zip [1; 2] [3; 4] |\u003E Seq.freeze",
-          "pointer": null
+          "example": "Seq.zip [1; 2] [3; 4]",
+          "pointer": "Keeps the kind: over a list it runs at once and gives a list; over a seq it stays lazy."
         }
       ]
     },
@@ -1977,7 +1984,7 @@
         },
         {
           "name": "streamErrors",
-          "signature": "Server.streamErrors (srv: Server) : seq\u003Cstring\u003E",
+          "signature": "Server.streamErrors (srv: Server) : list\u003Cstring\u003E",
           "summary": "Error messages from Stream response bodies that raised partway through (the client received a truncated body for each), from response headers that could not be sent, and from handlers that raised or returned an invalid status (the client received a 500 for each). Empty until one fails. These errors are reported here instead of being raised out of the handler. Holds the most recent 1,000.",
           "example": null,
           "pointer": "When a Stream body raises, the client\u0027s response is cut off and the error is recorded here."
@@ -2036,9 +2043,9 @@
         },
         {
           "name": "fields",
-          "signature": "Str.fields (s: string) : seq\u003Cstring\u003E",
+          "signature": "Str.fields (s: string) : list\u003Cstring\u003E",
           "summary": "Split on runs of whitespace (the same whitespace trim removes) into fields. Never produces empty pieces; a blank or empty string gives an empty sequence.",
-          "example": "\u0022NAME   READY  1/1\u0022 |\u003E Str.fields |\u003E Seq.freeze",
+          "example": "\u0022NAME   READY  1/1\u0022 |\u003E Str.fields",
           "pointer": null
         },
         {
@@ -2120,16 +2127,16 @@
         },
         {
           "name": "rmatch",
-          "signature": "Str.rmatch (pattern: string) (s: string) : Option\u003Cseq\u003Cstring\u003E\u003E",
+          "signature": "Str.rmatch (pattern: string) (s: string) : Option\u003Clist\u003Cstring\u003E\u003E",
           "summary": "The groups of the first regex match as Some sequence, or None when there is no match. Groups are positional, counted by opening paren: a named group \u0060(?\u003Cx\u003E...)\u0060 is read by its position like any other, and its name is only a label.",
           "example": "Str.rmatch \u0022([0-9]\u002B)\u0022 \u0022x42\u0022",
           "pointer": null
         },
         {
           "name": "rmatchAll",
-          "signature": "Str.rmatchAll (pattern: string) (s: string) : seq\u003Cseq\u003Cstring\u003E\u003E",
+          "signature": "Str.rmatchAll (pattern: string) (s: string) : list\u003Clist\u003Cstring\u003E\u003E",
           "summary": "Every regex match\u0027s groups, as a sequence of sequences.",
-          "example": "Str.rmatchAll \u0022[0-9]\u002B\u0022 \u0022a1b2\u0022 |\u003E Seq.freeze",
+          "example": "Str.rmatchAll \u0022[0-9]\u002B\u0022 \u0022a1b2\u0022",
           "pointer": null
         },
         {
@@ -2141,9 +2148,9 @@
         },
         {
           "name": "rsplit",
-          "signature": "Str.rsplit (pattern: string) (s: string) : seq\u003Cstring\u003E",
+          "signature": "Str.rsplit (pattern: string) (s: string) : list\u003Cstring\u003E",
           "summary": "Split on every regex match. As with split, empty pieces are kept (adjacent matches, or a match at either end, produce \u0022\u0022). Capture groups do not add extra pieces.",
-          "example": "Str.rsplit @\u0022\\s*,\\s*\u0022 \u0022a , b,c\u0022 |\u003E Seq.freeze",
+          "example": "Str.rsplit @\u0022\\s*,\\s*\u0022 \u0022a , b,c\u0022",
           "pointer": null
         },
         {
@@ -2169,9 +2176,9 @@
         },
         {
           "name": "split",
-          "signature": "Str.split (sep: string) (s: string) : seq\u003Cstring\u003E",
+          "signature": "Str.split (sep: string) (s: string) : list\u003Cstring\u003E",
           "summary": "Split on a separator into a sequence. Empty pieces are kept: adjacent separators, or a separator at either end, produce \u0022\u0022.",
-          "example": "Str.split \u0022,\u0022 \u0022a,b,c\u0022 |\u003E Seq.freeze",
+          "example": "Str.split \u0022,\u0022 \u0022a,b,c\u0022",
           "pointer": null
         },
         {
@@ -2328,7 +2335,7 @@
         },
         {
           "name": "render",
-          "signature": "Table.render (rows: seq\u003C\u0027a\u003E) : seq\u003Cstring\u003E",
+          "signature": "Table.render (rows: seq\u003C\u0027a\u003E) : list\u003Cstring\u003E",
           "summary": "Format a seq of records of the same type as aligned table lines for \u0060print\u0060, with a bold header and the same layout the REPL uses. It is for display only: there is no \u0060to table\u0060, and a table cannot be read back reliably, so use \u0060to json\u0060 or \u0060to yaml\u0060 to exchange data. The table is fitted to the terminal width, and not limited when piped. A seq of non-records is an error that points at the location.",
           "example": "ls |\u003E Table.render |\u003E Seq.iter print",
           "pointer": null
@@ -2573,13 +2580,6 @@
       "summary": "Run a body once per element, for its effects: \u0060for x in xs do body\u0060, with the body on the line or indented below. It is \u0060Seq.iter\u0060 as a statement, so the body is unit. The binder may be a pattern: \u0060for (k, v) in pairs do \u2026\u0060. In a list, \u0060[for x in xs -\u003E e]\u0060 builds one element per item.",
       "example": "for n in [1; 2; 3] do print (show n)",
       "pointer": "To transform or filter use \u0060Seq.map\u0060 and \u0060Seq.where\u0060; a running total is \u0060Seq.fold\u0060. There is no \u0060while\u0060: \u0060retry\u0060, \u0060poll\u0060 and \u0060repeat\u0060 are the loops that wait."
-    },
-    {
-      "name": "freeze",
-      "signature": "freeze (xs: seq\u003C\u0027a\u003E) : seq\u003C\u0027a\u003E",
-      "summary": "Evaluate a lazy sequence now and keep the results. Same as Seq.freeze.",
-      "example": "[1; 2; 3] |\u003E freeze",
-      "pointer": null
     },
     {
       "name": "from",
@@ -2837,7 +2837,7 @@
       "name": "show",
       "signature": "show (value: \u0027a) : string",
       "summary": "Turn any value into its text form, the same text string interpolation produces. Use it where interpolation does not fit, such as \u0060Seq.map show\u0060. A Secret cannot be interpolated, but \u0060show\u0060 renders it masked. It works on every value; functions show as an opaque placeholder.",
-      "example": "[1; 2; 3] |\u003E Seq.map show |\u003E Seq.freeze",
+      "example": "[1; 2; 3] |\u003E Seq.map show",
       "pointer": null
     },
     {
@@ -2895,6 +2895,13 @@
       "summary": "Write one value as a YAML document. A record becomes a mapping, a seq a sequence, and a seq of pairs a mapping. \u0060to yaml stream\u0060 writes one document per element, separated by \u0060---\u0060. A None field is left out; strings that YAML could misread as another type (no, 007, 1e5) are quoted.",
       "example": null,
       "pointer": "Use it as a pipe stage: \u0060deployment |\u003E to yaml\u0060."
+    },
+    {
+      "name": "toList",
+      "signature": "toList (xs: seq\u003C\u0027a\u003E) : list\u003C\u0027a\u003E",
+      "summary": "Pull a sequence now and keep the result as a list. Same as Seq.toList.",
+      "example": "Seq.range 1 1 3 |\u003E toList",
+      "pointer": null
     },
     {
       "name": "true",
@@ -3004,11 +3011,11 @@
         },
         {
           "name": "stdout",
-          "type": "seq\u003Cstring\u003E"
+          "type": "list\u003Cstring\u003E"
         },
         {
           "name": "stderr",
-          "type": "seq\u003Cstring\u003E"
+          "type": "list\u003Cstring\u003E"
         },
         {
           "name": "elapsed",
@@ -3045,11 +3052,11 @@
         },
         {
           "name": "DSeq",
-          "payload": "seq\u003CDNode\u003E"
+          "payload": "list\u003CDNode\u003E"
         },
         {
           "name": "DMap",
-          "payload": "seq\u003Cstring * DNode\u003E"
+          "payload": "list\u003Cstring * DNode\u003E"
         }
       ]
     },
@@ -3079,7 +3086,7 @@
       "fields": [
         {
           "name": "lines",
-          "type": "seq\u003CFileLine\u003E"
+          "type": "list\u003CFileLine\u003E"
         },
         {
           "name": "next",
@@ -3294,11 +3301,11 @@
         },
         {
           "name": "headers",
-          "type": "seq\u003Cstring * string\u003E"
+          "type": "list\u003Cstring * string\u003E"
         },
         {
           "name": "body",
-          "type": "seq\u003Cstring\u003E"
+          "type": "list\u003Cstring\u003E"
         }
       ]
     },
@@ -3323,7 +3330,7 @@
         },
         {
           "name": "headers",
-          "type": "seq\u003Cstring * string\u003E"
+          "type": "list\u003Cstring * string\u003E"
         },
         {
           "name": "body",
@@ -3365,7 +3372,7 @@
         },
         {
           "name": "headers",
-          "type": "seq\u003Cstring * string\u003E"
+          "type": "list\u003Cstring * string\u003E"
         },
         {
           "name": "id",
@@ -3531,7 +3538,7 @@
         },
         {
           "name": "callers",
-          "type": "seq\u003CRaisedAt\u003E"
+          "type": "list\u003CRaisedAt\u003E"
         }
       ]
     },

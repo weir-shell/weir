@@ -499,7 +499,7 @@ let rec private openMaps (note: Note -> unit) (path: string) (node: INode) : INo
         with
         | Some v ->
             note
-                $"'{path}' carries different keys across the array's elements — its keys are data, drafted as an open mapping seq<string * _>"
+                $"'{path}' carries different keys across the array's elements — its keys are data, drafted as an open mapping list<string * _>"
 
             IMap v
         | None -> IObj fields'
@@ -569,7 +569,7 @@ let rec private shapeOf (reg: Registry) (desired: string) (srcKey: string) (pare
     | IMap v ->
         // a merge verdict (detection half b) — the note fired at the
         // merge; here the value shape renders [D:repl-infer]
-        $"seq<string * {shapeOf reg (capitalize (singularize (identStem desired))) srcKey parentStem v}>"
+        $"list<string * {shapeOf reg (capitalize (singularize (identStem desired))) srcKey parentStem v}>"
     | IObj [] ->
         // an empty mapping [D:yaml-empty-flow] (`{}` — kubectl's
         // resources/securityContext/…): an open map with zero entries.
@@ -577,9 +577,9 @@ let rec private shapeOf (reg: Registry) (desired: string) (srcKey: string) (pare
         // arrays); the mapping shape reads on both wire boundaries,
         // which an opaque DNode field does not
         reg.AddNote
-            $"an empty mapping under '{srcKey}' — no entries to infer, drafted as seq<string * string> (edit if the real shape is known)"
+            $"an empty mapping under '{srcKey}' — no entries to infer, drafted as list<string * string> (edit if the real shape is known)"
 
-        "seq<string * string>"
+        "list<string * string>"
     | IObj fields ->
         match detectOpenMap fields with
         | Some v ->
@@ -589,9 +589,9 @@ let rec private shapeOf (reg: Registry) (desired: string) (srcKey: string) (pare
             // mapping, not a record full of [<Wire>]; mapping keys
             // need no sanitizing, an empty-string key included
             reg.AddNote
-                $"'{srcKey}' has mostly non-identifier keys — its keys are data, drafted as an open mapping seq<string * _>"
+                $"'{srcKey}' has mostly non-identifier keys — its keys are data, drafted as an open mapping list<string * _>"
 
-            $"seq<string * {shapeOf reg (capitalize (singularize (identStem desired))) srcKey parentStem v}>"
+            $"list<string * {shapeOf reg (capitalize (singularize (identStem desired))) srcKey parentStem v}>"
         | None ->
             // an empty-string key is unspellable either way
             // [D:infer-wire-sanitize]; wireSpellable drops it with a note
@@ -624,16 +624,16 @@ let rec private shapeOf (reg: Registry) (desired: string) (srcKey: string) (pare
 
                 reg.Claim desired srcKey parentStem rendered
     | IArr [] ->
-        reg.AddNote $"an empty array under '{srcKey}' — element type unknown, inferred seq<string> (edit if known)"
-        "seq<string>"
+        reg.AddNote $"an empty array under '{srcKey}' — element type unknown, inferred list<string> (edit if known)"
+        "list<string>"
     | IArr items ->
         // array elements merge [D:repl-infer]: the element type is
         // the union of every element's shape — absent keys draft
         // Option, conflicts keep the first with a verify note
         match mergeElems reg.AddNote srcKey items with
         | None ->
-            reg.AddNote $"an all-null array under '{srcKey}' — inferred seq<Option<string>> (edit if known)"
-            "seq<Option<string>>"
+            reg.AddNote $"an all-null array under '{srcKey}' — inferred list<Option<string>> (edit if known)"
+            "list<Option<string>>"
         | Some elem ->
             // the element of a seq-of-record takes the singularised
             // field name; a seq of scalars is seq<scalar>. The
@@ -642,7 +642,7 @@ let rec private shapeOf (reg: Registry) (desired: string) (srcKey: string) (pare
             // under different parents disambiguate.
             let elemDesired = capitalize (singularize (identStem desired))
             let inner = shapeOf reg elemDesired srcKey parentStem elem
-            $"seq<{inner}>"
+            $"list<{inner}>"
 
 // ---- the public surface -----------------------------------------------
 
@@ -802,7 +802,7 @@ let inferDeclsNoting
          match mergeElems reg.AddNote topName items with
          | None ->
              reg.AddNote
-                 $"the sample's top level is an array — '{topName}' names the element; read it as 'seq<{topName}>'"
+                 $"the sample's top level is an array — '{topName}' names the element; read it as 'list<{topName}>'"
 
              reg.AddNote "an empty top-level array — element type unknown"
          | Some elem ->
@@ -810,18 +810,18 @@ let inferDeclsNoting
 
              // a top-level array of open mappings claims no record — the
              // read spelling is the note's job [D:repl-infer]
-             if ty.StartsWith "seq<string * " then
+             if ty.StartsWith "list<string * " then
                  reg.AddNote
-                     $"the sample's top level is an array of open mappings — nothing to name; read it as 'seq<{ty}>'"
+                     $"the sample's top level is an array of open mappings — nothing to name; read it as 'list<{ty}>'"
              elif noteElement then
                  reg.AddNote
-                     $"the sample's top level is an array — '{topName}' names the element; read it as 'seq<{ty}>'"
+                     $"the sample's top level is an array — '{topName}' names the element; read it as 'list<{ty}>'"
      | IObj _ ->
          let ty = shapeOf reg topName topName (identStem topName) node
 
          // a top-level object detected as an open map claims no record —
          // its keys are data, so there is nothing to name [D:repl-infer]
-         if ty.StartsWith "seq<string * " then
+         if ty.StartsWith "list<string * " then
              reg.AddNote $"the sample's top level is an open mapping — nothing to name; read it as '{ty}'"
      | _ ->
          // a top-level scalar has no record to declare
@@ -891,7 +891,7 @@ let private columnDecls
     | Error e -> Error $"#infer: {e}"
     | Ok(cols, rows) ->
         let notes = ResizeArray<Note>()
-        notes.Add $"{noun} reads rows — '{topName}' names the row; read the value as 'seq<{topName}>'"
+        notes.Add $"{noun} reads rows — '{topName}' names the row; read the value as 'list<{topName}>'"
 
         if rows.IsEmpty then
             notes.Add "no data rows under the header — every column drafted string; verify against a fuller sample"

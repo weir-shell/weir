@@ -18,12 +18,11 @@
 
 import "weir:ci" as Ci
 
-let files = Path.glob "src/Weir/*.fs" |> Seq.freeze
+let files = Path.glob "src/Weir/*.fs" |> Seq.toList
 
 let lines =
     files
     |> Seq.collect (fun f -> File.read f |> Seq.indexed |> Seq.map (fun (i, l) -> (f, i + 1, l)))
-    |> Seq.freeze
 
 // every identifier-shaped token in the tree, counted once
 let counts =
@@ -37,12 +36,10 @@ let defs =
     |> Seq.choose (function
         | (f, line, Regex @"^let (?:rec )?private (?:rec |inline )?([A-Za-z_][A-Za-z0-9_']*)" n) -> Some(f, line, n)
         | _ -> None)
-    |> Seq.freeze
 
 let dead =
     defs
     |> Seq.where (fun (_, _, n) -> (counts |> Map.tryGet n |> Option.defaultValue 0) <= 1)
-    |> Seq.freeze
 
 print $"private bindings: {defs |> Seq.length}   unreferenced: {dead |> Seq.length}"
 
@@ -61,7 +58,7 @@ print "ok: no unreferenced private bindings"
 let testLines =
     Path.glob "tests/*/*.fs"
     |> Seq.collect (fun f -> File.read f)
-    |> Seq.freeze
+    |> Seq.toList
 
 let testCounts =
     testLines
@@ -81,9 +78,8 @@ let publicDefs =
         | (f, line, Regex @"^let (?:rec |inline )?([a-z_][A-Za-z0-9_']*)" n) -> Some(f, line, n)
         | _ -> None)
     |> Seq.where (fun (_, _, n) -> n <> "private" && not (Seq.contains n entryPoints))
-    |> Seq.freeze
 
-let deadPublic = publicDefs |> Seq.where (fun (_, _, n) -> uses n <= 1) |> Seq.freeze
+let deadPublic = publicDefs |> Seq.where (fun (_, _, n) -> uses n <= 1)
 
 print $"public bindings: {publicDefs |> Seq.length}   unreferenced: {deadPublic |> Seq.length}"
 

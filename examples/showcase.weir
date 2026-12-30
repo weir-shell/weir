@@ -171,7 +171,7 @@ let inPlay v =
     | Pass _ | Again _ -> true
     | Reject -> false
 
-print $"in play: {[95; 60; 10] |> Seq.map judge |> Seq.map inPlay |> Seq.freeze}"
+print $"in play: {[95; 60; 10] |> Seq.map judge |> Seq.map inPlay}"
 
 // ---- inferred constraints: == is generic, zero runtime checks ---------
 
@@ -226,7 +226,6 @@ let hits =
         match l with
         | Regex @"ok (\d+) (\S+)" (code, path) -> Some (code, path)
         | _ -> None)
-    |> Seq.freeze
 
 hits |> Seq.iter (fun (c, p) -> print $"{c} <- {p}")
 
@@ -351,7 +350,7 @@ within tmp scratch
     print $"file roundtrip: {back |> Seq.length} lines in {Path.fileName store}"
     // xs[0] raises out of range (it IS Seq.item 0); tryItem asks instead
     print $"first back: {back[0]}; missing 99th: {back |> Seq.tryItem 99}"
-    let txts = Path.glob $"{scratch}/*.txt" |> Seq.freeze
+    let txts = Path.glob $"{scratch}/*.txt" |> Seq.toList
     print $"glob sees {txts |> Seq.length} txt file(s); stem = {Path.stem store}"
     // File.size is a `Size`, not an int: binary units, comparable directly
     // (`> 10MiB` needs no arithmetic), which is why the row carries the type
@@ -451,7 +450,7 @@ type PeerDoc = { host: string; port: int }
 // declared type names the top level (streams are one-document-only)
 let peers =
     ["- host: a.example"; "  port: 9000"; "- host: b.example"; "  port: 9001"]
-    |> from yaml seq<PeerDoc>
+    |> from yaml list<PeerDoc>
 
 peers |> Seq.iter (fun p -> print $"peer {p.host}:{p.port}")
 

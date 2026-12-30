@@ -32,15 +32,13 @@ let rows =
         | Regex @"^\| ([a-z0-9-]+) \|" k -> Some(k, i + 1)
         | _ -> None)
     |> Seq.where (fun (k, _) -> k <> "key")
-    |> Seq.freeze
 
-let rowKeys = rows |> Seq.map fst |> Seq.freeze
+let rowKeys = rows |> Seq.map fst
 
 let repeated =
     rowKeys
     |> Seq.countBy id
     |> Seq.where (fun (_, n) -> n > 1)
-    |> Seq.freeze
 
 if not (Seq.isEmpty repeated) then
     for (k, n) in repeated do
@@ -55,7 +53,7 @@ let sources =
     |> Seq.where (fun f ->
         (Path.extension f == ".fs" && (Str.startsWith "src/" f || Str.startsWith "tests/" f))
         || f == index)
-    |> Seq.freeze
+    |> Seq.toList
 
 // in the index itself only row lines count: the header explains the
 // convention using `[D:key]` as an illustration, which is prose about the
@@ -74,12 +72,10 @@ let citations =
         citedLines f
         |> Seq.collect (fun (n, line) ->
             Str.rmatchAll @"\[D:([a-z0-9-]+)\]" line |> Seq.map (fun m -> (f, Seq.head m, n))))
-    |> Seq.freeze
 
 let dangling =
     citations
     |> Seq.where (fun (_, k, _) -> not (rowKeys |> Seq.contains k))
-    |> Seq.freeze
 
 print $"rows: {rowKeys |> Seq.length}  citations: {citations |> Seq.length}  distinct keys: {citations |> Seq.map (fun (_, k, _) -> k) |> Seq.distinct |> Seq.length}  files: {sources |> Seq.length}"
 

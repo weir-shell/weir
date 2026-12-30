@@ -992,11 +992,88 @@ type Ty =
     // plain string) — flow control at the boundaries weir owns
     | TSecret
     | TFun of domain: Ty * codomain: Ty
-    | TSeq of element: Ty
+    // one constructor for both sequence types [D:list-type]: the kind
+    // is `TData` (a list: materialized), `TLazy` (a seq that may be
+    // lazy) or a variable, so `list<'a>` is `seq<'a>` with its kind
+    // known and a function over sequences can keep whichever it is given
+    | TSeqK of element: Ty * kind: Ty
+    // the two kind constants — they appear in a TSeqK's kind slot only
+    | TData
+    | TLazy
     | TTuple of elements: Ty list // arity 2+ [D:tuples-reversal]
     | TNamed of name: string * args: Ty list
     | TVar of name: string
     | TRowVar of name: string * fields: (string * Ty) list
+
+// a kind variable's name [D:list-type]: "d!" is born data (a literal,
+// a `Seq.toList`) and reads as a list until it meets a lazy sequence;
+// "k!" is a parameter's, the caller's to decide; "k!s" is one the
+// binding itself wrote `seq<T>`, which no use inside it may take for a
+// list
+let isKindVar (v: string) : bool = v.StartsWith "k!" || v.StartsWith "d!"
+
+/// the kind a binding's own `seq<T>` was written with: it takes either
+/// kind from a caller, and is never a list inside the binding
+let isWrittenSeq (v: string) : bool = v.StartsWith "k!s"
+
+/// of two kind variables unified, the one whose name says more stays
+let kindRank (v: string) : int =
+    if isWrittenSeq v then 2
+    elif v.StartsWith "d!" then 1
+    else 0
+
+let isDataKind (k: Ty) : bool =
+    match k with
+    | TData -> true
+    | TVar v -> v.StartsWith "d!"
+    | _ -> false
+
+/// every existing `TSeq t` pattern reads a sequence of any kind
+let (|TSeq|_|) (t: Ty) : Ty option =
+    match t with
+    | TSeqK(e, _) -> Some e
+    | _ -> None
+
+/// every existing `TSeq t` construction is a lazy sequence
+let TSeq (element: Ty) : Ty = TSeqK(element, TLazy)
+
+/// the kind variables a type takes in (negative positions): one of
+/// those is the caller's to decide, so it never reads as a list
+let negativeKindVars (ty: Ty) : Set<string> =
+    let rec go (pos: bool) (acc: Set<string>) (t: Ty) : Set<string> =
+        match t with
+        | TFun(a, b) -> go pos (go (not pos) acc a) b
+        | TSeqK(e, TVar v) when not pos -> go pos (Set.add v acc) e
+        | TSeqK(e, _) -> go pos acc e
+        | TTuple ts
+        | TNamed(_, ts) -> ts |> List.fold (go pos) acc
+        | _ -> acc
+
+    go true Set.empty ty
+
+/// structural equality on a sequence type would compare kinds too
+let isSeqOf (element: Ty) (ty: Ty) : bool =
+    match ty with
+    | TSeqK(e, _) -> e = element
+    | _ -> false
+
+/// a builtin's parameters take a sequence of any kind: each lazy one in
+/// a negative position gets its own kind variable; results stay as written
+let kindOpenParams (ty: Ty) : Ty =
+    let mutable n = 0
+
+    let rec go (pos: bool) (t: Ty) : Ty =
+        match t with
+        | TFun(a, b) -> TFun(go (not pos) a, go pos b)
+        | TSeqK(e, TLazy) when not pos ->
+            n <- n + 1
+            TSeqK(go pos e, TVar $"k!p{n}")
+        | TSeqK(e, k) -> TSeqK(go pos e, k)
+        | TTuple ts -> TTuple(List.map (go pos) ts)
+        | TNamed(nm, args) -> TNamed(nm, List.map (go pos) args)
+        | t -> t
+
+    go true ty
 
 /// the type grammar's scalar names [D:type-name-complete]: both parsers
 /// read this table, and completion offers its names
@@ -1017,7 +1094,7 @@ let scalarTypes: Map<string, Ty> =
 /// every built-in name a type position takes: the scalars, `int` and
 /// `seq<…>` (their own grammar arms), and `Map<…>` (a named type)
 let builtinTypeNames: string list =
-    [ "int"; "seq"; "Map" ] @ (Map.keys scalarTypes |> List.ofSeq)
+    [ "int"; "seq"; "list"; "Map" ] @ (Map.keys scalarTypes |> List.ofSeq)
 
 /// the most arrows one function type takes [D:arrow-chain-bound]
 let maxTypeArrows = 256
@@ -1025,6 +1102,15 @@ let maxTypeArrows = 256
 let formatTy (ty: Ty) : string =
     let sb = System.Text.StringBuilder()
     let add (s: string) = sb.Append s |> ignore
+    // a kind reads as its sequence's name [D:list-type]: `list` when it
+    // is data and no caller supplies it
+    let takenIn = negativeKindVars ty
+
+    let reads (kind: Ty) =
+        match kind with
+        | TVar v when takenIn.Contains v -> "seq<"
+        | k when isDataKind k -> "list<"
+        | _ -> "seq<"
 
     let rec go (ty: Ty) : unit =
         match ty with
@@ -1053,6 +1139,9 @@ let formatTy (ty: Ty) : string =
         | TStr -> add "string"
         | TBool -> add "bool"
         | TUnit -> add "unit"
+        // a kind is read through its sequence, never alone
+        | TData
+        | TLazy -> ()
         | TFun(domain, codomain) ->
             (match domain with
              | TFun _ ->
@@ -1063,8 +1152,8 @@ let formatTy (ty: Ty) : string =
 
             add " -> "
             go codomain
-        | TSeq element ->
-            add "seq<"
+        | TSeqK(element, kind) ->
+            add (reads kind)
             go element
             add ">"
         | TTuple elements ->
@@ -1097,6 +1186,21 @@ let formatTy (ty: Ty) : string =
     go ty
     sb.ToString()
 
+/// an anonymous record holds data [D:list-type]: a sequence in its shape
+/// is a list, whichever word wrote it — so one shape is one type, and
+/// `{| xs: seq<int> |}` names the type `{| xs: list<int> |}` does. A
+/// declared generic's argument is that type's business and stays as
+/// written
+let rec anonFieldTy (t: Ty) : Ty =
+    match t with
+    | TSeqK(e, _) -> TSeqK(anonFieldTy e, TData)
+    | TTuple ts -> TTuple(List.map anonFieldTy ts)
+    | TNamed(("Option" | "Result" | "Map") as n, args) -> TNamed(n, List.map anonFieldTy args)
+    | t -> t
+
+let anonFields (fields: (string * Ty) list) : (string * Ty) list =
+    fields |> List.map (fun (n, t) -> n, anonFieldTy t)
+
 /// An anonymous record's canonical name [D:anon-records]: fields
 /// sorted by name, rendered as the type's own spelling. The name is
 /// also the display form, so formatTy and type errors render it with
@@ -1109,7 +1213,7 @@ let anonRecordName (fields: (string * Ty) list) : string =
     let body =
         fields
         |> List.sortBy fst
-        |> List.map (fun (n, t) -> $"{n}: {formatTy t}")
+        |> List.map (fun (n, t) -> $"{n}: {formatTy (anonFieldTy t)}")
         |> String.concat "; "
 
     "{| " + body + " |}"
@@ -1126,7 +1230,8 @@ let anonRecordName (fields: (string * Ty) list) : string =
 let pendingAnonDefs: System.Threading.ThreadLocal<ResizeArray<string * (string * Ty) list>> =
     new System.Threading.ThreadLocal<_>(fun () -> ResizeArray())
 
-let pushAnonDef (name: string) (fields: (string * Ty) list) : unit = pendingAnonDefs.Value.Add(name, fields)
+let pushAnonDef (name: string) (fields: (string * Ty) list) : unit =
+    pendingAnonDefs.Value.Add(name, anonFields fields)
 
 let drainAnonDefs () : (string * (string * Ty) list) list =
     let xs = List.ofSeq pendingAnonDefs.Value
@@ -1178,7 +1283,7 @@ let private signatureParts
         match t with
         | TVar v when v.StartsWith "__" -> TVar "a"
         | TFun(a, b) -> TFun(sanitize a, sanitize b)
-        | TSeq t -> TSeq(sanitize t)
+        | TSeqK(t, k) -> TSeqK(sanitize t, k)
         | TTuple ts -> TTuple(List.map sanitize ts)
         | TNamed(n, args) -> TNamed(n, List.map sanitize args)
         | TRowVar(r, fields) -> TRowVar(r, fields |> List.map (fun (fn, ft) -> fn, sanitize ft))
@@ -1293,7 +1398,7 @@ let normalizeEchoVars (ty: Ty) : Ty =
             // domain first — left-to-right first appearance
             let a' = go a
             TFun(a', go b)
-        | TSeq e -> TSeq(go e)
+        | TSeqK(e, k) -> TSeqK(go e, k)
         | TTuple ts -> TTuple(List.map go ts)
         | TNamed(n, args) -> TNamed(n, List.map go args)
         | TRowVar(r, fields) -> TRowVar(r, fields |> List.map (fun (f, ft) -> f, go ft))
@@ -1355,7 +1460,7 @@ let rec tyVars (ty: Ty) : Set<string> =
     | TVar v -> Set.singleton v
     | TRowVar(r, fields) -> fields |> List.fold (fun acc (_, t) -> acc + tyVars t) (Set.singleton r)
     | TFun(a, b) -> tyVars a + tyVars b
-    | TSeq t -> tyVars t
+    | TSeqK(t, k) -> tyVars t + tyVars k
     | TTuple ts -> ts |> List.fold (fun acc t -> acc + tyVars t) Set.empty
     | TNamed(_, args) -> args |> List.fold (fun acc t -> acc + tyVars t) Set.empty
     | TInt
@@ -1368,7 +1473,9 @@ let rec tyVars (ty: Ty) : Set<string> =
     | TUuid
     | TSize
     | TBytes
-    | TSecret -> Set.empty
+    | TSecret
+    | TData
+    | TLazy -> Set.empty
 
 // The closed class family [D:inferred-type-classes] — fully erased
 // after checking: a constraint never reaches the value domain.
@@ -1414,7 +1521,7 @@ let rec hasTyVar (ty: Ty) : bool =
     | TVar _
     | TRowVar _ -> true
     | TFun(a, b) -> hasTyVar a || hasTyVar b
-    | TSeq t -> hasTyVar t
+    | TSeqK(t, k) -> hasTyVar t || hasTyVar k
     | TTuple ts
     | TNamed(_, ts) -> ts |> List.exists hasTyVar
     | _ -> false

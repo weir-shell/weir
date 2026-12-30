@@ -550,6 +550,13 @@ let private analyzeLinesBare
     // flushed after the fold; modules too [D:reenum-modules]
     let reenumTracker = ReenumTracker()
 
+    // `Seq.toList` on what is already a list [D:list-type]: the same
+    // per-statement feed and post-fold flush
+    let toListTracker = ToListTracker()
+
+    // a list pipeline that no longer stops early [D:list-type]: the same
+    let eagerRunTracker = EagerRunTracker()
+
     // the newTempDir footgun [D:newtempdir-lint]: same per-statement
     // feed / post-fold flush; scripts only (modules cannot pair a
     // newTempDir bind with a delete)
@@ -732,6 +739,8 @@ let private analyzeLinesBare
                 unusedTracker.Feed ll chk
 
                 reenumTracker.Feed ll chk
+                toListTracker.Feed ll chk
+                eagerRunTracker.Feed ll chk
 
                 if not isModule then
                     tempDirTracker.Feed ll chk
@@ -741,6 +750,8 @@ let private analyzeLinesBare
             | Error d ->
                 unusedTracker.Poison()
                 reenumTracker.Poison()
+                toListTracker.Poison()
+                eagerRunTracker.Poison()
                 tempDirTracker.Poison()
                 d.Warnings |> List.iter warn
 
@@ -977,6 +988,37 @@ let private analyzeLinesBare
             EndCol = Some f.REndCol
             Severity = "warning"
             Code = "re-enumeration"
+            Related = []
+            Fix = None
+            Message = f.RMessage
+        })
+
+    // `Seq.toList` on a list [D:list-type] — warning severity
+    (for f in toListTracker.Flush() do
+        diags.Add {
+            File = path
+            Line = f.RLine
+            Col = f.RCol
+            EndLine = Some f.RLine
+            EndCol = Some f.REndCol
+            Severity = "warning"
+            Code = "redundant-tolist"
+            Related = []
+            Fix = None
+            Message = f.RMessage
+        })
+
+    // a list pipeline that no longer stops early [D:list-type] — warning
+    // severity
+    (for f in eagerRunTracker.Flush() do
+        diags.Add {
+            File = path
+            Line = f.RLine
+            Col = f.RCol
+            EndLine = Some f.RLine
+            EndCol = Some f.REndCol
+            Severity = "warning"
+            Code = "list-early-exit"
             Related = []
             Fix = None
             Message = f.RMessage

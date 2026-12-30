@@ -58,7 +58,7 @@ let private displayTy (ty: Ty) : Ty =
         | TFun(a, b) ->
             let a' = go a
             TFun(a', go b)
-        | TSeq e -> TSeq(go e)
+        | TSeqK(e, k) -> TSeqK(go e, k)
         | TTuple ts -> TTuple(List.map go ts)
         | TNamed(n, args) -> TNamed(n, List.map go args)
         | TRowVar(r, fields) -> TRowVar(r, fields |> List.map (fun (f, ft) -> f, go ft))
@@ -1854,7 +1854,7 @@ let private memberTy (pars: string list) (args: Ty list) (ty: Ty) : Ty =
              | Some r -> r
              | None -> t)
         | TFun(a, b) -> TFun(go a, go b)
-        | TSeq e -> TSeq(go e)
+        | TSeqK(e, k) -> TSeqK(go e, k)
         | TTuple ts -> TTuple(List.map go ts)
         | TNamed(n, xs) -> TNamed(n, List.map go xs)
         | TRowVar(r, fields) -> TRowVar(r, fields |> List.map (fun (f, ft) -> f, go ft))

@@ -8,14 +8,14 @@
 let pages =
     [Path.glob "docs/*.md"; Path.glob "docs/reference/*.md"; ["README.md"]]
     |> Seq.collect (fun xs -> xs)
-    |> Seq.freeze
+    |> Seq.toList
 
 // the lines of a page outside its fenced blocks, with their numbers
 let prose path =
     let step (inFence, kept) (n, line) =
         if Str.startsWith "```" (Str.trim line) then (not inFence, kept)
         elif inFence then (inFence, kept)
-        else (inFence, Seq.append kept [(n, line)] |> Seq.freeze)
+        else (inFence, Seq.append kept [(n, line)] |> Seq.toList)
     let (_, kept) = File.read path |> Seq.indexed |> Seq.fold step (false, [])
     kept
 
@@ -33,7 +33,6 @@ let anchorsOf path =
         match line with
         | Regex @"^#{1,6} +(.+?) *$" title -> Some(slug title)
         | _ -> None)
-    |> Seq.freeze
 
 let anchors = pages |> Seq.map (fun p -> (Path.normalize p, anchorsOf p)) |> Map.ofPairs
 
@@ -60,7 +59,6 @@ let dead =
         |> Seq.collect (fun (n, line) ->
             targets line
             |> Seq.choose (fun target -> problem page target |> Option.map (fun why -> $"{page}:{n + 1}: {target}: {why}"))))
-    |> Seq.freeze
 
 dead |> Seq.iter printerr
 if not (Seq.isEmpty dead) then fail $"{Seq.length dead} link(s) in the docs go nowhere"

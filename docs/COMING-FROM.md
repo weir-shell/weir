@@ -82,7 +82,7 @@ print "unreached"
 
 - Glob expansion in commands. `Path.glob "src/**/*.c"` is a function
   that returns a seq. To pass the matches as arguments, splat them:
-  `git add $@(Path.glob "*.txt" |> Seq.freeze)`. (`~` does expand.)
+  `git add $@(Path.glob "*.txt" |> Seq.toList)`. (`~` does expand.)
 - Redirects other than standard output to a file. `cmd > out.txt`
   and `cmd >> out.txt` work as in a shell, at the end of the line,
   and the bytes land as the program wrote them. There is no `2>`,
@@ -201,7 +201,7 @@ echo $nope
   nothing rewrites your command lines. In the REPL, `#alias k = kubectl`
   gives you a command alias.
 - Globs expanding in argv. `Path.glob` is a function; splat a batch
-  with `git add $@(Path.glob "*.txt" |> Seq.freeze)`.
+  with `git add $@(Path.glob "*.txt" |> Seq.toList)`.
 
 ## Coming from F#
 
@@ -226,7 +226,9 @@ widening.
 | `.fsi` / `.mli` signature files | none: `pub let f (n: int) : int = …` exports a member and states its type |
 | `\| MyMod.Case v ->` qualified cases in patterns | the same (`\| X.Case v ->`, where `X` is the import's name), or bare: `\| Case v ->` |
 | `$@"…"` / `$$"""…"""` | only `$"""…{hole}…"""`; a literal brace in `$"…"` is `{{` |
-| `[\| 1; 2 \|]` arrays, `list` | one sequence type, `seq<'a>`; `[1; 2]` literals are eager |
+| `[\| 1; 2 \|]` arrays | no arrays: `[1; 2]` is a `list<int>` |
+| `List.map`, `List.filter` | one module, `Seq`, for `list<'a>` and `seq<'a>`; it keeps the kind, so `Seq.map` over a list gives a list |
+| `Seq.toList`, `List.toSeq` | `Seq.toList` and `Seq.ofList` |
 | `{\| ip = "x" \|}` anonymous records | the same syntax and types, with a few limits (below) |
 | `(+)` and `(>) 10` | `(+)` works (`Seq.reduce (+)`), but partially applied operators don't; write the lambda. `(==) v` and `(<>) v` are the exception |
 
@@ -311,7 +313,7 @@ print word
 
 The first thing to know: weir does carry structured values through
 pipelines. `ls` yields typed rows, `from json T` gives a record of a
-shape you declared (`from jsonl T` gives a stream of them), and
+shape you declared (`from jsonl T` gives one per line), and
 `_.name` reads a field of the piped value. It works on any record that
 has the field, which is what you'd expect from `Where-Object`, and not
 what you'd expect from a statically typed language.

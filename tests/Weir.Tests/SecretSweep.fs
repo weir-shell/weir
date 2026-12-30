@@ -282,7 +282,7 @@ let private csvReads: string list =
     ]
 
     docs
-    |> List.map (fun d -> $"{lines d} |> from csv Row |> Seq.freeze |> try result |> said")
+    |> List.map (fun d -> $"{lines d} |> from csv Row |> Seq.toList |> try result |> said")
 
 let private sweep (label: string) (keyed: string) (reads: string list) =
     withTempDir "weir-secret-sweep" (fun td ->
@@ -331,7 +331,8 @@ let secretSweepTests =
         test "from json under a seq and a Map at the top" {
             sweep "json tops" "Map<string, Inner>" [
                 for t in trees do
-                    yield $"{lines [ json (JA [ good; t ]) ]} |> from json seq<Doc> |> Seq.freeze |> try result |> said"
+                    yield
+                        $"{lines [ json (JA [ good; t ]) ]} |> from json list<Doc> |> Seq.toList |> try result |> said"
 
                     yield $"{lines [ json (JO [ byId, t ]) ]} |> from json Map<string, Doc> |> try result |> said"
             ]
@@ -339,9 +340,9 @@ let secretSweepTests =
         test "from jsonl" {
             sweep "jsonl" "Map<string, Inner>" [
                 for t in trees do
-                    yield $"{lines [ json good; json t ]} |> from jsonl Doc |> Seq.freeze |> try result |> said"
+                    yield $"{lines [ json good; json t ]} |> from jsonl Doc |> Seq.toList |> try result |> said"
                 for t in torn (json good) do
-                    yield $"{lines [ t ]} |> from jsonl Doc |> Seq.freeze |> try result |> said"
+                    yield $"{lines [ t ]} |> from jsonl Doc |> Seq.toList |> try result |> said"
             ]
         }
         test "from yaml, strings quoted and plain" {

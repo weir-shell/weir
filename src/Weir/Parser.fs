@@ -2844,16 +2844,29 @@ let private fromExpr =
             // or builtin type, never a record [D:adapter-slot-teach]:
             // recognized whole first, so the fatal fires outside the
             // slot's attempt, as the #infer spelling's does
+            // a decoded array is a list [D:list-type]: the slot says so
+            <|> (attempt (
+                     identSpanned
+                     >>= fun (w, wspan) ->
+                         if w = "seq" then
+                             str_ws "<" >>% wspan
+                         else
+                             ifail "not the seq< > spelling"
+                 )
+                 >>= fun wspan ->
+                     failFatallyAtCol
+                         wspan.Start.Col
+                         "an array in the slot is written list<Name> — a decoded array is a list, in memory: `from json list<Pod>`")
             <|> (attempt (
                      (identSpanned
                       >>= fun (w, wspan) ->
-                          if w = "seq" then
+                          if w = "list" then
                               str_ws "<" >>. identSpanned
                               >>= fun (inner, ispan) ->
                                   if Char.IsLower inner[0] then
-                                      preturn (ispan, $"'{inner}' inside seq< >")
+                                      preturn (ispan, $"'{inner}' inside list< >")
                                   else
-                                      ifail "a record name inside seq< >"
+                                      ifail "a record name inside list< >"
                           elif Char.IsLower w[0] && w <> "stream" then
                               preturn (wspan, $"'{w}'")
                           else
@@ -2862,7 +2875,7 @@ let private fromExpr =
                  >>= fun (sp, what) ->
                      failFatallyAtCol
                          sp.Start.Col
-                         $"{what} is not a declared record name — the adapter slot takes one: declare a record that holds the data (type Doc = {{ items: seq<int> }}) and write its name, or seq<Name> for a list of records")
+                         $"{what} is not a declared record name — the adapter slot takes one: declare a record that holds the data (type Doc = {{ items: list<int> }}) and write its name, or list<Name> for a list of records")
             <|> attempt (
                 identSpanned
                 >>= fun (w, _) ->
@@ -2878,7 +2891,7 @@ let private fromExpr =
                             (str_ws ">")
                             (slotTy .>> str_ws "," .>>. ((anonShape |>> FromAnon) <|> (slotTy |>> FromTy)))
                         |>> fun (k, sh) -> FromMap(k, sh), false
-                    elif w = "seq" then
+                    elif w = "list" then
                         between
                             (str_ws "<")
                             (str_ws ">")
@@ -2888,7 +2901,7 @@ let private fromExpr =
                                       if Char.IsUpper inner[0] then
                                           adapterName inner >>= slotName
                                       else
-                                          fail "a record name inside seq< >"))
+                                          fail "a record name inside list< >"))
                         |>> fun sh -> sh, true
                     elif Char.IsUpper w[0] then
                         adapterName w >>= slotName |>> fun sh -> sh, false
@@ -3788,7 +3801,7 @@ let private loopExprBody (kw: string) (iterKey: string) =
                     mk (EPipe(source, mk (EApp(iter, mk (ELambdaPat(binder, body))))))
 
 // [for p in xs -> e] [D:for-do]: F#'s list comprehension, desugared to
-// `xs |> Seq.map (fun p -> e) |> Seq.freeze` -- Seq.freeze keeps the list
+// `xs |> Seq.map (fun p -> e) |> Seq.toList` -- Seq.toList keeps the list
 // literal's eagerness contract. The desugar bypasses EList entirely, so
 // list-literal inference (the empty-list fresh var, element unification)
 // is untouched -- same path as the statement form.
@@ -3813,14 +3826,14 @@ comprehensionLitRef.Value <-
         let mk k = { Kind = k; Span = span }
 
         let field name =
-            mk (EVar(if name = "map" then "|seqMap" else "|seqFreeze"))
+            mk (EVar(if name = "map" then "|seqMap" else "|seqToList"))
 
         // the pipe shape [D:for-binder] — the comprehension's twin of the
         // statement form's fix: source first, so the binder types
         let mapped =
             mk (EPipe(source, mk (EApp(field "map", mk (ELambdaPat(binder, elem))))))
 
-        mk (EApp(field "freeze", mapped)))
+        mk (EApp(field "toList", mapped)))
     .>> ws
 
 // ---- the yaml district [D:yaml-district] ---------------------------------
@@ -5926,6 +5939,8 @@ tySynRef.Value <-
                         | None -> preturn TInt)
                 | w when scalarTypes.ContainsKey w -> ws >>% scalarTypes[w]
                 | "seq" -> ws >>. between (str_ws "<") (str_ws ">") tySyn |>> TSeq
+                // a list is in memory [D:list-type]
+                | "list" -> ws >>. between (str_ws "<") (str_ws ">") tySyn |>> (fun t -> TSeqK(t, TData))
                 | w when keywords.Contains w -> fail (keywordMsg w)
                 | w ->
                     // a qualified type name (`M.Spec`) names module M's
@@ -6167,7 +6182,7 @@ let private typeNameDecl: Parser<string, unit> =
         | Some w when
             not (keywords.Contains w)
             && not (Char.IsUpper w[0])
-            && not (List.contains w [ "int"; "float"; "string"; "bool"; "unit"; "seq" ])
+            && not (List.contains w [ "int"; "float"; "string"; "bool"; "unit"; "seq"; "list" ])
             ->
             failFatally "type names must start with an uppercase letter"
         | _ -> ident

@@ -9,7 +9,8 @@
 
 You always name the format. `from json T` reads one document, however
 many lines it spans. `from jsonl T` reads one document per line
-(skipping blank lines) and yields `seq<T>`.
+(skipping blank lines) and keeps the kind of its lines: a list of lines
+gives a `list<T>`, a seq a `seq<T>`.
 
 ```weir
 type Peer = { host: string; port: int }
@@ -25,7 +26,8 @@ Writing mirrors reading:
 
 - `to json` writes one minified document. A record is an object, a seq
   an array, built in memory (one line can't be streamed).
-- `to jsonl` writes one document per element, lazily.
+- `to jsonl` writes one document per element, keeping the kind: a
+  list of records gives a list of lines, a seq stays lazy.
 
 Strings escape only what JSON requires (`"`, `\`, control characters).
 `<`, `&`, `'` and non-ASCII are written as-is; characters beyond the
@@ -61,7 +63,7 @@ A field is one of:
 The rule applies recursively. A self-referential record is a check
 error naming the cycle.
 
-- A top-level JSON array is spelled in the type: `from json seq<Peer>`.
+- A top-level JSON array is spelled in the type: `from json list<Peer>`.
 - `float` fields accept integer-looking numbers (JSON has one number
   type).
 - A missing or `null` array, mapping or `Map` field reads as empty,
@@ -86,7 +88,7 @@ A **tagged union** reads documents whose shape depends on one field.
 - The tag value is the case name; `[<Wire "v1">]` on a case overrides
   it.
 - Works in JSON and YAML, top level or nested: `from jsonl KDoc` reads
-  mixed NDJSON, `from json seq<KDoc>` a mixed array.
+  mixed NDJSON, `from json list<KDoc>` a mixed array.
 - One `[<Other>]` case (`of string`, or no payload) catches unknown
   tags instead of raising. Without it, an unknown tag is an error.
 - A document with no tag field is always an error: it's malformed, not
@@ -226,7 +228,7 @@ the document wrote plain is written back plain, so an untouched round
 trip keeps `200:`, `true:`, `null:` and `0644:`. A key built in weir is
 quoted by the same rule as a value.
 
-Each form reads back with its reader: `to yaml |> from yaml seq<T>`,
+Each form reads back with its reader: `to yaml |> from yaml list<T>`,
 `to yaml stream |> from yaml stream T`.
 
 In a `yaml` block the marker sits on the binding line (`let d = yaml`;
@@ -402,7 +404,7 @@ Elements nested more than 500 deep are an error, as in YAML.
 
 `from table T` reads the aligned column output `kubectl` and `docker`
 print — one header row, then aligned data rows — into row records,
-yielding `seq<T>`.
+yielding `list<T>`.
 
 The first non-blank line is the header. Columns are cut at the
 *header positions*, not at whitespace, so a value with spaces
@@ -453,12 +455,12 @@ in first position, is dropped; kubectl and docker output is unaffected.
 `#infer <src> |> from table as Pod` (or `sample |> Table.inferShape`)
 drafts the row record from a real sample: each column's type, `Option`
 where a column has empty or `<none>` cells, and a note that the value
-reads as `seq<Pod>`.
+reads as `list<Pod>`.
 
 ## CSV
 
 `from csv T` reads comma-separated values into row records, yielding
-`seq<T>`; `to csv` writes a sequence of records back. The format is
+`list<T>`; `to csv` writes a sequence of records back. The format is
 RFC 4180 with a comma as the only separator.
 
 ```weir
@@ -638,7 +640,7 @@ field path.
 
 This holds for record fields, seq elements, `Option` fields, `Map`
 values, anonymous shapes and the whole document (`from json Email`,
-`from json seq<Email>`), in `json`, `jsonl`, `yaml` (which also names
+`from json list<Email>`), in `json`, `jsonl`, `yaml` (which also names
 the line), `toml` and `csv` (a cell, naming the line and the column).
 `to json`/`to yaml`/`to csv` write the payload.
 

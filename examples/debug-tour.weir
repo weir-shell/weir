@@ -44,7 +44,7 @@ let lines = git --version
 let count = lines |> Seq.length
 
 // With BP 2 still set, this line stops in `cost` three more times:
-// reading a lazy seq again computes it again. `|> Seq.freeze` at the
+// reading a lazy seq again computes it again. `|> Seq.toList` at the
 // end of the `costs` line would compute it once.
 let grand = costs |> Seq.map (fun (_, c) -> c) |> Seq.sum
 print $"{count} line from git, grand total {grand}"

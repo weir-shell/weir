@@ -274,9 +274,13 @@ let indexDesugar (target: Expr) (idx: Expr) (endPos: Pos) : Expr =
 let fromEndIndexDesugar (target: Expr) (idx: Expr) (endPos: Pos) : Expr =
     itemDesugar "|seqItemFromEnd" target idx endPos
 
-// [a..s..b] is pure sugar for Seq.range a s b; [a; b; c] stays an eager list.
+// [a..s..b] is a list, as every bracket form is [D:list-type] — one that
+// is not stored (Eval.ListView). `Seq.range a s b` is the lazy spelling.
 let rangeExpr (span: Span) (start: Expr) (step: Expr) (stop: Expr) : Expr =
-    let rangeFn = { Kind = EVar "|seqRange"; Span = span }
+    let rangeFn = {
+        Kind = EVar "|listRange"
+        Span = span
+    }
 
     let app f a = { Kind = EApp(f, a); Span = span }
     app (app (app rangeFn start) step) stop

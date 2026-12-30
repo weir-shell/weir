@@ -519,6 +519,31 @@ and Env = Map<string, Value>
 /// the bindings an expression sees: the top level's map, and over it one
 /// cell per name a function body, a `let` or a pattern binds — a bind is
 /// one cell, a read walks the cells before it asks the map
+/// a list that is not stored [D:list-type]: finite, pure, the same on
+/// each read — a list by every measure that matters — but held as what
+/// makes it. A bracket range is its three numbers, so `[1..1000000000]`
+/// costs nothing until something walks it; two lists appended are the two
+/// lists, so a fold that appends as it goes stays linear. `Seq.toList`
+/// makes the array.
+and [<Sealed>] ListView(items: seq<Value>) =
+    member _.Items = items
+
+    /// what a list is at run time: a sequence in memory — an F# list (a
+    /// literal), a collection (an array, mostly) — or one of these
+    static member InMemory(items: seq<Value>) : bool =
+        match items with
+        | :? (Value list)
+        | :? ListView
+        | :? System.Collections.Generic.ICollection<Value> -> true
+        | _ -> false
+
+    interface System.Collections.Generic.IEnumerable<Value> with
+        member _.GetEnumerator() : System.Collections.Generic.IEnumerator<Value> = items.GetEnumerator()
+
+    interface System.Collections.IEnumerable with
+        member _.GetEnumerator() : System.Collections.IEnumerator =
+            (items :> System.Collections.IEnumerable).GetEnumerator()
+
 and [<Sealed; AllowNullLiteral>] Scope private (name: string, value: Value, next: Scope, top: Env) =
     static member Root(top: Env) : Scope =
         Scope(null, Unchecked.defaultof<Value>, null, top)
@@ -660,6 +685,7 @@ module Monitor =
     let private head (ty: Ty) : string =
         match ty with
         | TFun _ -> "fun"
+        | TSeqK(_, k) when isDataKind k -> "list"
         | TSeq _ -> "seq"
         | TTuple es -> $"tuple{es.Length}"
         | TNamed(n, _) -> n
@@ -699,7 +725,10 @@ module Monitor =
             | TUuid, VUuid _
             | TSize, VSize _
             | TBytes, VBytes _
-            | TSecret, VSecret _
+            | TSecret, VSecret _ -> Fits
+            // a list is in memory [D:list-type]: a lazy sequence under a
+            // list's type is a value that does not fit its node
+            | TSeqK(_, k), VSeq items when isDataKind k && not (ListView.InMemory items) -> Bad "a lazy seq"
             | TSeq _, VSeq _
             | TFun _, (VClosure _ | VClosurePat _ | VBuiltin _)
             | TNamed("Map", _), VMap _
@@ -804,7 +833,13 @@ module Monitor =
     // cannot see `==` on a float, which answers a well-typed bool
     let rec private eqOffender (v: Value) : string option =
         match v with
-        | VSeq _
+        // a list compares, element by element [D:list-type]; a sequence
+        // that is not in memory has no business under `==`
+        | VSeq items ->
+            if ListView.InMemory items then
+                items |> Seq.tryPick eqOffender
+            else
+                Some "a lazy seq"
         | VMap _
         | VClosure _
         | VClosurePat _
@@ -893,6 +928,7 @@ module Monitor =
                 | TSeq elem, VSeq items ->
                     match box items with
                     | :? (Value list) as l -> probeFrozen te elem l
+                    | :? (Value[]) as a when a.Length <= 4096 -> probeFrozen te elem (List.ofArray a)
                     | _ -> ()
                 | _ -> ()
             with _ ->
@@ -2371,7 +2407,7 @@ let procTailLine (h: ProcHandle) : string =
 
 // the echo rule [D:echo-rule]: a forced seq echoes in full (the user
 // forced it; the ceiling is their own scrollback); an unforced one
-// shows the first N and names Seq.freeze — the lever that works and
+// shows the first N and names Seq.toList — the lever that works and
 // renders identically. Forced-ness is the materialized-collection
 // probe; the REPL's map-key completion peeks through the same probe,
 // so echo and completion agree about what "forced" means
@@ -2385,7 +2421,7 @@ let forcedItems (items: seq<Value>) : Value list option =
 /// the footer names the cap in effect [D:echo-cap] — a hardcoded
 /// count beside a configurable cap could misstate it
 let unforcedHint (cap: int) =
-    $"first {cap} of an unforced seq — Seq.freeze to echo everything"
+    $"first {cap} shown — Seq.toList to echo everything"
 
 // the -e echo cap [D:echo-cap-100]: the REPL's default (100) — one cap
 // everywhere, so `-e` echoes as the REPL does and `#echo` tells the truth
@@ -3014,6 +3050,15 @@ let orderCompare (name: string) (a: Value) (b: Value) : int =
                         | _ -> unreachable $"'{name}': case '{c1}' both carries and does not carry a payload"
                 // a tuple part by part, left to right [D:tuple-ord]
                 | VTuple xs, VTuple ys -> List.zip xs ys |> List.rev |> List.iter pending.Push
+                // a list element by element, the shorter first [D:list-type]:
+                // the lengths go on first, so they decide only a tie
+                | VSeq xs, VSeq ys ->
+                    let xs = Seq.toArray xs
+                    let ys = Seq.toArray ys
+                    pending.Push(VInt(int64 xs.Length), VInt(int64 ys.Length))
+
+                    for i in min xs.Length ys.Length - 1 .. -1 .. 0 do
+                        pending.Push(xs[i], ys[i])
                 | v, _ -> unreachable $"the checker rejects '{name}' keys of {formatValue v}"
 
         result
@@ -3144,10 +3189,10 @@ and private binOpTable (op: string) (l: Value) (r: Value) : Value =
     // an ordered record or union compares by its `[<Ord n>]` key
     // [D:derived-ord]; string, bool and Option by the sort's own order
     // [D:ord-scalar-operators]
-    | ">", ((VRecord _ | VUnion _ | VStr _ | VBool _ | VTuple _) as a), b -> VBool(orderCompare op a b > 0)
-    | "<", ((VRecord _ | VUnion _ | VStr _ | VBool _ | VTuple _) as a), b -> VBool(orderCompare op a b < 0)
-    | ">=", ((VRecord _ | VUnion _ | VStr _ | VBool _ | VTuple _) as a), b -> VBool(orderCompare op a b >= 0)
-    | "<=", ((VRecord _ | VUnion _ | VStr _ | VBool _ | VTuple _) as a), b -> VBool(orderCompare op a b <= 0)
+    | ">", ((VRecord _ | VUnion _ | VStr _ | VBool _ | VTuple _ | VSeq _) as a), b -> VBool(orderCompare op a b > 0)
+    | "<", ((VRecord _ | VUnion _ | VStr _ | VBool _ | VTuple _ | VSeq _) as a), b -> VBool(orderCompare op a b < 0)
+    | ">=", ((VRecord _ | VUnion _ | VStr _ | VBool _ | VTuple _ | VSeq _) as a), b -> VBool(orderCompare op a b >= 0)
+    | "<=", ((VRecord _ | VUnion _ | VStr _ | VBool _ | VTuple _ | VSeq _) as a), b -> VBool(orderCompare op a b <= 0)
     | "==", a, b ->
 #if WEIR_MONITOR
         Monitor.eqCheck op a b
@@ -4878,7 +4923,7 @@ let rec private yamlConvertWith (d: Dialect) (shape: Yaml.Shape) (node: Yaml.Nod
 
                 match get wire, fshape with
                 | None, Yaml.SOpt _ -> fname, VUnion("None", None)
-                | None, (Yaml.SSeq _ | Yaml.SPairs _) -> fname, VSeq Seq.empty
+                | None, (Yaml.SSeq _ | Yaml.SPairs _) -> fname, VSeq []
                 | None, Yaml.SMap _ -> fname, VMap Map.empty
                 | None, _ ->
                     yamlRefuseBare
@@ -4935,7 +4980,7 @@ let rec private yamlConvertWith (d: Dialect) (shape: Yaml.Shape) (node: Yaml.Nod
         )
     // a null where a seq/mapping sits is the empty collection (the
     // yaml idiom: `ports:` with nothing below)
-    | Yaml.SSeq _, Yaml.NNull _ -> VSeq Seq.empty
+    | Yaml.SSeq _, Yaml.NNull _ -> VSeq []
     | Yaml.SPairs inner, Yaml.NMap(entries, _) ->
         VSeq(
             entries
@@ -4943,10 +4988,10 @@ let rec private yamlConvertWith (d: Dialect) (shape: Yaml.Shape) (node: Yaml.Nod
                 VTuple [ VStr k; yamlUnderAs $"[\"{k}\"]" "[…]" (fun () -> yamlConvert inner v) ])
             |> List.toSeq
         )
-    | Yaml.SPairs _, Yaml.NNull _ -> VSeq Seq.empty
+    | Yaml.SPairs _, Yaml.NNull _ -> VSeq []
     // JSON's empty array reads as the empty mapping
     // [D:json-empty-mapping]
-    | Yaml.SPairs _, Yaml.NSeq([], _) when d.Json -> VSeq Seq.empty
+    | Yaml.SPairs _, Yaml.NSeq([], _) when d.Json -> VSeq []
     // the ID-keyed object [D:map-string]
     | Yaml.SMap inner, Yaml.NMap(entries, _) ->
         entries
@@ -5064,9 +5109,9 @@ and private yamlFromRaw (shape: Yaml.Shape) (stream: bool) : Value =
                 match shape, doc with
                 | Yaml.SSeq _, Yaml.NMap _ ->
                     failwith
-                        "from yaml: expected a sequence at the top level (the declared type is seq<…>); got a mapping — write from yaml T"
+                        "from yaml: expected a sequence at the top level (the declared type is list<…>); got a mapping — write from yaml T"
                 | Yaml.SRec(n, _), Yaml.NSeq _ ->
-                    failwith $"from yaml: the top level is a sequence, not a mapping — declare seq<{n}> to read it"
+                    failwith $"from yaml: the top level is a sequence, not a mapping — declare list<{n}> to read it"
                 | _ -> yamlLocated "from yaml" (fun () -> yamlConvert shape doc)
             | Ok docs ->
                 // the one-document spelling stays one-document
@@ -5342,7 +5387,7 @@ let private jsonBind
         | Yaml.NMap _ -> ()
         | Yaml.NSeq _ when rows ->
             refuse
-                $"{who}: the top level is a JSON array, but the declared type is Map<string, {topName}> — declare seq<{topName}> to read an array, in: {shown}"
+                $"{who}: the top level is a JSON array, but the declared type is Map<string, {topName}> — declare list<{topName}> to read an array, in: {shown}"
         | _ ->
             refuse
                 $"{who}: the top level is a JSON {kind}, but the declared type is Map<string, {topName}>, in: {shown}"
@@ -5351,8 +5396,8 @@ let private jsonBind
         | Yaml.NSeq _ -> ()
         | Yaml.NMap _ when rows ->
             refuse
-                $"{who}: expected an array (the declared type is seq<{topName}>); got an object — write from json {topName}, in: {shown}"
-        | _ -> refuse $"{who}: the top level is a JSON {kind}, but the declared type is seq<{topName}>, in: {shown}"
+                $"{who}: expected an array (the declared type is list<{topName}>); got an object — write from json {topName}, in: {shown}"
+        | _ -> refuse $"{who}: the top level is a JSON {kind}, but the declared type is list<{topName}>, in: {shown}"
     elif rows then
         match root with
         | Yaml.NMap _ -> ()
@@ -5360,7 +5405,7 @@ let private jsonBind
         // at it
         | Yaml.NSeq _ when who = "from json" ->
             refuse
-                $"{who}: the top level is a JSON array, not an object — declare seq<{topName}> to read it, in: {shown}"
+                $"{who}: the top level is a JSON array, not an object — declare list<{topName}> to read it, in: {shown}"
         | _ ->
             let contract =
                 if who = "from json" then
@@ -5820,7 +5865,7 @@ let rec private tryBind (p: Pattern) (v: Value) : (string * Value) list option =
         (match items |> Seq.truncate 1 |> List.ofSeq with
          | [ first ] ->
              tryBind h first
-             |> Option.bind (fun hb -> tryBind t (VSeq(items |> Seq.skip 1)) |> Option.map (fun tb -> hb @ tb))
+             |> Option.bind (fun hb -> tryBind t (VSeq(restOf items)) |> Option.map (fun tb -> hb @ tb))
          | _ -> None)
     | PSeqList ps, VSeq items ->
         let probe = items |> Seq.truncate (List.length ps + 1) |> List.ofSeq
@@ -5830,6 +5875,17 @@ let rec private tryBind (p: Pattern) (v: Value) : (string * Value) list option =
         else
             bindAll (List.zip ps probe)
     | (PSeqNil | PCons _ | PSeqList _), v -> unreachable $"the checker rejects seq patterns on {formatValue v}"
+
+// the rest of a list is a list [D:list-type]: the tail of one in memory
+// is a view of it, never a pull
+and private restOf (items: seq<Value>) : seq<Value> =
+    match items with
+    | :? (Value list) as l -> List.tail l :> seq<Value>
+    | :? (Value[]) as a -> System.ArraySegment<Value>(a, 1, a.Length - 1) :> seq<Value>
+    | :? System.ArraySegment<Value> as s -> s.Slice 1 :> seq<Value>
+    | :? ListView as v -> ListView(Seq.skip 1 v.Items) :> seq<Value>
+    | :? System.Collections.Generic.ICollection<Value> -> Seq.skip 1 items |> Seq.toArray :> seq<Value>
+    | _ -> Seq.skip 1 items
 
 and private bindAll (pairs: (Pattern * Value) list) : (string * Value) list option =
     (Some [], pairs)
@@ -8605,7 +8661,7 @@ and private evalNode (env: Scope) (te: TypedExpr) : Value =
                     let b = absHi arr.Length
 
                     if a > b then
-                        VSeq Seq.empty
+                        VSeq []
                     else
                         VSeq(Array.sub arr (int a) (int (b - a + 1L)))
                 else
@@ -8614,9 +8670,9 @@ and private evalNode (env: Scope) (te: TypedExpr) : Value =
                     let a = max 0L (Option.defaultValue 0L loV)
 
                     match hiV with
-                    | Some b when a > b -> VSeq Seq.empty
+                    | Some b when a > b -> VSeq []
                     | _ ->
-                        VSeq(
+                        let sliced =
                             seq {
                                 use e = items.GetEnumerator()
                                 let mutable i = 0L
@@ -8630,7 +8686,13 @@ and private evalNode (env: Scope) (te: TypedExpr) : Value =
 
                                     i <- i + 1L
                             }
-                        )
+
+                        // a slice keeps the kind [D:list-type]: of a list
+                        // it is a list — not stored when the list is not
+                        match items with
+                        | :? ListView -> VSeq(ListView sliced)
+                        | _ when ListView.InMemory items -> VSeq(Seq.toArray sliced)
+                        | _ -> VSeq sliced
             | v -> unreachable $"the checker guarantees a sequence slice target; got {formatValue v}"
     | TEBinOp("&&", l, r) -> armAnd (fun e t -> evalIn e t) env l r
     | TEBinOp("||", l, r) -> armOr (fun e t -> evalIn e t) env l r
@@ -8668,8 +8730,20 @@ and private evalNode (env: Scope) (te: TypedExpr) : Value =
     | TECmd(head, args, cenvO) -> commandLines false env te head args cenvO
     | TEInterp parts ->
         armInterp (fun e t -> evalIn e t) (fun sb str -> interpAppend sb str) (fun v -> interpPiece v) env parts
-    | TEFrom(fmt, top, _, _, seqOf, mapOf, Some shape) -> jsonFromImpl fmt seqOf mapOf top shape
-    | TEFrom(fmt, top, defs, udefs, seqOf, mapOf, None) -> fromAdapter fmt seqOf mapOf top defs udefs
+    // the row adapters and the kind [D:list-type]: jsonl is a document
+    // per line and keeps the kind; csv and table read their whole input
+    // at the call, so their rows are a list
+    | TEFrom(fmt, top, _, _, seqOf, mapOf, Some shape) ->
+        let read = jsonFromImpl fmt seqOf mapOf top shape
+        if fmt = "jsonl" then keepingKind read else read
+    | TEFrom(fmt, top, defs, udefs, seqOf, mapOf, None) ->
+        let read = fromAdapter fmt seqOf mapOf top defs udefs
+
+        match fmt with
+        | "csv"
+        | "table" -> VBuiltin(fun v -> inMemoryNow (apply read v))
+        | "jsonl" -> keepingKind read
+        | _ -> read
     | TEFromYaml(_, shape, stream) -> yamlFromImpl shape stream
     | TEFromToml(_, shape) -> tomlFromImpl shape
     | TEFromNode(_, shape) -> nodeFromImpl shape
@@ -8686,21 +8760,26 @@ and private evalNode (env: Scope) (te: TypedExpr) : Value =
         // coded fields become plain values first [D:wire-codecs]
         let render = yamlToImpl renames unions stream guide
         drainsWhole (VBuiltin(fun v -> apply render (encodeTree "yaml" codecs v)))
+    // the row writers keep the kind too [D:list-type]
     | TETo("jsonl", renames, codecs, unions, _, guide) ->
-        VBuiltin(fun v ->
-            match v with
-            | VSeq items ->
-                VSeq(
-                    items
-                    |> Seq.map (encodeTree "jsonl" codecs >> jsonLine renames unions guide >> VStr)
-                )
-            | v -> unreachable $"the checker rejects 'to jsonl' on {formatValue v}")
+        keepingKind (
+            VBuiltin(fun v ->
+                match v with
+                | VSeq items ->
+                    VSeq(
+                        items
+                        |> Seq.map (encodeTree "jsonl" codecs >> jsonLine renames unions guide >> VStr)
+                    )
+                | v -> unreachable $"the checker rejects 'to jsonl' on {formatValue v}")
+        )
     | TETo("csv", renames, codecs, unions, _, _) ->
-        // a header and a record per element [D:csv-adapter], lazily
-        VBuiltin(fun v ->
-            match v with
-            | VSeq rows -> VSeq(csvLines renames codecs unions rows)
-            | v -> unreachable $"the checker rejects 'to csv' on {formatValue v}")
+        // a header and a record per element [D:csv-adapter]
+        keepingKind (
+            VBuiltin(fun v ->
+                match v with
+                | VSeq rows -> VSeq(csvLines renames codecs unions rows)
+                | v -> unreachable $"the checker rejects 'to csv' on {formatValue v}")
+        )
     | TETo(fmt, renames, codecs, unions, _, guide) ->
         // one document [D:to-jsonl] — the whole value through the same
         // renderer, once; an array document forces its seq (one line
@@ -9201,8 +9280,27 @@ and private matchView (arms: (Weir.Ast.Pattern * TypedExpr option * TypedExpr) l
         | _ -> false
 
     match v0 with
-    | VSeq items when arms |> List.exists (fun (p, _, _) -> hasSeqPat p) -> VSeq(Seq.cache items)
+    | VSeq items when arms |> List.exists (fun (p, _, _) -> hasSeqPat p) ->
+        // a list is read as it is [D:list-type]: nothing to cache, and
+        // the rest a cons arm binds stays a list
+        if ListView.InMemory items then
+            v0
+        else
+            VSeq(Seq.cache items)
     | _ -> v0
+
+// a sequence result held in memory [D:list-type]
+and private inMemoryNow (v: Value) : Value =
+    match v with
+    | VSeq out when not (ListView.InMemory out) -> VSeq(Seq.toArray out)
+    | v -> v
+
+// a row adapter keeps the kind: given a list it reads every row now
+and private keepingKind (f: Value) : Value =
+    VBuiltin(fun v ->
+        match v with
+        | VSeq input when ListView.InMemory input -> inMemoryNow (apply f v)
+        | v -> apply f v)
 
 and apply (fn: Value) (arg: Value) : Value =
     match fn with
@@ -11016,7 +11114,7 @@ let inheritsStdout (te: Check.TypedExpr) : bool =
     match te.Kind with
     | Check.TECmd _
     // a statement chain's tail inherits too [D:armed-inherit]
-    | Check.TEPipe(_, { Kind = Check.TECmd _ }) -> not System.Console.IsOutputRedirected && te.Ty = TSeq TStr
+    | Check.TEPipe(_, { Kind = Check.TECmd _ }) -> not System.Console.IsOutputRedirected && isSeqOf TStr te.Ty
     | _ -> false
 
 let inheritCommandStatement (env: Env) (te: Check.TypedExpr) : unit =

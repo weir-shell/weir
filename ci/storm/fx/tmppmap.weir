@@ -1,5 +1,5 @@
 // within tmp + pmap arms writing into the dir, each arm with always; outer always
-let a = Self.args |> Seq.freeze
+let a = Self.args
 let log = a[0]
 let tag = a[1]
 let ev s = File.append log [s]

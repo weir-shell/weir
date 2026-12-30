@@ -171,7 +171,7 @@ print tree[..6]
 seq goes on the right of `in`, a pattern on the left. The body
 streams output and raises errors as each iteration runs. It is the
 same as `Seq.iter`; to transform values, use pipelines. The
-comprehension form `[for … -> …]` builds a seq:
+comprehension form `[for … -> …]` builds a list:
 
 ```weir
 for greeting in ["hello"; "again"] do

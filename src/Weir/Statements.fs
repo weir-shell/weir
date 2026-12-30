@@ -165,6 +165,10 @@ and LoadedModule = {
     // the module's own test file refuses the module at it
     // [D:test-sees-private]
     DeadPrivate: (int * int * string) option
+    // the members whose bodies reach no effect: a check-only run keeps no
+    // body to judge them from [D:check-drops-bodies], and the early-stop
+    // advisory stays quiet over a pure helper [D:list-type]
+    PureMembers: Set<string>
 }
 
 // a module's unexported part [D:test-sees-private]: its unsigned members
@@ -204,7 +208,7 @@ and ImportLoader = string -> Span -> string option -> Result<LoadedModule, Impor
 let selfMembers: Map<string, Scheme> =
     Map [
         "pid", generalize TInt
-        "args", generalize (TSeq TStr)
+        "args", generalize (TSeqK(TStr, TData))
         "stdin", generalize (TSeq TStr)
         // scriptPath = the file's own path (a module sees its own);
         // entryPath = the invoked script's, a process fact like args/stdin
@@ -271,7 +275,7 @@ let internal baseEnvs (scriptArgs: string list) (scriptPath: string) =
             Seq.delay (fun () ->
                 if System.Threading.Interlocked.CompareExchange(&consumed.contents, 1, 0) <> 0 then
                     failwith
-                        "Self.stdin is a live stream and was already consumed — bind ONE enumeration (let lines = Self.stdin |> Seq.freeze), or read a line per interaction with `Self.prompt`"
+                        "Self.stdin is a live stream and was already consumed — bind ONE enumeration (let lines = Self.stdin |> Seq.toList), or read a line per interaction with `Self.prompt`"
 
                 // weir's one stdin reader [D:stdin-reader]
                 seq {
@@ -852,9 +856,9 @@ let private renameTy (m: System.Collections.Generic.IReadOnlyDictionary<string, 
             let a' = go a
             let b' = go b
             if same a' a && same b' b then ty else TFun(a', b')
-        | TSeq t ->
+        | TSeqK(t, k) ->
             let t' = go t
-            if same t' t then ty else TSeq t'
+            if same t' t then ty else TSeqK(t', k)
         | TTuple ts ->
             let ts' = goList ts
             if same ts' ts then ty else TTuple ts'
@@ -2376,7 +2380,7 @@ type ReenumTracker() =
                 // a block-local binder has no clean one-line source to
                 // ride the repair — the generic spelling instead
                 if not (info.ContainsKey id) then
-                    info[id] <- (cmd, "add '|> Seq.freeze' at the binding")
+                    info[id] <- (cmd, "add '|> Seq.toList' at the binding")
 
                 counts[id] <- 0
             | Check.ReenumUse(id, name, note, span) ->
@@ -2422,9 +2426,9 @@ type ReenumTracker() =
 
                  let repair =
                      if src.StartsWith "let " && not (src |> Seq.exists System.Char.IsControl) then
-                         $"{src} |> Seq.freeze"
+                         $"{src} |> Seq.toList"
                      else
-                         "add '|> Seq.freeze' at the binding"
+                         "add '|> Seq.toList' at the binding"
 
                  info[id] <- (cmd, repair)
              | _ -> ())
@@ -2441,6 +2445,91 @@ type ReenumTracker() =
                 tracked.Remove n |> ignore
         | KCmd te
         | KExpr te -> consume ll (Check.reenumEvents fresh (tracked0 ()) te)
+
+    member _.Flush() : ReenumFinding list =
+        if poisoned then [] else List.ofSeq found
+
+// ---- `Seq.toList` on a list [D:list-type]: whole-file threading ----------
+// advisory like the re-enumeration warning, and silent the same way when
+// any statement errored: the value's type says it is already in memory
+
+type ToListTracker() =
+    let found = ResizeArray<ReenumFinding>()
+    let mutable poisoned = false
+
+    member _.Poison() = poisoned <- true
+
+    member _.Feed (ll: LogicalLine) (chk: CheckedStatement) =
+        match chk.Kind with
+        | KType _
+        | KModule _
+        | KImport _ -> ()
+        | KLet(_, _, te)
+        | KLetPat(_, _, te)
+        | KCmd te
+        | KExpr te ->
+            for span, ty in Check.redundantToLists te do
+                let l, c = translate ll span.Start.Col
+                let _, ec = translate ll span.End.Col
+
+                found.Add {
+                    RLine = l
+                    RCol = c
+                    REndCol = max (c + 1) ec
+                    RMessage =
+                        $"this is already a {formatTy ty} — `Seq.toList` is not needed here; drop it (a seq is what needs it)"
+                }
+
+    member _.Flush() : ReenumFinding list =
+        if poisoned then [] else List.ofSeq found
+
+// ---- a list pipeline that no longer stops early [D:list-type] --------------
+// advisory, fed and flushed as the `Seq.toList` one is: over a list a
+// stage finishes where it is written, so a function that is not pure has
+// run for elements a later stage would have stopped short of
+
+type EagerRunTracker() =
+    let found = ResizeArray<ReenumFinding>()
+    let mutable poisoned = false
+    // whether reading each top-level name is pure (Purity.readsPure)
+    let mutable reads: Map<string, bool> = Map.empty
+
+    member _.Poison() = poisoned <- true
+
+    member _.Feed (ll: LogicalLine) (chk: CheckedStatement) =
+        match chk.Kind with
+        | KType _
+        | KModule _ -> ()
+        // a module's pure members stay pure under its alias
+        | KImport lm -> reads <- lm.PureMembers |> Set.fold (fun e n -> Map.add $"{lm.Alias}.{n}" true e) reads
+        | KLet(_, _, te)
+        | KLetPat(_, _, te)
+        | KCmd te
+        | KExpr te ->
+            let runs, after =
+                Purity.withTypes chk.Env.Types (fun () ->
+                    Purity.eagerRuns reads te,
+                    match chk.Kind with
+                    | KLet(name, _, _) -> Map.add name (Purity.readsPure reads te) reads
+                    | KLetPat(pat, _, _) -> Purity.dropPat pat reads
+                    | _ -> reads)
+
+            reads <- after
+
+            for run in runs do
+                let l, c = translate ll run.At.Start.Col
+                let _, ec = translate ll run.At.End.Col
+
+                found.Add {
+                    RLine = l
+                    RCol = c
+                    REndCol = max (c + 1) ec
+                    RMessage =
+                        if run.Bound then
+                            $"over a list `{run.Stage}` finishes before {run.Later} starts: its predicate has answered for every element by then, so a bound that work moves (the clock, a file) never stops it — `Seq.ofList` before `{run.Stage}` reads the list lazily"
+                        else
+                            $"over a list `{run.Stage}` finishes before {run.Later} starts: its function runs for elements {run.Later} never reads — `Seq.ofList` before `{run.Stage}` reads the list lazily"
+                }
 
     member _.Flush() : ReenumFinding list =
         if poisoned then [] else List.ofSeq found

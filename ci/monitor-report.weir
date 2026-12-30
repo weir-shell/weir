@@ -10,7 +10,7 @@
 type Row = { cls: string; key: string; n: int; example: string }
 
 let rowOf line =
-    let cells = Str.split "\t" line |> Seq.freeze
+    let cells = Str.split "\t" line
     let cls = Seq.item 0 cells
     let width = if cls == "alarm" then 3 elif cls == "frozen" then 2 else 1
     {
@@ -22,30 +22,28 @@ let rowOf line =
 
 let dir = Seq.item 0 Self.args
 let control = Self.args |> Seq.contains "--control"
-let files = Dir.list dir |> Seq.freeze
+let files = Dir.list dir
 
 let rows =
     files
-    |> Seq.map (fun f -> File.read f |> Seq.where (fun l -> not (Str.startsWith "argv\t" l)) |> Seq.map rowOf |> Seq.freeze)
+    |> Seq.map (fun f -> File.read f |> Seq.where (fun l -> not (Str.startsWith "argv\t" l)) |> Seq.map rowOf)
     |> Seq.fold (fun acc xs -> Seq.append acc xs) []
-    |> Seq.freeze
 
 let totals =
     rows
     |> Seq.groupBy (fun r -> $"{r.cls}\t{r.key}")
     |> Seq.map (fun (k, g) -> (k, g |> Seq.map (fun r -> r.n) |> Seq.sum, (Seq.item 0 g).example))
     |> Seq.sortBy (fun (k, _, _) -> k)
-    |> Seq.freeze
 
 print $"reports: {Seq.length files}"
 totals |> Seq.iter (fun (k, n, ex) -> print $"{k}\t{n}\t{ex}")
 
-let alarms = totals |> Seq.where (fun (k, _, _) -> Str.startsWith "alarm\t" k) |> Seq.map (fun (k, _, _) -> k) |> Seq.freeze
+let alarms = totals |> Seq.where (fun (k, _, _) -> Str.startsWith "alarm\t" k) |> Seq.map (fun (k, _, _) -> k)
 let concrete = totals |> Seq.where (fun (k, _, _) -> k == "count\tconcrete") |> Seq.map (fun (_, n, _) -> n) |> Seq.sum
 
 if control then
     let want = ["alarm\tTEInt int VStr"; "alarm\tclass Eq == control"; "alarm\tclass Show show control"]
-    let missing = want |> Seq.where (fun w -> not (Seq.contains w alarms)) |> Seq.freeze
+    let missing = want |> Seq.where (fun w -> not (Seq.contains w alarms))
     if Seq.length missing > 0 then
         fail $"monitor FAIL: the control did not fire: {missing |> Str.join ", "}"
     print "monitor ok: the control fired by name"

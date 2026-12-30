@@ -41,10 +41,11 @@ type ArgsTarget =
 // serves both lookup sites
 let private retiredMember (m: string) (field: string) : string option =
     match m, field with
-    | "Seq", "toList" -> Some "weir has no list type; 'Seq.freeze' is the materializer"
-    // renamed [D:freeze-rename]: the durable fact is the frozen
-    // snapshot (pulls never re-run); 'force' named only the moment
-    | "Seq", "force" -> Some "renamed 'Seq.freeze' — the result is a frozen snapshot (pulls never re-run)"
+    // other spellings of the materializer teach its name [D:list-type]:
+    // the result is a list, and the name says so
+    | "Seq", ("freeze" | "force") -> Some "renamed 'Seq.toList' — the result is a list (pulls never re-run)"
+    | "Seq", "ofSeq" -> Some "a seq becomes a list with 'Seq.toList'"
+    | "Seq", "toSeq" -> Some "a list becomes a lazy seq with 'Seq.ofList'"
     | "Option", "defaultTo" -> Some "renamed 'Option.defaultValue' (F# parity); a lazy default is 'Option.defaultWith'"
     // one operation, one name [D:seq-gaps]: the F# spelling wins where
     // one exists (collect); otherwise the weir spelling stays (where)
@@ -78,9 +79,8 @@ let private retiredField (record: string) (field: string) : string option =
 
 let private retiredBare (name: string) : string option =
     match name with
-    | "toList" -> Some "weir has no list type; 'freeze' is the materializer"
-    | "force" ->
-        Some "renamed 'freeze' (bare; qualified: Seq.freeze) — the result is a frozen snapshot (pulls never re-run)"
+    | "freeze"
+    | "force" -> Some "renamed 'toList' (bare; qualified: Seq.toList) — the result is a list (pulls never re-run)"
     | "defaultTo" -> Some "renamed: use 'Option.defaultValue' (or 'Option.defaultWith' for a thunk)"
     | "first" -> Some "weir's first is 'Seq.take' (bare: 'take') — one name per operation"
     // the body case went with Reply.stream [D:reply-lines]
@@ -433,6 +433,7 @@ let private builtinTypeSpellings = [
     "bool"
     "unit"
     "seq"
+    "list"
     "Map"
     "Duration"
     "Instant"
@@ -486,7 +487,7 @@ let rec canonTyKeeping (self: string) (env: TypeEnv) (span: Span) (ty: Ty) : Res
 
     match ty with
     | TFun(a, b) -> all [ a; b ] |> Result.map (fun ts -> TFun(ts[0], ts[1]))
-    | TSeq t -> canonTy env span t |> Result.map TSeq
+    | TSeqK(t, k) -> canonTy env span t |> Result.map (fun t' -> TSeqK(t', k))
     | TTuple ts -> all ts |> Result.map TTuple
     | TRowVar(r, fs) -> fieldsOf fs |> Result.map (fun fs' -> TRowVar(r, fs'))
     | TNamed(n, []) when n.StartsWith "{|" ->
@@ -503,7 +504,7 @@ let rec canonTyKeeping (self: string) (env: TypeEnv) (span: Span) (ty: Ty) : Res
                         Record {
                             rd with
                                 Name = n'
-                                Fields = List.sortBy fst fs'
+                                Fields = List.sortBy fst (anonFields fs')
                         }
 
                     Types.pushAnonDef n' fs'
@@ -574,7 +575,7 @@ let substParams (ps: string list) (args: Ty list) (ty: Ty) : Ty =
         match ty with
         | TVar v -> Map.tryFind v m |> Option.defaultValue ty
         | TFun(a, b) -> TFun(go a, go b)
-        | TSeq t -> TSeq(go t)
+        | TSeqK(t, k) -> TSeqK(go t, k)
         | TTuple ts -> TTuple(ts |> List.map go)
         | TNamed(n, targs) -> TNamed(n, targs |> List.map go)
         | TRowVar(r, fields) -> TRowVar(r, fields |> List.map (fun (f, t) -> f, go t))
@@ -821,9 +822,10 @@ let rec private finalGo (ctx: Ctx) (seen: Set<string>) (ty: Ty) : Ty =
         let a' = finalGo ctx seen a
         let b' = finalGo ctx seen b
         if same a' a && same b' b then t else TFun(a', b')
-    | TSeq e as t ->
+    | TSeqK(e, k) as t ->
         let e' = finalGo ctx seen e
-        if same e' e then t else TSeq e'
+        let k' = finalGo ctx seen k
+        if same e' e && same k' k then t else TSeqK(e', k')
     | TTuple ts as t ->
         let ts' = finalGoList ctx seen ts
         if same ts' ts then t else TTuple ts'
@@ -1007,6 +1009,10 @@ let rec private ordOffender (env: TypeEnv) (seen: Set<string>) (ty: Ty) : Ty opt
     | TVar _ -> None
     | TNamed("Option", [ t ]) -> ordOffender env seen t
     | TTuple ts -> ts |> List.tryPick (ordOffender env seen)
+    // a list orders element by element; a seq that may be lazy does not
+    // [D:list-type]
+    | TSeqK(_, TLazy) -> Some ty
+    | TSeqK(t, _) -> ordOffender env seen t
     | TNamed(n, targs) ->
         let key = formatTy ty
 
@@ -1039,6 +1045,9 @@ let private authorDeclared (env: TypeEnv) (n: string) : string option =
 // record spelling, anything else the admitted set
 let private ordTail (env: TypeEnv) (atUse: bool) (offender: Ty) : string =
     match offender with
+    // a seq may be lazy [D:list-type]: the list is what orders
+    | TSeqK(_, TLazy) ->
+        "a seq may be lazy and has no order; `Seq.toList` makes it a list, which orders element by element"
     | TNamed(n, _) when n.StartsWith "{|" ->
         "an anonymous record has no order; declare the shape as a record and number its fields with [<Ord n>]"
     | TNamed(n, _) when (authorDeclared env n).IsSome ->
@@ -1048,9 +1057,9 @@ let private ordTail (env: TypeEnv) (atUse: bool) (offender: Ty) : string =
             $"number its {(authorDeclared env n).Value} with [<Ord n>] to order it too"
     | _ ->
         if atUse then
-            "keys are int, float, string, bool, Duration, Size, Instant, Uuid, an Option or a tuple of those, or a record or union numbered with [<Ord n>]"
+            "keys are int, float, string, bool, Duration, Size, Instant, Uuid, an Option, a tuple or a list of those, or a record or union numbered with [<Ord n>]"
         else
-            "only int, float, string, bool, Duration, Size, Instant, Uuid, an Option or a tuple of those, and records or unions numbered with [<Ord n>] order"
+            "only int, float, string, bool, Duration, Size, Instant, Uuid, an Option, a tuple or a list of those, and records or unions numbered with [<Ord n>] order"
 
 // the comparison operators' refusal [D:uuid-unordered-generic]: one text
 // for the operator site and a Cmp constraint met at instantiation (`op`
@@ -1061,6 +1070,7 @@ let private cmpDescribe (op: string option) (env: TypeEnv) (t: Ty) : string =
         | TUuid -> true
         | TNamed("Option", [ inner ]) -> holdsUuid inner
         | TTuple parts -> parts |> List.exists holdsUuid
+        | TSeqK(inner, _) -> holdsUuid inner
         | _ -> false
 
     let subject =
@@ -1092,9 +1102,46 @@ let rec private hasRowVar (ty: Ty) : bool =
     | TTuple ts -> ts |> List.exists hasRowVar
     | _ -> false
 
+// a value known to be a list is usable at any kind [D:list-type]: each
+// read of one takes a fresh born-data variable wherever its type says
+// `list` in a position the value supplies — its own type, an element's,
+// a tuple's, Option's or Result's part, a Map's values, a function's
+// result. That is the whole of "a list is accepted wherever a seq is":
+// no subtyping in the solver. A user's generic type stays as written (a
+// parameter there may sit in a function's domain)
+let rec private readKinds (ctx: Ctx) (ty: Ty) : Ty =
+    match ty with
+    | TVar _ ->
+        match resolve ctx ty with
+        | TVar _ -> ty
+        | t -> readKinds ctx t
+    | TSeqK(e, k) ->
+        let e' = readKinds ctx e
+
+        match resolve ctx k with
+        | TData -> TSeqK(e', TVar(freshName ctx "d!"))
+        | _ -> if same e' e then ty else TSeqK(e', k)
+    | TTuple ts ->
+        let ts' = mapShared (readKinds ctx) ts
+        if same ts' ts then ty else TTuple ts'
+    | TNamed(("Option" | "Result") as n, args) ->
+        let args' = mapShared (readKinds ctx) args
+        if same args' args then ty else TNamed(n, args')
+    | TNamed("Map", [ k; v ]) ->
+        let v' = readKinds ctx v
+        if same v' v then ty else TNamed("Map", [ k; v' ])
+    | TFun(a, b) ->
+        let b' = readKinds ctx b
+        if same b' b then ty else TFun(a, b')
+    | _ -> ty
+
+/// a list that the checker itself makes: a fresh born-data variable
+let private listOf (ctx: Ctx) (element: Ty) : Ty =
+    TSeqK(element, TVar(freshName ctx "d!"))
+
 let private instantiate (ctx: Ctx) (span: Span) (sch: Scheme) : Ty =
     if Set.isEmpty sch.Forall then
-        sch.Ty
+        readKinds ctx sch.Ty
     else
         let rows = if hasRowVar sch.Ty then rowNames sch.Ty else Set.empty
 
@@ -1107,6 +1154,8 @@ let private instantiate (ctx: Ctx) (span: Span) (sch: Scheme) : Ty =
                 // [PLAN-diagnostics-arc B6]
                 let stem =
                     if v.StartsWith "__hole" then "__hole"
+                    elif v.StartsWith "d!" then "d!"
+                    elif v.StartsWith "k!" then "k!"
                     elif rows.Contains v then "r"
                     else "a"
 
@@ -1137,9 +1186,10 @@ let private instantiate (ctx: Ctx) (span: Span) (sch: Scheme) : Ty =
                 let a' = rename a
                 let b' = rename b
                 if same a' a && same b' b then ty else TFun(a', b')
-            | TSeq t ->
+            | TSeqK(t, k) ->
                 let t' = rename t
-                if same t' t then ty else TSeq t'
+                let k' = rename k
+                if same t' t && same k' k then ty else TSeqK(t', k')
             | TTuple ts ->
                 let ts' = mapShared rename ts
                 if same ts' ts then ty else TTuple ts'
@@ -1172,7 +1222,7 @@ let private instantiate (ctx: Ctx) (span: Span) (sch: Scheme) : Ty =
                                          | TNamed("Map", _) ->
                                              $"this use requires equatable values, got {formatTy t} — a Map cannot be a key or be compared; if this is a call to Map.get, Map.tryGet or Map.has, the key comes first: `Map.get key m`, or `m |> Map.get key`"
                                          | _ ->
-                                             $"this use requires equatable values, got {formatTy t} — sequences and functions cannot be compared with '=='")
+                                             $"this use requires equatable values, got {formatTy t} — a seq that may be lazy and a function cannot be compared with '=='; a list compares (`Seq.toList`, or a `list<T>` field)")
                             | Cls.Show ->
                                 fun _ t ->
                                     match t with
@@ -1193,7 +1243,7 @@ let private instantiate (ctx: Ctx) (span: Span) (sch: Scheme) : Ty =
                 ctx.Cons <- Map.add v' (ps @ (Map.tryFind v' ctx.Cons |> Option.defaultValue [])) ctx.Cons
             | None -> ()
 
-        rename sch.Ty
+        readKinds ctx (rename sch.Ty)
 
 // a fully quantified scheme is closed — and usually from another
 // statement's ctx, whose var names this ctx's subst may reuse, so it
@@ -1239,6 +1289,19 @@ let private demand (ctx: Ctx) (env: TypeEnv) (p0: Pending) (ty0: Ty) : Result<un
     let pend (p: Pending) (name: string) =
         ctx.Cons <- Map.add name (p :: (Map.tryFind name ctx.Cons |> Option.defaultValue [])) ctx.Cons
 
+    // a sequence compares and orders only as a list [D:list-type]: a kind
+    // still open is decided here — the value is one the caller must
+    // hand over materialized
+    let isList (kind: Ty) : bool =
+        match resolve ctx kind with
+        | TData -> true
+        // written `seq<T>`: it may be lazy, so it is no list here
+        | TVar v when isWrittenSeq v -> false
+        | TVar v ->
+            ctx.Subst[v] <- TData
+            true
+        | _ -> false
+
     let rec okAs (p: Pending) (seen: Set<string>) (ty: Ty) : bool =
         let ok = okAs p
 
@@ -1261,6 +1324,7 @@ let private demand (ctx: Ctx) (env: TypeEnv) (p0: Pending) (ty0: Ty) : Result<un
         | TUuid when p.Cls = Cls.Cmp -> false
         | TNamed("Option", [ inner ]) when p.Cls = Cls.Cmp -> okAs p seen inner
         | TTuple parts when p.Cls = Cls.Cmp -> parts |> List.forall (okAs p seen)
+        | TSeqK(elem, kind) when p.Cls = Cls.Cmp -> isList kind && okAs p seen elem
         | t when p.Cls = Cls.Cmp -> okAs { p with Cls = Cls.Ord } seen t
         | t ->
             let decompose (n: string) (targs: Ty list) =
@@ -1287,7 +1351,8 @@ let private demand (ctx: Ctx) (env: TypeEnv) (p0: Pending) (ty0: Ty) : Result<un
             // equality is reflexive like any scalar's [D:floats]
             | Cls.Eq, (TInt | TFloat | TStr | TBool | TUnit | TDur | TSize | TInstant | TUuid | TBytes | TSecret) ->
                 true
-            | Cls.Eq, (TFun _ | TSeq _) -> false
+            | Cls.Eq, TFun _ -> false
+            | Cls.Eq, TSeqK(elem, kind) -> isList kind && ok seen elem
             | Cls.Eq, TTuple ts -> ts |> List.forall (ok seen)
             // plan/apply's Op and Plan are Eq-admitted by design
             // [D:plan-apply]: the testing story is `plan <block> ==
@@ -1302,7 +1367,7 @@ let private demand (ctx: Ctx) (env: TypeEnv) (p0: Pending) (ty0: Ty) : Result<un
             | Cls.Show, (TInt | TFloat | TStr | TBool | TUnit | TDur | TSize | TInstant | TUuid | TBytes | TSecret) ->
                 true
             | Cls.Show, TFun _ -> false
-            | Cls.Show, TSeq elem -> ok seen elem
+            | Cls.Show, TSeqK(elem, _) -> ok seen elem
             | Cls.Show, TTuple ts -> ts |> List.forall (ok seen)
             // Map renders (sorted) iff its keys and values do
             // [D:map-keys]; Eq stays excluded like seq (no conditional
@@ -1329,6 +1394,8 @@ let private demand (ctx: Ctx) (env: TypeEnv) (p0: Pending) (ty0: Ty) : Result<un
             | Cls.Ord, TNamed("Option", [ t ]) -> ok seen t
             // a tuple orders part by part when every part does [D:tuple-ord]
             | Cls.Ord, TTuple ts -> ts |> List.forall (ok seen)
+            // a list orders element by element, the shorter first
+            | Cls.Ord, TSeqK(elem, kind) -> isList kind && ok seen elem
             | Cls.Ord, TNamed(n, targs) when ordDeclared env n ->
                 let key = formatTy t
 
@@ -1342,6 +1409,7 @@ let private demand (ctx: Ctx) (env: TypeEnv) (p0: Pending) (ty0: Ty) : Result<un
             // Render by its delegation; the compiler cannot see that
             // through this nesting
             | _, (TVar _ | TRowVar _) -> true
+            | _, (TData | TLazy) -> false
             | (Cls.Render | Cls.Cmp), _ -> false
 
     if okAs p0 Set.empty ty0 then
@@ -1475,7 +1543,32 @@ let rec private bind (ctx: Ctx) (env: TypeEnv) (span: Span) (expected: Ty) (actu
     | (TRowVar _ as rv), t
     | t, (TRowVar _ as rv) -> err span $"expected {formatTy (finalTy ctx rv)}, got {formatTy (finalTy ctx t)}"
     | TFun(e1, e2), TFun(a1, a2) -> bind ctx env span e1 a1 |> Result.bind (fun () -> bind ctx env span e2 a2)
-    | TSeq e, TSeq a -> bind ctx env span e a
+    | TSeqK(e, ek), TSeqK(a, ak) ->
+        bind ctx env span e a
+        |> Result.bind (fun () ->
+            // the kinds unify like any type [D:list-type]: a variable takes
+            // the other side, and of two variables the one whose name says
+            // more stays (written `seq`, then born data); a list against a
+            // seq that may be lazy is the one refusal — and a sequence
+            // written `seq<T>` is one of those, whatever it is handed
+            match resolve ctx ek, resolve ctx ak with
+            | x, y when x = y -> Ok()
+            | TVar x, TVar y ->
+                if kindRank x >= kindRank y then
+                    ctx.Subst[y] <- TVar x
+                else
+                    ctx.Subst[x] <- TVar y
+
+                Ok()
+            | TData, TVar v when isWrittenSeq v -> mismatch span (finalTy ctx expected) (finalTy ctx actual)
+            | TVar v, TData when isWrittenSeq v ->
+                ctx.Subst[v] <- TLazy
+                Ok()
+            | TVar v, other
+            | other, TVar v ->
+                ctx.Subst[v] <- other
+                Ok()
+            | _ -> mismatch span (finalTy ctx expected) (finalTy ctx actual))
     | TTuple es, TTuple asx when List.length es = List.length asx ->
         allOk (List.zip es asx) (fun (x, y) -> bind ctx env span x y)
     | e, a -> mismatch span (finalTy ctx e) (finalTy ctx a)
@@ -1639,9 +1732,9 @@ let averageScheme: Scheme = {
 
 // Seq.distinct : Eq a => seq<a> -> seq<a> [D:seq-distinct]
 let distinctScheme: Scheme = {
-    Forall = Set.singleton "a"
+    Forall = Set [ "a"; "k!" ]
     Cs = Map [ "a", Set [ Cls.Eq ] ]
-    Ty = TFun(TSeq(TVar "a"), TSeq(TVar "a"))
+    Ty = TFun(TSeqK(TVar "a", TVar "k!"), TSeqK(TVar "a", TVar "k!"))
     RowOrigins = Map.empty
     HoleDefaults = []
 }
@@ -1843,7 +1936,9 @@ let private wireStance (ty: Ty) : WireStance =
             $"a Secret must not cross to {fmt} — Secret.reveal it into a string first if you truly mean to write it")
     | TUnit
     | TFun _
-    | TSeq _
+    | TSeqK _
+    | TData
+    | TLazy
     | TTuple _
     | TNamed _
     | TVar _
@@ -2053,9 +2148,9 @@ let rec private typeBinOp
                         else
                             match t with
                             | TSeq _ ->
-                                $"'{op}' is not defined for {formatTy t}; sequences and functions cannot be compared — `Seq.equal a b` compares two sequences element by element"
+                                $"'{op}' is not defined for {formatTy t}; a seq may be lazy and cannot be compared — `Seq.toList` makes it a list, which compares, and `Seq.equal a b` compares two sequences element by element"
                             | _ ->
-                                $"'{op}' is not defined for {formatTy t}; sequences and functions cannot be compared"
+                                $"'{op}' is not defined for {formatTy t}; a seq that may be lazy and a function cannot be compared — a list compares (`Seq.toList`, or a `list<T>` field)"
             }
 
             demand ctx env p a |> Result.map (fun () -> TBool))
@@ -2208,6 +2303,14 @@ let rec private typeBinOp
         bind ctx env r.Span a b
         |> Result.bind (fun () -> cmpDemand a)
         |> Result.map (fun () -> TBool)
+    // a list compares with a list, element by element and the shorter
+    // first [D:list-type]; an unknown other side is one
+    | (">" | "<" | ">=" | "<="), (TSeqK _ as a), TVar _ -> retryAfter (bind ctx env r.Span a r.Ty)
+    | (">" | "<" | ">=" | "<="), TVar _, (TSeqK _ as b) -> retryAfter (bind ctx env l.Span b l.Ty)
+    | (">" | "<" | ">=" | "<="), (TSeqK _ as a), (TSeqK _ as b) ->
+        bind ctx env r.Span a b
+        |> Result.bind (fun () -> cmpDemand a)
+        |> Result.map (fun () -> TBool)
     // the author's own record or union without a key names the
     // repair; the prelude's (Option) and anonymous shapes keep the bare
     // refusal
@@ -2328,7 +2431,7 @@ let private wireMono (ctx: Ctx) (env: TypeEnv) (ty: Ty) : Ty * TypeEnv =
 
     let rec go (depth: int) (ty: Ty) =
         match resolve ctx ty with
-        | TSeq t -> TSeq(go depth t)
+        | TSeqK(t, k) -> TSeqK(go depth t, k)
         | TTuple ts -> TTuple(ts |> List.map (go depth))
         | TNamed(n, (_ :: _ as args)) as t ->
             let args = args |> List.map (go depth)
@@ -4175,13 +4278,45 @@ let private rowOriginsFor (ctx: Ctx) (vars: Set<string>) : Map<string, (string *
                 ]))
         |> Map.ofList
 
+// a binding's kinds settle where it generalizes [D:list-type]. A
+// born-data variable in a position the caller supplies — a parameter's
+// own kind — is the caller's to decide, so it stops reading as a list,
+// in the binding's type and in every node of its body. One the binding
+// alone supplies is a list and says so: the constant, so a value's
+// scheme quantifies nothing for it (each read opens it again, readKinds).
+// A kind written `seq` that no caller supplies is the lazy constant: the
+// binding was written a seq
+let private settleKinds (ctx: Ctx) (held: Set<string>) (valueTy: Ty) : Ty =
+    let own =
+        tyVars valueTy
+        |> Set.filter (fun v -> (v.StartsWith "d!" || isWrittenSeq v) && not (held.Contains v))
+
+    if own.IsEmpty then
+        valueTy
+    else
+        let taken = negativeKindVars valueTy
+        let mutable settled = false
+
+        for v in own do
+            if isWrittenSeq v then
+                if not (taken.Contains v) then
+                    ctx.Subst[v] <- TLazy
+                    settled <- true
+            else
+                ctx.Subst[v] <- (if taken.Contains v then TVar(freshName ctx "k!") else TData)
+                settled <- true
+
+        if settled then finalTy ctx valueTy else valueTy
+
 // The scheme-scooping rule, one implementation: free vars beyond the
 // env generalize; their pending constraints scoop into the scheme
 // (removed from ctx). Shared by both ELet arms and the binding case
 // below, so a scooping fix cannot land in one copy and miss the
 // others (that would be a silent generalization bug).
 let private schemeBeyondEnv (ctx: Ctx) (env: TypeEnv) (valueTy: Ty) : Scheme =
-    let fa = tyVars valueTy - envFreeVars ctx env
+    let held = envFreeVars ctx env
+    let valueTy = settleKinds ctx held valueTy
+    let fa = tyVars valueTy - held
     let origins = rowOriginsFor ctx fa
 
     let cs =
@@ -4651,7 +4786,7 @@ let rec private validatedChain (env: TypeEnv) (ty: Ty) (ids: string list) (last:
 let private flatFieldInner (fty: Ty) =
     match fty with
     | TNamed("Option", [ t ]) -> t, (fun b -> TNamed("Option", [ b ]))
-    | TSeq t -> t, TSeq
+    | TSeqK(t, k) -> t, (fun b -> TSeqK(b, k))
     | t -> t, id
 
 /// a flat boundary refuses a validated field over an optional payload
@@ -5335,7 +5470,7 @@ let rec private infer (ctx: Ctx) (env: TypeEnv) (expr: Expr) : Result<TypedExpr,
                             // than none — answer from the registry instead
                             err
                                 expr.Span
-                                $"'{name}' is not a weir module — weir's sequences are 'Seq' (Seq.length, Seq.map, ...; one sequence type)"
+                                $"'{name}' is not a weir module — a list's functions are in 'Seq' (Seq.length, Seq.map, ...), which serves list<T> and seq<T> alike"
                         // F#'s String module, the same prior [D:fs-reflexes]
                         | None when name = "String" ->
                             err
@@ -6398,17 +6533,24 @@ let rec private infer (ctx: Ctx) (env: TypeEnv) (expr: Expr) : Result<TypedExpr,
                     bind ctx env arg.Span (TSeq(holeVar ctx)) targ.Ty
                 | _ -> Ok()
 
+            // a row writer keeps the kind [D:list-type]: a list of records
+            // gives a list of lines; one document's lines are a seq
+            let linesOut =
+                match fmt, resolve ctx targ.Ty with
+                | ("jsonl" | "csv"), TSeqK(_, kind) -> TSeqK(TStr, kind)
+                | _ -> TSeq TStr
+
             let piped wenv wty unions stream guide = {
                 Kind =
                     TEPipe(
                         targ,
                         {
                             Kind = TETo(fmt, wireRenamesOf wenv wty, wireCodecsOf wenv wty, unions, stream, guide)
-                            Ty = TFun(targ.Ty, TSeq TStr)
+                            Ty = TFun(targ.Ty, linesOut)
                             Span = toExpr.Span
                         }
                     )
-                Ty = TSeq TStr
+                Ty = linesOut
                 Span = expr.Span
             }
 
@@ -6537,11 +6679,11 @@ let rec private infer (ctx: Ctx) (env: TypeEnv) (expr: Expr) : Result<TypedExpr,
                                                 false,
                                                 None
                                             )
-                                        Ty = TFun(targ.Ty, TSeq TStr)
+                                        Ty = TFun(targ.Ty, linesOut)
                                         Span = toExpr.Span
                                     }
                                 )
-                            Ty = TSeq TStr
+                            Ty = linesOut
                             Span = expr.Span
                         }
                     | _ ->
@@ -6851,7 +6993,7 @@ let rec private infer (ctx: Ctx) (env: TypeEnv) (expr: Expr) : Result<TypedExpr,
                     | Some(_, fieldTy) ->
                         return {
                             Kind = TEField(ttarget, field)
-                            Ty = substParams def.Params targs fieldTy
+                            Ty = readKinds ctx (substParams def.Params targs fieldTy)
                             Span = expr.Span
                         }
                     | None ->
@@ -6929,11 +7071,12 @@ let rec private infer (ctx: Ctx) (env: TypeEnv) (expr: Expr) : Result<TypedExpr,
             match resolve ctx ttarget.Ty with
             | TStr -> return slice SliceStr TStr
             | TBytes -> return slice SliceBytes TBytes
-            | TSeq elem -> return slice SliceSeq (TSeq elem)
+            // a slice keeps the kind [D:list-type]
+            | TSeqK(elem, kind) -> return slice SliceSeq (TSeqK(elem, kind))
             | TVar _ ->
-                let elem = TVar(freshName ctx "a")
-                do! bind ctx env target.Span ttarget.Ty (TSeq elem)
-                return slice SliceSeq (TSeq elem)
+                let sliced = TSeqK(TVar(freshName ctx "a"), TVar(freshName ctx "k!"))
+                do! bind ctx env target.Span ttarget.Ty sliced
+                return slice SliceSeq sliced
             | other ->
                 return!
                     err
@@ -7211,6 +7354,31 @@ let rec private infer (ctx: Ctx) (env: TypeEnv) (expr: Expr) : Result<TypedExpr,
             // so it cannot carry an inference variable — the
             // named divergence anon-literal-mono (F# admits the
             // generic form; declared records serve it here)
+            // an anonymous record holds data [D:list-type]: every sequence
+            // in a field is a list — a kind still open is decided so, and
+            // one that may be lazy is refused at its field
+            let rec holdsLists (ty: Ty) : bool =
+                match resolve ctx ty with
+                | TSeqK(e, kind) ->
+                    (match resolve ctx kind with
+                     | TData -> true
+                     | TVar v when not (isWrittenSeq v) ->
+                         ctx.Subst[v] <- TData
+                         true
+                     | _ -> false)
+                    && holdsLists e
+                | TTuple ts -> ts |> List.forall holdsLists
+                | TNamed(("Option" | "Result" | "Map"), args) -> args |> List.forall holdsLists
+                | _ -> true
+
+            do!
+                match tfields |> List.tryFind (fun (_, _, tv) -> not (holdsLists tv.Ty)) with
+                | Some(n, s, tv) ->
+                    err
+                        s
+                        $"field '{n}' is {formatTy (finalTy ctx tv.Ty)}, which may be lazy — an anonymous record holds data: `Seq.toList` it, or declare a record type with a `seq<T>` field"
+                | None -> Ok()
+
             let fieldTys = tfields |> List.map (fun (n, s, tv) -> n, s, finalTy ctx tv.Ty)
 
             match fieldTys |> List.tryFind (fun (_, _, ty) -> not (Set.isEmpty (tyVars ty))) with
@@ -7343,7 +7511,7 @@ let rec private infer (ctx: Ctx) (env: TypeEnv) (expr: Expr) : Result<TypedExpr,
 
                     err
                         expr.Span
-                        $"'from {fmt} stream' does not exist — NDJSON is 'from jsonl {n}'; one array document is 'from json seq<{n}>'"
+                        $"'from {fmt} stream' does not exist — NDJSON is 'from jsonl {n}'; one array document is 'from json list<{n}>'"
                 elif streamOf && mapOf then
                     err expr.Span "'from yaml stream' reads documents — Map< > has no place in the stream slot"
                 elif seqOf && fmt = "jsonl" then
@@ -7371,18 +7539,18 @@ let rec private infer (ctx: Ctx) (env: TypeEnv) (expr: Expr) : Result<TypedExpr,
                     if mapOf then
                         err
                             expr.Span
-                            $"a CSV file reads rows, not a keyed object — write from csv {n} (it yields seq<{n}>)"
+                            $"a CSV file reads rows, not a keyed object — write from csv {n} (it yields list<{n}>)"
                     else
                         err
                             expr.Span
-                            $"'from csv {n}' already yields seq<{n}> — rows are its records; write from csv {n}"
+                            $"'from csv {n}' already yields list<{n}> — rows are its records; write from csv {n}"
                 elif fmt = "table" && seqOf then
                     // matching jsonl: rows are already plural
                     let n = defaultArg tyName "Row"
-                    err expr.Span $"'from table {n}' already yields seq<{n}> — write from table {n}"
+                    err expr.Span $"'from table {n}' already yields list<{n}> — write from table {n}"
                 elif fmt = "table" && mapOf then
                     let n = defaultArg tyName "Row"
-                    err expr.Span $"a table reads rows, not a keyed object — write from table {n} (it yields seq<{n}>)"
+                    err expr.Span $"a table reads rows, not a keyed object — write from table {n} (it yields list<{n}>)"
                 elif fmt = "xml" && (seqOf || mapOf || streamOf) then
                     // XML has a single root element [D:from-xml] — no seq /
                     // stream / Map wrap; a repeated child is a seq< > field
@@ -7435,10 +7603,19 @@ let rec private infer (ctx: Ctx) (env: TypeEnv) (expr: Expr) : Result<TypedExpr,
             // [D:from-jsonl]. The plain name carries the common case;
             // nothing sniffs.
             | ("json" | "jsonl"), Some name ->
+                // jsonl is a document per line, so it keeps the kind
+                // [D:list-type]: lines in memory give a list of rows
+                let rowKind = TVar(freshName ctx "k!")
+
+                let linesIn = if fmt = "jsonl" then TSeqK(TStr, rowKind) else TSeq TStr
+
                 let resultTy =
                     if mapOf then TNamed("Map", [ TStr; slotTy ])
                     elif fmt = "json" && not seqOf then slotTy
-                    else TSeq slotTy
+                    // a decoded array is a list [D:list-type]; jsonl is a
+                    // document per line, read as the lines arrive
+                    elif fmt = "json" then listOf ctx slotTy
+                    else TSeqK(slotTy, rowKind)
 
                 match typeDefFor env name with
                 | Some(Record def) when def.Params.IsEmpty ->
@@ -7447,7 +7624,7 @@ let rec private infer (ctx: Ctx) (env: TypeEnv) (expr: Expr) : Result<TypedExpr,
 
                     return {
                         Kind = TEFrom(fmt, TopRec def, Map.empty, Map.empty, seqOf, mapOf, Some shape)
-                        Ty = TFun(TSeq TStr, resultTy)
+                        Ty = TFun(linesIn, resultTy)
                         Span = expr.Span
                     }
                 // a tagged union in the slot [D:wire-unions]: each document
@@ -7459,7 +7636,7 @@ let rec private infer (ctx: Ctx) (env: TypeEnv) (expr: Expr) : Result<TypedExpr,
 
                     return {
                         Kind = TEFrom(fmt, TopUnion udef, Map.empty, Map.empty, seqOf, mapOf, Some shape)
-                        Ty = TFun(TSeq TStr, resultTy)
+                        Ty = TFun(linesIn, resultTy)
                         Span = expr.Span
                     }
                 // a validated type in the slot reads its payload's
@@ -7471,7 +7648,7 @@ let rec private infer (ctx: Ctx) (env: TypeEnv) (expr: Expr) : Result<TypedExpr,
 
                     return {
                         Kind = TEFrom(fmt, TopValue ty, Map.empty, Map.empty, seqOf, mapOf, Some shape)
-                        Ty = TFun(TSeq TStr, resultTy)
+                        Ty = TFun(linesIn, resultTy)
                         Span = expr.Span
                     }
                 | Some(Record def) ->
@@ -7490,7 +7667,7 @@ let rec private infer (ctx: Ctx) (env: TypeEnv) (expr: Expr) : Result<TypedExpr,
             | ("json" | "jsonl"), None ->
                 let seqHint =
                     if fmt = "json" then
-                        " — or seq<FileRow> for a top-level array, Map<string, FileRow> for an ID-keyed object, or an inline shape {| ip: string |}"
+                        " — or list<FileRow> for a top-level array, Map<string, FileRow> for an ID-keyed object, or an inline shape {| ip: string |}"
                     else
                         ""
 
@@ -7506,7 +7683,7 @@ let rec private infer (ctx: Ctx) (env: TypeEnv) (expr: Expr) : Result<TypedExpr,
                 match typeDefFor env name with
                 | Some(Record def) when def.Params.IsEmpty ->
                     let wirePerDoc = if seqOf then TSeq(TNamed(name, [])) else TNamed(name, [])
-                    let perDoc = if seqOf then TSeq slotTy else slotTy
+                    let perDoc = if seqOf then listOf ctx slotTy else slotTy
                     let declared = if streamOf then TSeq perDoc else perDoc
 
                     let! shape = yamlShape expr.Span env Set.empty "" wirePerDoc
@@ -7520,7 +7697,12 @@ let rec private infer (ctx: Ctx) (env: TypeEnv) (expr: Expr) : Result<TypedExpr,
                 // builds the dispatch node; untagged keeps the teaching. A
                 // validated type reads its payload [D:validated-types]
                 | Some(Union udef) when udef.Tag.IsSome || udef.Validated.IsSome ->
-                    let perDoc = if seqOf then TSeq(TNamed(name, [])) else TNamed(name, [])
+                    let perDoc =
+                        if seqOf then
+                            listOf ctx (TNamed(name, []))
+                        else
+                            TNamed(name, [])
+
                     let declared = if streamOf then TSeq perDoc else perDoc
 
                     let! shape = yamlShape expr.Span env Set.empty "" perDoc
@@ -7655,7 +7837,7 @@ let rec private infer (ctx: Ctx) (env: TypeEnv) (expr: Expr) : Result<TypedExpr,
 
                     return {
                         Kind = TEFrom("table", TopRec def, Map.ofList [ def.Name, def ], Map.empty, false, false, None)
-                        Ty = TFun(TSeq TStr, TSeq(TNamed(name, [])))
+                        Ty = TFun(TSeq TStr, listOf ctx (TNamed(name, [])))
                         Span = expr.Span
                     }
                 | Some(Record _) ->
@@ -7667,7 +7849,7 @@ let rec private infer (ctx: Ctx) (env: TypeEnv) (expr: Expr) : Result<TypedExpr,
                             $"'from table' needs a row record; '{name}' is a union — a table row has no tag convention"
                 | None -> return! err expr.Span (unknownTypeMsg env name)
             | "table", None ->
-                return! err expr.Span "'from table' needs a row record name, e.g. from table Pod — it yields seq<Pod>"
+                return! err expr.Span "'from table' needs a row record name, e.g. from table Pod — it yields list<Pod>"
             // from csv T reads comma-separated records under a header row
             // -> seq<T> [D:csv-adapter]: columns match fields by name
             // ([<Wire>] verbatim), each cell a scalar. Rows are already
@@ -7689,7 +7871,7 @@ let rec private infer (ctx: Ctx) (env: TypeEnv) (expr: Expr) : Result<TypedExpr,
                                 None
                             )
                         // an instance reads as itself [D:wire-generics]
-                        Ty = TFun(TSeq TStr, TSeq slotTy)
+                        Ty = TFun(TSeq TStr, listOf ctx slotTy)
                         Span = expr.Span
                     }
                 | Some(Record def) ->
@@ -7706,7 +7888,7 @@ let rec private infer (ctx: Ctx) (env: TypeEnv) (expr: Expr) : Result<TypedExpr,
                 return!
                     err
                         expr.Span
-                        "'from csv' needs a row record name, e.g. from csv Order — it yields seq<Order>; #infer drafts one from a sample"
+                        "'from csv' needs a row record name, e.g. from csv Order — it yields list<Order>; #infer drafts one from a sample"
             | fmt, _ ->
                 return!
                     err expr.Span $"unknown format '{fmt}'; available: json, jsonl, yaml, toml, xml, table, csv, node"
@@ -7886,7 +8068,7 @@ let rec private infer (ctx: Ctx) (env: TypeEnv) (expr: Expr) : Result<TypedExpr,
             | [] ->
                 return {
                     Kind = TEList []
-                    Ty = TSeq(TVar(freshName ctx "a"))
+                    Ty = listOf ctx (TVar(freshName ctx "a"))
                     Span = expr.Span
                 }
             | head :: rest ->
@@ -7896,7 +8078,7 @@ let rec private infer (ctx: Ctx) (env: TypeEnv) (expr: Expr) : Result<TypedExpr,
 
                 return {
                     Kind = TEList(thead :: trest)
-                    Ty = TSeq thead.Ty
+                    Ty = listOf ctx thead.Ty
                     Span = expr.Span
                 }
         }
@@ -8133,7 +8315,11 @@ and private annotated
                 ctx.AnnotVars[v] <- fresh
                 fresh
         | TFun(a, b) -> TFun(inst a, inst b)
-        | TSeq t -> TSeq(inst t)
+        // a written `seq<T>` takes a sequence of either kind and keeps
+        // it, but is never a list where it is used [D:list-type]:
+        // `list<T>` is the one that says
+        | TSeqK(t, TLazy) -> TSeqK(inst t, TVar(freshName ctx "k!s"))
+        | TSeqK(t, k) -> TSeqK(inst t, k)
         | TTuple ts -> TTuple(List.map inst ts)
         | TNamed(n, args) -> TNamed(n, List.map inst args)
         | t -> t
@@ -9412,7 +9598,7 @@ let anonDefs (expr: Expr) : (string * TypeDef) list =
                      Record {
                          Name = name
                          Params = []
-                         Fields = List.sortBy fst fields
+                         Fields = List.sortBy fst (anonFields fields)
                          Attrs = Map.empty
                          OrdKey = []
                          Docs = Map.empty
@@ -9598,6 +9784,7 @@ let typecheckWithCore
         let generic = tyVars (finalTy ctx te.Ty) - envFreeVars ctx env
 
         do! resolvePendingSplices ctx env generic
+        settleKinds ctx (envFreeVars ctx env) (finalTy ctx te.Ty) |> ignore
 
         let te = finalizeExpr ctx te
 #if WEIR_MONITOR
@@ -10491,7 +10678,7 @@ let private typecheckAgainstSigCore (env: TypeEnv) (sigTy: Ty) (expr: Expr) : Re
         match t with
         | TVar v -> Map.tryFind v instMap |> Option.defaultValue t
         | TFun(a, b) -> TFun(inst a, inst b)
-        | TSeq t -> TSeq(inst t)
+        | TSeqK(t, k) -> TSeqK(inst t, k)
         | TTuple ts -> TTuple(List.map inst ts)
         | TNamed(n, args) -> TNamed(n, List.map inst args)
         | t -> t
@@ -10659,8 +10846,10 @@ let rec private validateTy
     | TUuid
     | TSize
     | TBytes
-    | TSecret -> Ok()
-    | TSeq t -> validateTy env selfName selfArity allowed span t
+    | TSecret
+    | TData
+    | TLazy -> Ok()
+    | TSeqK(t, _) -> validateTy env selfName selfArity allowed span t
     | TTuple ts -> allOk ts (validateTy env selfName selfArity allowed span)
     // Map is structural, keyed by any equatable type [D:map-keys]; the
     // wire's string-only law is the boundary's own check [D:map-string]
@@ -10690,9 +10879,11 @@ let rec private validateTy
                 typeDefFor env n |> Option.map (defParams >> List.length)
 
         match arity with
-        // F#/.NET collection names [D:fs-reflexes]: one sequence type
-        | None when List.contains n [ "list"; "List"; "array"; "Array"; "ResizeArray" ] ->
-            err span $"unknown type '{n}' — weir's one sequence type is seq<T> (seq<string>, seq<int>, ...)"
+        // F#/.NET collection names [D:fs-reflexes]: the two sequence types
+        | None when List.contains n [ "list"; "seq" ] ->
+            err span $"'{n}' takes one type argument: {n}<T> ({n}<string>, {n}<int>, ...)"
+        | None when List.contains n [ "List"; "array"; "Array"; "ResizeArray" ] ->
+            err span $"unknown type '{n}' — weir's sequence types are list<T> (materialized) and seq<T> (may be lazy)"
         | None -> err span (unknownTypeMsg env n)
         | Some a when a <> targs.Length -> err span $"'{n}' expects {a} type argument(s), got {targs.Length}"
         | Some _ -> allOk targs (validateTy env selfName selfArity allowed span)
@@ -11041,7 +11232,7 @@ let checkDecl (env: TypeEnv) (decl: Decl) : Result<TypeEnv, TypeError> =
     if
         not preludeLoading.Value
         && (builtinTypeNames.ContainsKey decl.Name
-            || List.contains decl.Name [ "int"; "float"; "string"; "bool"; "unit"; "seq" ])
+            || List.contains decl.Name [ "int"; "float"; "string"; "bool"; "unit"; "seq"; "list" ])
     then
         err decl.Span $"'{decl.Name}' is a built-in type — pick another name"
     else
@@ -11564,6 +11755,51 @@ let warnings (te: TypedExpr) : Warning list =
 // lambdas — a command in a lambda body is deferred, so a param-ful
 // `let f r = git …` is a function, not a command-backed value.
 
+/// `Seq.toList` applied to what is already a list [D:list-type]: the
+/// member's span and the value's type — an advisory `weir check` and the
+/// editor give, never the runner. A bracket range and an append written
+/// right there are left alone: those are lists that are not stored, and
+/// `Seq.toList` is how one is
+let redundantToLists (te: TypedExpr) : (Span * Ty) list =
+    let acc = ResizeArray<Span * Ty>()
+
+    let rec head (t: TypedExpr) =
+        match t.Kind with
+        | TEApp(f, _) -> head f
+        | TEVar name -> name
+        | _ -> ""
+
+    let notStored (t: TypedExpr) =
+        match t.Kind with
+        | TEPipe(_, f) -> head f = "Seq.append"
+        | _ ->
+            match head t with
+            | "|listRange"
+            | "Seq.append" -> true
+            | _ -> false
+
+    let isList (t: TypedExpr) =
+        match t.Ty with
+        | TSeqK(_, kind) -> isDataKind kind && not (notStored t)
+        | _ -> false
+
+    let rec walk (te: TypedExpr) =
+        (match te.Kind with
+         | TEPipe(x,
+                  ({
+                       Kind = TEVar("Seq.toList" | "toList")
+                   } as f))
+         | TEApp(({
+                      Kind = TEVar("Seq.toList" | "toList")
+                  } as f),
+                 x) when isList x -> acc.Add(f.Span, x.Ty)
+         | _ -> ())
+
+        iterChildren walk te
+
+    walk te
+    List.ofSeq acc
+
 let rec runsCommandT (te: TypedExpr) : bool =
     match te.Kind with
     | TECmd _ -> true
@@ -11676,7 +11912,7 @@ let commandRunsNow (helpers: Map<string, int>) (te: TypedExpr) : string option =
         | TELambdaPat _ -> None
         | _ -> tryPickChild (eagerVar pick) e
 
-    // the stage that forces a seq: `xs |> Seq.freeze` / `Seq.length xs`
+    // the stage that forces a seq: `xs |> Seq.toList` / `Seq.length xs`
     let rec forcer (e: TypedExpr) =
         match e.Kind with
         | TEVar v when not (v.StartsWith "|") -> Some v
@@ -11741,27 +11977,14 @@ let private renderCommand (te: TypedExpr) : string =
         String.concat " " (theadDisplay prog :: (args |> List.map word))
     | _ -> "…"
 
-// the recognized visibly-materialized tails [D:reenum-warning] — the
-// closed set, judged at the RHS tail (through let-in bodies): a
-// `|> Seq.freeze` tail, an applied `Seq.freeze …` head (the comprehension
-// desugars to exactly this), and the eager list literal. Anything else
-// — branch arms included — reads as unforced, which is the stated
-// over-approximation the word "possible" carries.
-let rec private forcedTail (te: TypedExpr) : bool =
-    let isForce (f: TypedExpr) =
-        match f.Kind with
-        // a builtin module member types as TEVar "Module.member"
-        | TEVar "Seq.freeze" -> true
-        // the comprehension's own desugar ([for x in xs -> e])
-        | TEVar "|seqFreeze" -> true
-        | _ -> false
-
-    match te.Kind with
-    | TEList _ -> true
-    | TEPipe(_, f) -> isForce f
-    | TEApp(f, _) -> isForce f
-    | TELet(_, _, _, b)
-    | TELetPat(_, _, b) -> forcedTail b
+// what is materialized is a list, and the type says so [D:list-type]: a
+// binding whose type is one never re-runs anything, so the visibly
+// materialized tails [D:reenum-warning] are every expression that types
+// as a list (a literal, a comprehension, `Seq.toList`, a transformer
+// over a list)
+let private forcedTail (te: TypedExpr) : bool =
+    match te.Ty with
+    | TSeqK(_, kind) -> isDataKind kind
     | _ -> false
 
 /// Some (rendered command) when a binding RHS is a command-backed seq

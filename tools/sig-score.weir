@@ -75,7 +75,7 @@ let marked lines =
         | Regex @"// miss: (\S+)" f -> Some (i + 1, "miss", f, Str.trim l)
         | Regex @"// clean(\s|$)" _ -> Some (i + 1, "clean", "", Str.trim l)
         | _ -> None)
-    |> Seq.freeze
+    |> Seq.toList
 
 // generate + check + score one tool in the cwd (a fresh project holding
 // lines.weir); returns the verdict line and whether it failed
@@ -106,18 +106,18 @@ let score t =
     // no JSON array
     let checkOut = c.stdout |> Str.join "\n" |> Str.trim
     let crashed = (c.exitCode <> 0 && c.exitCode <> 1) || not (checkOut == "" || Str.startsWith "[" checkOut)
-    let diags = if crashed || checkOut == "" then [] |> Seq.freeze else c.stdout |> from json seq<Diag> |> Seq.freeze
-    let sigDiags = diags |> Seq.where (fun x -> x.code == "sig") |> Seq.freeze
-    let others = diags |> Seq.where (fun x -> x.code <> "sig" && x.code <> "cmd-not-found") |> Seq.freeze
+    let diags = if crashed || checkOut == "" then [] else c.stdout |> from json list<Diag>
+    let sigDiags = diags |> Seq.where (fun x -> x.code == "sig")
+    let others = diags |> Seq.where (fun x -> x.code <> "sig" && x.code <> "cmd-not-found")
     let markedLines = File.read "lines.weir" |> marked
     // the #sig lines: a signature that does not load reports at its own
     let sigLines =
-        File.read "lines.weir" |> Seq.indexed |> Seq.where (fun (_, l) -> Str.startsWith "#sig" l) |> Seq.map (fun (i, _) -> i + 1) |> Seq.freeze
-    let loadErrs = sigDiags |> Seq.where (fun x -> Seq.contains x.line sigLines) |> Seq.freeze
+        File.read "lines.weir" |> Seq.indexed |> Seq.where (fun (_, l) -> Str.startsWith "#sig" l) |> Seq.map (fun (i, _) -> i + 1)
+    let loadErrs = sigDiags |> Seq.where (fun x -> Seq.contains x.line sigLines)
     let rows =
         markedLines
         |> Seq.map (fun (ln, kind, flag, text) ->
-            let onLine = sigDiags |> Seq.where (fun x -> x.line == ln) |> Seq.freeze
+            let onLine = sigDiags |> Seq.where (fun x -> x.line == ln)
             let names = onLine |> Seq.where (fun x -> flag <> "" && (x.message |> Str.contains $"'{flag}'")) |> Seq.length
             let tp = if kind <> "clean" && names > 0 then 1 else 0
             let fp = (onLine |> Seq.length) - (if kind == "clean" then 0 else names)
@@ -125,7 +125,6 @@ let score t =
             let known = if kind == "miss" && names == 0 then 1 else 0
             let msgs = onLine |> Seq.map (fun x -> x.message) |> Str.join " || "
             (ln, tp, fp, fn, known, text, msgs))
-        |> Seq.freeze
     let sum f = rows |> Seq.map f |> Seq.sum
     let tp = sum (fun (_, a, _, _, _, _, _) -> a)
     let fp = sum (fun (_, _, a, _, _, _, _) -> a)
@@ -165,7 +164,7 @@ let gateSample vpath t =
         within cd proj
             within env PATH=$"{fx}/exe:/usr/bin:/bin" SIGFX_MISSES=$misses NO_COLOR=1
                 let gen = score t |> Str.trim
-                let missed = File.read misses |> Seq.freeze
+                let missed = File.read misses
                 for m in missed do
                     print $"    unrecorded probe: {t} {m}"
                 let failed = (gen |> Str.endsWith "FAIL") || not (Seq.isEmpty missed)
@@ -201,13 +200,12 @@ else
         |> Seq.where (fun p -> File.exists (Path.combine p "lines.weir"))
         |> Seq.map Path.fileName
         |> Seq.where (fun t -> cli.only == None || cli.only == Some t)
-        |> Seq.freeze
     within tmp v
         let vpath = Path.combine v "verdicts"
         [] |> File.write vpath
         for t in samples do
             gateSample vpath t
-        let failing = File.read vpath |> Seq.where (Str.endsWith "FAIL") |> Seq.freeze
+        let failing = File.read vpath |> Seq.where (Str.endsWith "FAIL")
         let n = failing |> Seq.length
         print $"summary: {samples |> Seq.length} sample(s), {n} failing"
         if n > 0 then
