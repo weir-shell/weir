@@ -5870,7 +5870,7 @@ let rec private yamlLines (steps: YamlSteps) (r: Rendered) : string list =
                 :: indentBy (held 1 sits |> Option.defaultValue steps.Item) content
             // a sequence no document placed on its dash's line nests
             // block-wise under a bare `-` [D:yaml-empty-typed], two
-            // columns in — the one place the reader takes a block there
+            // columns in
             | SeqBlock(_, sits) when (held 2 sits).IsNone -> "-" :: indentBy 2 (yamlLines steps item)
             | MapBlock(_, sits)
             | SeqBlock(_, sits) ->

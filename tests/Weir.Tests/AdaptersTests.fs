@@ -13353,6 +13353,22 @@ let yamlLayoutTests =
                  @ writes [ "-"; "  - a"; "  - b"; "-"; "  - a"; "  - b" ])
                 "a sequence read at its key's column, now an item"
         }
+        test "from yaml: a block below a bare dash reads at its own column" {
+            Expect.equal
+                (run (
+                    lit [ "-"; "    a: 1"; "    b: 2"; "-"; " x"; "-"; "- k:"; "  -"; "      - 1" ]
+                    + " |> Yaml.parse |> to json"
+                 )
+                 |> text)
+                "[{\"a\":1,\"b\":2},\"x\",null,{\"k\":[[1]]}]"
+                "four columns, one, none"
+
+            Expect.stringContains
+                (Expect.throwsC (fun () -> run (lit [ "-"; "    a: 1"; "  b: 2" ] + " |> Yaml.parse") |> ignore) id)
+                    .Message
+                "line 3: this line is indented less than the block it belongs to"
+                "a line left of the block is still refused"
+        }
         test "to yaml: a later line's indentation stays in a block; the first line's falls back [D:block-scalar-indent]" {
             Expect.equal
                 (run "[(\"a\", \"- op: add\\n  path: /x\\n\"); (\"b\", \"x\\n\\ty\\n \\nz\")] |> to yaml"

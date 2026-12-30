@@ -860,8 +860,15 @@ let rec private parseBlock
                                 | None ->
 
                                     if inline'.Trim yamlWs = "" then
-                                        // the item is the nested block below (or null)
-                                        parseBlock rawSrc lines (i + 1) j (indent + 2) (depth + 1)
+                                        // the item is the nested block below, at
+                                        // its own column (or null)
+                                        let col =
+                                            if j > i + 1 then
+                                                indentOf (snd lines[i + 1])
+                                            else
+                                                indent + 2
+
+                                        parseBlock rawSrc lines (i + 1) j col (depth + 1)
                                     else
                                         let inlineT = inline'.TrimStart(yamlWs)
 

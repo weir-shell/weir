@@ -120,6 +120,10 @@
   a record that holds both a codec field (`[<Iso8601>]` and the like)
   and a `DNode` rewrote the node's numbers by value, so a document's
   `mode: 0644` came out as `644`.
+- **A block below a bare `-` reads at any deeper column.** A `-`
+  alone on its line took the block under it only when that sat exactly
+  two columns in; four columns were refused as "unexpected
+  indentation".
 
 ## v0.0.118
 
