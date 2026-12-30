@@ -5645,10 +5645,7 @@ let private yamlSteps (doc: Value) : YamlSteps =
     let mutable budget = 4096
 
     let inMemory (xs: seq<Value>) : seq<Value> =
-        match xs with
-        | :? (Value list)
-        | :? (Value[]) -> xs
-        | _ -> Seq.empty
+        if ListView.InMemory xs then xs else Seq.empty
 
     let rec walk (depth: int) (afterDash: bool) (v: Value) : unit =
         if budget > 0 && depth <= yamlMaxDepth && (map.IsNone || seq.IsNone || item.IsNone) then
