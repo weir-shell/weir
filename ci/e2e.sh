@@ -12957,6 +12957,14 @@ echo "e2e ok: Log level rides the env sigil to child weir processes"
 out=$(WEIR_LOG=debug $BIN -e 'Log.debug "from-e"' 2>&1 >/dev/null)
 echo "$out" | grep -qF "DEBUG from-e" || fail "-e mode logs: $out"
 echo "e2e ok: Log works in -e mode"
+# the runtime's own debug line [D:ladder-note-bites]: a nested fan-out
+# names its lower ceiling only where the ceiling holds arms back
+out=$(WEIR_LOG=debug $BIN -e '[1; 2] |> Seq.pmap (fun n -> [n; n + 1] |> Seq.pfirst (fun x -> x)) |> Seq.sum' 2>&1 >/dev/null)
+[ -z "$out" ] || fail "a nested fan-out within its ceiling must log nothing: $out"
+out=$(WEIR_LOG=debug $BIN -e '[1] |> Seq.pmap (fun _ -> [1..9] |> Seq.pmap (fun x -> x) |> Seq.sum) |> Seq.sum' 2>&1 >/dev/null)
+echo "$out" | grep -qF "pmap: nested fan-out (depth 1) — 9 arms run 8 at a time" || fail "a nested fan-out past its ceiling must say so at debug: $out"
+[ "$(echo "$out" | grep -c .)" -eq 1 ] || fail "one line for the one fan-out that was held back: $out"
+echo "e2e ok: a nested fan-out's lower ceiling is logged only where it holds arms back"
 rm -rf "$lgdir"
 
 # ---- CLI teaching arms [D:windows-v1] --------------------------------------

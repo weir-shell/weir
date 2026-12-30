@@ -2471,16 +2471,22 @@ let private parallelCeiling = 64
 // author's decision.
 let private parallelLadder = [| parallelCeiling; 8; 1 |]
 
-let private defaultParallelCeiling (label: string) : int =
+let private defaultParallelCeiling (label: string) (items: Value array) : int =
     let d = Session.parallelDepthNow ()
     let c = parallelLadder[min d (parallelLadder.Length - 1)]
 
-    if d > 0 then
+    // said only where the reduced ceiling holds arms back
+    // [D:ladder-note-bites]
+    if d > 0 && items.Length > c then
         // diagnostics, not a warning: reducing a ceiling changes
         // timing, never meaning (order and first-error-by-input-order
         // are structural) — this line exists for whoever asks why a
         // nested fan-out is slower than they expected
-        logAt 1 "36" "debug" $"{label}: nested fan-out (depth {d}) — default ceiling reduced to {c}"
+        logAt
+            1
+            "36"
+            "debug"
+            $"{label}: nested fan-out (depth {d}) — {items.Length} arms run {c} at a time (the default ceiling is lower inside a parallel arm)"
 
     c
 
@@ -2806,7 +2812,8 @@ let private pfirstImpl: Value =
             match s with
             | VSeq items ->
                 refuseParallelInPlan "pfirst"
-                runRaceWith (defaultParallelCeiling "pfirst") f items
+                let arr = Seq.toArray items
+                runRaceWith (defaultParallelCeiling "pfirst" arr) f arr
             | v -> unreachable $"the checker rejects 'pfirst' on {formatValue v}"))
 
 let private pfirstWithImpl: Value =
@@ -2825,7 +2832,8 @@ let private pmapImpl: Value =
             match s with
             | VSeq items ->
                 refuseParallelInPlan "pmap"
-                VSeq(runParallelWith (defaultParallelCeiling "pmap") f items :> seq<Value>)
+                let arr = Seq.toArray items
+                VSeq(runParallelWith (defaultParallelCeiling "pmap" arr) f arr :> seq<Value>)
             | v -> unreachable $"the checker rejects 'pmap' on {formatValue v}"))
 
 let private pmapWithImpl: Value =
@@ -2857,7 +2865,8 @@ let private piterAs (label: string) : Value =
             match s with
             | VSeq items ->
                 refuseParallelInPlan label
-                runParallelWith (defaultParallelCeiling label) f items |> ignore
+                let arr = Seq.toArray items
+                runParallelWith (defaultParallelCeiling label arr) f arr |> ignore
                 VUnit
             | v -> unreachable $"the checker rejects '{label}' on {formatValue v}"))
 

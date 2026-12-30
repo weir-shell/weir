@@ -39,6 +39,14 @@
 
 ### Fixed
 
+- **At log level `debug`, a nested fan-out no longer logs on every
+  call.** `Seq.pmap`, `Seq.piter`, `pfor` and `Seq.pfirst` inside a
+  parallel arm each wrote `nested fan-out (depth 1) — default ceiling
+  reduced to 8`, whether or not the ceiling limited anything. A REPL
+  prompt that races a command against a timeout inside a `Seq.pmap`
+  printed it several times per prompt. The line is now written only
+  when there are more arms than the lower ceiling lets run at once,
+  and says how many: `9 arms run 8 at a time`.
 - **A helper with no annotations takes a record's list wherever it
   reads a seq.** "A list is accepted wherever a seq is" held for a
   direct read and broke one function away: `let first c = match c.xs
