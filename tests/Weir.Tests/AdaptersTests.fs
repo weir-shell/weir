@@ -13345,6 +13345,71 @@ let receiptTests =
                 ]
                 "the server response, the one a script writes"
         }
+        test "a record only the runtime fills is a receipt too [D:runtime-records]" {
+            let literals = [
+                "PromptStatus", "{ ok = true; exit = None; duration = 1s }"
+                "HttpStream", "{ status = 200; headers = []; id = 1 }"
+                "FileLine", "{ line = \"x\"; end = 1B }"
+                "FileChunk", "{ lines = []; next = 0B }"
+            ]
+
+            for name, literal in literals do
+                refuses [ $"let r = {literal}"; "print $\"{r}\"" ] (Weir.Types.receiptLiteralMsg name) name
+
+            refuses
+                [ "let r = Raised { message = \"boom\" }"; "print r.message" ]
+                (Weir.Types.receiptLiteralMsg "Raised")
+                "the named form"
+
+            refuses
+                [
+                    "match fail \"boom\" |> try located with"
+                    "| Error r -> print { r with message = \"fine\" }.message"
+                    "| Ok _ -> print \"ok\""
+                ]
+                (Weir.Types.receiptUpdateMsg "Raised")
+                "and no update"
+
+            for KeyValue(name, r) in Weir.Types.receipts do
+                cleanIn
+                    "receipt.weir"
+                    [ $"let v = {r.Anon}"; "print $\"{v}\"" ]
+                    $"{name}: the record a test passes checks"
+        }
+        test "a place is a record a script builds [D:runtime-records]" {
+            cleanIn
+                "receipt.weir"
+                [
+                    "let at = { file = \"a.weir\"; line = 3; col = 7 }"
+                    "let say (p: RaisedAt) = $\"{p.file}:{p.line}:{p.col}\""
+                    "print (say at)"
+                ]
+                "a RaisedAt is still a literal"
+        }
+        test "a handler's request is built from Server.request [D:runtime-records]" {
+            refuses
+                [
+                    "let r = { method = Get; path = \"/\"; query = \"\"; headers = []; body = \"\" }"
+                    "print r.path"
+                ]
+                "an HttpServerRequest is built from its defaults: { Server.request with path = \"/health\" } — the type can gain a field in any release, and a literal that names every field would stop checking then"
+                "the whole literal"
+
+            match
+                runReal
+                    "let route = fun (req: HttpServerRequest) -> Reply.text 200 $\"{req.method} {req.path}\" in (route { Server.request with path = \"/health\" }).status"
+            with
+            | VInt 200L -> ()
+            | v -> failtest $"unexpected: {formatValue v}"
+
+            match runReal "show Server.request" with
+            | VStr shown ->
+                Expect.equal
+                    shown
+                    "{ method = Get; path = \"/\"; query = \"\"; headers = []; body = \"\" }"
+                    "a GET of / with nothing else"
+            | v -> failtest $"unexpected: {formatValue v}"
+        }
         test "a receipt update is refused — the record is read-only" {
             refuses
                 [

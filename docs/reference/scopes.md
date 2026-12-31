@@ -479,6 +479,12 @@ until stopped
 
 ### Request
 
+The server makes each request. To test a handler without a server,
+build one from `Server.request`, a GET of `/` with no query, headers
+or body: `route { Server.request with path = "/health" }`. A literal
+that names every field is refused, since the record can gain a field
+in any release.
+
 - `method`: an `HttpMethod`: `Get`, `Post`, `Put`, `Delete`, `Patch`,
   `Head`, `Options` or `Query`. Any other valid verb is `Other` with
   its name (`Other "TRACE"`); a malformed one gets 400.

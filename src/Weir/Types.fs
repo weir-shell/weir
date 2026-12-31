@@ -53,6 +53,50 @@ let receipts: Map<string, Receipt> =
             Reports = "a response that arrived"
             Anon = "{| status = 200 |}"
         }
+        "HttpStream",
+        {
+            Article = "an"
+            Derived = []
+            Source =
+                "an HttpStream is what 'Http.stream' returns — open a response to get one (Http.get url |> Http.stream)"
+            Reports = "a response that is open"
+            Anon = "{| status = 200 |}"
+        }
+        "Raised",
+        {
+            Article = "a"
+            Derived = []
+            Source =
+                "a Raised is what '|> try located' carries when the expression raised — raise to get one (fail \"boom\" |> try located)"
+            Reports = "a failure that happened"
+            Anon = "{| message = \"boom\" |}"
+        }
+        "FileChunk",
+        {
+            Article = "a"
+            Derived = []
+            Source = "a FileChunk is what 'File.readFrom' returns — read a file to get one (File.readFrom 0B \"a.log\")"
+            Reports = "what a read found"
+            Anon = "{| next = 0B |}"
+        }
+        "FileLine",
+        {
+            Article = "a"
+            Derived = []
+            Source =
+                "a FileLine is one line of the FileChunk 'File.readFrom' returns — read a file to get one (File.readFrom 0B \"a.log\")"
+            Reports = "a line as it was read"
+            Anon = "{| line = \"text\" |}"
+        }
+        "PromptStatus",
+        {
+            Article = "a"
+            Derived = []
+            Source =
+                "a PromptStatus is what the REPL passes to the prompt function in init.weir — it describes the last entry"
+            Reports = "how an entry went"
+            Anon = "{| ok = true |}"
+        }
     ]
 
 let isReceipt (typeName: string) = Map.containsKey typeName receipts
@@ -81,6 +125,7 @@ let fromDefaults: Map<string, string * string> =
         "HttpRequest",
         ("an", "{ Http.defaults with url = \"https://example.com\" } (or Http.get \"https://example.com\")")
         "ServerConfig", ("a", "{ Server.defaults with port = Some 8080 }")
+        "HttpServerRequest", ("an", "{ Server.request with path = \"/health\" }")
         "Retry", ("a", "{ Retry.defaults with attempts = 3 }")
         "Poll", ("a", "{ Poll.defaults with timeout = 5m }")
     ]
