@@ -25,7 +25,10 @@ type FileRun = {
     File: string
     ExitCode: int
     TimedOut: bool
+    // what the file printed, the two streams as they came, and each alone
     Output: string
+    Stdout: string
+    Stderr: string
     Cases: Case list
     // report lines that were not a case
     Unread: int
@@ -38,6 +41,9 @@ type Options = {
     TimeoutMs: int64
     Only: string option
     ShowOutput: bool
+    // `--only` that selects no case is a failed run unless this is set
+    // [D:test-only-none]
+    PassWithNoTests: bool
     Json: bool
     List: bool
     // None: colour when stdout is a terminal
@@ -45,7 +51,7 @@ type Options = {
 }
 
 let usage =
-    "usage: weir test [paths...] [--only <text>] [--jobs <n>] [--timeout <duration>] [--show-output] [--list] [--json] [--color | --no-color]\n"
+    "usage: weir test [paths...] [--only <text>] [--pass-with-no-tests] [--jobs <n>] [--timeout <duration>] [--show-output] [--list] [--json] [--color | --no-color]\n"
     + "       runs every test file under the paths (default: the working directory): the *.test.weir files (a named file runs whatever it is called);\n"
     + "       each file is its own weir process; exit 0 when all pass, 1 when one fails, 2 on a usage error, 3 when there are no test files"
 
@@ -55,6 +61,7 @@ let parseArgs (args: string list) : Result<Options, string> =
         match rest with
         | [] -> Ok { o with Paths = List.rev o.Paths }
         | "--show-output" :: tl -> go { o with ShowOutput = true } tl
+        | "--pass-with-no-tests" :: tl -> go { o with PassWithNoTests = true } tl
         | "--json" :: tl -> go { o with Json = true } tl
         | "--list" :: tl -> go { o with List = true } tl
         | "--color" :: tl -> go { o with Color = Some true } tl
@@ -79,6 +86,7 @@ let parseArgs (args: string list) : Result<Options, string> =
             TimeoutMs = 60000L
             Only = None
             ShowOutput = false
+            PassWithNoTests = false
             Json = false
             List = false
             Color = None
@@ -260,10 +268,14 @@ let runFile (weir: string) (o: Options) (file: string) : FileRun =
     | None -> psi.Environment.Remove "WEIR_TEST_ONLY" |> ignore
 
     let output = Text.StringBuilder()
+    let out = Text.StringBuilder()
+    let err = Text.StringBuilder()
 
-    let keep (line: string) =
+    let keep (own: Text.StringBuilder) (line: string) =
         if not (isNull line) then
-            lock output (fun () -> output.AppendLine line |> ignore)
+            lock output (fun () ->
+                output.AppendLine line |> ignore
+                own.AppendLine line |> ignore)
 
     let clock = Diagnostics.Stopwatch.StartNew()
 
@@ -277,18 +289,18 @@ let runFile (weir: string) (o: Options) (file: string) : FileRun =
             // the process is waiting for the process: a helper the file
             // left running holds the pipes open as long as it lives, and
             // the event pumps would have waited that out
-            let pump (r: IO.StreamReader) =
+            let pump (own: Text.StringBuilder) (r: IO.StreamReader) =
                 Threading.Tasks.Task.Run(fun () ->
                     try
                         let mutable line = r.ReadLine()
 
                         while not (isNull line) do
-                            keep line
+                            keep own line
                             line <- r.ReadLine()
                     with _ ->
                         ())
 
-            let pumps = [| pump p.StandardOutput; pump p.StandardError |]
+            let pumps = [| pump out p.StandardOutput; pump err p.StandardError |]
 
             let timedOut = not (p.WaitForExit(int (min o.TimeoutMs (int64 Int32.MaxValue))))
 
@@ -317,6 +329,8 @@ let runFile (weir: string) (o: Options) (file: string) : FileRun =
                 ExitCode = (if timedOut then -1 else p.ExitCode)
                 TimedOut = timedOut
                 Output = lock output (fun () -> output.ToString())
+                Stdout = lock output (fun () -> out.ToString())
+                Stderr = lock output (fun () -> err.ToString())
                 Cases = cases
                 Unread = unread
                 Ms = ms
@@ -326,6 +340,8 @@ let runFile (weir: string) (o: Options) (file: string) : FileRun =
             ExitCode = -1
             TimedOut = false
             Output = $"weir test: could not run the file: {ex.Message}"
+            Stdout = ""
+            Stderr = $"weir test: could not run the file: {ex.Message}"
             Cases = []
             Unread = 0
             Ms = clock.ElapsedMilliseconds
@@ -471,6 +487,16 @@ let renderJson (r: FileRun) : string list =
 
         Text.Encoding.UTF8.GetString(buf.ToArray())
 
+    // what the file printed: the two streams as they came, and each alone
+    let streams (w: Utf8JsonWriter) =
+        w.WriteString("output", r.Output)
+
+        if r.Stdout <> "" then
+            w.WriteString("stdout", r.Stdout)
+
+        if r.Stderr <> "" then
+            w.WriteString("stderr", r.Stderr)
+
     let caseLine (c: Case) =
         line (fun w ->
             w.WriteString("name", c.Name)
@@ -490,7 +516,21 @@ let renderJson (r: FileRun) : string list =
                 w.WriteNumber("ms", c.Ms)
 
             if not c.Ok && r.Output <> "" then
-                w.WriteString("output", r.Output))
+                streams w)
+
+    // the first block of the file's stderr, as one bounded text
+    let saidWhy =
+        let block =
+            r.Stderr.Split('\n')
+            |> Seq.map (fun l -> l.TrimEnd('\r'))
+            |> Seq.skipWhile String.IsNullOrWhiteSpace
+            |> Seq.takeWhile (fun l -> not (String.IsNullOrWhiteSpace l))
+            |> String.concat "\n"
+
+        if block.Length > 2000 then
+            block.Substring(0, 2000) + "…"
+        else
+            block
 
     let fileLine =
         match fileFault r, r.Cases with
@@ -499,14 +539,18 @@ let renderJson (r: FileRun) : string list =
             line (fun w ->
                 w.WriteBoolean("ok", fault.IsNone)
 
+                // a file that stopped says why on stderr — the checker's
+                // error, when it never ran: its first block joins the reason
                 match fault with
+                | Some why when r.ExitCode <> 0 && not r.TimedOut && saidWhy <> "" ->
+                    w.WriteString("message", $"{why}: {saidWhy}")
                 | Some why -> w.WriteString("message", why)
                 | None -> ()
 
                 w.WriteNumber("ms", r.Ms)
 
                 if fault.IsSome && r.Output <> "" then
-                    w.WriteString("output", r.Output))
+                    streams w)
           ]
 
     (r.Cases |> List.map caseLine) @ fileLine
@@ -578,7 +622,6 @@ let run (args: string list) : int =
                 ]
 
                 // each file's lines as soon as every file before it is done
-                let mutable passed = 0
                 let mutable failed = 0
                 let mutable casesPassed = 0
                 let mutable casesFailed = 0
@@ -588,8 +631,7 @@ let run (args: string list) : int =
                 for i in 0 .. files.Length - 1 do
                     ready[i].Wait()
                     let r = results[i]
-                    let p, f = tally r
-                    passed <- passed + p
+                    let _, f = tally r
                     failed <- failed + f
                     let ok = r.Cases |> List.filter _.Ok |> List.length
                     casesPassed <- casesPassed + ok
@@ -610,24 +652,37 @@ let run (args: string list) : int =
                 workers |> List.iter (fun t -> t.Join())
                 failures |> Seq.iter Console.WriteLine
 
-                // --only is a test library's to honour: where no file
-                // reported a case, or one reported a case the text does not
-                // name, nothing read it there, and saying nothing would let
-                // a run of everything pass for a run of one
-                match o.Only with
-                | Some only when results |> Array.forall (fun r -> r.Cases.IsEmpty) ->
-                    Console.Error.WriteLine
-                        $"weir test: --only {only} filtered nothing — it reaches a file as WEIR_TEST_ONLY for a test library to apply, and no file here reported cases, so every file ran whole"
-                | Some only ->
-                    let whole =
-                        results
-                        |> Array.filter (fun r -> r.Cases |> List.exists (fun c -> not (c.Name.Contains only)))
+                // --only is a test library's to honour, and weir sees only
+                // what the files report. It says what it saw: no case at all
+                // (nothing was selected — a failed run [D:test-only-none]),
+                // or a case the text does not name (a file that did not
+                // apply it); saying nothing would let a run of everything,
+                // or of nothing, pass for a run of one
+                let selectedNone = o.Only.IsSome && casesPassed + casesFailed = 0
 
-                    if whole.Length > 0 then
-                        let names = whole |> Array.map (fun r -> quoteData r.File) |> String.concat ", "
+                match o.Only with
+                | Some only when selectedNone ->
+                    let verdict =
+                        if o.PassWithNoTests then
+                            "(--pass-with-no-tests: not a failure)"
+                        else
+                            "so the run fails; --pass-with-no-tests accepts it"
+
+                    Console.Error.WriteLine
+                        $"weir test: --only {quoteData only} selected no case: no file reported one — {verdict}. A test library applies --only (it reaches a file as WEIR_TEST_ONLY); a file without one runs whole and reports no cases"
+                | Some only ->
+                    let unnamed =
+                        results
+                        |> Array.choose (fun r ->
+                            r.Cases
+                            |> List.tryFind (fun c -> not (c.Name.Contains only))
+                            |> Option.map (fun c -> $"{quoteData r.File} ('{quoteData c.Name}')"))
+
+                    if unnamed.Length > 0 then
+                        let names = String.concat ", " unnamed
 
                         Console.Error.WriteLine
-                            $"weir test: --only {only} did not filter {names} — it reported cases the text does not name, so it ran whole; --only reaches a file as WEIR_TEST_ONLY for a test library to apply"
+                            $"weir test: --only {quoteData only}: a reported case does not hold that text in {names} — the file applied another rule, or none; --only reaches a file as WEIR_TEST_ONLY for a test library to apply"
                 | _ -> ()
 
                 let files' =
@@ -638,7 +693,7 @@ let run (args: string list) : int =
 
                 if o.Json then
                     Console.WriteLine
-                        $"{{\"summary\":{{\"passed\":{passed},\"failed\":{failed},\"files\":{files.Length},\"filesFailed\":{filesFailed},\"casesPassed\":{casesPassed},\"casesFailed\":{casesFailed},\"ms\":{clock.ElapsedMilliseconds}}}}}"
+                        $"{{\"summary\":{{\"files\":{files.Length},\"filesPassed\":{files.Length - filesFailed},\"filesFailed\":{filesFailed},\"casesPassed\":{casesPassed},\"casesFailed\":{casesFailed},\"ms\":{clock.ElapsedMilliseconds}}}}}"
                 else
                     let green (s: string) =
                         if color then $"\x1b[32m{s}\x1b[0m" else s
@@ -667,4 +722,7 @@ let run (args: string list) : int =
                         + Color.dim color $"({duration clock.ElapsedMilliseconds})"
                     )
 
-                if failed > 0 then 1 else 0
+                if failed > 0 || (selectedNone && not o.PassWithNoTests) then
+                    1
+                else
+                    0

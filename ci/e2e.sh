@@ -15450,7 +15450,7 @@ if echo "$wtout" | grep -q "$(printf '\033')"; then fail "weir test colours a pi
 (cd "$wtdir" && "$BIN" test --color tests/plain.test.weir) | grep -qF "$(printf '\033[32mok   \033[0m')" || fail "weir test --color paints ok green"
 wtok=$(cd "$wtdir" && "$BIN" test tests/plain.test.weir) || fail "weir test exits 0 when everything passed: $wtok"
 echo "$wtok" | grep -qF "1 file: 0 failed, 1 passed (" || fail "weir test's summary for one passing file: $wtok"
-(cd "$wtdir" && "$BIN" test --json tests/plain.test.weir) | grep -qF '{"summary":{"passed":1,"failed":0,"files":1,' || fail "weir test --json ends with the summary"
+(cd "$wtdir" && "$BIN" test --json tests/plain.test.weir) | grep -qF '{"summary":{"files":1,"filesPassed":1,"filesFailed":0,' || fail "weir test --json ends with the summary"
 wtcode=0
 mkdir -p "$wtdir/empty"
 (cd "$wtdir/empty" && "$BIN" test > /dev/null 2>&1) || wtcode=$?
@@ -19694,7 +19694,35 @@ out=$($BIN test "$dxdir" --only one 2>&1) && fail "a failing case fails the run:
 last_ok=$(echo "$out" | grep -n '^ok ' | tail -1 | cut -d: -f1)
 first_fail=$(echo "$out" | grep -n '^FAIL ' | head -1 | cut -d: -f1)
 [ -n "$last_ok" ] && [ -n "$first_fail" ] && [ "$last_ok" -lt "$first_fail" ] || fail "every failure prints after every pass: $out"
-expect "--only names a file that ran whole" "did not filter" "$out"
+expect "--only names a file that reported a case the text does not hold" "a reported case does not hold that text in" "$out"
+# --only that selects no case is a failed run, unless it is asked for
+# [D:test-only-none]
+mkdir -p "$dxdir/only"
+cat > "$dxdir/only/c.test.weir" <<'WEOF'
+let line name = $"{{\"name\":\"{name}\",\"ok\":true}}"
+let wanted = $WEIR_TEST_ONLY |> try |> Option.defaultValue ""
+match $WEIR_TEST_REPORT |> try with
+| Some r -> ["alpha"; "beta"] |> Seq.where (Str.contains wanted) |> Seq.map line |> File.write r
+| None -> ()
+WEOF
+out=$($BIN test "$dxdir/only" --only alp 2>&1) || fail "test-only-none: a matching --only passes: $out"
+echo "$out" | grep -qF "selected no case" && fail "test-only-none: a match is no zero selection: $out"
+expect "--only runs the one case it names" "1 file: 0 failed, 1 passed; 1 case: 0 failed, 1 passed" "$out"
+rc=0; out=$($BIN test "$dxdir/only" --only zzz 2>&1) || rc=$?
+[ "$rc" -eq 1 ] || fail "test-only-none: --only that selects nothing exits 1 (got $rc): $out"
+expect "--only that selects nothing says so" "weir test: --only zzz selected no case: no file reported one" "$out"
+out=$($BIN test "$dxdir/only" --only zzz --pass-with-no-tests 2>&1) || fail "test-only-none: --pass-with-no-tests accepts it: $out"
+expect "--pass-with-no-tests is named in the note" "(--pass-with-no-tests: not a failure)" "$out"
+rc=0; out=$($BIN test "$dxdir/only" --only zzz --json 2>/dev/null) || rc=$?
+[ "$rc" -eq 1 ] || fail "test-only-none: the json run fails the same (got $rc)"
+echo "$out" | tail -1 | grep -qF '"filesPassed":1,"filesFailed":0,"casesPassed":0,"casesFailed":0' || fail "test-only-none: the summary counts files and cases apart: $out"
+echo "$out" | grep -qF '"passed"' && fail "test-only-none: the summary's mixed keys are gone: $out"
+# a file that never ran says why in its message, and the streams come apart
+printf 'let n: int = "x"\nprint (show n)\n' > "$dxdir/only/broken.test.weir"
+out=$($BIN test "$dxdir/only/broken.test.weir" --json 2>/dev/null) && fail "test-json: a file that does not check fails"
+echo "$out" | head -1 | grep -qF '"message":"exited 1: ' || fail "test-json: the message carries why the file stopped: $out"
+echo "$out" | head -1 | grep -qF '"stderr":"' || fail "test-json: stderr is reported on its own: $out"
+echo "e2e ok: weir test --only that selects nothing fails (or --pass-with-no-tests), the summary counts files and cases apart, a stopped file says why [D:test-only-none]"
 mkdir -p "$dxdir/proj/.weir/modules" "$dxdir/proj/.git"
 printf 'module Stale\nlet f : int -> int\nlet f x = x\n' > "$dxdir/proj/.weir/modules/stale.weir"
 printf 'module V\nlet pure hid n = n + 1\n/// one more\npub let shown (n: int) : int = hid n\n' > "$dxdir/proj/.weir/modules/v.weir"

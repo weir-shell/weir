@@ -494,8 +494,8 @@ Start a helper with `within proc`, which ends it with the block.
 
 **Output.** Every failure is printed after every pass, just above the
 summary, so the end of the report is what needs reading. Within each
-group the files keep their order. (`--json` prints results as files
-finish.) What a file prints is shown only when it fails;
+group the files keep their order. (`--json` prints a file's results once every
+file before it has finished, so the lines keep the files' order.) What a file prints is shown only when it fails;
 `--show-output` shows it always. The report is coloured at a terminal;
 `--color` forces colour (for a CI log that renders it), `--no-color`
 and `NO_COLOR` turn it off. `--json` prints one JSON object per result
@@ -504,11 +504,16 @@ and a final `{"summary": …}` line instead.
 **The last line** counts files and cases apart. A file fails when it
 exits nonzero, times out or reports a failed case; the cases are those
 the files reported, and are left out when none did. With `--json` the
-summary carries the same counts as `files`, `filesFailed`,
-`casesPassed` and `casesFailed`.
+summary carries the same counts as `files`, `filesPassed`,
+`filesFailed`, `casesPassed` and `casesFailed`. A file's or a failed
+case's object carries what the file printed as `output` (both streams
+as they came), `stdout` and `stderr`; a file that stopped (a check
+error, a nonzero exit) says why in `message`: `exited 1: ` and the
+first block of its stderr.
 
-**Exit code.** 0 when everything passed, 1 when something failed, 2 for
-a usage error, 3 when there were no test files.
+**Exit code.** 0 when everything passed, 1 when something failed or
+`--only` selected no case, 2 for a usage error, 3 when there were no
+test files.
 
 ### Reporting cases from a file
 
@@ -529,9 +534,13 @@ writes these lines for you: catch each case with
 `--only <text>` is passed to the files as `WEIR_TEST_ONLY`, for a test
 library to run only the cases whose name contains it. `weir test` does
 not filter by itself, because it doesn't know a file's cases before the
-file runs; it warns when a file reported a case the text does not
-name, since that file ran whole. The library's `test` module applies
-it: `weir module add test`.
+file runs; it reports what it saw. When no file reported a case, the
+filter selected nothing and the run fails with exit 1:
+`--pass-with-no-tests` accepts that, for a CI job that runs a subset
+which may be empty. When a file reported a case the text does not
+hold, a note names the file and the case, since that file applied
+another rule or none. The library's `test` module applies the filter
+by `contains`, case and all: `weir module add test`.
 
 ## Command signatures
 

@@ -49,6 +49,19 @@
 
 ### Changed
 
+- **`weir test --only` that selects no case fails.** A filter that
+  matched nothing left every file "passed" and the run at exit 0, with
+  a note claiming the files "ran whole". The run now exits 1 and says
+  no file reported a case; `--pass-with-no-tests` accepts an empty
+  selection.
+
+- **`weir test --json` counts files and cases apart.** The summary's
+  `passed` and `failed`, which mixed the two, are replaced by
+  `filesPassed`, beside `files`, `filesFailed`, `casesPassed` and
+  `casesFailed`. A result carries `stdout` and `stderr` beside
+  `output`, and a file that stopped says why in `message`
+  (`exited 1: ` and the error it printed) instead of `exited 1` alone.
+
 - **Shell operators weir does not take are check errors on a command
   line.** Unquoted `&&`, a trailing `&`, `2>`, `2>&1`, `&>`, `<` and a
   redirect glued to its file (`>out.txt`) used to reach the program as
