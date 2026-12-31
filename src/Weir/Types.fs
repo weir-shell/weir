@@ -71,6 +71,32 @@ let receiptUpdateMsg (typeName: string) =
 
     $"{r.Article} {typeName} is read-only — it reports {r.Reports}, so no field changes after the fact; to carry different values build a record of your own, {r.Anon}"
 
+// Option records [D:defaults-records]: each is built from the `defaults`
+// value its module publishes. A literal names every field the type has,
+// so it stops checking when the type gains one; an update of the
+// defaults takes the new field's default instead. Per type: the article
+// and the spelling the refusal shows.
+let fromDefaults: Map<string, string * string> =
+    Map [
+        "HttpRequest",
+        ("an", "{ Http.defaults with url = \"https://example.com\" } (or Http.get \"https://example.com\")")
+        "ServerConfig", ("a", "{ Server.defaults with port = Some 8080 }")
+        "Retry", ("a", "{ Retry.defaults with attempts = 3 }")
+        "Poll", ("a", "{ Poll.defaults with timeout = 5m }")
+    ]
+
+let isFromDefaults (typeName: string) = Map.containsKey typeName fromDefaults
+
+/// what a literal of an option record is told to write instead
+let fromDefaultsHint (typeName: string) =
+    let (article, example) = fromDefaults[typeName]
+
+    $"{article} {typeName} is built from its defaults: {example}"
+
+/// the literal refusal (named, or bare with the record's whole field set)
+let fromDefaultsLiteralMsg (typeName: string) =
+    $"{fromDefaultsHint typeName} — the type can gain a field in any release, and a literal that names every field would stop checking then"
+
 // Parse/decode error excerpt [D:excerpt]: a builtin that embeds the
 // caller's whole input in its error turns a 500KB invalid input into
 // ~500KB of stderr (a log flood, printing the prefix of whatever

@@ -3412,7 +3412,12 @@ type private TypesIndex
 
     member _.RecordsWithFields(names: Set<string>) : (string * RecordDef) list =
         match recordsByFields.Value.TryGetValue(fieldSetKey names) with
-        | true, recs -> recs
+        | true, recs ->
+            // a declared record wins over a built-in one of the same
+            // fields, as a declared case does [D:declared-record-wins]
+            match recs |> List.filter (fun (tn, _) -> not (builtinTypeNames.ContainsKey tn)) with
+            | [] -> recs
+            | declared -> declared
         | _ -> []
 
 let private typesIndexes =
@@ -3449,7 +3454,7 @@ let private buildTypesIndex (types: Map<string, TypeDef>) : TypesIndex =
              Map.foldBack
                  (fun tn def () ->
                      match def with
-                     | Record r when isUserName tn && not (isReceipt tn) ->
+                     | Record r when isUserName tn && not (isReceipt tn) && not (isFromDefaults tn) ->
                          let fields = recordFieldKeys.GetValue(r, recordFieldKey)
 
                          match byFields.TryGetValue fields with
@@ -5942,6 +5947,9 @@ let rec private infer (ctx: Ctx) (env: TypeEnv) (expr: Expr) : Result<TypedExpr,
                             do!
                                 (if isReceipt typeName then
                                      err expr.Span (receiptLiteralMsg typeName)
+                                 // an option record is built from its defaults [D:defaults-records]
+                                 elif isFromDefaults typeName then
+                                     err expr.Span (fromDefaultsLiteralMsg typeName)
                                  else
                                      Ok())
 
@@ -7330,8 +7338,29 @@ let rec private infer (ctx: Ctx) (env: TypeEnv) (expr: Expr) : Result<TypedExpr,
                         && Set.isSubset (Set.difference all (Set.ofList r.Derived)) names
                     | _ -> false)
 
+            // an option record is never a candidate either
+            // [D:defaults-records]: its whole field set gets the refusal,
+            // and most of it gets the spelling beside the ordinary error
+            let optionShaped =
+                fromDefaults
+                |> Map.toList
+                |> List.choose (fun (tn, _) ->
+                    match Map.tryFind tn env.Types with
+                    | Some(Record def) ->
+                        let all = def.Fields |> List.map fst |> Set.ofList
+
+                        if Set.isSubset names all && 2 * names.Count > all.Count then
+                            Some(tn, all.Count - names.Count)
+                        else
+                            None
+                    | _ -> None)
+                |> List.sortBy snd
+                |> List.tryHead
+
             match candidates with
             | [] when receiptShaped.IsSome -> return! err expr.Span (receiptLiteralMsg (fst receiptShaped.Value))
+            | [] when optionShaped |> Option.exists (fun (_, missing) -> missing = 0) ->
+                return! err expr.Span (fromDefaultsLiteralMsg (fst optionShaped.Value))
             | [ key, def ] ->
                 let targs = def.Params |> List.map (fun _ -> TVar(freshName ctx "a"))
 
@@ -7353,7 +7382,13 @@ let rec private infer (ctx: Ctx) (env: TypeEnv) (expr: Expr) : Result<TypedExpr,
                 }
             | [] ->
                 let fieldList = String.concat ", " (Set.toList names)
-                return! err expr.Span $"no declared record has exactly the fields: {fieldList}"
+
+                let hint =
+                    match optionShaped with
+                    | Some(tn, _) -> $" — {fromDefaultsHint tn}"
+                    | None -> ""
+
+                return! err expr.Span $"no declared record has exactly the fields: {fieldList}{hint}"
             | many ->
                 let nameList = many |> List.map fst |> String.concat ", "
                 return! err expr.Span $"ambiguous record literal; it matches: {nameList}"

@@ -891,7 +891,8 @@ let private analyzeLinesBare
                        |> Set.exists (fun t ->
                            d.Message.StartsWith $"no module named '{t}'"
                            || d.Message.StartsWith $"unknown type '{t}'")
-                    || failedRecordLiterals.Contains d.Message
+                    || failedRecordLiterals
+                       |> Set.exists (fun m -> d.Message = m || d.Message.StartsWith(m + " — "))
 
                 // multi-file [D:modules-v1]: a module error carries File +
                 // PhysLine/Col into that other file; its Note is the "imported
