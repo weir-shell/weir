@@ -945,10 +945,7 @@ let formatSource (path: string) (text: string) : Result<string list * bool, stri
         let diags, _, _, _, _ = Analyze.analyzeLines path lines
 
         diags
-        |> List.tryFind (fun d ->
-            d.File = path
-            && (d.Code = "parse" || d.Code = "directive")
-            && d.Severity = "error")
+        |> List.tryFind (fun d -> d.File = path && (d.Parse || d.Code = "directive") && d.Severity = "error")
 
     // an init file's #session fields are separate settings, each read on
     // its own (Init.splitInit) — so any field indent loads; fmt seats

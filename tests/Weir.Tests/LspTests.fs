@@ -4566,7 +4566,7 @@ let quickFixTests =
                         "let k = match v with | Pul -> 1 | _ -> 0"
                         "print $\"{k}\""
                     ]
-                    "check"
+                    "unknown-case"
 
             Expect.equal (f.Title, f.Edits) ("Replace with 'Pull'", [ edit 3 24 3 27 "Pull" ]) "the case"
 
@@ -4582,7 +4582,7 @@ let quickFixTests =
                         "let cli = Args.load Cli"
                         "print cli.name"
                     ]
-                    "check"
+                    "unknown-attribute"
 
             Expect.equal (f.Title, f.Edits) ("Replace with 'Short'", [ edit 2 7 2 12 "Short" ]) "the attribute"
 
@@ -4621,7 +4621,7 @@ let quickFixTests =
                 "print $\"{ys |> Seq.length}\""
             ]
 
-            let f = fixes "q.weir" lines "parse"
+            let f = fixes "q.weir" lines "module-qualified"
             Expect.equal f.Title "Qualify: Seq.where" ""
             Expect.equal f.Edits [ edit 2 16 2 21 "Seq.where" ] ""
             Expect.equal f.Family (Some "qualify") ""
@@ -4699,12 +4699,15 @@ let quickFixTests =
         }
         test "Add else: on the if's line, or aligned under the line that opened the branch" {
             let f =
-                fixes "q.weir" [ "let c = true"; "let x = if c then 1"; "print $\"{x}\"" ] "check"
+                fixes "q.weir" [ "let c = true"; "let x = if c then 1"; "print $\"{x}\"" ] "type-mismatch"
 
             Expect.equal (f.Title, f.Edits) ("Add else", [ edit 2 20 2 20 $" else {todo}" ]) ""
 
             let f =
-                fixes "q.weir" [ "let c = true"; "let x ="; "    if c then"; "        1"; "print $\"{x}\"" ] "check"
+                fixes
+                    "q.weir"
+                    [ "let c = true"; "let x ="; "    if c then"; "        1"; "print $\"{x}\"" ]
+                    "type-mismatch"
 
             Expect.equal (f.Title, f.Edits) ("Add else", [ edit 4 10 4 10 $"\n    else {todo}" ]) ""
         }
@@ -4816,7 +4819,11 @@ let quickFixTests =
             let all = acts |> List.find (fun a -> a.Kind = "source.fixAll")
             Expect.equal (all.Diagnostics |> List.map _.Line) [ 2; 3 ] "fixAll carries every member"
             Expect.equal all.Edits [ edit 2 15 2 20 "Seq.where"; edit 3 15 3 20 "Seq.where" ] ""
-            Expect.equal (acts[0].Diagnostics |> List.map _.Code) [ "parse" ] "a quickfix carries its diagnostic"
+
+            Expect.equal
+                (acts[0].Diagnostics |> List.map _.Code)
+                [ "module-qualified" ]
+                "a quickfix carries its diagnostic"
 
             Expect.equal
                 (Weir.Lsp.codeActionsFor diags (Some(4, 4)) |> List.map _.Title)

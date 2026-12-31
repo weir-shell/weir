@@ -6943,8 +6943,8 @@ echo "e2e ok: derived Ord — a tuple compares part by part"
 
 printf 'type R = { [<Ord 1>] a: int }\nls |> Seq.sort |> Seq.length |> print\n' > "$oddir/code.weir"
 out=$($BIN check --json "$oddir/code.weir" || true)
-echo "$out" | grep -qF '"code":"unsortable-key"' || fail "check --json keeps the unsortable-key code: $out"
-echo "e2e ok: derived Ord — check --json codes the refusal unsortable-key"
+echo "$out" | grep -qF '"code":"not-orderable"' || fail "check --json keeps the not-orderable code: $out"
+echo "e2e ok: derived Ord — check --json codes the refusal not-orderable"
 
 # the assembler reads through an own-line attribute above a MULTI-LINE
 # record body: the refusal is the registry's position teaching, located
@@ -9607,7 +9607,7 @@ out=$(cd "$jdir" && $BIN check j3-first.weir 2>&1)
 # the bare field names the bound record value
 sed 's/^match args.mode with$/match mode with/' "$jdir/j3.weir" > "$jdir/j3-bare.weir"
 errout=$(cd "$jdir" && $BIN check j3-bare.weir 2>&1) && fail "a bare field must refuse"
-echo "$errout" | grep -qF "j3-bare.weir:20:7: error [check]: unbound 'mode' — did you mean 'args.mode'? ('mode' is a field of 'Cli')" \
+echo "$errout" | grep -qF "j3-bare.weir:20:7: error [unbound]: unbound 'mode' — did you mean 'args.mode'? ('mode' is a field of 'Cli')" \
     || fail "the bare field points at args.mode: $errout"
 # a doc on the Args type is the program description
 sed 's|^type Cli = {$|/// Publish to or subscribe on a journal.\ntype Cli = {|' "$jdir/j3.weir" > "$jdir/j3-doc.weir"
@@ -9642,11 +9642,11 @@ edmsg="this discards the exit code — bind it (let rc = <command> | exitCode), 
 
 printf 'if 1 == 1 then\n    git push | exitCode\n' > "$rfdir/ed-if.weir"
 out=$($BIN check "$rfdir/ed-if.weir" 2>&1) && fail "an else-less if must refuse a discarded exit code"
-printf '%s' "$out" | tr '\n' ' ' | grep -qF "error [check]: $edmsg" || fail "the if site must LEAD with the shared teaching: $out"
+printf '%s' "$out" | tr '\n' ' ' | grep -qF "error [discard]: $edmsg" || fail "the if site must LEAD with the shared teaching: $out"
 
 printf 'let f () =\n    git push | exitCode\n    print "z"\n' > "$rfdir/ed-seq.weir"
 out=$($BIN check "$rfdir/ed-seq.weir" 2>&1) && fail "a non-final sibling must refuse a discarded exit code"
-printf '%s' "$out" | tr '\n' ' ' | grep -qF "error [parse]: $edmsg" || fail "the sequence site must LEAD with the shared teaching: $out"
+printf '%s' "$out" | tr '\n' ' ' | grep -qF "error [discard]: $edmsg" || fail "the sequence site must LEAD with the shared teaching: $out"
 
 # the statement rule's own wording is deliberately not that string — it is
 # the discard family's sentence, and pinning it keeps the two distinct
@@ -10791,10 +10791,10 @@ out=$($BIN check "$mdir/sig_priv.weir" 2>&1 || true)
 expect "an unexported member is module-private; the teaching names the pub let and its type" "'Sigmod.hidden' is module-private — write 'pub let hidden …' in the module to export it, annotated as int -> int" "$out"
 printf 'let f : int -> int\nlet f x = x\nprint (show (f 1))\n' > "$mdir/sig_script.weir"
 out=$($BIN check "$mdir/sig_script.weir" 2>&1 || true)
-expect "a script refuses a signature line" "sig_script.weir:1:5: error [check]: 'let f : …' binds nothing — a script infers its types: drop the line, or annotate the binding itself (let f (a1: int) : int = …)" "$out"
+expect "a script refuses a signature line" "sig_script.weir:1:5: error [retired]: 'let f : …' binds nothing — a script infers its types: drop the line, or annotate the binding itself (let f (a1: int) : int = …)" "$out"
 printf 'module Orph\nlet f : int -> int\nlet f x = x\n' > "$mdir/sig_orph.weir"
 out=$($BIN check "$mdir/sig_orph.weir" 2>&1 || true)
-expect "a module refuses a signature line, naming the pub let it becomes" "sig_orph.weir:2:5: error [check]: 'let f : …' exports nothing — a member exports with 'pub let', which annotates its types: write 'pub let f (a1: int) : int = …' where 'f' is defined" "$out"
+expect "a module refuses a signature line, naming the pub let it becomes" "sig_orph.weir:2:5: error [retired]: 'let f : …' exports nothing — a member exports with 'pub let', which annotates its types: write 'pub let f (a1: int) : int = …' where 'f' is defined" "$out"
 printf 'module Mm\npub let f (x: int) : int = "s"\n' > "$mdir/sig_mis.weir"
 out=$($BIN check "$mdir/sig_mis.weir" 2>&1 || true)
 expect "a body off its pinned result names both types" "sig_mis.weir:2:22: error [type-mismatch]: the type written here is int, but the value is string" "$out"
@@ -12454,7 +12454,7 @@ printf 'print "ok"\nprint "\303\251t\303\251 \377 x"\n' | cmp -s - "$u8dir/bad.w
 printf 'module M\n\npub let x : int = 1 // \376\n' > "$u8dir/m.weir"
 printf 'import "./m.weir"\nprint (show M.x)\n' > "$u8dir/main.weir"
 out=$($BIN "$u8dir/main.weir" 2>&1) || true
-expect "invalid UTF-8 in a module is located in the module" "m.weir:3:24: error [check]: invalid UTF-8" "$out"
+expect "invalid UTF-8 in a module is located in the module" "m.weir:3:24: error [parse]: invalid UTF-8" "$out"
 if [ "$IS_WINDOWS" != "1" ] && command -v truncate >/dev/null 2>&1; then
     truncate -s 3G "$u8dir/big.weir"
     out=$($BIN check "$u8dir/big.weir" 2>&1) && fail "a 3 GiB source must refuse: $out"
@@ -15487,6 +15487,15 @@ echo "e2e ok: weir test's timeout holds when a detached process keeps the pipes,
     || fail "the lexical keyword table is stale or unclassified — run: weir tools/gen-lexical.weir"
 echo "e2e ok: lexical keyword table current (generated from the grammar manifest)"
 
+# ---- the diagnostic-code table and list render the binary's registry --------
+# docs/tooling.md's code table and ci/diagnostic-codes.txt are generated
+# from `weir docs-json` [D:diagnostic-codes]: a code the checker can
+# report is in both in the same commit, and a code that left is seen in
+# the list's diff.
+(cd "$ROOT" && "$BIN" tools/gen-codes.weir --check --bin "$BIN") \
+    || fail "the diagnostic-code table or list is stale — run: weir tools/gen-codes.weir"
+echo "e2e ok: diagnostic-code table and list current (generated from the registry)"
+
 # ---- prose wrap hazard: '>' at a wrapped line's start -----------------------
 # CommonMark lets a blockquote interrupt a paragraph, so a wrap that
 # lands '>' at line start eats the character and breaks the span —
@@ -16443,7 +16452,7 @@ done
 # shape [D:argv-concat]: root from the script's own path, glued /*
 printf 'let steamroot = Self.scriptPath |> Path.dir\nrm -rf $steamroot/*\n' > "$herodir/steam.weir"
 herr=$(cd "$herodir" && "$BIN" check steam.weir 2>&1) && fail "the steam snippet must refuse"
-echo "$herr" | grep -qF "steam.weir:2:18: error [parse]: argv words do not concatenate" || fail "concat refusal framing drifted: $herr"
+echo "$herr" | grep -qF "steam.weir:2:18: error [command-argument]: argv words do not concatenate" || fail "concat refusal framing drifted: $herr"
 echo "$herr" | grep -qF "or quote" || fail "concat refusal tail drifted: $herr"
 # the --can quote — relative path, as the homepage shows it
 hcan=$(cd "$ROOT" && "$BIN" check --can tools/fuzz.weir 2>&1) || fail "hero --can run failed: $hcan"

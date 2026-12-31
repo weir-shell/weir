@@ -335,7 +335,7 @@ let run (path: string) (scriptArgs: string list) : int =
                                 | Error d ->
                                     let c = Color.onStderr.Value
 
-                                    for wl, wc, wm in d.Warnings do
+                                    for wl, wc, _, wm in d.Warnings do
                                         warn wl wc wm
 
                                     let sameFileMsg =
@@ -347,14 +347,7 @@ let run (path: string) (scriptArgs: string list) : int =
                                         if d.Parse && d.Span.IsSome then
                                             // a command head nothing resolves parsed fine:
                                             // it is no parse error, and its name is the span
-                                            let code =
-                                                if
-                                                    d.Message.StartsWith "unknown command"
-                                                    || d.Message.StartsWith "no executable"
-                                                then
-                                                    "cmd-not-found"
-                                                else
-                                                    codeOf false d.Message
+                                            let code = d.Code
 
                                             // the name, not its arguments
                                             let word =
@@ -379,7 +372,7 @@ let run (path: string) (scriptArgs: string list) : int =
                                             // same source-line treatment as parse
                                             // errors, with the span underlined
                                             framed
-                                                $"type error [{codeOf false d.Message}]"
+                                                $"type error [{d.Code}]"
                                                 d.PhysLine
                                                 d.PhysCol
                                                 (String('^', width))
@@ -402,14 +395,14 @@ let run (path: string) (scriptArgs: string list) : int =
 
                                             Color.bold c $"{quoteData mf}:{d.PhysLine}:{d.PhysCol}"
                                             + ": "
-                                            + Color.red c $"error [{codeOf d.Parse d.Message}]"
+                                            + Color.red c $"error [{d.Code}]"
                                             + $": {d.Message}"
                                             + note
                                         | None -> sameFileMsg
 
                                     Error locatedMsg
                                 | Ok chk ->
-                                    for wl, wc, wm in chk.Warnings do
+                                    for wl, wc, _, wm in chk.Warnings do
                                         warn wl wc wm
 
                                     runKinds.Add(ll, chk.Kind)

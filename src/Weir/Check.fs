@@ -6,8 +6,11 @@ open Weir.Types
 // Origin [D:row-provenance]: a physical (line, col, len) override for
 // where the error points — set when the true cause lives in another
 // statement, whose logical spans this statement cannot translate.
+// Code [D:diagnostic-codes]: the rule the error reports, named where it
+// is raised.
 type TypeError = {
     Span: Span
+    Code: string
     Message: string
     Origin: (int * int * int) option
 }
@@ -15,7 +18,11 @@ type TypeError = {
 let formatError (e: TypeError) : string =
     $"[{e.Span.Start.Line}:{e.Span.Start.Col}-{e.Span.End.Col}] type error: {e.Message}"
 
-type Warning = { Span: Span; Message: string }
+type Warning = {
+    Span: Span
+    Code: string
+    Message: string
+}
 
 let formatWarning (w: Warning) : string =
     $"[{w.Span.Start.Line}:{w.Span.Start.Col}-{w.Span.End.Col}] warning: {w.Message}"
@@ -318,9 +325,10 @@ type private ResultBuilder() =
 
 let private result = ResultBuilder()
 
-let private err (span: Span) (msg: string) : Result<'a, TypeError> =
+let private err (code: string) (span: Span) (msg: string) : Result<'a, TypeError> =
     Error {
         Span = span
+        Code = code
         Message = normalizeDiagVars msg
         Origin = None
     }
@@ -380,7 +388,7 @@ let private mismatch (span: Span) (expected: Ty) (actual: Ty) =
         | TTuple [ e; a ] -> e, a
         | _ -> expected, actual
 
-    err span $"expected {formatTy expected}, got {formatTy actual}{hint}"
+    err Codes.typeMismatch span $"expected {formatTy expected}, got {formatTy actual}{hint}"
 
 let private allOk (items: 'a list) (f: 'a -> Result<unit, TypeError>) : Result<unit, TypeError> =
     items |> List.fold (fun acc x -> Result.bind (fun () -> f x) acc) (Ok())
@@ -547,8 +555,8 @@ let rec canonTyKeeping (self: string) (env: TypeEnv) (span: Span) (ty: Ty) : Res
         |> Result.bind (fun args' ->
             match resolveTypeName env n with
             | TypeKey k -> Ok(TNamed(k, args'))
-            | TypeAmbiguous qs -> err span (ambiguousTypeMsg n qs)
-            | TypeNotInModule _ -> err span (unknownTypeMsg env n)
+            | TypeAmbiguous qs -> err Codes.ambiguousName span (ambiguousTypeMsg n qs)
+            | TypeNotInModule _ -> err Codes.unknownType span (unknownTypeMsg env n)
             | TypeUnresolved -> Ok(TNamed(n, args')))
     | t -> Ok t
 
@@ -973,6 +981,15 @@ let private holeDescribe (t: Ty) : string =
     | t when (opaqueNominal t).IsSome ->
         $"interpolation holes render what show renders; {formatTy t} is an opaque value and cannot be shown"
     | t -> $"interpolation holes render what show renders; {formatTy t} cannot be shown (functions never render)"
+
+// the code of a class requirement a type does not meet [D:diagnostic-codes]
+let private clsCode (cls: Cls) : string =
+    match cls with
+    | Cls.Eq -> Codes.notEquatable
+    | Cls.Ord -> Codes.notOrderable
+    | Cls.Cmp -> Codes.operator
+    | Cls.Show
+    | Cls.Render -> Codes.notRenderable
 
 // a class requirement left on a type nothing determines, named by its
 // class — show/interpolation and ordering are not equality
@@ -1451,7 +1468,7 @@ let private demand (ctx: Ctx) (env: TypeEnv) (p0: Pending) (ty0: Ty) : Result<un
     if okAs p0 Set.empty ty0 then
         Ok()
     else
-        err p0.Span (p0.Describe env (finalTy ctx ty0))
+        err (clsCode p0.Cls) p0.Span (p0.Describe env (finalTy ctx ty0))
 
 /// the scalar-exact list a `$x` command argument admits — spliceAdmit's
 /// CmdArg site, and the REPL's `$` completion pool [D:argv-splice-complete]
@@ -1520,22 +1537,34 @@ let private spliceAdmit (ctx: Ctx) (env: TypeEnv) (site: SpliceSite) (span: Span
             | ty when argvSpliceable ty -> Ok()
             | TDur ->
                 err
+                    Codes.commandArgument
                     span
                     "a Duration's argv form depends on the program; pass Duration.toMillis d or show d deliberately"
-            | TSize -> err span "a Size's argv form depends on the program; pass Size.toBytes s or show s deliberately"
+            | TSize ->
+                err
+                    Codes.commandArgument
+                    span
+                    "a Size's argv form depends on the program; pass Size.toBytes s or show s deliberately"
             | TBytes ->
                 err
+                    Codes.commandArgument
                     span
                     "Bytes cannot splice into argv — bytes are not text; Bytes.toBase64 b for a text form, or File.writeBytes and pass the path"
             | TInstant ->
                 err
+                    Codes.commandArgument
                     span
                     "an Instant's argv form depends on the program; pass Instant.toEpochMillis t or show t deliberately"
             | TSeq TStr ->
                 err
+                    Codes.commandArgument
                     span
                     "a command argument is one word; this one is seq<string> — `$@xs` passes each element as its own word, `$*xs` joins them with line breaks into one"
-            | ty -> err span $"command arguments must be strings, ints or bools; this one is {formatTy ty}"
+            | ty ->
+                err
+                    Codes.commandArgument
+                    span
+                    $"command arguments must be strings, ints or bools; this one is {formatTy ty}"
 
 // vars discharge their pendings the moment they resolve — no trial
 // resolution exists anywhere in the checker, so a discharge is final
@@ -1568,7 +1597,7 @@ let rec private bind (ctx: Ctx) (env: TypeEnv) (span: Span) (expected: Ty) (actu
     | TVar v, t
     | t, TVar v ->
         if occurs ctx v t then
-            err span $"cannot construct the infinite type '{v} = {formatTy (finalTy ctx t)}"
+            err Codes.infiniteType span $"cannot construct the infinite type '{v} = {formatTy (finalTy ctx t)}"
         else
             ctx.Subst[v] <- t
 
@@ -1579,7 +1608,8 @@ let rec private bind (ctx: Ctx) (env: TypeEnv) (span: Span) (expected: Ty) (actu
     | TNamed(n, targs), TRowVar(r, _) -> dischargeRow ctx env span r n targs
     | TRowVar(r1, _), TRowVar(r2, _) -> mergeRows ctx env r1 r2
     | (TRowVar _ as rv), t
-    | t, (TRowVar _ as rv) -> err span $"expected {formatTy (finalTy ctx rv)}, got {formatTy (finalTy ctx t)}"
+    | t, (TRowVar _ as rv) ->
+        err Codes.typeMismatch span $"expected {formatTy (finalTy ctx rv)}, got {formatTy (finalTy ctx t)}"
     | TFun(e1, e2), TFun(a1, a2) -> bind ctx env span e1 a1 |> Result.bind (fun () -> bind ctx env span e2 a2)
     | TSeqK(e, ek), TSeqK(a, ak) ->
         bind ctx env span e a
@@ -1631,7 +1661,7 @@ and private dischargeRow
             // cross-statement provenance [D:row-provenance]: point at
             // the recorded access, note the meet in the message —
             // shared by the no-field and field-type-mismatch arms
-            let atAccess field fspan (baseMsg: string) : Result<unit, TypeError> =
+            let atAccess (code: string) field fspan (baseMsg: string) : Result<unit, TypeError> =
                 let origin =
                     Map.tryFind r ctx.RowOrigins
                     |> Option.bind (List.tryFind (fun (f, _, _, _) -> f = field))
@@ -1645,6 +1675,7 @@ and private dischargeRow
 
                 Error {
                     Span = fspan
+                    Code = code
                     Message = message
                     Origin = origin
                 }
@@ -1664,16 +1695,16 @@ and private dischargeRow
                     | Ok() -> Ok()
                     // the mismatch's own message ("expected X, got Y"),
                     // re-anchored at the access like its no-field sibling
-                    | Error e -> atAccess field fspan e.Message
+                    | Error e -> atAccess e.Code field fspan e.Message
                 | None ->
                     match retiredField name field with
-                    | Some teach -> atAccess field fspan $"'{field}' is retired: {teach}"
+                    | Some teach -> atAccess Codes.retired field fspan $"'{field}' is retired: {teach}"
                     | None ->
                         let hint = didYouMean field (List.map fst def.Fields)
-                        atAccess field fspan $"{name} has no field '{field}'{hint}"))
-    | Some(Union _) -> err span $"{name} is a union; only records have fields"
-    | None when List.contains name deflessBuiltinNominals -> err span (opaqueNoFields name)
-    | None -> err span $"unknown type '{name}'"
+                        atAccess Codes.unknownField field fspan $"{name} has no field '{field}'{hint}"))
+    | Some(Union _) -> err Codes.notARecord span $"{name} is a union; only records have fields"
+    | None when List.contains name deflessBuiltinNominals -> err Codes.notARecord span (opaqueNoFields name)
+    | None -> err Codes.unknownType span $"unknown type '{name}'"
 
 and private mergeRows (ctx: Ctx) (env: TypeEnv) (r1: string) (r2: string) : Result<unit, TypeError> =
     if r1 = r2 then
@@ -1872,6 +1903,7 @@ let private execInScope (kind: WithinKindId) (body: Expr) : Result<unit, TypeErr
     | Some what, Some sp ->
         Error {
             Message = execInScopeMessage kind what None
+            Code = Codes.formPosition
             Span = sp
             Origin = None
         }
@@ -1882,12 +1914,14 @@ let private execInAlways (body: Expr) (cleanup: Expr) : Result<unit, TypeError> 
     | Some sp, _ ->
         Error {
             Message = execInAlwaysMessage false None
+            Code = Codes.formPosition
             Span = sp
             Origin = None
         }
     | None, Some sp ->
         Error {
             Message = execInAlwaysMessage true None
+            Code = Codes.formPosition
             Span = sp
             Origin = None
         }
@@ -1904,6 +1938,7 @@ let private exitInAlways (cleanup: Expr) : Result<unit, TypeError> =
         Error {
             Message =
                 "exit inside always is refused — teardown of an unwinding scope must finish (the original error would become a code); fail \"msg\" carries a message instead"
+            Code = Codes.formPosition
             Span = sp
             Origin = None
         }
@@ -2016,21 +2051,30 @@ let private printArgTy (ctx: Ctx) (env: TypeEnv) (span: Span) (ty: Ty) : Result<
         (match resolve ctx inner with
          | TVar _ as v -> bind ctx env span TStr v |> Result.map (fun () -> TSeq TStr)
          | TStr -> Ok(TSeq TStr)
-         | TUnit -> err span "print cannot take seq<unit> — a lazy effect sequence never runs; use Seq.iter"
+         | TUnit ->
+             err Codes.typeMismatch span "print cannot take seq<unit> — a lazy effect sequence never runs; use Seq.iter"
          | t ->
              err
+                 Codes.typeMismatch
                  span
                  $"print takes a string, int, float, bool, Uuid, or seq<string>; this is {formatTy (TSeq t)} — `xs |> Seq.map show |> print` prints one element a line, `print (show xs)` the whole")
     | TSecret ->
         // a Secret refuses print [D:secret] — show s prints ***; the value
         // is the deliberate Secret.reveal
-        err span "print will not render a Secret — show s prints ***, or Secret.reveal s to print its value"
+        err
+            Codes.notRenderable
+            span
+            "print will not render a Secret — show s prints ***, or Secret.reveal s to print its value"
     | TBytes ->
         // Bytes refuses print [D:bytes] — raw bytes wreck a terminal
         // (gzip output, say); the alternatives are deliberate
-        err span "print will not render Bytes — Bytes.toBase64 b for text, or File.writeBytes path b for a file"
+        err
+            Codes.notRenderable
+            span
+            "print will not render Bytes — Bytes.toBase64 b for text, or File.writeBytes path b for a file"
     | t ->
         err
+            Codes.typeMismatch
             span
             $"print takes a string, int, float, bool, Uuid, or seq<string>; this is {formatTy t} — `print (show x)` prints how it reads"
 
@@ -2077,6 +2121,7 @@ let private typeSumFamily (ctx: Ctx) (env: TypeEnv) (span: Span) (mean: bool) : 
                 close ()
 
                 err
+                    Codes.operator
                     span
                     $"{subject} ints, floats, Durations or Sizes; this sequence holds {formatTy (finalTy ctx t)}, which does not add"
 
@@ -2136,7 +2181,7 @@ let rec private typeBinOp
     match op, resolve ctx l.Ty, resolve ctx r.Ty with
     // '=' parses only to carry this teaching (PLAN-dx-review D3): the
     // docs' most-emphasised difference deserves a real message
-    | "=", _, _ -> err opSpan "use '==' for equality; '=' binds in let and record fields"
+    | "=", _, _ -> err Codes.foreignForm opSpan "use '==' for equality; '=' binds in let and record fields"
     // composition [D:composition-operators] — fully parametric, typed
     // like a builtin scheme: (a -> b) >> (b -> c) : a -> c (left to
     // right only [D:left-to-right-ops]). First in the match: the scalar-defaulting arms below
@@ -2154,10 +2199,11 @@ let rec private typeBinOp
             |> Result.map (fun () -> TFun(a, c))
         | ">>", ty ->
             err
+                Codes.notAFunction
                 l.Span
                 ($"'>>' composes functions, and this expression has type {formatTy ty}; "
                  + "after a command `>> out.txt` adds its output to a file; a value is added with `|> File.append \"out.txt\"`")
-        | _, ty -> err l.Span $"'<<' composes functions, and this expression has type {formatTy ty}"
+        | _, ty -> err Codes.notAFunction l.Span $"'<<' composes functions, and this expression has type {formatTy ty}"
     | ("*" | "/" | "%" | "-" | ">" | "<" | ">=" | "<="), TVar _, TVar _ ->
         retryAfter (
             bind ctx env l.Span (TInt) l.Ty
@@ -2262,15 +2308,20 @@ let rec private typeBinOp
             Ok()
 
         park () |> Result.map (fun () -> res)
-    | _, TVar _, TVar _ -> err opSpan $"cannot infer the operand types of '{op}'; pipe data in or use concrete values"
+    | _, TVar _, TVar _ ->
+        err
+            Codes.undeterminedType
+            opSpan
+            $"cannot infer the operand types of '{op}'; pipe data in or use concrete values"
     | _, TRowVar _, _
-    | _, _, TRowVar _ -> err opSpan $"operator '{op}' is not defined for records"
+    | _, _, TRowVar _ -> err Codes.operator opSpan $"operator '{op}' is not defined for records"
     // modulo is int-only [D:modulo]: weir floats are finite-only and
     // IEEE `x % 0.0` is NaN — float modulo would need a divergent
     // raise, declined until its own ruling; the message names the exits
     | "%", TFloat, _
     | "%", _, TFloat ->
         err
+            Codes.operator
             opSpan
             "'%' is integer-only — weir floats are finite-only, and IEEE float remainder can produce NaN; Float.toInt one side, or keep the cycle arithmetic in int"
     | "%", TInt, TInt -> Ok TInt
@@ -2280,13 +2331,14 @@ let rec private typeBinOp
     // and its message is the most likely first stumble
     | ("+" | "-" | "*" | "/" | ">" | "<" | ">=" | "<="), TInt, TFloat
     | ("+" | "-" | "*" | "/" | ">" | "<" | ">=" | "<="), TFloat, TInt ->
-        err opSpan $"'{op}' needs both sides the same type; wrap the int: Float.ofInt x {op} y"
+        err Codes.operator opSpan $"'{op}' needs both sides the same type; wrap the int: Float.ofInt x {op} y"
     | ("+" | "-"), TSize, TSize -> Ok TSize
     | "*", TSize, TInt -> Ok TSize
     | "*", TInt, TSize -> Ok TSize
     | "/", TSize, TInt -> Ok TSize
     | "/", TSize, TSize ->
         err
+            Codes.operator
             opSpan
             "size ÷ size has no unit — Size.toBytes a / Size.toBytes b gives the integer ratio (Float.ofInt each for a fraction)"
     | (">" | "<" | ">=" | "<="), TSize, TSize -> Ok TBool
@@ -2296,6 +2348,7 @@ let rec private typeBinOp
     | "/", TDur, TInt -> Ok TDur
     | "/", TDur, TDur ->
         err
+            Codes.operator
             opSpan
             "duration ÷ duration has no unit — Duration.toMillis d1 / Duration.toMillis d2 gives the integer ratio"
     | (">" | "<" | ">=" | "<="), TDur, TDur -> Ok TBool
@@ -2307,8 +2360,12 @@ let rec private typeBinOp
     | "+", TDur, TInstant -> Ok TInstant
     | "-", TInstant, TDur -> Ok TInstant
     | "+", TInstant, TInstant ->
-        err opSpan "two points don't add — subtract them ('-') for the Duration between, or shift one by a Duration"
-    | "-", TDur, TInstant -> err opSpan "a Duration minus a point has no meaning; flip it: instant - duration"
+        err
+            Codes.operator
+            opSpan
+            "two points don't add — subtract them ('-') for the Duration between, or shift one by a Duration"
+    | "-", TDur, TInstant ->
+        err Codes.operator opSpan "a Duration minus a point has no meaning; flip it: instant - duration"
     | (">" | "<" | ">=" | "<="), TInstant, TInstant -> Ok TBool
     | ("+" | "-"), TInt, TInt -> Ok TInt
     | "+", TStr, TStr -> Ok TStr
@@ -2365,22 +2422,24 @@ let rec private typeBinOp
     // refusal
     | (">" | "<" | ">=" | "<="), (TNamed(n, _) as a), _ when (authorDeclared env n).IsSome ->
         err
+            Codes.operator
             opSpan
             $"operator '{op}' is not defined for {formatTy a} — number its {(authorDeclared env n).Value} with [<Ord n>] to compare it"
     // …nor on the right with the left still open: the unknown side is
     // no mismatch to report
     | _, TVar _, ((TNamed _ | TSeq _ | TTuple _ | TUnit) as b) ->
-        err opSpan $"operator '{op}' is not defined for {formatTy b}"
+        err Codes.operator opSpan $"operator '{op}' is not defined for {formatTy b}"
     // a value on the left of `>` with a string on the right is the
     // redirect written after a value [D:redirect]
     | ">", (TSeq TStr as a), TStr ->
         err
+            Codes.operator
             opSpan
             $"operator '>' is not defined for {formatTy a} — `>` writes a command's output to a file; a value goes with `|> File.write \"out.txt\"` (lines) or `|> File.writeText`"
     // no operator here is defined for these on the left, whatever the
     // right side is — say so before any operand mismatch
     | _, ((TNamed _ | TSeq _ | TTuple _ | TUnit) as a), _ ->
-        err opSpan $"operator '{op}' is not defined for {formatTy a}"
+        err Codes.operator opSpan $"operator '{op}' is not defined for {formatTy a}"
     | _, (TInt as a), (TInt as b) when a <> b -> mismatch r.Span a b
     // a function on the left is a call short of its arguments; the two
     // sides' types differ only in their variables' names
@@ -2389,7 +2448,10 @@ let rec private typeBinOp
          | TELambda("_", _, _) -> false
          | _ -> true)
         ->
-        err l.Span $"operator '{op}' is not defined for a function ({formatTy a}) — this side is missing an argument"
+        err
+            Codes.operator
+            l.Span
+            $"operator '{op}' is not defined for a function ({formatTy a}) — this side is missing an argument"
     | _, a, b when a <> b ->
         let shorthandHint =
             let isShorthand (side: TypedExpr) =
@@ -2402,8 +2464,8 @@ let rec private typeBinOp
             else
                 unwrapHint a b
 
-        err r.Span $"expected {formatTy a}, got {formatTy b}{shorthandHint}"
-    | _, a, _ -> err opSpan $"operator '{op}' is not defined for {formatTy a}"
+        err Codes.typeMismatch r.Span $"expected {formatTy a}, got {formatTy b}{shorthandHint}"
+    | _, a, _ -> err Codes.operator opSpan $"operator '{op}' is not defined for {formatTy a}"
 
 let rec private funParamsGo (ctx: Ctx) (arity: int) (acc: Ty list) (ty: Ty) : (Ty list * Ty) option =
     if arity = 0 then
@@ -2583,9 +2645,9 @@ let rec private jsonAdmitted
     // reading INTO a Secret is the safe direction [D:secret-read]: the
     // string wraps on the way in, as Env.load wraps
     | TSecret when reading -> Ok()
-    | WireRefused teach -> err span (at + teach "JSON")
+    | WireRefused teach -> err Codes.wireType span (at + teach "JSON")
     | TNamed("Option", [ TNamed("Option", _) ]) ->
-        err span $"{at}Option<Option<…>> has no JSON reading; flatten the type"
+        err Codes.wireType span $"{at}Option<Option<…>> has no JSON reading; flatten the type"
     | TNamed("Option", [ inner ]) -> jsonAdmitted reading span env seen path inner
     // the open mapping seq<string * V> — yaml's [D:yaml-v1] pair-seq law
     // at the json boundary [D:repl-infer]: a JSON object whose keys are
@@ -2601,11 +2663,11 @@ let rec private jsonAdmitted
     | TNamed("Map", [ TVar v; _ ]) when v.StartsWith "__hole" -> Ok()
     // a key still open where the value is written: the generic teaching
     | TNamed("Map", [ TVar v; _ ]) when not reading && not (v.StartsWith "__hole") ->
-        err span (at + genericWireTeach "json" ty)
+        err Codes.wireType span (at + genericWireTeach "json" ty)
     // any other key stays in the program [D:map-keys] — the slot's
     // teaching, through declared fields and anonymous shapes alike
-    | TNamed("Map", [ k; _ ]) -> err span (at + mapKeyTeach k)
-    | TNamed("Map", args) -> err span $"{at}Map takes two type arguments (Map<K, V>); got {args.Length}"
+    | TNamed("Map", [ k; _ ]) -> err Codes.wireType span (at + mapKeyTeach k)
+    | TNamed("Map", args) -> err Codes.typeArity span $"{at}Map takes two type arguments (Map<K, V>); got {args.Length}"
     // an opaque `DNode` holds any JSON subtree whole — JSON is a
     // YAML subset [D:json-yaml-field]
     | TNamed("DNode", []) -> Ok()
@@ -2613,13 +2675,13 @@ let rec private jsonAdmitted
         let cycle =
             ((seen |> List.rev |> List.skipWhile ((<>) n)) @ [ n ]) |> String.concat " → "
 
-        err span $"{at}the type cycle {cycle} cannot cross the JSON boundary — it needs finite trees"
+        err Codes.wireType span $"{at}the type cycle {cycle} cannot cross the JSON boundary — it needs finite trees"
     | TNamed(n, []) ->
         match typeDefFor env n with
         | Some(Record def) when def.Params.IsEmpty ->
             allOk def.Fields (fun (fn, fty) ->
                 jsonField reading span env (n :: seen) def (if path = "" then fn else $"{path}.{fn}") fn fty)
-        | Some(Record _) -> err span $"{at}'{n}' is generic; the JSON boundary needs monomorphic records"
+        | Some(Record _) -> err Codes.wireType span $"{at}'{n}' is generic; the JSON boundary needs monomorphic records"
         // a tagged union crosses [D:wire-unions]: every case's payload
         // record must admit; the [<Other>] case is string-or-nothing by
         // declaration, admitted by construction
@@ -2634,18 +2696,24 @@ let rec private jsonAdmitted
             jsonAdmitted reading span env (n :: seen) path pty
         | Some(Union _) ->
             err
+                Codes.wireType
                 span
                 $"{at}'{n}' is an untagged union — a union crosses the wire with [<Tag \"field\">] on its declaration; {jsonAdmittedSet}"
         | None when List.contains n deflessBuiltinNominals ->
-            err span $"{at}{n} is an opaque value with no JSON form — encode the fields you need into a record"
-        | None -> err span $"{at}{unknownTypeMsg env n}"
+            err
+                Codes.wireType
+                span
+                $"{at}{n} is an opaque value with no JSON form — encode the fields you need into a record"
+        | None -> err Codes.unknownType span $"{at}{unknownTypeMsg env n}"
     // cascade suppression [PLAN-diagnostics-arc B6] through a tuple or
     // a generic argument too: the hole's error is already reported
     | ty when tyVars ty |> Set.exists (fun v -> v.StartsWith "__hole") -> Ok()
-    | TVar v when not reading && not (v.StartsWith "__hole") -> err span (at + genericWireTeach "json" ty)
+    | TVar v when not reading && not (v.StartsWith "__hole") ->
+        err Codes.wireType span (at + genericWireTeach "json" ty)
     // a generic record left uninstantiated [D:wire-generics]
-    | TNamed(_, _ :: _) when not reading && not (Set.isEmpty (tyVars ty)) -> err span (at + genericWireTeach "json" ty)
-    | ty -> err span $"{at}type {formatTy ty} is not admitted; {jsonAdmittedSet}"
+    | TNamed(_, _ :: _) when not reading && not (Set.isEmpty (tyVars ty)) ->
+        err Codes.wireType span (at + genericWireTeach "json" ty)
+    | ty -> err Codes.wireType span $"{at}type {formatTy ty} is not admitted; {jsonAdmittedSet}"
 
 // one field's admission, for the record walk and the top-level record
 // alike: a coded field crosses under its codec [D:wire-codecs]
@@ -2661,7 +2729,7 @@ and private jsonField
     : Result<unit, TypeError> =
     match fieldCodec def fn, uncodedFieldTeach "JSON" fty with
     | Some _, _ -> Ok()
-    | None, Some teach -> err span $"field '{fpath}': {teach}"
+    | None, Some teach -> err Codes.wireType span $"field '{fpath}': {teach}"
     | None, None -> jsonAdmitted reading span env seen fpath fty
 
 let private jsonableElem (reading: bool) (span: Span) (env: TypeEnv) (elem: Ty) : Result<unit, TypeError> =
@@ -2696,6 +2764,7 @@ let private xmlFieldOk
         | TNamed("Option", [ TStr ]) -> Ok()
         | _ ->
             err
+                Codes.wireType
                 span
                 $"field '{fpath}': [<Attr>] reads an attribute's text — the field must be string or Option<string>, not {formatTy fty}"
     elif hasElem then
@@ -2703,6 +2772,7 @@ let private xmlFieldOk
         | TSeq _ -> Ok()
         | _ ->
             err
+                Codes.wireType
                 span
                 $"field '{fpath}': [<Elem>] names a repeated child element — the field must be a seq, not {formatTy fty}"
     else
@@ -2722,10 +2792,14 @@ let rec private xmlAdmitted
     | TInt
     | TFloat
     | TBool ->
-        err span $"{at}XML values are text — declare {formatTy ty} as string (convert with Int.parse or Float.parse)"
+        err
+            Codes.wireType
+            span
+            $"{at}XML values are text — declare {formatTy ty} as string (convert with Int.parse or Float.parse)"
     | TNamed("Option", [ TStr ]) -> Ok()
     | TNamed("Option", [ inner ]) ->
         err
+            Codes.wireType
             span
             $"{at}XML reads Option<string> only (a present-or-absent element or attribute); got Option<{formatTy inner}>"
     | TSeq elem ->
@@ -2737,12 +2811,12 @@ let rec private xmlAdmitted
              | _ -> false)
             ->
             xmlAdmitted span env seen path elem
-        | _ -> err span $"{at}an XML seq holds strings or records; got seq<{formatTy elem}>"
+        | _ -> err Codes.wireType span $"{at}an XML seq holds strings or records; got seq<{formatTy elem}>"
     | TNamed(n, []) when seen |> List.contains n ->
         let cycle =
             ((seen |> List.rev |> List.skipWhile ((<>) n)) @ [ n ]) |> String.concat " → "
 
-        err span $"{at}the type cycle {cycle} cannot cross the XML boundary — it needs finite trees"
+        err Codes.wireType span $"{at}the type cycle {cycle} cannot cross the XML boundary — it needs finite trees"
     | TNamed(n, []) ->
         match typeDefFor env n with
         | Some(Record def) when def.Params.IsEmpty ->
@@ -2751,12 +2825,16 @@ let rec private xmlAdmitted
 
                 xmlFieldOk span def fn fty fpath
                 |> Result.bind (fun () -> xmlAdmitted span env (n :: seen) fpath fty))
-        | Some(Record _) -> err span $"{at}'{n}' is generic; the XML boundary needs monomorphic records"
-        | Some(Union _) -> err span $"{at}'{n}' is a union — XML has no tagged-union reading; {xmlAdmittedSet}"
+        | Some(Record _) -> err Codes.wireType span $"{at}'{n}' is generic; the XML boundary needs monomorphic records"
+        | Some(Union _) ->
+            err Codes.wireType span $"{at}'{n}' is a union — XML has no tagged-union reading; {xmlAdmittedSet}"
         | None when List.contains n deflessBuiltinNominals ->
-            err span $"{at}{n} is an opaque value with no XML form — encode the fields you need into a record"
-        | None -> err span $"{at}{unknownTypeMsg env n}"
-    | ty -> err span $"{at}type {formatTy ty} is not admitted; {xmlAdmittedSet}"
+            err
+                Codes.wireType
+                span
+                $"{at}{n} is an opaque value with no XML form — encode the fields you need into a record"
+        | None -> err Codes.unknownType span $"{at}{unknownTypeMsg env n}"
+    | ty -> err Codes.wireType span $"{at}type {formatTy ty} is not admitted; {xmlAdmittedSet}"
 
 let private xmlableRecord (span: Span) (env: TypeEnv) (def: RecordDef) : Result<unit, TypeError> =
     allOk def.Fields (fun (name, ty) ->
@@ -2780,9 +2858,10 @@ let private tableableRecord (span: Span) (def: RecordDef) : Result<unit, TypeErr
         | TNamed("Option", [ TStr | TInt | TFloat | TBool ]) -> Ok()
         | TNamed("Option", [ inner ]) ->
             err
+                Codes.wireType
                 span
                 $"field '{name}': a table cell reads Option of a scalar, not Option<{formatTy inner}> — {tableAdmittedSet}"
-        | ty -> err span $"field '{name}': type {formatTy ty} is not admitted; {tableAdmittedSet}")
+        | ty -> err Codes.wireType span $"field '{name}': type {formatTy ty} is not admitted; {tableAdmittedSet}")
 
 // a CSV cell [D:csv-adapter]: a scalar or Option of one. An Instant, a
 // Duration or a Size has no one text form, so its field's wire codec
@@ -2815,18 +2894,23 @@ let private csvableRecord (reading: bool) (env: TypeEnv) (span: Span) (def: Reco
             | TSize when (fieldCodec def name).IsSome -> Ok()
             | TInstant ->
                 err
+                    Codes.wireType
                     span
                     $"field '{name}': an Instant has no one CSV spelling — say which with [<Iso8601>], [<EpochMillis>] or [<EpochSeconds>]"
             | TDur ->
                 err
+                    Codes.wireType
                     span
                     $"field '{name}': a Duration has no one CSV spelling — say which with [<Millis>] or [<Seconds>]"
             | TSize ->
-                err span $"field '{name}': a Size has no one CSV spelling — write its byte count with [<ByteCount>]"
+                err
+                    Codes.wireType
+                    span
+                    $"field '{name}': a Size has no one CSV spelling — write its byte count with [<ByteCount>]"
             | WireRefused teach ->
                 let why = teach "CSV"
-                err span $"field '{name}': {why}"
-            | t -> err span $"field '{name}': type {formatTy t} is not admitted; {csvAdmittedSet}"
+                err Codes.wireType span $"field '{name}': {why}"
+            | t -> err Codes.wireType span $"field '{name}': type {formatTy t} is not admitted; {csvAdmittedSet}"
 
         match ty with
         | TNamed("Option", [ inner ]) -> cell inner
@@ -2948,6 +3032,7 @@ let private unionWriteTable (span: Span) (env: TypeEnv) (ty: Ty) : Result<Map<st
             // [D:validated-types]
             | Some(prior, priorWire) when prior <> uname && not (priorWire = WireValidated && wire = WireValidated) ->
                 err
+                    Codes.wireIdentity
                     span
                     $"case '{c}' belongs to tagged unions '{prior}' and '{uname}', both reachable from this type — the writer keys cases by name; rename one"
             | _ -> go (Map.add c (uname, wire) seen) (Map.add c wire acc) rest
@@ -2970,6 +3055,7 @@ let private unionWriteTable (span: Span) (env: TypeEnv) (ty: Ty) : Result<Map<st
     match clash with
     | Some(k1, k2) ->
         err
+            Codes.wireIdentity
             span
             $"'{k1}' and '{k2}' share a declared name but not their wire keys or codecs, and both are reachable from this type — the writer keys records by that name; rename one"
     | None -> go Map.empty Map.empty entries
@@ -3027,12 +3113,12 @@ let rec private yamlShapeWith
     // yamlShape is the read side: reading INTO a Secret is the safe
     // direction [D:secret-read]
     | TSecret -> Ok Yaml.SSecret
-    | WireRefused teach -> err span (at + teach "yaml")
+    | WireRefused teach -> err Codes.wireType span (at + teach "yaml")
     // the opaque `DNode` reads structure whole [D:yaml-empty-flow] —
     // the read sibling of yamlableOut's `DNode`-renders-directly case
     | TNamed("DNode", []) -> Ok Yaml.SNode
     | TNamed("Option", [ TNamed("Option", _) ]) ->
-        err span $"{at}Option<Option<…>> has no yaml reading; flatten the type"
+        err Codes.wireType span $"{at}Option<Option<…>> has no yaml reading; flatten the type"
     | TNamed("Option", [ inner ]) -> yamlShapeWith maps span env seen path inner |> Result.map Yaml.SOpt
     | TSeq(TTuple [ TStr; v ]) -> yamlShapeWith maps span env seen path v |> Result.map Yaml.SPairs
     | TSeq elem -> yamlShapeWith maps span env seen path elem |> Result.map Yaml.SSeq
@@ -3040,7 +3126,7 @@ let rec private yamlShapeWith
     | TNamed("Map", [ TStr; v ]) when maps -> yamlShapeWith maps span env seen path v |> Result.map Yaml.SMap
     | TNamed(n, []) ->
         if seen.Contains n then
-            err span $"{at}'{n}' is recursive; the yaml boundary needs finite trees"
+            err Codes.wireType span $"{at}'{n}' is recursive; the yaml boundary needs finite trees"
         else
             match typeDefFor env n with
             | Some(Record def) when def.Params.IsEmpty ->
@@ -3056,12 +3142,13 @@ let rec private yamlShapeWith
                                 | TSeq _ -> Yaml.SSeq(Yaml.SCodec c)
                                 | _ -> Yaml.SCodec c
                             )
-                        | None, Some teach -> err span $"field '{sub fname}': {teach}"
+                        | None, Some teach -> err Codes.wireType span $"field '{sub fname}': {teach}"
                         | None, None -> yamlShapeWith maps span env (seen.Add n) (sub fname) fty
 
                     fieldShape |> Result.map (fun s -> fname, wireName def fname, s))
                 |> Result.map (fun fs -> Yaml.SRec(def.Name, fs))
-            | Some(Record _) -> err span $"{at}'{n}' is generic; the yaml boundary needs monomorphic records"
+            | Some(Record _) ->
+                err Codes.wireType span $"{at}'{n}' is generic; the yaml boundary needs monomorphic records"
             // a tagged union dispatches on its wire discriminator
             // [D:wire-unions]; case payloads shape recursively
             | Some(Union udef) when udef.Tag.IsSome ->
@@ -3095,17 +3182,22 @@ let rec private yamlShapeWith
                 |> Result.map (fun inner -> Yaml.SValid(n, udef.Validated.Value, inner))
             | Some(Union _) ->
                 err
+                    Codes.wireType
                     span
                     $"{at}'{n}' is an untagged union — a union crosses the wire with [<Tag \"field\">] on its declaration"
             | None when List.contains n deflessBuiltinNominals ->
-                err span $"{at}{n} is an opaque value with no YAML form — encode the fields you need into a record"
-            | None -> err span $"{at}{unknownTypeMsg env n}"
+                err
+                    Codes.wireType
+                    span
+                    $"{at}{n} is an opaque value with no YAML form — encode the fields you need into a record"
+            | None -> err Codes.unknownType span $"{at}{unknownTypeMsg env n}"
     | ty when tyVars ty |> Set.exists (fun v -> v.StartsWith "__hole") ->
         // cascade suppression [PLAN-diagnostics-arc B6]: the hole means
         // an earlier error was already reported — never print its name
         Ok Yaml.SStr
     | ty ->
         err
+            Codes.wireType
             span
             $"{at}type {formatTy ty} cannot cross the yaml boundary (scalars, records, seqs, seq<string * _>, Option)"
 
@@ -3127,16 +3219,16 @@ let rec private yamlableOut
 
     match ty with
     | WireCanonical _ -> Ok()
-    | WireRefused teach -> err span (at + teach "yaml")
+    | WireRefused teach -> err Codes.wireType span (at + teach "yaml")
     | TNamed("DNode", []) -> Ok()
     | TNamed("Option", [ TNamed("Option", _) ]) ->
-        err span $"{at}Option<Option<…>> has no yaml rendering; flatten the type"
+        err Codes.wireType span $"{at}Option<Option<…>> has no yaml rendering; flatten the type"
     | TNamed("Option", [ inner ]) -> yamlableOut span env seen path inner
     | TSeq(TTuple [ TStr; v ]) -> yamlableOut span env seen path v
     | TSeq elem -> yamlableOut span env seen path elem
     | TNamed(n, []) ->
         if seen.Contains n then
-            err span $"{at}'{n}' is recursive; the yaml boundary needs finite trees"
+            err Codes.wireType span $"{at}'{n}' is recursive; the yaml boundary needs finite trees"
         else
             match typeDefFor env n with
             | Some(Record def) when def.Params.IsEmpty ->
@@ -3145,9 +3237,10 @@ let rec private yamlableOut
 
                     match fieldCodec def fn, uncodedFieldTeach "yaml" fty with
                     | Some _, _ -> Ok()
-                    | None, Some teach -> err span $"field '{fpath}': {teach}"
+                    | None, Some teach -> err Codes.wireType span $"field '{fpath}': {teach}"
                     | None, None -> yamlableOut span env (seen.Add n) fpath fty)
-            | Some(Record _) -> err span $"{at}'{n}' is generic; the yaml boundary needs monomorphic records"
+            | Some(Record _) ->
+                err Codes.wireType span $"{at}'{n}' is generic; the yaml boundary needs monomorphic records"
             // a tagged union renders [D:wire-unions] — every payload must
             | Some(Union udef) when udef.Tag.IsSome ->
                 allOk udef.Cases (fun (c, payload) ->
@@ -3160,18 +3253,23 @@ let rec private yamlableOut
                 yamlableOut span env (seen.Add n) path pty
             | Some(Union _) ->
                 err
+                    Codes.wireType
                     span
                     $"{at}'{n}' is an untagged union — a union crosses the wire with [<Tag \"field\">] on its declaration"
             | None when List.contains n deflessBuiltinNominals ->
-                err span $"{at}{n} is an opaque value with no YAML form — encode the fields you need into a record"
-            | None -> err span $"{at}unknown type '{n}'"
+                err
+                    Codes.wireType
+                    span
+                    $"{at}{n} is an opaque value with no YAML form — encode the fields you need into a record"
+            | None -> err Codes.unknownType span $"{at}unknown type '{n}'"
     // cascade suppression [PLAN-diagnostics-arc B6], through a generic
     // argument or a tuple too
     | ty when tyVars ty |> Set.exists (fun v -> v.StartsWith "__hole") -> Ok()
-    | TVar _ -> err span (at + genericWireTeach "yaml" ty)
-    | TNamed(_, _ :: _) when not (Set.isEmpty (tyVars ty)) -> err span (at + genericWireTeach "yaml" ty)
+    | TVar _ -> err Codes.wireType span (at + genericWireTeach "yaml" ty)
+    | TNamed(_, _ :: _) when not (Set.isEmpty (tyVars ty)) -> err Codes.wireType span (at + genericWireTeach "yaml" ty)
     | ty ->
         err
+            Codes.wireType
             span
             $"{at}type {formatTy ty} cannot cross the yaml boundary (scalars, records, seqs, seq<string * _>, Option, DNode)"
 
@@ -3354,6 +3452,7 @@ let rec compileRegex (pat: string) : Result<System.Text.RegularExpressions.Regex
 
 let casingError (span: Span) (name: string) : Result<'a, TypeError> =
     err
+        Codes.lowercaseBinding
         span
         ($"binding names start lowercase; uppercase names are types, modules, and constructors"
          + $" — bind '{name.ToLowerInvariant()}' (a record field keeps its name: let level = cfg.LOG_LEVEL)")
@@ -3397,13 +3496,13 @@ let rec private isIrrefutablePat (p: Pattern) =
 
 let private recordPatDups (span: Span) (fields: ((string * Span) * Pattern) list) : Result<unit, TypeError> =
     if List.isEmpty fields then
-        err span "a record pattern must name at least one field — { } binds nothing"
+        err Codes.pattern span "a record pattern must name at least one field — { } binds nothing"
     else
 
         match firstDup (fields |> List.map (fst >> fst)) with
         | Some f ->
             let span = fields |> List.find (fun ((n, _), _) -> n = f) |> fst |> snd
-            err span $"duplicate field '{f}' in a record pattern"
+            err Codes.duplicate span $"duplicate field '{f}' in a record pattern"
         | None -> Ok()
 
 let checkBinderName (span: Span) (name: string) : Result<unit, TypeError> =
@@ -3411,6 +3510,7 @@ let checkBinderName (span: Span) (name: string) : Result<unit, TypeError> =
         casingError span name
     elif (reservedBinderNames.Value).Contains name then
         err
+            Codes.reservedName
             span
             $"'{name}' is a builtin with no qualified spelling — a binding would shadow it for the whole file with no way back; pick another name"
     else
@@ -3805,7 +3905,8 @@ let rec private checkPattern (ctx: Ctx) (env: TypeEnv) (ty: Ty) (p: Pattern) : R
     // a name binds once in a pattern [D:pattern-binds-once]: the second
     // would silently win
     match duplicateBinder [ p ] with
-    | Some(n, span) -> err span $"'{n}' is bound twice in this pattern — each name binds once; rename one"
+    | Some(n, span) ->
+        err Codes.duplicate span $"'{n}' is bound twice in this pattern — each name binds once; rename one"
     | None -> checkPatternShape ctx env ty p
 
 and private checkPatternShape (ctx: Ctx) (env: TypeEnv) (ty: Ty) (p: Pattern) : Result<(string * Ty) list, TypeError> =
@@ -3849,19 +3950,23 @@ and private checkPatternShape (ctx: Ctx) (env: TypeEnv) (ty: Ty) (p: Pattern) : 
         | PBool _ ->
             match ty with
             | TBool -> Ok []
-            | ty -> err p.PSpan $"bool patterns need a bool value; this one has type {formatTy ty}"
+            | ty -> err Codes.pattern p.PSpan $"bool patterns need a bool value; this one has type {formatTy ty}"
         | PInt _ ->
             match ty with
             | TInt -> Ok []
-            | ty -> err p.PSpan $"int literal patterns need an int value; this one has type {formatTy ty}"
+            | ty -> err Codes.pattern p.PSpan $"int literal patterns need an int value; this one has type {formatTy ty}"
         | PStr _ ->
             match ty with
             | TStr -> Ok []
-            | ty -> err p.PSpan $"string literal patterns need a string value; this one has type {formatTy ty}"
+            | ty ->
+                err
+                    Codes.pattern
+                    p.PSpan
+                    $"string literal patterns need a string value; this one has type {formatTy ty}"
         | PSeqNil ->
             (match ty with
              | TSeq _ -> Ok []
-             | ty -> err p.PSpan $"seq patterns need a seq value; this one has type {formatTy ty}")
+             | ty -> err Codes.pattern p.PSpan $"seq patterns need a seq value; this one has type {formatTy ty}")
         | PCons(h, t) ->
             (match ty with
              | TSeq elem ->
@@ -3870,11 +3975,11 @@ and private checkPatternShape (ctx: Ctx) (env: TypeEnv) (ty: Ty) (p: Pattern) : 
                      let! tb = checkPattern ctx env ty t
                      return hb @ tb
                  }
-             | ty -> err p.PSpan $"seq patterns need a seq value; this one has type {formatTy ty}")
+             | ty -> err Codes.pattern p.PSpan $"seq patterns need a seq value; this one has type {formatTy ty}")
         | PSeqList ps ->
             (match ty with
              | TSeq elem -> mapOk (checkPattern ctx env elem) ps |> Result.map List.concat
-             | ty -> err p.PSpan $"seq patterns need a seq value; this one has type {formatTy ty}")
+             | ty -> err Codes.pattern p.PSpan $"seq patterns need a seq value; this one has type {formatTy ty}")
         | PRegex(pat, litSpan, raw, binder, groups) ->
             // check-time compilation [D:regex-pattern]: an invalid literal
             // is a check error, and the binder's arity must equal the
@@ -3886,10 +3991,13 @@ and private checkPatternShape (ctx: Ctx) (env: TypeEnv) (ty: Ty) (p: Pattern) : 
                 // the raw-only rider [D:raw-strings]: the double-escape
                 // footgun is unrepresentable at the one checked-regex
                 // position; the kind is rejected, casing-law-style
-                err litSpan "regex literals are raw: use @\"...\" (or \"\"\"...\"\"\" for patterns containing quotes)"
+                err
+                    Codes.foreignForm
+                    litSpan
+                    "regex literals are raw: use @\"...\" (or \"\"\"...\"\"\" for patterns containing quotes)"
             | TStr ->
                 match compileRegex pat with
-                | Error msg -> err litSpan $"invalid regex: {msg}"
+                | Error msg -> err Codes.regex litSpan $"invalid regex: {msg}"
                 | Ok rx ->
                     let arity = rx.GetGroupNumbers().Length - 1
 
@@ -3911,7 +4019,10 @@ and private checkPatternShape (ctx: Ctx) (env: TypeEnv) (ty: Ty) (p: Pattern) : 
                                 | 1 -> "one lowercase name (or _)"
                                 | n -> $"a tuple of {n} names"
 
-                            err binder.PSpan $"this regex has {n} capture group(s); the binder must be {expected}"
+                            err
+                                Codes.regexBinderCount
+                                binder.PSpan
+                                $"this regex has {n} capture group(s); the binder must be {expected}"
 
                     leaves
                     |> Result.bind (fun ls ->
@@ -3936,7 +4047,7 @@ and private checkPatternShape (ctx: Ctx) (env: TypeEnv) (ty: Ty) (p: Pattern) : 
                                         |> Result.bind (fun t ->
                                             match regexGroupRead env t with
                                             | Ok _ -> Ok t
-                                            | Error why -> err g.At why))
+                                            | Error why -> err Codes.pattern g.At why))
 
                         let typedWildcard =
                             if groups.IsEmpty then
@@ -3949,9 +4060,12 @@ and private checkPatternShape (ctx: Ctx) (env: TypeEnv) (ty: Ty) (p: Pattern) : 
                                     | _ -> None)
 
                         match firstDup names, typedWildcard with
-                        | Some d, _ -> err binder.PSpan $"duplicate binder '{d}'"
+                        | Some d, _ -> err Codes.duplicate binder.PSpan $"duplicate binder '{d}'"
                         | None, Some at ->
-                            err at "a type on '_' reads nothing — name the group to read it, or drop the type"
+                            err
+                                Codes.regexBinderCount
+                                at
+                                "a type on '_' reads nothing — name the group to read it, or drop the type"
                         | None, None ->
                             mapOk id typed
                             |> Result.map (fun tys ->
@@ -3960,11 +4074,11 @@ and private checkPatternShape (ctx: Ctx) (env: TypeEnv) (ty: Ty) (p: Pattern) : 
                                     match sp.PKind with
                                     | PVar n -> Some(n, t)
                                     | _ -> None)))
-            | ty -> err p.PSpan $"Regex patterns need a string value; this one has type {formatTy ty}"
+            | ty -> err Codes.pattern p.PSpan $"Regex patterns need a string value; this one has type {formatTy ty}"
         | PUnit ->
             match ty with
             | TUnit -> Ok []
-            | ty -> err p.PSpan $"'()' patterns need a unit value; this one has type {formatTy ty}"
+            | ty -> err Codes.pattern p.PSpan $"'()' patterns need a unit value; this one has type {formatTy ty}"
         | PRecord fields ->
             // record patterns [D:record-patterns]: partial field
             // mention is the point, and children may be refutable
@@ -3986,13 +4100,14 @@ and private checkPatternShape (ctx: Ctx) (env: TypeEnv) (ty: Ty) (p: Pattern) : 
                                 | Some(_, fieldTy) -> checkPattern ctx env (substParams def.Params targs fieldTy) sub
                                 | None ->
                                     match retiredField typeName f with
-                                    | Some teach -> err fspan $"'{f}' is retired: {teach}"
+                                    | Some teach -> err Codes.retired fspan $"'{f}' is retired: {teach}"
                                     | None ->
                                         let hint = didYouMean f (List.map fst def.Fields)
-                                        err fspan $"{typeName} has no field '{f}'{hint}")
+                                        err Codes.unknownField fspan $"{typeName} has no field '{f}'{hint}")
                             |> Result.map List.concat
-                    | Some(Union _) -> return! err p.PSpan $"{typeName} is a union; match on its cases, not fields"
-                    | None -> return! err p.PSpan $"unknown type '{typeName}'"
+                    | Some(Union _) ->
+                        return! err Codes.notARecord p.PSpan $"{typeName} is a union; match on its cases, not fields"
+                    | None -> return! err Codes.unknownType p.PSpan $"unknown type '{typeName}'"
                 | ty ->
                     // an unresolved scrutinee gets the row the binder position
                     // already emits [D:record-pattern-rows]: a field pattern
@@ -4011,7 +4126,11 @@ and private checkPatternShape (ctx: Ctx) (env: TypeEnv) (ty: Ty) (p: Pattern) : 
                         | _ -> ""
 
                     if r = "" then
-                        return! err p.PSpan $"record patterns need a record value; this one has type {formatTy ty}"
+                        return!
+                            err
+                                Codes.pattern
+                                p.PSpan
+                                $"record patterns need a record value; this one has type {formatTy ty}"
                     else
                         let existing = rowsOf ctx r
 
@@ -4039,7 +4158,10 @@ and private checkPatternShape (ctx: Ctx) (env: TypeEnv) (ty: Ty) (p: Pattern) : 
                 |> mapOk (fun (subP, subTy) -> checkPattern ctx env subTy subP)
                 |> Result.map List.concat
             | TTuple ts ->
-                err p.PSpan $"this tuple pattern has {List.length ps} elements; the value has {List.length ts}"
+                err
+                    Codes.pattern
+                    p.PSpan
+                    $"this tuple pattern has {List.length ps} elements; the value has {List.length ts}"
             | ty ->
                 // the bare-comma precedence footgun [D:user-language-messages]:
                 // `code, _ :: rest` parses as a tuple whose last element is a
@@ -4063,7 +4185,7 @@ and private checkPatternShape (ctx: Ctx) (env: TypeEnv) (ty: Ty) (p: Pattern) : 
                         $" — `,` groups looser than `::`, so `{loose}` is a tuple; did you mean `({grouped}) :: {sexprPat t}`?"
                     | _ -> ""
 
-                err p.PSpan $"tuple patterns need a tuple value; this one has type {formatTy ty}{hint}"
+                err Codes.pattern p.PSpan $"tuple patterns need a tuple value; this one has type {formatTy ty}{hint}"
         | PCase(ctor, argPat, qual) ->
             // a qualifier names the import whose union declares the case
             // [D:qualified-case-patterns]: it admits that import's owners
@@ -4072,13 +4194,13 @@ and private checkPatternShape (ctx: Ctx) (env: TypeEnv) (ty: Ty) (p: Pattern) : 
                 | Some(m, mspan) ->
                     match qualifiedCaseOwners env m ctor with
                     | Ok os -> Ok(Some os)
-                    | Error msg -> err mspan msg
+                    | Error msg -> err Codes.unknownCase mspan msg
                 | None -> Ok None
 
             match admitted, ty with
             | Error e, _ -> Error e
             | Ok(Some os), TNamed(typeName, _) when not (List.contains typeName os) ->
-                err p.PSpan (wrongQualifierMsg env (fst qual.Value) ctor os ty)
+                err Codes.pattern p.PSpan (wrongQualifierMsg env (fst qual.Value) ctor os ty)
             | Ok _, TNamed(typeName, targs) ->
                 match typeDefFor env typeName with
                 | Some(Union def) ->
@@ -4091,24 +4213,26 @@ and private checkPatternShape (ctx: Ctx) (env: TypeEnv) (ty: Ty) (p: Pattern) : 
                             else
                                 didYouMean ctor (List.map fst def.Cases)
 
-                        err p.PSpan $"{typeName} has no case '{ctor}'{hint}"
+                        err Codes.unknownCase p.PSpan $"{typeName} has no case '{ctor}'{hint}"
                     | Some(_, None) ->
                         match argPat with
                         | None -> Ok []
-                        | Some ap -> err ap.PSpan $"'{ctor}' has no payload"
+                        | Some ap -> err Codes.pattern ap.PSpan $"'{ctor}' has no payload"
                     | Some(_, Some payloadTy) ->
                         let payloadTy = substParams def.Params targs payloadTy
 
                         match argPat with
                         | Some ap -> checkPattern ctx env payloadTy ap
-                        | None -> err p.PSpan $"'{ctor}' carries {formatTy payloadTy}; add a pattern for it"
+                        | None ->
+                            err Codes.pattern p.PSpan $"'{ctor}' carries {formatTy payloadTy}; add a pattern for it"
                 | Some(Record _) ->
                     // records have a pattern form [D:record-patterns],
                     // so the repair names it
                     err
+                        Codes.pattern
                         p.PSpan
                         $"{typeName} is a record; match it with a name, '_', or a record pattern ({{ field = binder }})"
-                | None -> err p.PSpan $"unknown type '{typeName}'"
+                | None -> err Codes.unknownType p.PSpan $"unknown type '{typeName}'"
             // an unresolved scrutinee types from the constructor when it
             // names a SINGLE owner union [D:match-scrutinee-infer] — the
             // one-way bind the scalar defaults do, for PCase; this reaches
@@ -4118,6 +4242,7 @@ and private checkPatternShape (ctx: Ctx) (env: TypeEnv) (ty: Ty) (p: Pattern) : 
             | Ok admitted, TVar v ->
                 let teach () =
                     err
+                        Codes.pattern
                         p.PSpan
                         ("constructor patterns need a scrutinee whose type is already known — params are not typed from patterns. "
                          + "Two repairs: inline the lambda at its use site (a typed pipe position types the binder there), or match on already-typed data")
@@ -4132,7 +4257,7 @@ and private checkPatternShape (ctx: Ctx) (env: TypeEnv) (ty: Ty) (p: Pattern) : 
                         |> Result.bind (fun () -> checkPattern ctx env (resolve ctx (TVar v)) p)
                     | _ -> teach ()
                 | _ :: _ :: _ as owners when admitted.IsNone && (ctorOwners env ctor).IsEmpty ->
-                    err p.PSpan (ambiguousCaseMsg env ctor owners)
+                    err Codes.ambiguousName p.PSpan (ambiguousCaseMsg env ctor owners)
                 // no union declares the case: the name is the fault, not
                 // the scrutinee [D:unknown-case-pattern]
                 | [] when admitted.IsNone ->
@@ -4145,9 +4270,10 @@ and private checkPatternShape (ctx: Ctx) (env: TypeEnv) (ty: Ty) (p: Pattern) : 
                             | Record _ -> [])
                         |> Seq.distinct
 
-                    err p.PSpan $"unknown constructor '{ctor}'{didYouMean ctor known}"
+                    err Codes.unknownCase p.PSpan $"unknown constructor '{ctor}'{didYouMean ctor known}"
                 | _ -> teach ()
-            | Ok _, ty -> err p.PSpan $"constructor patterns need a union value; this one has type {formatTy ty}"
+            | Ok _, ty ->
+                err Codes.pattern p.PSpan $"constructor patterns need a union value; this one has type {formatTy ty}"
 
 // A binder pattern's shape: fresh vars at the leaves, TUnit at (),
 // tuples composed — bound against the RHS type, so components resolve
@@ -4222,9 +4348,9 @@ let rec private binderShapeCore
             match qual with
             | Some(m, mspan) ->
                 match qualifiedCaseOwners env m ctor, hint with
-                | Error msg, _ -> err mspan msg
+                | Error msg, _ -> err Codes.unknownCase mspan msg
                 | Ok os, Some(TNamed(k, _) as ty) when not (List.contains k os) && (typeDefFor env k).IsSome ->
-                    err p.PSpan (wrongQualifierMsg env m ctor os ty)
+                    err Codes.pattern p.PSpan (wrongQualifierMsg env m ctor os ty)
                 | Ok os, _ -> Ok os
             | None ->
                 match hinted with
@@ -4250,7 +4376,7 @@ let rec private binderShapeCore
 
                 match snd u.Cases.Head, argPat with
                 | None, None -> Ok(ty, [])
-                | None, Some ap -> err ap.PSpan $"'{ctor}' has no payload"
+                | None, Some ap -> err Codes.pattern ap.PSpan $"'{ctor}' has no payload"
                 | Some payload, Some ap ->
                     let payloadTy = substParams u.Params targs payload
 
@@ -4261,19 +4387,20 @@ let rec private binderShapeCore
                     }
                 | Some payload, None ->
                     err
+                        Codes.pattern
                         p.PSpan
                         $"'{ctor}' carries {formatTy (substParams u.Params targs payload)}; add a pattern for it"
-            | _ -> err p.PSpan "this pattern can fail; use match"
+            | _ -> err Codes.refutableBinder p.PSpan "this pattern can fail; use match"
         | Ok(_ :: _ :: _ as owners) when qual.IsNone && (ctorOwners env ctor).IsEmpty ->
-            err p.PSpan (ambiguousCaseMsg env ctor owners)
-        | Ok _ -> err p.PSpan "this pattern can fail; use match"
+            err Codes.ambiguousName p.PSpan (ambiguousCaseMsg env ctor owners)
+        | Ok _ -> err Codes.refutableBinder p.PSpan "this pattern can fail; use match"
     | PBool _
     | PInt _
     | PStr _
     | PRegex _
     | PSeqNil
     | PCons _
-    | PSeqList _ -> err p.PSpan "this pattern can fail; use match"
+    | PSeqList _ -> err Codes.refutableBinder p.PSpan "this pattern can fail; use match"
 
 // a name binds once in a binder too [D:pattern-binds-once]
 and private binderShapeAt
@@ -4283,7 +4410,8 @@ and private binderShapeAt
     (p: Pattern)
     : Result<Ty * (string * Ty) list, TypeError> =
     match duplicateBinder [ p ] with
-    | Some(n, span) -> err span $"'{n}' is bound twice in this pattern — each name binds once; rename one"
+    | Some(n, span) ->
+        err Codes.duplicate span $"'{n}' is bound twice in this pattern — each name binds once; rename one"
     | None -> binderShapeCore ctx env hint p
 
 and private binderShape (ctx: Ctx) (env: TypeEnv) (p: Pattern) : Result<Ty * (string * Ty) list, TypeError> =
@@ -4718,8 +4846,11 @@ let private exhaustive
                     | _ -> ""
                 | _ -> ""
 
-            err p.PSpan $"'{name}' binds as a variable, so this arm matches every value — {tail}{hint}"
-        | _ -> err p.PSpan $"this pattern matches every value — {tail}"
+            err
+                Codes.unreachableArm
+                p.PSpan
+                $"'{name}' binds as a variable, so this arm matches every value — {tail}{hint}"
+        | _ -> err Codes.unreachableArm p.PSpan $"this pattern matches every value — {tail}"
     | None ->
 
         if unguarded |> List.exists isIrrefutablePat then
@@ -4737,8 +4868,8 @@ let private exhaustive
                 | [] -> Ok()
                 | missing ->
                     let missingList = String.concat ", " missing
-                    err span $"match is not exhaustive; missing: {missingList}"
-            | ty -> err span $"match on {formatTy ty} needs a catch-all pattern"
+                    err Codes.nonExhaustive span $"match is not exhaustive; missing: {missingList}"
+            | ty -> err Codes.nonExhaustive span $"match on {formatTy ty} needs a catch-all pattern"
 
 // [D:lambda-core]: the five lambda arms (infer: unit/name/pattern;
 // check-mode: name/pattern) share one assembly core — env extension,
@@ -4784,6 +4915,7 @@ let private commaBetweenFields (fields: (string * Span * Expr) list) : Result<un
     |> function
         | Some(n, span) ->
             err
+                Codes.recordShape
                 span
                 $"record fields are separated by ';' or a newline, not ',' — the comma made a tuple and '{n} = …' an equality; write {{ … ; {n} = … }}"
         | None -> Ok()
@@ -4792,7 +4924,7 @@ let private dupField (fields: (string * Span * Expr) list) : Result<unit, TypeEr
     match firstDup (fields |> List.map (fun (n, _, _) -> n)) with
     | Some dup ->
         let _, dupSpan, _ = fields |> List.findBack (fun (n, _, _) -> n = dup)
-        err dupSpan $"duplicate field '{dup}'"
+        err Codes.duplicate dupSpan $"duplicate field '{dup}'"
     | None -> Ok()
 
 // ---- validated types [D:validated-types] ---------------------------------
@@ -4893,7 +5025,7 @@ let private createRef (env: TypeEnv) (span: Span) (written: string) : Result<Typ
             Ty = TFun(payload, TNamed(key, []))
             Span = span
         }
-    | _ -> err span $"unreachable: '{written}' is no validated type"
+    | _ -> err Codes.internalFault span $"unreachable: '{written}' is no validated type"
 
 // block-level recovery [D:block-recovery]: in recovery mode a failed
 // block element is recorded and replaced by a hole of the type the
@@ -5051,10 +5183,12 @@ let rec private infer (ctx: Ctx) (env: TypeEnv) (expr: Expr) : Result<TypedExpr,
     // expression's raise, a command's failure is data through a reifier
     | EPipe(_, ({ Kind = ETryForm _ } as tf)) ->
         err
+            Codes.formPosition
             tf.Span
             "a command's failure is data through a reifier, not `|> try` — `<command> | complete` (exitCode, stdout, stderr), `| succeeds` or `| exitCode`; or make it an expression first: `$(<command>) |> try`"
     | ETryForm _ ->
         err
+            Codes.formPosition
             expr.Span
             "'try' goes after a pipeline: `<expr> |> try` gives an Option (None if it failed), `<expr> |> try result` a Result with the error message, `<expr> |> try located` one that also says where it was raised"
     // the inverse of try [D:orfail-form]: Ok v / Some v unwrap to v; Error
@@ -5072,7 +5206,11 @@ let rec private infer (ctx: Ctx) (env: TypeEnv) (expr: Expr) : Result<TypedExpr,
                         match resolve ctx tm.Ty with
                         | TStr -> Ok(Some tm)
                         | TVar _ as v -> bind ctx env m.Span TStr v |> Result.map (fun () -> Some tm)
-                        | t -> err m.Span $"orFail's message is a string; this is {formatTy (finalTy ctx t)}")
+                        | t ->
+                            err
+                                Codes.typeMismatch
+                                m.Span
+                                $"orFail's message is a string; this is {formatTy (finalTy ctx t)}")
 
             let shapes = "orFail takes a Result or an Option"
 
@@ -5100,9 +5238,10 @@ let rec private infer (ctx: Ctx) (env: TypeEnv) (expr: Expr) : Result<TypedExpr,
                          |> Result.map (fun () -> t))
                 | TVar _ ->
                     err
+                        Codes.undeterminedType
                         site
                         $"{shapes}, and the type of its left side is not known yet — use it where the value's type is fixed (a call's result, a matched value)"
-                | t -> err site $"{shapes}; this is {formatTy (finalTy ctx t)}"
+                | t -> err Codes.typeMismatch site $"{shapes}; this is {formatTy (finalTy ctx t)}"
 
             let tsite = {
                 Kind = TEUnit
@@ -5120,10 +5259,12 @@ let rec private infer (ctx: Ctx) (env: TypeEnv) (expr: Expr) : Result<TypedExpr,
     // command already raises; the reifier adds the message
     | EPipe(_, ({ Kind = EOrFailForm _ } as form)) ->
         err
+            Codes.formPosition
             form.Span
             "a failing command already stops the script; to stop with your message, use the reifier: `<command> | orFail \"msg\"`. `|> orFail` unwraps a Result or an Option"
     | EOrFailForm _ ->
         err
+            Codes.formPosition
             expr.Span
             "'orFail' goes after a pipeline: `<expr> |> orFail` unwraps a Result or an Option and raises on Error/None (`|> orFail \"msg\"` adds your message); after a command, `<command> | orFail \"msg\"`"
     | EInt n ->
@@ -5170,9 +5311,13 @@ let rec private infer (ctx: Ctx) (env: TypeEnv) (expr: Expr) : Result<TypedExpr,
             do!
                 match watch with
                 | Some w when kind = LoopRetry ->
-                    err w.Span "watch= is poll's key (wait-for-ready); retry retries failures — run the wait under poll"
+                    err
+                        Codes.loopForm
+                        w.Span
+                        "watch= is poll's key (wait-for-ready); retry retries failures — run the wait under poll"
                 | Some w when kind = LoopRepeat ->
                     err
+                        Codes.loopForm
                         w.Span
                         "watch= is poll's key (wait-for-ready); a repeat runs until it is stopped — check the process in the block (Proc.running)"
                 | _ -> Ok()
@@ -5182,11 +5327,17 @@ let rec private infer (ctx: Ctx) (env: TypeEnv) (expr: Expr) : Result<TypedExpr,
             do!
                 match kind, opts.Kind with
                 | LoopRepeat, EVar "|repeatDefaults" ->
-                    err opts.Span "a repeat needs interval= — the wait between iterations (repeat interval=1s)"
+                    err
+                        Codes.loopForm
+                        opts.Span
+                        "a repeat needs interval= — the wait between iterations (repeat interval=1s)"
                 | LoopRepeat, EUpdate({ Kind = EVar "|repeatDefaults" }, ups) when
                     not (ups |> List.exists (fun (path, _) -> List.map fst path = [ "interval" ]))
                     ->
-                    err opts.Span "a repeat needs interval= — the wait between iterations (repeat interval=1s)"
+                    err
+                        Codes.loopForm
+                        opts.Span
+                        "a repeat needs interval= — the wait between iterations (repeat interval=1s)"
                 | _ -> Ok()
 
             // a literal interval that is not positive is a hot loop by
@@ -5212,6 +5363,7 @@ let rec private infer (ctx: Ctx) (env: TypeEnv) (expr: Expr) : Result<TypedExpr,
                     with
                     | Some(v, ms) ->
                         err
+                            Codes.loopForm
                             v.Span
                             $"a repeat's interval must be positive, got {formatDuration ms} — it is the wait between iterations, and no wait is a busy loop"
                     | None -> Ok()
@@ -5245,6 +5397,7 @@ let rec private infer (ctx: Ctx) (env: TypeEnv) (expr: Expr) : Result<TypedExpr,
                 | TBool when not carries ->
                     return!
                         err
+                            Codes.loopForm
                             body.Span
                             $"this {head} body yields bool, so it IS the predicate — drop the until segment (a different condition belongs in the body itself)"
                 | bodyTy ->
@@ -5284,6 +5437,7 @@ let rec private infer (ctx: Ctx) (env: TypeEnv) (expr: Expr) : Result<TypedExpr,
                 | LoopRepeat, bodyTy ->
                     return!
                         err
+                            Codes.nonUnitStatement
                             body.Span
                             $"a repeat block is unit (the work of one iteration) or a bool that ends the loop when true; this one yields {formatTy bodyTy} — add `until r` to bind the value, or end the block with a unit statement"
                 | _, TBool
@@ -5293,6 +5447,7 @@ let rec private infer (ctx: Ctx) (env: TypeEnv) (expr: Expr) : Result<TypedExpr,
                 | _, bodyTy ->
                     return!
                         err
+                            Codes.loopForm
                             body.Span
                             $"{head} without an until segment needs a bool body (the body IS the predicate); this one yields {formatTy bodyTy} — add `until r` to bind the value, or end the body with a condition (cmd | succeeds)"
         }
@@ -5412,15 +5567,18 @@ let rec private infer (ctx: Ctx) (env: TypeEnv) (expr: Expr) : Result<TypedExpr,
 
         if word = "\\" then
             err
+                Codes.foreignForm
                 expr.Span
                 "weir continues a command line by indentation — drop the `\\` and indent the next line (a literal backslash argument is \"\\\\\")"
         else
             err
+                Codes.foreignForm
                 expr.Span
                 $"weir has no backslash escapes in argv — `{word}` would pass the backslash too; quote the word instead: \"{word.Substring 1}\""
     // [D:json-value]
     | EVar "Json" when jsonForm env ->
         err
+            Codes.argumentOrder
             expr.Span
             "Json takes the value it renders — `Json value` or `value |> Json`; lines already rendered are `RawJson lines`"
     | EVar name ->
@@ -5436,6 +5594,7 @@ let rec private infer (ctx: Ctx) (env: TypeEnv) (expr: Expr) : Result<TypedExpr,
                 let ownerList = String.concat ", " owners
 
                 err
+                    Codes.ambiguousName
                     expr.Span
                     $"ambiguous constructor '{name}'; it is declared by: {ownerList} — rename one of the cases"
             | [ owner ] when
@@ -5443,7 +5602,7 @@ let rec private infer (ctx: Ctx) (env: TypeEnv) (expr: Expr) : Result<TypedExpr,
                  | Some(Union u) -> u.Validated.IsSome
                  | _ -> false)
                 ->
-                err expr.Span (validatedCtorMsg name owner)
+                err Codes.validatedType expr.Span (validatedCtorMsg name owner)
             | _ ->
                 // the bare alias types as the member [D:seq-sum-additive]
                 if sch = sumScheme || sch = averageScheme then
@@ -5462,7 +5621,7 @@ let rec private infer (ctx: Ctx) (env: TypeEnv) (expr: Expr) : Result<TypedExpr,
             if Map.containsKey name env.Modules then
                 let members = env.Modules[name] |> Map.keys |> Seq.truncate 5 |> String.concat ", "
 
-                err expr.Span $"'{name}' is a module; use a member: {name}.{{{members}, ...}}"
+                err Codes.moduleQualified expr.Span $"'{name}' is a module; use a member: {name}.{{{members}, ...}}"
             else
                 let homes =
                     env.Modules
@@ -5487,7 +5646,7 @@ let rec private infer (ctx: Ctx) (env: TypeEnv) (expr: Expr) : Result<TypedExpr,
                             + (hs |> List.map (fun h -> $"'{h}'") |> String.concat " or ")
                             + "?"
 
-                    err expr.Span $"unbound '{name}' — {hint}{alt}"
+                    err Codes.unbound expr.Span $"unbound '{name}' — {hint}{alt}"
                 | None ->
                     match homes with
                     // no history claim [D:bare-rule]: most of these were
@@ -5503,16 +5662,17 @@ let rec private infer (ctx: Ctx) (env: TypeEnv) (expr: Expr) : Result<TypedExpr,
                             else
                                 ""
 
-                        err expr.Span $"'{name}' is module-qualified; use '{one}'{hint}"
+                        err Codes.moduleQualified expr.Span $"'{name}' is module-qualified; use '{one}'{hint}"
                     | _ :: _ ->
                         let all = String.concat " or " homes
-                        err expr.Span $"'{name}' is module-qualified here; use {all}"
+                        err Codes.moduleQualified expr.Span $"'{name}' is module-qualified here; use {all}"
                     | [] ->
                         match retiredBare name with
-                        | Some teach -> err expr.Span $"'{name}' is retired: {teach}"
+                        | Some teach -> err Codes.retired expr.Span $"'{name}' is retired: {teach}"
                         | None when name = "scriptPath" ->
                             // script-only, the args/stdin family [D:script-path]
                             err
+                                Codes.scriptOnly
                                 expr.Span
                                 "scriptPath is script-only (the running script's absolute path; absent in the REPL and -e)"
                         | None when name = "List" || name = "Array" ->
@@ -5520,11 +5680,13 @@ let rec private infer (ctx: Ctx) (env: TypeEnv) (expr: Expr) : Result<TypedExpr,
                             // confident wrong suggestion ('Post') is worse
                             // than none — answer from the registry instead
                             err
+                                Codes.unknownModule
                                 expr.Span
                                 $"'{name}' is not a weir module — a list's functions are in 'Seq' (Seq.length, Seq.map, ...), which serves list<T> and seq<T> alike"
                         // F#'s String module, the same prior [D:fs-reflexes]
                         | None when name = "String" ->
                             err
+                                Codes.unknownModule
                                 expr.Span
                                 "'String' is not a weir module — weir's string functions are 'Str' (Str.trim, Str.split, Str.contains, ...)"
                         | None ->
@@ -5558,8 +5720,8 @@ let rec private infer (ctx: Ctx) (env: TypeEnv) (expr: Expr) : Result<TypedExpr,
                                     hint
 
                             match Types.foreignReflex name with
-                            | Some said -> err expr.Span $"unbound variable '{name}' — {said}"
-                            | None -> err expr.Span $"unbound variable '{name}'{hint}"
+                            | Some said -> err Codes.unbound expr.Span $"unbound variable '{name}' — {said}"
+                            | None -> err Codes.unbound expr.Span $"unbound variable '{name}'{hint}"
     | ELet(name, nameSpan, value, body) ->
         result {
             let! tvalue, scheme = letHead ctx env expr.Span name value
@@ -5633,6 +5795,7 @@ let rec private infer (ctx: Ctx) (env: TypeEnv) (expr: Expr) : Result<TypedExpr,
         let code = (exitLiteral arg).Value
 
         err
+            Codes.exitCode
             arg.Span
             $"exit {code}: an exit code is 0..255 — the OS keeps only the low byte, so it would exit {code &&& 255L}"
     // `Json` takes the value [D:json-value]: applied or piped, the
@@ -5683,7 +5846,7 @@ let rec private infer (ctx: Ctx) (env: TypeEnv) (expr: Expr) : Result<TypedExpr,
                         (false, false)
                     |> List.exists snd
                     ->
-                    err arg.Span globHoleInClass
+                    err Codes.globPattern arg.Span globHoleInClass
                 | TEInterp parts ->
                     Ok {
                         targ with
@@ -5708,7 +5871,7 @@ let rec private infer (ctx: Ctx) (env: TypeEnv) (expr: Expr) : Result<TypedExpr,
                                             })
                                 )
                     }
-                | _ -> err arg.Span globNotAtCall
+                | _ -> err Codes.globPattern arg.Span globNotAtCall
 
             let thead = {
                 Kind = TEVar "Path.glob"
@@ -5725,7 +5888,7 @@ let rec private infer (ctx: Ctx) (env: TypeEnv) (expr: Expr) : Result<TypedExpr,
                 Span = expr.Span
             }
         }
-    | EField({ Kind = EVar "Path" }, "glob", _) when pathModule env -> err expr.Span globNotAtCall
+    | EField({ Kind = EVar "Path" }, "glob", _) when pathModule env -> err Codes.globPattern expr.Span globNotAtCall
     // Reply.json takes the value as `Json` does [D:json-value]
     | EApp({
                Kind = EApp({
@@ -5777,6 +5940,7 @@ let rec private infer (ctx: Ctx) (env: TypeEnv) (expr: Expr) : Result<TypedExpr,
         }
     | EField({ Kind = EVar "Reply" }, "json", _) when replyModule env ->
         err
+            Codes.argumentOrder
             expr.Span
             "Reply.json takes the value it renders — `Reply.json status value` or `value |> Reply.json status`; lines already rendered are `Reply.rawJson status lines`"
     // a pipe into an operator value is the same half application
@@ -5790,7 +5954,10 @@ let rec private infer (ctx: Ctx) (env: TypeEnv) (expr: Expr) : Result<TypedExpr,
             let! tsource = infer ctx env source
 
             let refuse (what: string) =
-                err source.Span $"{{| r with … |}} copies r's fields into a new anonymous record, {what}"
+                err
+                    Codes.anonymousRecord
+                    source.Span
+                    $"{{| r with … |}} copies r's fields into a new anonymous record, {what}"
 
             match finalTy ctx tsource.Ty with
             | TNamed(n, _) as ty ->
@@ -5875,7 +6042,10 @@ let rec private infer (ctx: Ctx) (env: TypeEnv) (expr: Expr) : Result<TypedExpr,
                 else
                     "File.readBytesAt offset length path"
 
-            err sp $"{m} takes the path last — write `{shape}`, so a path pipes into it: path |> {m} …"
+            err
+                Codes.argumentOrder
+                sp
+                $"{m} takes the path last — write `{shape}`, so a path pipes into it: path |> {m} …"
         | None ->
 
             match head.Kind with
@@ -5897,6 +6067,7 @@ let rec private infer (ctx: Ctx) (env: TypeEnv) (expr: Expr) : Result<TypedExpr,
                         $"write the direction you mean: fun x -> x {op} v and fun x -> v {op} x differ"
 
                 err
+                    Codes.operator
                     head.Span
                     ($"an operator cannot be partially applied — ({op}) v would mean fun x -> v {op} x, "
                      + $"which reads backwards; {directions}")
@@ -5919,6 +6090,7 @@ let rec private infer (ctx: Ctx) (env: TypeEnv) (expr: Expr) : Result<TypedExpr,
                             match resolve ctx t.Ty with
                             | TNamed("Map", _) ->
                                 err
+                                    Codes.index
                                     expr.Span
                                     "no m[k] indexing on a Map — Map.get k m is the spelling (Map.tryGet for the asking form)"
                             // Bytes slices [D:range-slicing] but has no single
@@ -5926,6 +6098,7 @@ let rec private infer (ctx: Ctx) (env: TypeEnv) (expr: Expr) : Result<TypedExpr,
                             // index desugar's own type, so teach the byte forms
                             | TBytes ->
                                 err
+                                    Codes.index
                                     expr.Span
                                     "no b[i] index on Bytes — slice it (b[a..b], inclusive) or take a window with Bytes.sub start len"
                             // a string has no s[i] — the raw "expected seq"
@@ -5933,6 +6106,7 @@ let rec private infer (ctx: Ctx) (env: TypeEnv) (expr: Expr) : Result<TypedExpr,
                             // character forms instead
                             | TStr ->
                                 err
+                                    Codes.index
                                     expr.Span
                                     "no s[i] index on a string — slice it (s[i..i], inclusive) or take characters with Str.sub start len"
                             | _ -> Ok()
@@ -5953,9 +6127,10 @@ let rec private infer (ctx: Ctx) (env: TypeEnv) (expr: Expr) : Result<TypedExpr,
                         let hint = didYouMean n (Map.keys env.Values |> Seq.filter Types.isUserName)
 
                         match Types.foreignReflex n with
-                        | Some said -> err head.Span $"unbound variable '{n}' — {said}"
+                        | Some said -> err Codes.unbound head.Span $"unbound variable '{n}' — {said}"
                         | None ->
                             err
+                                Codes.unbound
                                 head.Span
                                 $"unbound variable '{n}'{hint} — if you meant to run a command here, wrap it: $({n} …)"
                     | _ -> Ok()
@@ -5976,10 +6151,10 @@ let rec private infer (ctx: Ctx) (env: TypeEnv) (expr: Expr) : Result<TypedExpr,
                             // a receipt is minted, never written [D:receipts-read-only]
                             do!
                                 (if isReceipt typeName then
-                                     err expr.Span (receiptLiteralMsg typeName)
+                                     err Codes.readOnlyRecord expr.Span (receiptLiteralMsg typeName)
                                  // an option record is built from its defaults [D:defaults-records]
                                  elif isFromDefaults typeName then
-                                     err expr.Span (fromDefaultsLiteralMsg typeName)
+                                     err Codes.recordFromDefaults expr.Span (fromDefaultsLiteralMsg typeName)
                                  else
                                      Ok())
 
@@ -6005,7 +6180,11 @@ let rec private infer (ctx: Ctx) (env: TypeEnv) (expr: Expr) : Result<TypedExpr,
                                     ]
                                     |> String.concat "; "
 
-                                return! err expr.Span $"record '{typeName}' has fields {show defNames} ({detail})"
+                                return!
+                                    err
+                                        Codes.recordShape
+                                        expr.Span
+                                        $"record '{typeName}' has fields {show defNames} ({detail})"
                             else
                                 let targs = def.Params |> List.map (fun _ -> TVar(freshName ctx "a"))
 
@@ -6063,7 +6242,7 @@ let rec private infer (ctx: Ctx) (env: TypeEnv) (expr: Expr) : Result<TypedExpr,
                          | _ -> false)
                         && not (Map.containsKey tyName env.Values)
                         ->
-                        err head.Span (unknownTypeMsg env tyName)
+                        err Codes.unknownType head.Span (unknownTypeMsg env tyName)
                     | EField({ Kind = EVar m }, tyName, _), [ { Kind = ERecord fields } ] when
                         (qualifiedRecordKey m tyName).IsSome
                         ->
@@ -6076,7 +6255,10 @@ let rec private infer (ctx: Ctx) (env: TypeEnv) (expr: Expr) : Result<TypedExpr,
                         // resolution, relocated to expression position.
                         (match (typeArgKind arg).Kind with
                          | EVar tyName when (loadShapeDup env tyName).IsSome ->
-                             err arg.Span $"duplicate field '{(loadShapeDup env tyName).Value}' in the anonymous record"
+                             err
+                                 Codes.duplicate
+                                 arg.Span
+                                 $"duplicate field '{(loadShapeDup env tyName).Value}' in the anonymous record"
                          | EVar tyName ->
                              match typeDefFor env tyName with
                              | Some(Record def) when def.Params.IsEmpty ->
@@ -6186,7 +6368,7 @@ let rec private infer (ctx: Ctx) (env: TypeEnv) (expr: Expr) : Result<TypedExpr,
                                      |> Option.orElseWith (fun () -> Argv.badEnvDefault def)
 
                                  match refusal with
-                                 | Some msg -> err arg.Span msg
+                                 | Some msg -> err Codes.loadShape arg.Span msg
                                  | None ->
                                      let enums =
                                          def.Fields
@@ -6200,15 +6382,20 @@ let rec private infer (ctx: Ctx) (env: TypeEnv) (expr: Expr) : Result<TypedExpr,
                                          Span = expr.Span
                                      }
                              | Some(Record def) ->
-                                 err arg.Span $"Env.load needs a monomorphic record; '{tyName}' is generic"
-                             | Some(Union _) -> err arg.Span $"'{tyName}' is a union; Env.load needs a record"
-                             | None -> err arg.Span (unknownTypeMsg env tyName)
+                                 err
+                                     Codes.loadShape
+                                     arg.Span
+                                     $"Env.load needs a monomorphic record; '{tyName}' is generic"
+                             | Some(Union _) ->
+                                 err Codes.loadShape arg.Span $"'{tyName}' is a union; Env.load needs a record"
+                             | None -> err Codes.unknownType arg.Span (unknownTypeMsg env tyName)
                          // a value literal where the inline TYPE goes [D:env-inline-type]
                          | EAnonRecord _ ->
                              err
+                                 Codes.loadShape
                                  arg.Span
                                  "Env.load takes a type, not a value — the inline type spells fields with ':': Env.load {| PORT: int |}"
-                         | _ -> err arg.Span "Env.load takes a record type name, e.g. Env.load Config")
+                         | _ -> err Codes.loadShape arg.Span "Env.load takes a record type name, e.g. Env.load Config")
                     | EField({ Kind = EVar "Args" }, "load", _), [ arg ] when
                         not (Map.containsKey "Args" env.Values) && Map.containsKey "Args" env.Modules
                         ->
@@ -6221,7 +6408,7 @@ let rec private infer (ctx: Ctx) (env: TypeEnv) (expr: Expr) : Result<TypedExpr,
                         // reads Session.ScriptArgs at eval, so this is purely
                         // the availability gate.
                         (if not (Map.tryFind "Self" env.Modules |> Option.exists (Map.containsKey "args")) then
-                             err expr.Span "Args.load is script-only (Self.args is not available here)"
+                             err Codes.scriptOnly expr.Span "Args.load is script-only (Self.args is not available here)"
                          else
                              // an enum flag [D:args-enum-flags]: an `Option` of a
                              // monomorphic union. A bare union field is the
@@ -6311,7 +6498,7 @@ let rec private infer (ctx: Ctx) (env: TypeEnv) (expr: Expr) : Result<TypedExpr,
                                  with
                                  | Some msg, _, _
                                  | None, Some msg, _
-                                 | None, None, Some msg -> err span msg
+                                 | None, None, Some msg -> err Codes.loadShape span msg
                                  | None, None, None -> Ok()
 
                              // case collisions + payload validation, shared by the bare-union
@@ -6321,10 +6508,11 @@ let rec private infer (ctx: Ctx) (env: TypeEnv) (expr: Expr) : Result<TypedExpr,
 
                                  match lowered |> List.groupBy snd |> List.tryFind (fun (_, g) -> g.Length > 1) with
                                  | Some(word, (a, _) :: (b, _) :: _) ->
-                                     err span $"cases '{a}' and '{b}' collide as subcommand '{word}'"
+                                     err Codes.loadShape span $"cases '{a}' and '{b}' collide as subcommand '{word}'"
                                  | _ ->
                                      let payloadErr c =
                                          err
+                                             Codes.taggedUnion
                                              span
                                              $"case '{c}' must carry a single record payload; spell it as a record type"
 
@@ -6347,6 +6535,7 @@ let rec private infer (ctx: Ctx) (env: TypeEnv) (expr: Expr) : Result<TypedExpr,
                              match (typeArgKind arg).Kind with
                              | EVar tyName when (loadShapeDup env tyName).IsSome ->
                                  err
+                                     Codes.duplicate
                                      arg.Span
                                      $"duplicate field '{(loadShapeDup env tyName).Value}' in the anonymous record"
                              | EVar tyName ->
@@ -6371,7 +6560,7 @@ let rec private infer (ctx: Ctx) (env: TypeEnv) (expr: Expr) : Result<TypedExpr,
                                              | _ -> None)
 
                                      match validatedOptionalPayload env def with
-                                     | Some msg -> err arg.Span msg
+                                     | Some msg -> err Codes.loadShape arg.Span msg
                                      | None ->
 
                                          match unionFields with
@@ -6399,6 +6588,7 @@ let rec private infer (ctx: Ctx) (env: TypeEnv) (expr: Expr) : Result<TypedExpr,
                                                       with
                                                       | Some _ ->
                                                           err
+                                                              Codes.loadShape
                                                               arg.Span
                                                               $"'{uf}' is the subcommand slot: no flag derives there, so Default has no meaning"
                                                       | None -> Ok())
@@ -6409,6 +6599,7 @@ let rec private infer (ctx: Ctx) (env: TypeEnv) (expr: Expr) : Result<TypedExpr,
                                                      (match Argv.positionalOf sharedDef with
                                                       | Some(p, _) ->
                                                           err
+                                                              Codes.loadShape
                                                               arg.Span
                                                               $"'{p}' is [<Positional>] beside the subcommand slot '{uf}' — a mistyped command would be taken as the operand; declare it in a case's payload record"
                                                       | None -> Ok())
@@ -6457,7 +6648,7 @@ let rec private infer (ctx: Ctx) (env: TypeEnv) (expr: Expr) : Result<TypedExpr,
                                                          ))
 
                                                  match collision with
-                                                 | Some msg -> return! err arg.Span msg
+                                                 | Some msg -> return! err Codes.loadShape arg.Span msg
                                                  | None ->
                                                      return {
                                                          Kind =
@@ -6471,6 +6662,7 @@ let rec private infer (ctx: Ctx) (env: TypeEnv) (expr: Expr) : Result<TypedExpr,
                                              }
                                          | (a, _) :: (b, _) :: _ ->
                                              err
+                                                 Codes.loadShape
                                                  arg.Span
                                                  $"'{a}' and '{b}' are both union-typed: one subcommand slot per record"
                                  | Some(Union udef) when udef.Params.IsEmpty ->
@@ -6489,13 +6681,17 @@ let rec private infer (ctx: Ctx) (env: TypeEnv) (expr: Expr) : Result<TypedExpr,
                                      }
                                  | Some(Record _)
                                  | Some(Union _) ->
-                                     err arg.Span $"Args.load needs a monomorphic type; '{tyName}' is generic"
-                                 | None -> err arg.Span (unknownTypeMsg env tyName)
+                                     err
+                                         Codes.loadShape
+                                         arg.Span
+                                         $"Args.load needs a monomorphic type; '{tyName}' is generic"
+                                 | None -> err Codes.unknownType arg.Span (unknownTypeMsg env tyName)
                              | EAnonRecord _ ->
                                  err
+                                     Codes.loadShape
                                      arg.Span
                                      "Args.load takes a type, not a value — the inline type spells fields with ':': Args.load {| verbose: bool |}"
-                             | _ -> err arg.Span "Args.load takes a type name, e.g. Args.load Cli")
+                             | _ -> err Codes.loadShape arg.Span "Args.load takes a type name, e.g. Args.load Cli")
                     // a reified command's argv words [D:secret]: each element
                     // obeys the command-argument law a bare command's does, so
                     // `curl -H $auth … | complete` takes the Secret; the marker
@@ -6573,6 +6769,7 @@ let rec private infer (ctx: Ctx) (env: TypeEnv) (expr: Expr) : Result<TypedExpr,
             do!
                 if streamOf && fmt <> "yaml" then
                     err
+                        Codes.unknownFormat
                         toExpr.Span
                         $"'to {fmt} stream' does not exist — one document per element is 'to jsonl'; one array document is 'to json'"
                 else
@@ -6628,6 +6825,7 @@ let rec private infer (ctx: Ctx) (env: TypeEnv) (expr: Expr) : Result<TypedExpr,
             | "jsonl", ty ->
                 return!
                     err
+                        Codes.adapterSlot
                         arg.Span
                         $"'to jsonl' needs a seq (a document per element), got {formatTy ty} — one document is 'to json'"
             | "yaml", ty when streamOf ->
@@ -6641,6 +6839,7 @@ let rec private infer (ctx: Ctx) (env: TypeEnv) (expr: Expr) : Result<TypedExpr,
                     | TSeq elem -> yamlableOut toExpr.Span wenv Set.empty "" elem
                     | _ ->
                         err
+                            Codes.adapterSlot
                             arg.Span
                             $"'to yaml stream' needs a seq (a document per element), got {formatTy ty} — one document is 'to yaml'"
 
@@ -6657,6 +6856,7 @@ let rec private infer (ctx: Ctx) (env: TypeEnv) (expr: Expr) : Result<TypedExpr,
                 // the law, so no tombstone can ever leak into a file
                 return!
                     err
+                        Codes.yamlDistrict
                         toExpr.Span
                         "a patch is instructions for a merge, not a document — Yaml.merge applies it; there is nothing to render"
             | "yaml", _ ->
@@ -6684,6 +6884,7 @@ let rec private infer (ctx: Ctx) (env: TypeEnv) (expr: Expr) : Result<TypedExpr,
                 // schema weir does not carry)
                 return!
                     err
+                        Codes.unknownFormat
                         toExpr.Span
                         "'to xml' does not exist — XML is read-only ('from xml T'); write JSON or YAML instead"
             | "table", _ ->
@@ -6692,6 +6893,7 @@ let rec private infer (ctx: Ctx) (env: TypeEnv) (expr: Expr) : Result<TypedExpr,
                 // machine-readable write is JSON or YAML
                 return!
                     err
+                        Codes.unknownFormat
                         toExpr.Span
                         "'to table' does not exist — the table boundary is read-only ('from table T'); write JSON or YAML instead"
             | "csv", TSeq(TNamed _) ->
@@ -6743,19 +6945,27 @@ let rec private infer (ctx: Ctx) (env: TypeEnv) (expr: Expr) : Result<TypedExpr,
                     | _ ->
                         return!
                             err
+                                Codes.adapterSlot
                                 arg.Span
                                 $"'to csv' writes a seq of records, a row each — {n} is not a record with a fixed set of fields"
                 | ty ->
                     return!
                         err
+                            Codes.adapterSlot
                             arg.Span
                             $"'to csv' needs a seq of records (a row per element), got {formatTy ty} — one record is [r] |> to csv"
             | "csv", ty ->
                 return!
                     err
+                        Codes.adapterSlot
                         arg.Span
                         $"'to csv' needs a seq of records (a row per element), got {formatTy ty} — one record is [r] |> to csv"
-            | fmt, _ -> return! err toExpr.Span $"unknown output format '{fmt}'; available: json, jsonl, yaml, csv"
+            | fmt, _ ->
+                return!
+                    err
+                        Codes.unknownFormat
+                        toExpr.Span
+                        $"unknown output format '{fmt}'; available: json, jsonl, yaml, csv"
         }
     | EPipe(arg, ({ Kind = ECmd _ } as cmdExpr)) ->
         result {
@@ -6771,13 +6981,19 @@ let rec private infer (ctx: Ctx) (env: TypeEnv) (expr: Expr) : Result<TypedExpr,
                 | TVar _ -> bind ctx env arg.Span (TSeq TStr) targ.Ty
                 | (TStr | TInt | TBool) as t ->
                     err
+                        Codes.commandArgument
                         arg.Span
                         $"a value-headed pipeline feeds seq<string> as stdin; this is {formatTy t} — one line wraps as `[x]`; a value needs show/interpolate first"
                 | TSeq elem ->
                     err
+                        Codes.commandArgument
                         arg.Span
                         $"a value-headed pipeline feeds seq<string> as stdin; this is seq<{formatTy elem}> — map show or interpolate per element"
-                | t -> err arg.Span $"a value-headed pipeline feeds seq<string> as stdin; this is {formatTy t}"
+                | t ->
+                    err
+                        Codes.commandArgument
+                        arg.Span
+                        $"a value-headed pipeline feeds seq<string> as stdin; this is {formatTy t}"
 
             let! tcmd = infer ctx env cmdExpr
 
@@ -6818,6 +7034,7 @@ let rec private infer (ctx: Ctx) (env: TypeEnv) (expr: Expr) : Result<TypedExpr,
         // `xs |> f >> g` pipes into the composed function, the F#
         // idiom, and takes the general arm.
         err
+            Codes.precedence
             opSpan
             $"'{op}' binds tighter than '|>', so this parses as xs |> (a {op} b); parenthesize the pipeline: (xs |> f) {op} value"
     // `from xml` also reads the document's bytes, which decode per its
@@ -6844,7 +7061,7 @@ let rec private infer (ctx: Ctx) (env: TypeEnv) (expr: Expr) : Result<TypedExpr,
                         Ty = resultTy
                         Span = expr.Span
                     }
-                | _ -> return! err fromExpr.Span "the right side of a pipe must be a function"
+                | _ -> return! err Codes.notAFunction fromExpr.Span "the right side of a pipe must be a function"
             | _ ->
                 let head, args = spine fromExpr
                 let! tfn = checkSpine ctx env head args (Some(targ.Ty, arg.Span))
@@ -6856,7 +7073,7 @@ let rec private infer (ctx: Ctx) (env: TypeEnv) (expr: Expr) : Result<TypedExpr,
                         Ty = resultTy
                         Span = expr.Span
                     }
-                | _ -> return! err fromExpr.Span "the right side of a pipe must be a function"
+                | _ -> return! err Codes.notAFunction fromExpr.Span "the right side of a pipe must be a function"
         }
     // a lambda right of `|>` is checked against the piped type, so its
     // parameter is known inside the body — `cfg |> fun c -> c |> to
@@ -6890,7 +7107,7 @@ let rec private infer (ctx: Ctx) (env: TypeEnv) (expr: Expr) : Result<TypedExpr,
                     Ty = resultTy
                     Span = expr.Span
                 }
-            | _ -> return! err fnExpr.Span "the right side of a pipe must be a function"
+            | _ -> return! err Codes.notAFunction fnExpr.Span "the right side of a pipe must be a function"
         }
     // `T.create` [D:validated-types]: the type's own namespace — an
     // import's member of the same name wins (the module was named first);
@@ -6917,14 +7134,21 @@ let rec private infer (ctx: Ctx) (env: TypeEnv) (expr: Expr) : Result<TypedExpr,
         match resolveTypeName env n with
         | TypeAmbiguous qs ->
             let spellings = quotedOrList (qs |> List.map (fun q -> q + ".create"))
-            err expr.Span $"'{n}.create' is ambiguous — more than one import declares '{n}'; write {spellings}"
-        | _ -> err expr.Span "unreachable: ambiguity checked in the guard"
+
+            err
+                Codes.ambiguousName
+                expr.Span
+                $"'{n}.create' is ambiguous — more than one import declares '{n}'; write {spellings}"
+        | _ -> err Codes.internalFault expr.Span "unreachable: ambiguity checked in the guard"
     | EField({ Kind = EVar m }, field, _) when
         Map.containsKey m env.Modules
         && not (Map.containsKey m env.Values)
         && (validatedModuleCase env m field).IsSome
         ->
-        err expr.Span (validatedCtorMsg $"{m}.{field}" $"{m}.{(validatedModuleCase env m field).Value}")
+        err
+            Codes.validatedType
+            expr.Span
+            (validatedCtorMsg $"{m}.{field}" $"{m}.{(validatedModuleCase env m field).Value}")
     | EField({ Kind = EVar m }, field, fieldSpan) when
         Map.containsKey m env.Modules
         && (not (Map.containsKey m env.Values)
@@ -6956,7 +7180,7 @@ let rec private infer (ctx: Ctx) (env: TypeEnv) (expr: Expr) : Result<TypedExpr,
                 }
             | None ->
                 match retiredMember m field with
-                | Some teach -> return! err fieldSpan $"'{m}.{field}' is retired: {teach}"
+                | Some teach -> return! err Codes.retired fieldSpan $"'{m}.{field}' is retired: {teach}"
                 | None when isSpecialMember m field ->
                     // load is a bespoke arm, not a member — reaching here
                     // means the shape missed it: a space inside the type
@@ -6964,7 +7188,11 @@ let rec private infer (ctx: Ctx) (env: TypeEnv) (expr: Expr) : Result<TypedExpr,
                     // [PLAN-diagnostics-arc A1]
                     let union = if m = "Args" then " or union" else ""
 
-                    return! err fieldSpan $"{m}.load takes ONE record{union} type name, e.g. {m}.load Config"
+                    return!
+                        err
+                            Codes.loadShape
+                            fieldSpan
+                            $"{m}.load takes ONE record{union} type name, e.g. {m}.load Config"
                 | None ->
                     // an unexported member exists but does not cross
                     // [D:pub-let] — teach the export (its inferred type
@@ -6975,6 +7203,7 @@ let rec private infer (ctx: Ctx) (env: TypeEnv) (expr: Expr) : Result<TypedExpr,
 
                         return!
                             err
+                                Codes.privateName
                                 fieldSpan
                                 (if owner = field then
                                      $"type '{m}.{field}' is private to its module — write 'pub type {field}' there to export it"
@@ -6997,18 +7226,20 @@ let rec private infer (ctx: Ctx) (env: TypeEnv) (expr: Expr) : Result<TypedExpr,
                         if hasRow priv.Ty then
                             return!
                                 err
+                                    Codes.privateName
                                     fieldSpan
                                     ($"'{m}.{field}' is module-private — to export it, declare the record it reads as a type and write 'pub let {field} …' in the module, naming that type in its annotations "
                                      + $"(its inferred type reads fields of any record, which an annotation cannot spell){hint}")
                         else
                             return!
                                 err
+                                    Codes.privateName
                                     fieldSpan
                                     ($"'{m}.{field}' is module-private — write 'pub let {field} …' in the module to export it, "
                                      + $"annotated as {formatEchoTy priv.Ty}{hint}")
                     | None ->
                         let hint = didYouMean field (Map.keys members)
-                        return! err fieldSpan $"module {m} has no member '{field}'{hint}"
+                        return! err Codes.unknownMember fieldSpan $"module {m} has no member '{field}'{hint}"
         }
     // `M.f` where M is neither a value nor a module: a qualifier names a
     // module, so suggest module names — not the prelude's constructors
@@ -7034,7 +7265,7 @@ let rec private infer (ctx: Ctx) (env: TypeEnv) (expr: Expr) : Result<TypedExpr,
                  List.isEmpty (ctorOwners env suggested)))
             ->
             Error e
-        | _ -> err target.Span (noModuleMsg env m)
+        | _ -> err Codes.unknownModule target.Span (noModuleMsg env m)
     | EField(target, field, fieldSpan) ->
         result {
             let! ttarget = infer ctx env target
@@ -7052,15 +7283,16 @@ let rec private infer (ctx: Ctx) (env: TypeEnv) (expr: Expr) : Result<TypedExpr,
                         }
                     | None ->
                         match retiredField typeName field with
-                        | Some teach -> return! err fieldSpan $"'{field}' is retired: {teach}"
+                        | Some teach -> return! err Codes.retired fieldSpan $"'{field}' is retired: {teach}"
                         | None ->
                             let hint = didYouMean field (List.map fst def.Fields)
-                            return! err fieldSpan $"{typeName} has no field '{field}'{hint}"
+                            return! err Codes.unknownField fieldSpan $"{typeName} has no field '{field}'{hint}"
                 | Some(Union _) ->
-                    return! err fieldSpan $"{typeName} is a union; match on it instead of accessing fields"
+                    return!
+                        err Codes.notARecord fieldSpan $"{typeName} is a union; match on it instead of accessing fields"
                 | None when List.contains typeName deflessBuiltinNominals ->
-                    return! err fieldSpan (opaqueNoFields typeName)
-                | None -> return! err target.Span $"unknown type '{typeName}'"
+                    return! err Codes.notARecord fieldSpan (opaqueNoFields typeName)
+                | None -> return! err Codes.unknownType target.Span $"unknown type '{typeName}'"
             | TVar v ->
                 let r = freshName ctx "r"
                 ctx.Subst[v] <- (TRowVar(r, []))
@@ -7097,7 +7329,11 @@ let rec private infer (ctx: Ctx) (env: TypeEnv) (expr: Expr) : Result<TypedExpr,
                     | TSeq _ -> $" — a sequence's functions are in Seq (`Seq.length xs`, `Seq.head xs`)"
                     | _ -> ""
 
-                return! err target.Span $"only records have fields; this expression has type {formatTy ty}{home}"
+                return!
+                    err
+                        Codes.notARecord
+                        target.Span
+                        $"only records have fields; this expression has type {formatTy ty}{home}"
         }
     | ESlice(target, lo, hi, loEnd, hiEnd) ->
         // a type-directed node [D:range-slicing]: the target's
@@ -7134,6 +7370,7 @@ let rec private infer (ctx: Ctx) (env: TypeEnv) (expr: Expr) : Result<TypedExpr,
             | other ->
                 return!
                     err
+                        Codes.index
                         target.Span
                         $"a slice `x[a..b]` works on a string, a sequence, or Bytes; this expression is {formatTy other}"
         }
@@ -7145,9 +7382,9 @@ let rec private infer (ctx: Ctx) (env: TypeEnv) (expr: Expr) : Result<TypedExpr,
         infer ctx env (opValueLambda op expr.Span)
     // operators weir refuses, taught before either side is inferred so an
     // unbound name inside cannot speak first [D:left-to-right-ops]
-    | EBinOp("<<", _, _) -> err expr.Span "weir composes left to right — `f << g` is `g >> f`"
-    | EBinOp("<|", _, _) -> err expr.Span "weir has no `<|` — write `f (x)`, or pipe `x |> f`"
-    | EBinOp("!=", _, _) -> err expr.Span "weir's inequality is `<>` (equality is `==`)"
+    | EBinOp("<<", _, _) -> err Codes.foreignForm expr.Span "weir composes left to right — `f << g` is `g >> f`"
+    | EBinOp("<|", _, _) -> err Codes.foreignForm expr.Span "weir has no `<|` — write `f (x)`, or pipe `x |> f`"
+    | EBinOp("!=", _, _) -> err Codes.foreignForm expr.Span "weir's inequality is `<>` (equality is `==`)"
     | EBinOp(op, left, right) ->
         result {
             let! tleft = infer ctx env left
@@ -7166,11 +7403,13 @@ let rec private infer (ctx: Ctx) (env: TypeEnv) (expr: Expr) : Result<TypedExpr,
                     match left.Kind with
                     | EPipe _ ->
                         err
+                            Codes.precedence
                             left.Span
                             ($"'{op}' and '|>' share precedence, so this parses as (xs |> f) {op} g; "
                              + $"parenthesize the composition: xs |> (f {op} g)")
                     | _ ->
                         err
+                            Codes.notAFunction
                             left.Span
                             ($"'>>' composes functions, and this expression has type {formatTy ty}; "
                              + "after a command `>> out.txt` adds its output to a file; a value is added with `|> File.append \"out.txt\"`")
@@ -7219,7 +7458,7 @@ let rec private infer (ctx: Ctx) (env: TypeEnv) (expr: Expr) : Result<TypedExpr,
             let! tsource = infer ctx env source
 
             match firstDup (updates |> List.map (fun (path, _) -> fst (List.head path))) with
-            | Some dup -> return! err expr.Span $"duplicate update of field '{dup}'"
+            | Some dup -> return! err Codes.duplicate expr.Span $"duplicate update of field '{dup}'"
             | None ->
 
                 // in key=value options a plain T for an Option<T> key means
@@ -7268,7 +7507,8 @@ let rec private infer (ctx: Ctx) (env: TypeEnv) (expr: Expr) : Result<TypedExpr,
                         // a receipt is read-only [D:receipts-read-only]; a
                         // row-typed source meets one only at its call, so
                         // eval's TEUpdate arm repeats this refusal
-                        | TNamed(typeName, _) when isReceipt typeName -> err subjectSpan (receiptUpdateMsg typeName)
+                        | TNamed(typeName, _) when isReceipt typeName ->
+                            err Codes.readOnlyRecord subjectSpan (receiptUpdateMsg typeName)
                         | TNamed(typeName, targs) ->
                             match typeDefFor env typeName with
                             | Some(Record def) ->
@@ -7282,17 +7522,19 @@ let rec private infer (ctx: Ctx) (env: TypeEnv) (expr: Expr) : Result<TypedExpr,
                                         updOne fieldSpan fieldTy rest value
                                 | None ->
                                     match retiredField typeName field with
-                                    | Some teach -> err fieldSpan $"'{field}' is retired: {teach}"
+                                    | Some teach -> err Codes.retired fieldSpan $"'{field}' is retired: {teach}"
                                     | None ->
                                         let hint = didYouMean field (List.map fst def.Fields)
 
                                         err
+                                            Codes.unknownField
                                             fieldSpan
                                             $"record update cannot add fields: {typeName} has no field '{field}'{hint}"
-                            | Some(Union _) -> err subjectSpan $"{typeName} is a union; only records update"
+                            | Some(Union _) ->
+                                err Codes.notARecord subjectSpan $"{typeName} is a union; only records update"
                             | None when List.contains typeName deflessBuiltinNominals ->
-                                err subjectSpan (opaqueNoFields typeName)
-                            | None -> err subjectSpan $"unknown type '{typeName}'"
+                                err Codes.notARecord subjectSpan (opaqueNoFields typeName)
+                            | None -> err Codes.unknownType subjectSpan $"unknown type '{typeName}'"
                         // an update writes through its row [D:row-read-open]
                         | TVar v ->
                             let r = freshName ctx "w!"
@@ -7322,10 +7564,12 @@ let rec private infer (ctx: Ctx) (env: TypeEnv) (expr: Expr) : Result<TypedExpr,
                             // a partially-applied constructor in update
                             // position is unambiguous — name the repair
                             err
+                                Codes.notARecord
                                 subjectSpan
                                 $"only records have updatable fields; this expression is a function ({formatTy fty}) — apply it first"
                         | ty ->
                             err
+                                Codes.notARecord
                                 subjectSpan
                                 $"only records have updatable fields; this expression has type {formatTy ty}"
 
@@ -7391,9 +7635,10 @@ let rec private infer (ctx: Ctx) (env: TypeEnv) (expr: Expr) : Result<TypedExpr,
                 |> List.tryHead
 
             match candidates with
-            | [] when receiptShaped.IsSome -> return! err expr.Span (receiptLiteralMsg (fst receiptShaped.Value))
+            | [] when receiptShaped.IsSome ->
+                return! err Codes.readOnlyRecord expr.Span (receiptLiteralMsg (fst receiptShaped.Value))
             | [] when optionShaped |> Option.exists (fun (_, missing) -> missing = 0) ->
-                return! err expr.Span (fromDefaultsLiteralMsg (fst optionShaped.Value))
+                return! err Codes.recordFromDefaults expr.Span (fromDefaultsLiteralMsg (fst optionShaped.Value))
             | [ key, def ] ->
                 let targs = def.Params |> List.map (fun _ -> TVar(freshName ctx "a"))
 
@@ -7421,10 +7666,10 @@ let rec private infer (ctx: Ctx) (env: TypeEnv) (expr: Expr) : Result<TypedExpr,
                     | Some(tn, _) -> $" — {fromDefaultsHint tn}"
                     | None -> ""
 
-                return! err expr.Span $"no declared record has exactly the fields: {fieldList}{hint}"
+                return! err Codes.recordShape expr.Span $"no declared record has exactly the fields: {fieldList}{hint}"
             | many ->
                 let nameList = many |> List.map fst |> String.concat ", "
-                return! err expr.Span $"ambiguous record literal; it matches: {nameList}"
+                return! err Codes.ambiguousName expr.Span $"ambiguous record literal; it matches: {nameList}"
         }
     // the anonymous literal [D:anon-literals]: fields infer, the
     // canonical name is minted here (the parse-time push cannot — it
@@ -7465,6 +7710,7 @@ let rec private infer (ctx: Ctx) (env: TypeEnv) (expr: Expr) : Result<TypedExpr,
                 match tfields |> List.tryFind (fun (_, _, tv) -> not (holdsLists tv.Ty)) with
                 | Some(n, s, tv) ->
                     err
+                        Codes.anonymousRecord
                         s
                         $"field '{n}' is {formatTy (finalTy ctx tv.Ty)}, which may be lazy — an anonymous record holds data: `Seq.toList` it, or declare a record type with a `seq<T>` field"
                 | None -> Ok()
@@ -7475,6 +7721,7 @@ let rec private infer (ctx: Ctx) (env: TypeEnv) (expr: Expr) : Result<TypedExpr,
             | Some(n, s, _) ->
                 return!
                     err
+                        Codes.undeterminedType
                         s
                         $"the type of field '{n}' is not fully known at the literal — an anonymous record's name IS its type, so every field needs a concrete type here; annotate the value, or declare a record (declared records may be generic)"
             | None ->
@@ -7524,7 +7771,7 @@ let rec private infer (ctx: Ctx) (env: TypeEnv) (expr: Expr) : Result<TypedExpr,
                         ->
                         Ok(Some(if args.IsEmpty then FromName n else FromApp(n, args)), true)
                     | sh -> Ok(Some sh, true)
-                | Some(FromMap(k, _)) -> err expr.Span (mapKeyTeach k)
+                | Some(FromMap(k, _)) -> err Codes.wireType expr.Span (mapKeyTeach k)
                 | sh -> Ok(sh, false)
 
             let! tyName =
@@ -7540,25 +7787,31 @@ let rec private infer (ctx: Ctx) (env: TypeEnv) (expr: Expr) : Result<TypedExpr,
                     // its monomorphic instance (wireMono's key)
                     match typeDefFor env n with
                     | _ when not (List.contains fmt [ "json"; "jsonl"; "yaml"; "csv" ]) ->
-                        err expr.Span $"'from {fmt}' needs a monomorphic record; '{n}' is generic"
+                        err Codes.adapterSlot expr.Span $"'from {fmt}' needs a monomorphic record; '{n}' is generic"
                     | Some(Record def) when def.Params.Length = args.Length ->
                         match args |> List.tryFind (fun a -> not (Set.isEmpty (tyVars a))) with
                         | Some a ->
                             err
+                                Codes.undeterminedType
                                 expr.Span
                                 $"the adapter slot needs a concrete type — '{formatTy a}' in {formatTy (TNamed(n, args))} is a type variable"
                         | None -> Ok(Some(formatTy (TNamed(n, args))))
-                    | Some(Record def) when def.Params.IsEmpty -> err expr.Span $"'{n}' takes no type arguments"
+                    | Some(Record def) when def.Params.IsEmpty ->
+                        err Codes.typeArity expr.Span $"'{n}' takes no type arguments"
                     | Some(Record def) ->
-                        err expr.Span $"'{n}' takes {def.Params.Length} type argument(s), got {args.Length}"
-                    | Some(Union _) -> err expr.Span $"'{n}' is a union; a generic union does not cross the wire"
-                    | None -> err expr.Span (unknownTypeMsg env n)
+                        err
+                            Codes.typeArity
+                            expr.Span
+                            $"'{n}' takes {def.Params.Length} type argument(s), got {args.Length}"
+                    | Some(Union _) ->
+                        err Codes.wireType expr.Span $"'{n}' is a union; a generic union does not cross the wire"
+                    | None -> err Codes.unknownType expr.Span (unknownTypeMsg env n)
                 // the parser reads a nested Map as a value type
                 // (FromTy) [D:map-values]
                 | Some(FromMap _) -> failwith "unreachable: a nested Map< > in the slot parses as FromTy"
                 | Some(FromAnon fields) ->
                     match firstDup (fields |> List.map fst) with
-                    | Some d -> err expr.Span $"duplicate field '{d}' in the anonymous record"
+                    | Some d -> err Codes.duplicate expr.Span $"duplicate field '{d}' in the anonymous record"
                     | None -> Ok(Some(anonRecordName fields))
 
             // the type the slot names, as the program sees it; `name`
@@ -7587,37 +7840,51 @@ let rec private infer (ctx: Ctx) (env: TypeEnv) (expr: Expr) : Result<TypedExpr,
                     let n = defaultArg tyName "T"
 
                     err
+                        Codes.adapterSlot
                         expr.Span
                         $"'from node' reads one node into one value — write from node {n}, and map it over many: nodes |> Seq.map (from node {n})"
                 elif fmt = "toml" && (seqOf || mapOf || streamOf) then
                     // a TOML document is one table [D:from-toml]
                     let n = defaultArg tyName "T"
-                    err expr.Span $"'from toml' reads one document, and its top level is a table — write from toml {n}"
+
+                    err
+                        Codes.adapterSlot
+                        expr.Span
+                        $"'from toml' reads one document, and its top level is a table — write from toml {n}"
                 elif streamOf && fmt = "table" then
                     let n = defaultArg tyName "Row"
-                    err expr.Span $"'from table stream' does not exist — a table is already rows; write from table {n}"
+
+                    err
+                        Codes.unknownFormat
+                        expr.Span
+                        $"'from table stream' does not exist — a table is already rows; write from table {n}"
                 elif streamOf && fmt <> "yaml" then
                     let n = defaultArg tyName "T"
 
                     err
+                        Codes.unknownFormat
                         expr.Span
                         $"'from {fmt} stream' does not exist — NDJSON is 'from jsonl {n}'; one array document is 'from json list<{n}>'"
                 elif streamOf && mapOf then
-                    err expr.Span "'from yaml stream' reads documents — Map< > has no place in the stream slot"
+                    err
+                        Codes.adapterSlot
+                        expr.Span
+                        "'from yaml stream' reads documents — Map< > has no place in the stream slot"
                 elif seqOf && fmt = "jsonl" then
                     let n = defaultArg tyName "T"
-                    err expr.Span $"'from jsonl T' already yields seq<T> — write from jsonl {n}"
+                    err Codes.adapterSlot expr.Span $"'from jsonl T' already yields seq<T> — write from jsonl {n}"
                 elif mapOf && fmt = "jsonl" then
                     // one object per line vs one keyed object — the two
                     // shapes cannot both be the top level [D:map-string]
                     let n = defaultArg tyName "T"
 
                     err
+                        Codes.adapterSlot
                         expr.Span
                         $"'from jsonl' reads one object per line; a Map is ONE object — write from json Map<string, {n}>"
                 elif mapOf && fmt = "yaml" then
                     let n = defaultArg tyName "T"
-                    err expr.Span $"'from yaml' does not take Map<string, {n}> yet — 'from json' does"
+                    err Codes.adapterSlot expr.Span $"'from yaml' does not take Map<string, {n}> yet — 'from json' does"
                 elif fmt = "csv" && (seqOf || mapOf || streamOf) then
                     // a value type in the wrap names no row [D:csv-hunt5]
                     let n =
@@ -7628,25 +7895,32 @@ let rec private infer (ctx: Ctx) (env: TypeEnv) (expr: Expr) : Result<TypedExpr,
 
                     if mapOf then
                         err
+                            Codes.adapterSlot
                             expr.Span
                             $"a CSV file reads rows, not a keyed object — write from csv {n} (it yields list<{n}>)"
                     else
                         err
+                            Codes.adapterSlot
                             expr.Span
                             $"'from csv {n}' already yields list<{n}> — rows are its records; write from csv {n}"
                 elif fmt = "table" && seqOf then
                     // matching jsonl: rows are already plural
                     let n = defaultArg tyName "Row"
-                    err expr.Span $"'from table {n}' already yields list<{n}> — write from table {n}"
+                    err Codes.adapterSlot expr.Span $"'from table {n}' already yields list<{n}> — write from table {n}"
                 elif fmt = "table" && mapOf then
                     let n = defaultArg tyName "Row"
-                    err expr.Span $"a table reads rows, not a keyed object — write from table {n} (it yields list<{n}>)"
+
+                    err
+                        Codes.adapterSlot
+                        expr.Span
+                        $"a table reads rows, not a keyed object — write from table {n} (it yields list<{n}>)"
                 elif fmt = "xml" && (seqOf || mapOf || streamOf) then
                     // XML has a single root element [D:from-xml] — no seq /
                     // stream / Map wrap; a repeated child is a seq< > field
                     let n = defaultArg tyName "T"
 
                     err
+                        Codes.adapterSlot
                         expr.Span
                         $"'from xml' reads one document's root element — write from xml {n} (XML has a single root)"
                 else
@@ -7746,14 +8020,16 @@ let rec private infer (ctx: Ctx) (env: TypeEnv) (expr: Expr) : Result<TypedExpr,
 
                     return!
                         err
+                            Codes.adapterSlot
                             expr.Span
                             $"'{name}' is generic — name the instance the document holds, e.g. from {fmt} {name}<{args}>"
                 | Some(Union _) ->
                     return!
                         err
+                            Codes.wireType
                             expr.Span
                             $"'{name}' is an untagged union — a union crosses the wire with [<Tag \"field\">] on its declaration"
-                | None -> return! err expr.Span (unknownTypeMsg env name)
+                | None -> return! err Codes.unknownType expr.Span (unknownTypeMsg env name)
             | ("json" | "jsonl"), None ->
                 let seqHint =
                     if fmt = "json" then
@@ -7761,7 +8037,11 @@ let rec private infer (ctx: Ctx) (env: TypeEnv) (expr: Expr) : Result<TypedExpr,
                     else
                         ""
 
-                return! err expr.Span $"'from {fmt}' needs a record name, e.g. from {fmt} FileRow{seqHint}"
+                return!
+                    err
+                        Codes.adapterSlot
+                        expr.Span
+                        $"'from {fmt}' needs a record name, e.g. from {fmt} FileRow{seqHint}"
             | "yaml", Some name ->
                 // from yaml T reads one document -> T (a mapping at the
                 // top); from yaml seq<T> reads one sequence document ->
@@ -7807,17 +8087,20 @@ let rec private infer (ctx: Ctx) (env: TypeEnv) (expr: Expr) : Result<TypedExpr,
 
                     return!
                         err
+                            Codes.adapterSlot
                             expr.Span
                             $"'{name}' is generic — name the instance the document holds, e.g. from yaml {name}<{args}>"
                 | Some(Union _) ->
                     return!
                         err
+                            Codes.wireType
                             expr.Span
                             $"'{name}' is an untagged union — a union crosses the wire with [<Tag \"field\">] on its declaration"
-                | None -> return! err expr.Span (unknownTypeMsg env name)
+                | None -> return! err Codes.unknownType expr.Span (unknownTypeMsg env name)
             | "yaml", None ->
                 return!
                     err
+                        Codes.adapterSlot
                         expr.Span
                         "'from yaml' needs a record name, e.g. from yaml Deployment — or seq<Deployment> for a top-level sequence, or stream Deployment for '---' documents"
             // from toml T reads one document -> T [D:from-toml]: the yaml
@@ -7844,13 +8127,16 @@ let rec private infer (ctx: Ctx) (env: TypeEnv) (expr: Expr) : Result<TypedExpr,
                         Ty = TFun(TSeq TStr, TNamed(name, []))
                         Span = expr.Span
                     }
-                | Some(Record _) -> return! err expr.Span $"'from toml' needs a monomorphic record; '{name}' is generic"
+                | Some(Record _) ->
+                    return!
+                        err Codes.adapterSlot expr.Span $"'from toml' needs a monomorphic record; '{name}' is generic"
                 | Some(Union _) ->
                     return!
                         err
+                            Codes.wireType
                             expr.Span
                             $"'{name}' is an untagged union — a union crosses the wire with [<Tag \"field\">] on its declaration"
-                | None -> return! err expr.Span (unknownTypeMsg env name)
+                | None -> return! err Codes.unknownType expr.Span (unknownTypeMsg env name)
             // from node T reads a DNode -> T [D:from-node]: the yaml
             // shape and binder, over a node a script built or parsed
             | "node", Some name ->
@@ -7874,17 +8160,22 @@ let rec private infer (ctx: Ctx) (env: TypeEnv) (expr: Expr) : Result<TypedExpr,
                         Ty = TFun(TNamed("DNode", []), TNamed(name, []))
                         Span = expr.Span
                     }
-                | Some(Record _) -> return! err expr.Span $"'from node' needs a monomorphic record; '{name}' is generic"
+                | Some(Record _) ->
+                    return!
+                        err Codes.adapterSlot expr.Span $"'from node' needs a monomorphic record; '{name}' is generic"
                 | Some(Union _) ->
                     return!
                         err
+                            Codes.wireType
                             expr.Span
                             $"'{name}' is an untagged union — a union crosses the wire with [<Tag \"field\">] on its declaration"
-                | None -> return! err expr.Span (unknownTypeMsg env name)
-            | "node", None -> return! err expr.Span "'from node' needs a record name, e.g. from node Tick"
+                | None -> return! err Codes.unknownType expr.Span (unknownTypeMsg env name)
+            | "node", None ->
+                return! err Codes.adapterSlot expr.Span "'from node' needs a record name, e.g. from node Tick"
             | "toml", None ->
                 return!
                     err
+                        Codes.adapterSlot
                         expr.Span
                         "'from toml' needs a record name, e.g. from toml Cargo — or an inline shape {| package: {| version: string |} |}"
             // from xml T reads one document's root element -> T
@@ -7906,14 +8197,18 @@ let rec private infer (ctx: Ctx) (env: TypeEnv) (expr: Expr) : Result<TypedExpr,
                         Ty = TFun(TSeq TStr, TNamed(name, []))
                         Span = expr.Span
                     }
-                | Some(Record _) -> return! err expr.Span $"'from xml' needs a monomorphic record; '{name}' is generic"
+                | Some(Record _) ->
+                    return!
+                        err Codes.adapterSlot expr.Span $"'from xml' needs a monomorphic record; '{name}' is generic"
                 | Some(Union _) ->
                     return!
                         err
+                            Codes.adapterSlot
                             expr.Span
                             $"'from xml' needs a record; '{name}' is a union — XML has no tagged-union reading"
-                | None -> return! err expr.Span (unknownTypeMsg env name)
-            | "xml", None -> return! err expr.Span "'from xml' needs a record name, e.g. from xml Project"
+                | None -> return! err Codes.unknownType expr.Span (unknownTypeMsg env name)
+            | "xml", None ->
+                return! err Codes.adapterSlot expr.Span "'from xml' needs a record name, e.g. from xml Project"
             // from table T reads aligned column output (kubectl/docker
             // style) -> seq<T> [D:from-table]: the first non-blank line
             // is the header, columns slice by header offsets, each field
@@ -7931,15 +8226,21 @@ let rec private infer (ctx: Ctx) (env: TypeEnv) (expr: Expr) : Result<TypedExpr,
                         Span = expr.Span
                     }
                 | Some(Record _) ->
-                    return! err expr.Span $"'from table' needs a monomorphic record; '{name}' is generic"
+                    return!
+                        err Codes.adapterSlot expr.Span $"'from table' needs a monomorphic record; '{name}' is generic"
                 | Some(Union _) ->
                     return!
                         err
+                            Codes.adapterSlot
                             expr.Span
                             $"'from table' needs a row record; '{name}' is a union — a table row has no tag convention"
-                | None -> return! err expr.Span (unknownTypeMsg env name)
+                | None -> return! err Codes.unknownType expr.Span (unknownTypeMsg env name)
             | "table", None ->
-                return! err expr.Span "'from table' needs a row record name, e.g. from table Pod — it yields list<Pod>"
+                return!
+                    err
+                        Codes.adapterSlot
+                        expr.Span
+                        "'from table' needs a row record name, e.g. from table Pod — it yields list<Pod>"
             // from csv T reads comma-separated records under a header row
             // -> seq<T> [D:csv-adapter]: columns match fields by name
             // ([<Wire>] verbatim), each cell a scalar. Rows are already
@@ -7969,21 +8270,31 @@ let rec private infer (ctx: Ctx) (env: TypeEnv) (expr: Expr) : Result<TypedExpr,
 
                     return!
                         err
+                            Codes.adapterSlot
                             expr.Span
                             $"'{name}' is generic — name the instance the rows hold, e.g. from csv {name}<{args}>"
                 | Some(Union _) ->
-                    return! err expr.Span $"'from csv' needs a row record; '{name}' is a union — a CSV row is its cells"
-                | None -> return! err expr.Span (unknownTypeMsg env name)
+                    return!
+                        err
+                            Codes.adapterSlot
+                            expr.Span
+                            $"'from csv' needs a row record; '{name}' is a union — a CSV row is its cells"
+                | None -> return! err Codes.unknownType expr.Span (unknownTypeMsg env name)
             | "csv", None ->
                 return!
                     err
+                        Codes.adapterSlot
                         expr.Span
                         "'from csv' needs a row record name, e.g. from csv Order — it yields list<Order>; #infer drafts one from a sample"
             | fmt, _ ->
                 return!
-                    err expr.Span $"unknown format '{fmt}'; available: json, jsonl, yaml, toml, xml, table, csv, node"
+                    err
+                        Codes.unknownFormat
+                        expr.Span
+                        $"unknown format '{fmt}'; available: json, jsonl, yaml, toml, xml, table, csv, node"
         }
-    | ETo _ -> err expr.Span "'to json' / 'to yaml' can only be used as a pipe stage, e.g. xs |> to json"
+    | ETo _ ->
+        err Codes.formPosition expr.Span "'to json' / 'to yaml' can only be used as a pipe stage, e.g. xs |> to json"
     | EYaml(tpl, schema, patchBy) ->
         result {
             // patch districts [D:yaml-nodes]: typed YamlPatch, tombstones
@@ -7994,10 +8305,14 @@ let rec private infer (ctx: Ctx) (env: TypeEnv) (expr: Expr) : Result<TypedExpr,
             do!
                 match patchBy, schema with
                 | Some _, Some _ ->
-                    err expr.Span "a patch is partial — schema= validates whole documents; drop one of patch/schema="
+                    err
+                        Codes.yamlDistrict
+                        expr.Span
+                        "a patch is partial — schema= validates whole documents; drop one of patch/schema="
                 | None, _ ->
                     match firstTombstone tpl with
-                    | Some sp -> err sp "a tombstone ($-) means something only inside a `yaml patch` district"
+                    | Some sp ->
+                        err Codes.yamlDistrict sp "a tombstone ($-) means something only inside a `yaml patch` district"
                     | None -> Ok()
                 | _ -> Ok()
 
@@ -8043,11 +8358,17 @@ let rec private infer (ctx: Ctx) (env: TypeEnv) (expr: Expr) : Result<TypedExpr,
                         | TSeq t ->
                             return!
                                 err
+                                    Codes.commandArgument
                                     a.Span
                                     $"$@ splices a seq<string>; this is seq<{formatTy t}> — map show or interpolate per element"
                         | (TStr | TInt | TBool) as t ->
-                            return! err a.Span $"$@ splices a seq<string>; this is {formatTy t} — one value? use $x"
-                        | t -> return! err a.Span $"$@ splices a seq<string>; this is {formatTy t}"
+                            return!
+                                err
+                                    Codes.commandArgument
+                                    a.Span
+                                    $"$@ splices a seq<string>; this is {formatTy t} — one value? use $x"
+                        | t ->
+                            return! err Codes.commandArgument a.Span $"$@ splices a seq<string>; this is {formatTy t}"
                     }
                 // `$*xs` [D:join-splice]: the splat's twin teachings
                 | EApp({
@@ -8064,11 +8385,16 @@ let rec private infer (ctx: Ctx) (env: TypeEnv) (expr: Expr) : Result<TypedExpr,
                         | TSeq t ->
                             return!
                                 err
+                                    Codes.commandArgument
                                     a.Span
                                     $"$* joins a seq<string>; this is seq<{formatTy t}> — map show or interpolate per element"
                         | (TStr | TInt | TBool) as t ->
-                            return! err a.Span $"$* joins a seq<string>; this is {formatTy t} — one value? use $x"
-                        | t -> return! err a.Span $"$* joins a seq<string>; this is {formatTy t}"
+                            return!
+                                err
+                                    Codes.commandArgument
+                                    a.Span
+                                    $"$* joins a seq<string>; this is {formatTy t} — one value? use $x"
+                        | t -> return! err Codes.commandArgument a.Span $"$* joins a seq<string>; this is {formatTy t}"
                     }
                 // `$HOME.bak`: with a path the name is no environment read
                 // [D:env-sigil], and an uppercase name that is neither a
@@ -8079,6 +8405,7 @@ let rec private infer (ctx: Ctx) (env: TypeEnv) (expr: Expr) : Result<TypedExpr,
                     && not (Map.containsKey n env.Modules)
                     ->
                     err
+                        Codes.unbound
                         a.Span
                         $"`${n}.{field}`: '{n}' is no binding or module here — to join text onto the environment variable, interpolate one word: $\"{{${n}}}.{field}\""
                 // bash's `$file.bak` reads a field here [D:field-splices]:
@@ -8094,6 +8421,7 @@ let rec private infer (ctx: Ctx) (env: TypeEnv) (expr: Expr) : Result<TypedExpr,
                         | ty ->
                             return!
                                 err
+                                    Codes.notARecord
                                     a.Span
                                     $"`{n}.{field}` reads field '{field}', but {n} is {formatTy ty}, which has no fields — to glue text onto the value, interpolate one word: $\"{{{n}}}.{field}\""
                     }
@@ -8242,6 +8570,7 @@ let rec private infer (ctx: Ctx) (env: TypeEnv) (expr: Expr) : Result<TypedExpr,
                                 |> String.concat ", "
 
                             err
+                                Codes.ambiguousName
                                 (snd ctors.Head)
                                 $"these arms name cases of different unions — {owned}; no one union declares them all, so the match has no single type"
                         | _ -> Ok()
@@ -8253,7 +8582,7 @@ let rec private infer (ctx: Ctx) (env: TypeEnv) (expr: Expr) : Result<TypedExpr,
                 guard |> optOk (fun g -> check ctx (bindParams env bindings) g TBool)
 
             match arms with
-            | [] -> return! err expr.Span "a match needs at least one arm"
+            | [] -> return! err Codes.pattern expr.Span "a match needs at least one arm"
             | (pat0, guard0, body0) :: rest ->
                 let! bindings0 = checkPattern ctx env scrutTy pat0
                 let! tguard0 = checkGuard bindings0 guard0
@@ -8309,7 +8638,7 @@ let rec private infer (ctx: Ctx) (env: TypeEnv) (expr: Expr) : Result<TypedExpr,
 
                 do!
                     if isExitCodeSpine (tailOf thn) then
-                        err (tailOf thn).Span Ast.exitCodeDiscardMsg
+                        err Codes.discard (tailOf thn).Span Ast.exitCodeDiscardMsg
                     else
                         Ok()
 
@@ -8337,6 +8666,7 @@ let rec private infer (ctx: Ctx) (env: TypeEnv) (expr: Expr) : Result<TypedExpr,
                 | ty ->
                     return!
                         err
+                            Codes.typeMismatch
                             thn.Span
                             $"an if without an else is unit-valued; this then-branch is {formatTy ty} — add an else"
         }
@@ -8346,6 +8676,7 @@ let rec private infer (ctx: Ctx) (env: TypeEnv) (expr: Expr) : Result<TypedExpr,
     // (`cd $@xs`) is a function call, which has no words to spread into
     | ESplat _ ->
         err
+            Codes.commandArgument
             expr.Span
             "'$@' spreads a list into a command's words; this is a function's argument, which takes one value — pass the value itself"
 
@@ -8440,11 +8771,13 @@ and private annotated
             | TUnit, TSeq TStr when endsInCommand subject ->
                 return!
                     err
+                        Codes.typeMismatch
                         at
                         "the type written here is unit, but the last line is a command, so the value is its output (seq<string>) — end the body with `()`"
             | annotated, actual ->
                 return!
                     err
+                        Codes.typeMismatch
                         at
                         $"the type written here is {formatTy annotated}, but the value is {formatTy actual} — change one of them"
     }
@@ -8468,6 +8801,7 @@ and private inferPlanBody (ctx: Ctx) (env: TypeEnv) (body: Expr) : Result<TypedE
 
             return!
                 err
+                    Codes.nonUnitStatement
                     last.Span
                     $"a plan block's value is discarded (the block yields the Plan); this one is {formatTy ty} — bind it or print it"
     }
@@ -8572,6 +8906,7 @@ and private checkSpineOn
                 | Some _ ->
                     return!
                         err
+                            Codes.notAFunction
                             head.Span
                             $"the right side of a pipe must be a function taking the piped value; it has type {formatTy (finalTy ctx thead.Ty)}"
                 | None ->
@@ -8587,6 +8922,7 @@ and private checkSpineOn
                        } :: extra :: _) when nameSpan = head.Span ->
                         return!
                             err
+                                Codes.notAFunction
                                 extra.Span
                                 $"`${variable}` is a string, not a function — it takes no arguments (a second word here is not joined onto it either: interpolate, `$\"{{${variable}}}…\"`)"
                     | TEVar name, _ when available > 0 ->
@@ -8609,7 +8945,11 @@ and private checkSpineOn
 
                         let span = extra |> Option.map (fun e -> e.Span) |> Option.defaultValue head.Span
 
-                        return! err span $"'{name}' takes at most {available} argument(s), but got {args.Length}{hint}"
+                        return!
+                            err
+                                Codes.notAFunction
+                                span
+                                $"'{name}' takes at most {available} argument(s), but got {args.Length}{hint}"
                     | TEVar name, _ when (name = "ls" || name = "pwd") && not (List.isEmpty args) ->
                         // a command-name builtin VALUE applied to args is almost
                         // always a shell-command reflex (`ls -la`) [D:ls-command-teach]
@@ -8626,11 +8966,13 @@ and private checkSpineOn
                         if builtinShape then
                             return!
                                 err
+                                    Codes.shadowedCommand
                                     head.Span
                                     $"'{name}' is weir's {formatTy (finalTy ctx thead.Ty)} value, not the {name} program — run that with ^{name}"
                         else
                             return!
                                 err
+                                    Codes.shadowedCommand
                                     head.Span
                                     $"'{name}' is bound here to a {formatTy (finalTy ctx thead.Ty)} value, not the {name} program — run that with ^{name}"
                     // a binding that hides a program, used the way the
@@ -8638,11 +8980,13 @@ and private checkSpineOn
                     | TEVar name, _ when Desugar.programOnPath.Value name ->
                         return!
                             err
+                                Codes.shadowedCommand
                                 head.Span
                                 $"'{name}' is bound here to a {formatTy (finalTy ctx thead.Ty)} value, not the {name} program — run that with ^{name}"
                     | _ ->
                         return!
                             err
+                                Codes.notAFunction
                                 head.Span
                                 $"this expression is not a function taking {args.Length} argument(s); it has type {formatTy (finalTy ctx thead.Ty)}"
             | Some(paramTys, resultTy) ->
@@ -8807,7 +9151,7 @@ and private seqHead (ctx: Ctx) (env: TypeEnv) (first: Expr) : Result<TypedExpr, 
 
         match resolve ctx tfirst.Ty with
         | TUnit -> return tfirst
-        | ty -> return! err first.Span (seqUnitError first ty)
+        | ty -> return! err Codes.nonUnitStatement first.Span (seqUnitError first ty)
     }
     |> recoverAt ctx first.Span (fun () -> TUnit)
 
@@ -9000,6 +9344,7 @@ and private withinContracts
                                     // [D:serve-port-option]
                                     | Error _, "port" when (infer ctx env v |> Result.map (fun t -> t.Ty)) = Ok TInt ->
                                         err
+                                            Codes.typeMismatch
                                             v.Span
                                             "expected Option<int>, got int — serve's port is optional: `port = Some 8080` for that port, `port = None` for a free one"
                                     | r, _ -> r |> Result.map (fun tv -> [ n ], tv))
@@ -9210,7 +9555,7 @@ and private check (ctx: Ctx) (env: TypeEnv) (expr: Expr) (expected: Ty) : Result
             return! lambdaCore env expr.Span (fun tb -> TELambda(param, pspan, tb)) dom [ param, dom ] typeBody
         }
     | ELambda _, (TInt | TStr | TBool | TSeq _ | TNamed _ as t) ->
-        err expr.Span $"expected {formatTy t}, got a function"
+        err Codes.typeMismatch expr.Span $"expected {formatTy t}, got a function"
     // a parameter's annotation stands before the body, which keeps the demand
     | EAnnot(subject, ty, at, Some rest), _ ->
         result {
@@ -9251,9 +9596,15 @@ and private checkDynHead (ctx: Ctx) (env: TypeEnv) (display: string) (he: Expr) 
         | TSeq _ as t ->
             return!
                 err
+                    Codes.commandArgument
                     he.Span
                     $"a dynamic head runs one program, and ^{display} is {formatTy t} — which line is it? bind and pick (let tool = cmd | line), then run ^$tool"
-        | t -> return! err he.Span $"a dynamic head is a program name (string); ^{display} is {formatTy t}"
+        | t ->
+            return!
+                err
+                    Codes.commandArgument
+                    he.Span
+                    $"a dynamic head is a program name (string); ^{display} is {formatTy t}"
     }
 
 and private checkScalarSplice (ctx: Ctx) (env: TypeEnv) (site: SpliceSite) (arg: Expr) : Result<TypedExpr, TypeError> =
@@ -9308,6 +9659,7 @@ and private checkYamlTpl (ctx: Ctx) (env: TypeEnv) (tpl: YamlTpl) : Result<Typed
 
                 return!
                     err
+                        Codes.yamlDistrict
                         e.Span
                         $"a yaml splice takes string/int/float/bool, a DNode, Option of one, or a seq of those; got {formatTy rty}{hint}"
         }
@@ -9320,7 +9672,7 @@ and private checkYamlTpl (ctx: Ctx) (env: TypeEnv) (tpl: YamlTpl) : Result<Typed
                 | _ -> None)
 
         match firstDup litKeys with
-        | Some dup -> err sp $"duplicate key '{dup}' in this yaml mapping"
+        | Some dup -> err Codes.duplicate sp $"duplicate key '{dup}' in this yaml mapping"
         | None -> mapOk (checkYamlEntry ctx env) entries |> Result.map (fun es -> TYtMap(es, sp))
 
 and private checkYamlEntry (ctx: Ctx) (env: TypeEnv) (entry: YamlTplEntry) : Result<TypedYamlTplEntry, TypeError> =
@@ -9405,6 +9757,7 @@ let private resolvePendingSplices (ctx: Ctx) (env: TypeEnv) (generic: Set<string
         match ctx.AddsOpen |> Map.toList |> List.tryHead with
         | Some(_, (span, _)) ->
             err
+                Codes.undeterminedType
                 span
                 "cannot infer the operand types of '+': it adds ints, floats and strings, and nothing here says which — annotate one: a parameter, `(x: int)`, or the result, `let f a b : int = …`"
         | None -> resolvePendingSplicesCore ctx env generic)
@@ -9772,6 +10125,7 @@ let isBudgetMessage (msg: string) : bool =
 
 let private budgetError (span: Span) (sized: bool) : TypeError = {
     Span = span
+    Code = Codes.budget
     Message = (if sized then budgetMsgSized else budgetMsgUnsized)
     Origin = None
 }
@@ -9784,6 +10138,7 @@ let private catchBudget (f: unit -> Result<'a, TypeError>) : Result<'a, TypeErro
     | TypeTooDeep span ->
         Error {
             Span = span
+            Code = Codes.budget
             Message = typeDepthMsg
             Origin = None
         }
@@ -9844,7 +10199,7 @@ let typecheckBinderCore
                 | _ -> None)
 
         match stranded with
-        | Some p -> return! err p.Span (strandedMessage p.Cls)
+        | Some p -> return! err Codes.undeterminedType p.Span (strandedMessage p.Cls)
         | None -> return te, schemes
     }
 
@@ -9892,7 +10247,7 @@ let typecheckWithCore
                 | _ -> [])
 
         match openCons |> List.tryFind (fun (u, _) -> not (resultVars.Contains u)) with
-        | Some(_, p) -> return! err p.Span (strandedMessage p.Cls)
+        | Some(_, p) -> return! err Codes.undeterminedType p.Span (strandedMessage p.Cls)
         | None ->
             let residue =
                 openCons
@@ -10713,6 +11068,7 @@ let typecheckValidator (env: TypeEnv) (typeName: string) (v: Validator) : Result
             | Some span ->
                 return!
                     err
+                        Codes.validatedType
                         span
                         $"'validate' cannot call {typeName}.create — that is recursion, which weir does not have; validate the payload directly"
             | None ->
@@ -10889,6 +11245,7 @@ let private typecheckAgainstSigCore (env: TypeEnv) (sigTy: Ty) (expr: Expr) : Re
                         Error(
                             SigBody {
                                 Span = p.Span
+                                Code = Codes.undeterminedType
                                 Message = (strandedMessage p.Cls)
                                 Origin = None
                             }
@@ -10953,7 +11310,8 @@ let rec private validateTy
         validateTy env selfName selfArity allowed span k
         |> Result.bind (fun () -> validateTy env selfName selfArity allowed span v)
         |> Result.bind (fun () -> mapKeyEq env span k)
-    | TNamed("Map", args) -> err span $"Map takes two type arguments (Map<K, V>); got {List.length args}"
+    | TNamed("Map", args) ->
+        err Codes.typeArity span $"Map takes two type arguments (Map<K, V>); got {List.length args}"
     | TFun(a, b) ->
         Result.bind
             (fun () -> validateTy env selfName selfArity allowed span b)
@@ -10962,8 +11320,8 @@ let rec private validateTy
         if allowed.Contains v then
             Ok()
         else
-            err span $"unknown type parameter '{v}; declare it: type X<'{v}> = ..."
-    | TRowVar _ -> err span "row types are not allowed in declarations"
+            err Codes.typeArity span $"unknown type parameter '{v}; declare it: type X<'{v}> = ..."
+    | TRowVar _ -> err Codes.typeArity span "row types are not allowed in declarations"
     | TNamed(n, targs) ->
         let arity =
             if n = selfName then
@@ -10977,11 +11335,15 @@ let rec private validateTy
         match arity with
         // F#/.NET collection names [D:fs-reflexes]: the two sequence types
         | None when List.contains n [ "list"; "seq" ] ->
-            err span $"'{n}' takes one type argument: {n}<T> ({n}<string>, {n}<int>, ...)"
+            err Codes.typeArity span $"'{n}' takes one type argument: {n}<T> ({n}<string>, {n}<int>, ...)"
         | None when List.contains n [ "List"; "array"; "Array"; "ResizeArray" ] ->
-            err span $"unknown type '{n}' — weir's sequence types are list<T> (materialized) and seq<T> (may be lazy)"
-        | None -> err span (unknownTypeMsg env n)
-        | Some a when a <> targs.Length -> err span $"'{n}' expects {a} type argument(s), got {targs.Length}"
+            err
+                Codes.unknownType
+                span
+                $"unknown type '{n}' — weir's sequence types are list<T> (materialized) and seq<T> (may be lazy)"
+        | None -> err Codes.unknownType span (unknownTypeMsg env n)
+        | Some a when a <> targs.Length ->
+            err Codes.typeArity span $"'{n}' expects {a} type argument(s), got {targs.Length}"
         | Some _ -> allOk targs (validateTy env selfName selfArity allowed span)
 
 // a signature's type validates like a declaration's [D:module-signatures]:
@@ -11138,6 +11500,7 @@ let private validateWireCollisions (recName: string) (fields: (string * Ty * Att
                 match spanO |> Option.orElse priorSpanO with
                 | Some span ->
                     err
+                        Codes.wireIdentity
                         span
                         $"two fields of {recName} share the wire key '{wire}' ('{prior}' and '{name}') — wire identity must be unambiguous"
                 | None -> Ok() // two plain fields cannot share a name
@@ -11153,9 +11516,9 @@ let private validateAttrsAt (pos: AttrPos) (owner: string) (specs: AttrSpec list
         | [] -> Ok()
         | (a: AttrSpec) :: rest ->
             if Set.contains a.AName seen then
-                err a.ASpan $"duplicate attribute '{a.AName}' on {owner}"
+                err Codes.duplicate a.ASpan $"duplicate attribute '{a.AName}' on {owner}"
             elif conflicts "Short" "NoShort" seen a || conflicts "NoShort" "Short" seen a then
-                err a.ASpan $"{owner} has both Short and NoShort"
+                err Codes.attribute a.ASpan $"{owner} has both Short and NoShort"
             else
                 match Map.tryFind a.AName attrRegistry with
                 | None ->
@@ -11166,16 +11529,16 @@ let private validateAttrsAt (pos: AttrPos) (owner: string) (specs: AttrSpec list
                         | "EpochSec" -> " — it is [<EpochSeconds>]"
                         | _ -> didYouMean a.AName (Map.keys attrRegistry)
 
-                    err a.ASpan $"unknown attribute '{a.AName}'{hint}"
+                    err Codes.unknownAttribute a.ASpan $"unknown attribute '{a.AName}'{hint}"
                 | Some(validate, positions) ->
                     if not (List.contains pos positions) then
                         // the wrong position names the home, not did-you-mean
                         // [D:attr-positions]
                         let homes = positions |> List.map attrPosName |> String.concat " or "
-                        err a.ASpan $"'{a.AName}' attaches to {homes}, not {attrPosName pos}"
+                        err Codes.attribute a.ASpan $"'{a.AName}' attaches to {homes}, not {attrPosName pos}"
                     else
                         match validate a.AArg with
-                        | Some msg -> err a.ASpan $"'{a.AName}' {msg}"
+                        | Some msg -> err Codes.attribute a.ASpan $"'{a.AName}' {msg}"
                         | None -> go (Set.add a.AName seen) rest
 
     go Set.empty specs
@@ -11202,7 +11565,10 @@ let private validateFieldCodec (field: string) (fty: Ty) (specs: AttrSpec list) 
     match specs |> List.filter (fun a -> (codecOfName a.AName).IsSome) with
     | [] -> Ok()
     | a :: b :: _ ->
-        err b.ASpan $"field '{field}' declares two encodings ([<{a.AName}>] and [<{b.AName}>]) — one codec per field"
+        err
+            Codes.attribute
+            b.ASpan
+            $"field '{field}' declares two encodings ([<{a.AName}>] and [<{b.AName}>]) — one codec per field"
     | [ a ] ->
         let c = (codecOfName a.AName).Value
         let fits = codecsOf fty
@@ -11214,7 +11580,7 @@ let private validateFieldCodec (field: string) (fty: Ty) (specs: AttrSpec list) 
             // the type itself refuses — no encoding changes that
             | Refused teach ->
                 let why = teach "JSON or YAML"
-                err a.ASpan $"[<{a.AName}>] cannot apply to field '{field}': {why}"
+                err Codes.attribute a.ASpan $"[<{a.AName}>] cannot apply to field '{field}': {why}"
             | stance ->
                 let hint =
                     match stance with
@@ -11223,6 +11589,7 @@ let private validateFieldCodec (field: string) (fty: Ty) (specs: AttrSpec list) 
                     | _ -> ""
 
                 err
+                    Codes.attribute
                     a.ASpan
                     $"[<{a.AName}>] encodes {formatTy (codecTy c)} (or Option/seq of it), but field '{field}' is {formatTy fty}{hint}"
 
@@ -11250,6 +11617,7 @@ let private ordKey
             match Map.tryFind n seen with
             | Some first ->
                 err
+                    Codes.duplicate
                     span
                     $"[<Ord {n}>] on '{owner}': {kind}s '{first}' and '{m}' share position {n} — number each {kind} once"
             | None -> go (Map.add n m seen) rest
@@ -11275,7 +11643,7 @@ let private validateShortCollisions (fields: (string * Ty * AttrSpec list) list)
         | [] -> Ok()
         | (s: string, f: string, sp) :: rest ->
             match Map.tryFind s seen with
-            | Some prev -> err sp $"duplicate short '-{s}' (fields '{prev}' and '{f}')"
+            | Some prev -> err Codes.duplicate sp $"duplicate short '-{s}' (fields '{prev}' and '{f}')"
             | None -> go (Map.add s f seen) rest
 
     go Map.empty explicitShorts
@@ -11336,7 +11704,7 @@ let checkDecl (env: TypeEnv) (decl: Decl) : Result<TypeEnv, TypeError> =
         && (builtinTypeNames.ContainsKey decl.Name
             || List.contains decl.Name [ "int"; "float"; "string"; "bool"; "unit"; "seq"; "list" ])
     then
-        err decl.Span $"'{decl.Name}' is a built-in type — pick another name"
+        err Codes.reservedName decl.Span $"'{decl.Name}' is a built-in type — pick another name"
     else
         match canonDecl env decl with
         | Error e -> Error e
@@ -11404,25 +11772,28 @@ let checkDecl (env: TypeEnv) (decl: Decl) : Result<TypeEnv, TypeError> =
                 let n = shadowedScalar.Value
 
                 err
+                    Codes.reservedName
                     decl.Span
                     $"'{n}' in a type position is the built-in {n}, not the type this script declares under that name — rename the script's type to use it here"
             | _, Some t ->
                 err
+                    Codes.infiniteType
                     decl.Span
                     $"'{decl.Name}' holds itself as {formatTy t}, a larger type at every level — a recursive type names itself with its own parameters as they are ({formatTy selfTy})"
-            | Some dup, _ -> err decl.Span $"duplicate type parameter '{dup}"
+            | Some dup, _ -> err Codes.duplicate decl.Span $"duplicate type parameter '{dup}"
             | None, None ->
                 match decl.Body with
                 | DRecord _ when decl.Validate.IsSome ->
                     err
+                        Codes.validatedType
                         decl.Validate.Value.Span
                         $"'validate' guards a single-case union (type Email = Email of string), not a record — '{decl.Name}' composes validated values instead: give a field a validated type and the record holds only valid ones"
                 | DUnion cases when decl.Validate.IsSome && validateRefusal decl cases |> Option.isSome ->
-                    err decl.Validate.Value.Span (validateRefusal decl cases).Value
+                    err Codes.validatedType decl.Validate.Value.Span (validateRefusal decl cases).Value
                 | DRecord fields ->
                     result {
                         match firstDup (fields |> List.map (fun (n, _, _) -> n)) with
-                        | Some dup -> return! err decl.Span $"duplicate field '{dup}'"
+                        | Some dup -> return! err Codes.duplicate decl.Span $"duplicate field '{dup}'"
                         | None ->
                             // no registered attribute attaches to a record
                             // declaration [D:attr-positions] — each teaches its home
@@ -11477,6 +11848,7 @@ let checkDecl (env: TypeEnv) (decl: Decl) : Result<TypeEnv, TypeError> =
                                     | None -> Ok()
                                     | Some off ->
                                         err
+                                            Codes.attribute
                                             span
                                             $"[<Ord {n}>] on '{decl.Name}': field '{f}' is {formatTy ft}, which cannot be ordered — {ordTail env' false off}")
 
@@ -11506,6 +11878,7 @@ let checkDecl (env: TypeEnv) (decl: Decl) : Result<TypeEnv, TypeError> =
                                     |> function
                                         | Some(other, otherKey) ->
                                             err
+                                                Codes.attribute
                                                 decl.Span
                                                 $"""[<Ord n>] on '{decl.Name}': the imported record '{other}' is ordered by {String.concat ", " otherKey} — a value carries only its record name, so two ordered records named '{decl.Name}' must agree on the key; rename it"""
                                         | None -> Ok()
@@ -11515,7 +11888,7 @@ let checkDecl (env: TypeEnv) (decl: Decl) : Result<TypeEnv, TypeError> =
                 | DUnion cases ->
                     result {
                         match firstDup (cases |> List.map (fun (n, _, _) -> n)) with
-                        | Some dup -> return! err decl.Span $"duplicate case '{dup}'"
+                        | Some dup -> return! err Codes.duplicate decl.Span $"duplicate case '{dup}'"
                         | None ->
                             do! validateAttrsAt UnionDeclPos $"union '{decl.Name}'" decl.Attrs
 
@@ -11531,6 +11904,7 @@ let checkDecl (env: TypeEnv) (decl: Decl) : Result<TypeEnv, TypeError> =
                                 with
                                 | _ :: second :: _ ->
                                     err
+                                        Codes.duplicate
                                         second.ASpan
                                         $"union '{decl.Name}' declares [<Other>] twice — one fallback case catches everything unmatched"
                                 | _ -> Ok()
@@ -11567,6 +11941,7 @@ let checkDecl (env: TypeEnv) (decl: Decl) : Result<TypeEnv, TypeError> =
                                         |> fun (c, _, _) -> c
 
                                     err
+                                        Codes.attribute
                                         decl.Span
                                         $"[<Ord n>] on '{decl.Name}': case '{unplaced}' has no position — number every case or none"
 
@@ -11584,6 +11959,7 @@ let checkDecl (env: TypeEnv) (decl: Decl) : Result<TypeEnv, TypeError> =
                                     |> function
                                         | Some a ->
                                             err
+                                                Codes.taggedUnion
                                                 a.ASpan
                                                 $"'{a.AName}' on a case needs [<Tag \"…\">] on the union declaration — the tag is what gives a case a wire identity"
                                         | None -> Ok()
@@ -11594,6 +11970,7 @@ let checkDecl (env: TypeEnv) (decl: Decl) : Result<TypeEnv, TypeError> =
                                                 Ok()
                                             else
                                                 err
+                                                    Codes.taggedUnion
                                                     decl.Span
                                                     $"a tagged union is monomorphic — '{decl.Name}' is generic, and the wire boundary needs concrete cases"
 
@@ -11619,6 +11996,7 @@ let checkDecl (env: TypeEnv) (decl: Decl) : Result<TypeEnv, TypeError> =
                                             with
                                             | Some(c, _, _) ->
                                                 err
+                                                    Codes.reservedName
                                                     decl.Span
                                                     $"'{c}' is the wire spelling of a builtin (Option / DNodes) — a tagged union's case needs another name"
                                             | None -> Ok()
@@ -11632,6 +12010,7 @@ let checkDecl (env: TypeEnv) (decl: Decl) : Result<TypeEnv, TypeError> =
                                                     | Some TStr -> Ok()
                                                     | Some ty ->
                                                         err
+                                                            Codes.taggedUnion
                                                             decl.Span
                                                             $"the [<Other>] case carries the unmatched tag as a string (or nothing) — '{c}' carries {formatTy ty}"
                                                 else
@@ -11650,19 +12029,23 @@ let checkDecl (env: TypeEnv) (decl: Decl) : Result<TypeEnv, TypeError> =
                                                             with
                                                             | Some(f, _) ->
                                                                 err
+                                                                    Codes.taggedUnion
                                                                     decl.Span
                                                                     $"the tag rides the union, not the payload — record '{pn}' declares '{f}' (wire key '{tagField}'), which is '{decl.Name}''s tag field"
                                                             | None -> Ok()
                                                         | Some(Record _) ->
                                                             err
+                                                                Codes.taggedUnion
                                                                 decl.Span
                                                                 $"a tagged union's payload is monomorphic — '{pn}' is generic"
                                                         | _ ->
                                                             err
+                                                                Codes.taggedUnion
                                                                 decl.Span
                                                                 $"a tagged union's case carries a declared record (or nothing) — '{c}' carries {formatTy (TNamed(pn, []))}"
                                                     | Some ty ->
                                                         err
+                                                            Codes.taggedUnion
                                                             decl.Span
                                                             $"a tagged union's case carries a declared record (or nothing) — '{c}' carries {formatTy ty}")
 
@@ -11681,6 +12064,7 @@ let checkDecl (env: TypeEnv) (decl: Decl) : Result<TypeEnv, TypeError> =
                                         | Some(w, ((c1, _) :: (c2, _) :: _)) ->
                                             return!
                                                 err
+                                                    Codes.wireIdentity
                                                     decl.Span
                                                     $"two cases of {decl.Name} share the tag value '{w}' ('{c1}' and '{c2}') — wire identity must be unambiguous"
                                         | _ -> return ()
@@ -11728,6 +12112,7 @@ let checkDecl (env: TypeEnv) (decl: Decl) : Result<TypeEnv, TypeError> =
                                     | None -> Ok()
                                     | Some off ->
                                         err
+                                            Codes.attribute
                                             span
                                             $"[<Ord {n}>] on '{decl.Name}': case '{c}' carries {formatTy payload.Value}, which cannot be ordered — {ordTail env' false off}")
 
@@ -11761,6 +12146,7 @@ let checkDecl (env: TypeEnv) (decl: Decl) : Result<TypeEnv, TypeError> =
                                     |> function
                                         | Some(c, other) ->
                                             err
+                                                Codes.attribute
                                                 decl.Span
                                                 $"[<Ord n>] on '{decl.Name}': case '{c}' is also a case of the ordered union '{other}' — a value carries only its case name, so two ordered unions cannot share one; rename it"
                                         | None -> Ok()
@@ -11796,6 +12182,7 @@ let warnings (te: TypedExpr) : Warning list =
          | TEVar("Debug.peek" | "Debug.break" as aid) ->
              acc.Add {
                  Span = te.Span
+                 Code = Codes.debugAid
                  Message = $"{aid} is a debugging aid — take it out before the script ships"
              }
          | TECmd(_, args, _) ->
@@ -11821,7 +12208,13 @@ let warnings (te: TypedExpr) : Warning list =
                          )
                      | _ -> None
 
-                 message |> Option.iter (fun m -> acc.Add { Span = a.Span; Message = m })
+                 message
+                 |> Option.iter (fun m ->
+                     acc.Add {
+                         Span = a.Span
+                         Code = Codes.foreignForm
+                         Message = m
+                     })
          // `[1, 2]` is a one-item list holding a tuple — the comma habit
          // from Python/JS. Only a lone, unparenthesized tuple: a list of
          // several pairs (`["a", 1; "b", 2]`) is the F# idiom, and
@@ -11836,6 +12229,7 @@ let warnings (te: TypedExpr) : Warning list =
              ->
              acc.Add {
                  Span = t.Span
+                 Code = Codes.foreignForm
                  Message =
                      "this list has one item, a tuple — list items are separated by ';' ([1; 2]); "
                      + "if you meant a list holding one tuple, write it in parentheses: [(1, 2)]"

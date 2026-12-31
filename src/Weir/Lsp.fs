@@ -5387,6 +5387,7 @@ let run (debug: bool) : int =
                     EndLine = None
                     EndCol = None
                     Severity = "error"
+                    Parse = false
                     Code = "internal"
                     Message =
                         $"weir could not analyze this file — a weir bug, please report it with the file: {ex.Message}"
@@ -5415,9 +5416,7 @@ let run (debug: bool) : int =
                  |> Seq.map (fun (_, ds) ->
                      let richest = Seq.head ds
 
-                     match ds |> Seq.tryFind (fun d -> d.Code <> "check") with
-                     | Some own -> { richest with Code = own.Code }
-                     | None -> richest)
+                     richest)
                  |> List.ofSeq)
 
         for kv in docs do

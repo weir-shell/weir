@@ -190,6 +190,7 @@ let effectBeforeArgs (path: string) (stmts: (LogicalLine * CheckedKind) list) : 
                     EndLine = Some el
                     EndCol = Some(if el = l then max (c + 1) ec else ec)
                     Severity = "warning"
+                    Parse = false
                     Code = "effect-before-args"
                     Related = []
                     Fix = None
@@ -271,7 +272,7 @@ let private withoutLostBinders (path: string) (rawLines: string list) (diags: Di
     let lost =
         diags
         |> List.choose (fun d ->
-            if d.File = path && d.Code = "parse" && d.Line >= 1 && d.Line <= lines.Length then
+            if d.File = path && d.Parse && d.Line >= 1 && d.Line <= lines.Length then
                 let m =
                     Text.RegularExpressions.Regex.Match(
                         lines[d.Line - 1],
@@ -382,6 +383,7 @@ let private analyzeLinesBare
         EndLine = None
         EndCol = None
         Severity = sev
+        Parse = false
         Code = code
         Related = []
         Fix = None
@@ -455,8 +457,8 @@ let private analyzeLinesBare
     // [D:dup-type-decl]
     let declaredTypes = System.Collections.Generic.Dictionary<string, int * bool>()
 
-    let warn (wl, wc, wm) =
-        diags.Add(plainDiag wl wc "warning" "warning" wm)
+    let warn (wl, wc, code, wm) =
+        diags.Add(plainDiag wl wc "warning" code wm)
 
     let mutable tenv = {
         typeEnv0 with
@@ -628,6 +630,7 @@ let private analyzeLinesBare
                     EndLine = Some wl
                     EndCol = Some(wc + prog.Length)
                     Severity = "warning"
+                    Parse = false
                     Code = "cmd-not-found"
                     Related = []
                     Fix = fixOf rawArr "cmd-not-found" msg wl wc (Some wl) (Some(wc + prog.Length))
@@ -898,7 +901,7 @@ let private analyzeLinesBare
                 // PhysLine/Col into that other file; its Note is the "imported
                 // here" pointer at the import line in this file
                 if not echoesFailedImport then
-                    let code = codeOf d.Parse d.Message
+                    let code = d.Code
 
                     diags.Add {
                         File = d.File |> Option.defaultValue path
@@ -907,6 +910,7 @@ let private analyzeLinesBare
                         EndLine = d.PhysEnd |> Option.map fst
                         EndCol = d.PhysEnd |> Option.map snd
                         Severity = "error"
+                        Parse = d.Parse
                         // the note's site rides as related too [D:diagnostic-tags]
                         Related =
                             (d.Related
@@ -934,6 +938,7 @@ let private analyzeLinesBare
                          EndLine = None
                          EndCol = None
                          Severity = "note"
+                         Parse = false
                          Code = "imported-here"
                          Related = [ d.File |> Option.defaultValue path, d.PhysLine, d.PhysCol, d.Message ]
                          Fix = None
@@ -971,6 +976,7 @@ let private analyzeLinesBare
              EndLine = Some f.ULine
              EndCol = Some f.UEndCol
              Severity = "error"
+             Parse = false
              Code = "unused-binding"
              Related = f.URelated |> List.map (fun (l, c, m) -> path, l, c, m)
              Fix = fixOf rawArr "unused-binding" f.UMessage f.ULine f.UCol (Some f.ULine) (Some f.UEndCol)
@@ -988,6 +994,7 @@ let private analyzeLinesBare
             EndLine = Some f.RLine
             EndCol = Some f.REndCol
             Severity = "warning"
+            Parse = false
             Code = "re-enumeration"
             Related = []
             Fix = None
@@ -1003,6 +1010,7 @@ let private analyzeLinesBare
             EndLine = Some f.RLine
             EndCol = Some f.REndCol
             Severity = "warning"
+            Parse = false
             Code = "redundant-tolist"
             Related = []
             Fix = None
@@ -1019,6 +1027,7 @@ let private analyzeLinesBare
             EndLine = Some f.RLine
             EndCol = Some f.REndCol
             Severity = "warning"
+            Parse = false
             Code = "list-early-exit"
             Related = []
             Fix = None
@@ -1035,6 +1044,7 @@ let private analyzeLinesBare
             EndLine = Some f.TLine
             EndCol = Some f.TEndCol
             Severity = "warning"
+            Parse = false
             Code = "temp-dir-cleanup"
             Related = []
             Fix = None
@@ -1108,6 +1118,7 @@ let analyzeLinesAs (asInit: bool) (path: string) (rawLines: string list) =
                 EndLine = None
                 EndCol = None
                 Severity = "error"
+                Parse = false
                 Code = "directive"
                 Message = msg
                 Related = []
@@ -1169,8 +1180,7 @@ let printDiags (json: bool) (parsedAny: bool) (diags: Diagnostic list) : unit =
         // the file is weir, so no preamble [D:bare-partition]
         let notWeir =
             not parsedAny
-            && diags
-               |> List.exists (fun d -> d.Line = 1 && d.Code = "parse" && d.Severity = "error")
+            && diags |> List.exists (fun d -> d.Line = 1 && d.Parse && d.Severity = "error")
             && not (
                 diags
                 |> List.exists (fun d ->

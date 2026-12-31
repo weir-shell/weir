@@ -13,6 +13,55 @@ let isKeyword = Desugar.isKeyword
 
 type Resolver = Desugar.Resolver
 
+// A teaching failure names its rule [D:diagnostic-codes]. `teach` and
+// `teachF` take the message as it is written at the site that raises
+// it — a literal, or an interpolated string's template — and record it
+// with its code; a failure whose text carries a recorded message
+// carries that code. A parse error nobody teaches is `parse`.
+let private taught =
+    System.Collections.Concurrent.ConcurrentDictionary<string, string * Text.RegularExpressions.Regex>()
+
+let private teachPattern (code: string) (key: string) (pattern: unit -> string) : unit =
+    if not (taught.ContainsKey key) then
+        taught.TryAdd(key, (code, Text.RegularExpressions.Regex(pattern ()))) |> ignore
+
+// the text as a pattern: a failure's dump wraps a long message, so a
+// space matches any run of white space
+let private asPattern (text: string) : string =
+    Text.RegularExpressions.Regex.Escape(text).Replace(@"\ ", @"\s+")
+
+let private teach (code: string) (msg: string) : string =
+    teachPattern code msg (fun () -> asPattern msg)
+    msg
+
+// a hole matches whatever was written into it; a format string doubles
+// its literal braces
+let private teachF (code: string) (msg: FormattableString) : string =
+    teachPattern code msg.Format (fun () ->
+        Text.RegularExpressions.Regex.Split(
+            msg.Format.Replace("{{", "\u0001").Replace("}}", "\u0002"),
+            @"\{\d+(?::[^}]*)?\}"
+        )
+        |> Array.map (fun part -> asPattern (part.Replace("\u0001", "{").Replace("\u0002", "}")))
+        |> String.concat @"[\s\S]*?")
+
+    msg.ToString()
+
+// a message another module builds: the part of it that never changes
+// carries the code
+let private teachBy (code: string) (fragment: string) (msg: string) : string =
+    teachPattern code fragment (fun () -> asPattern fragment)
+    msg
+
+/// the code of a parse failure: the longest taught message its text carries
+let private taughtCode (text: string) : string =
+    taught
+    |> Seq.filter (fun kv -> (snd kv.Value).IsMatch text)
+    |> Seq.sortByDescending (fun kv -> kv.Key.Length)
+    |> Seq.tryHead
+    |> Option.map (fun kv -> fst kv.Value)
+    |> Option.defaultValue Codes.parse
+
 // Sigil interiors ($(...)) need the resolver inside the
 // expression grammar, which is otherwise resolver-free. parseLine sets
 // this per call; ThreadLocal keeps parallel test runs isolated.
@@ -417,7 +466,9 @@ let private endsDollarWord (c: char) : bool =
     || c = fieldSep
 
 let private bashBracesTeach =
-    "`${NAME}` is bash — use '$NAME' for an environment variable, one whole word; inside a word, interpolate: `$\"{$NAME}/bin\"`"
+    (teach
+        Codes.foreignForm
+        "`${NAME}` is bash — use '$NAME' for an environment variable, one whole word; inside a word, interpolate: `$\"{$NAME}/bin\"`")
 
 // `within env NAME=$X/more`: the pairs are read under an `attempt`, which
 // would turn the value's own refusal into "expecting the scope's block" —
@@ -456,8 +507,11 @@ let private envPairGlueTeach: Parser<unit, unit> =
                         verdict <-
                             Reply(
                                 ReplyStatus.FatalError,
-                                messageError
-                                    "an environment value is one whole word — text cannot be joined onto a `$` name here. Build it with an interpolated string: `NAME=$\"{$HOME}/bin\"`"
+                                messageError (
+                                    teach
+                                        Codes.commandArgument
+                                        "an environment value is one whole word — text cannot be joined onto a `$` name here. Build it with an interpolated string: `NAME=$\"{$HOME}/bin\"`"
+                                )
                             )
 
                         go <- false
@@ -506,8 +560,11 @@ let private envAtom: Parser<Expr, unit> =
             if next = '(' then
                 Reply(ReplyStatus.Error, NoErrorMessages)
             elif not (endsDollarWord next) then
-                fatal
-                    $"`${name}` is one whole word — text cannot be joined onto it. Build the word with an interpolated string: `$\"{{${name}}}…\"`"
+                fatal (
+                    teachF
+                        Codes.commandArgument
+                        $"`${name}` is one whole word — text cannot be joined onto it. Build the word with an interpolated string: `$\"{{${name}}}…\"`"
+                )
             elif isEnvName name then
                 (spanned (pchar '$' >>. rawWord) .>> ws |>> fun (n, sp) -> envRead n sp) stream
             else
@@ -567,9 +624,13 @@ let private reifierHereMsg (name: string) =
 
     // `| into` is the redirect's former spelling [D:redirect]
     if name = "into" then
-        "'| into' is written with '>' in weir: `cmd > out.txt` replaces the file, `cmd >> out.txt` adds to it; a weir value goes to a file with `|> File.write \"out.txt\"`; to run a program called 'into', write ^into"
+        (teach
+            Codes.retired
+            "'| into' is written with '>' in weir: `cmd > out.txt` replaces the file, `cmd >> out.txt` adds to it; a weir value goes to a file with `|> File.write \"out.txt\"`; to run a program called 'into', write ^into")
     else
-        $"'{name}' is a reifier, not a PATH program — it goes right after a command, as in `let r = <command> | {name}`{exprHint}; to run a program called '{name}', write ^{name}"
+        (teachF
+            Codes.formPosition
+            $"'{name}' is a reifier, not a PATH program — it goes right after a command, as in `let r = <command> | {name}`{exprHint}; to run a program called '{name}', write ^{name}")
 
 let private reifierWordEnd: Parser<unit, unit> =
     notFollowedBy (
@@ -614,7 +675,9 @@ let private barePipeHint: Parser<unit, unit> =
               if name = "into" then
                   failFatallyAt
                       at
-                      "'| into' is written with '>' in weir: `cmd > out.txt` replaces the file, `cmd >> out.txt` adds to it"
+                      (teach
+                          Codes.retired
+                          "'| into' is written with '>' in weir: `cmd > out.txt` replaces the file, `cmd >> out.txt` adds to it")
               else
                   failFatallyAt at (reifierHereMsg name))
          // `<value> | and`/`| or` [D:value-chain-word]: and/or branch on an
@@ -626,7 +689,9 @@ let private barePipeHint: Parser<unit, unit> =
               >>= fun (at, kw) ->
                   failFatallyAt
                       at
-                      $"'| {kw}' must follow an external command or a pipeline of them — the left side here is a weir value, which has no exit code; to branch on a value, write an if")
+                      (teachF
+                          Codes.formPosition
+                          $"'| {kw}' must follow an external command or a pipeline of them — the left side here is a weir value, which has no exit code; to branch on a value, write an if"))
          <|> failFatallyAt pipePos "'|' chains commands; pipe expressions with '|>'")
     <|> preturn ()
 
@@ -674,9 +739,13 @@ let private onHead (c: char) (miss: Parser<'b, unit>) (p: Parser<'a, unit>) : Pa
 let private keywordMsg (w: string) : string =
     match w with
     | "rec" ->
-        "'rec' is a keyword — weir has no `let rec`: repeat with `for` or a Seq function, and walk a tree or a graph with `Tree.fold`, `Tree.walk` or `Graph.reach`"
+        (teach
+            Codes.foreignForm
+            "'rec' is a keyword — weir has no `let rec`: repeat with `for` or a Seq function, and walk a tree or a graph with `Tree.fold`, `Tree.walk` or `Graph.reach`")
     | "mutable" ->
-        "'mutable' is a keyword — weir has no mutable bindings: bind the new value with another `let`, or carry it through `Seq.fold` or a loop's `from`"
+        (teach
+            Codes.foreignForm
+            "'mutable' is a keyword — weir has no mutable bindings: bind the new value with another `let`, or carry it through `Seq.fold` or a loop's `from`")
     | _ -> $"'{w}' is a keyword"
 
 let private notKeyword (w: string) =
@@ -790,14 +859,18 @@ let private literalTailTeaching (at: Position) (text: string) (isFloat: bool) : 
 
             failFatallyAt
                 at
-                $"int literals are decimal only — '{whole}' has no literal form (no 0x/0o/0b prefixes); {value}"
+                (teachF
+                    Codes.literal
+                    $"int literals are decimal only — '{whole}' has no literal form (no 0x/0o/0b prefixes); {value}")
         elif tail.StartsWith "_" && digitAt 1 then
             let plain = whole.Replace("_", "")
-            failFatallyAt at $"number literals have no digit separators — write {plain}"
+            failFatallyAt at (teachF Codes.literal $"number literals have no digit separators — write {plain}")
         elif isFloat && tail.StartsWith "." && digitAt 1 then
             failFatallyAt
                 at
-                $"a number has one decimal point at most — '{whole}' reads as version text; quote it (\"{whole}\")"
+                (teachF
+                    Codes.literal
+                    $"a number has one decimal point at most — '{whole}' reads as version text; quote it (\"{whole}\")")
         else
             preturn ()
 
@@ -860,9 +933,13 @@ let private intLit =
             let compoundTeaching u =
                 if isSizeUnit u then
                     // nobody writes compound sizes [D:size]
-                    "sizes take a single unit — write 1536KiB, not a compound (decimals live in Size text: Size.parse \"1.5MiB\")"
+                    (teach
+                        Codes.literal
+                        "sizes take a single unit — write 1536KiB, not a compound (decimals live in Size text: Size.parse \"1.5MiB\")")
                 else
-                    "compound durations are text, not literals — add single units (1m + 30s) or parse: Duration.parse \"1m30s\""
+                    (teach
+                        Codes.literal
+                        "compound durations are text, not literals — add single units (1m + 30s) or parse: Duration.parse \"1m30s\"")
 
             match m, sfx with
             | Some _, _ -> failFatallyAt at "units of measure are not supported; use bare int"
@@ -872,11 +949,15 @@ let private intLit =
                 // guess; Size.parse reads them (the writer chose)
                 failFatallyAt
                     at
-                    $"'{si}' is ambiguous (10^n in SI, 2^n in common usage) — write the binary unit ({si[0]}iB), or Size.parse \"…{si}\" for SI text"
+                    (teachF
+                        Codes.literal
+                        $"'{si}' is ambiguous (10^n in SI, 2^n in common usage) — write the binary unit ({si[0]}iB), or Size.parse \"…{si}\" for SI text")
             | _, Some(u, Some _) -> failFatallyAt at (compoundTeaching u)
             | _, Some("d", _) ->
                 // no 'd' [D:duration]: a day is not a uniform length
-                failFatallyAt at "durations have no 'd' suffix — a day is not a fixed length; write hours (24h)"
+                failFatallyAt
+                    at
+                    (teach Codes.literal "durations have no 'd' suffix — a day is not a fixed length; write hours (24h)")
             | _, Some(unit, None) ->
                 match dec, expo with
                 | None, None ->
@@ -920,12 +1001,16 @@ let private intLit =
                         // 1.5MiB is text, not a literal [D:size]
                         failFatallyAt
                             at
-                            $"decimal size literals do not exist — decimals are a rendering; write whole units ({digits}.{fr}{su} — e.g. 1.5MiB is 1536KiB) or Size.parse"
+                            (teachF
+                                Codes.literal
+                                $"decimal size literals do not exist — decimals are a rendering; write whole units ({digits}.{fr}{su} — e.g. 1.5MiB is 1536KiB) or Size.parse")
                     else
                         // 2.5s is a rendering, not a literal [D:duration]
                         failFatallyAt
                             at
-                            $"decimal duration literals do not exist — decimals are a rendering; write the ms form (2.5s is 2500ms)"
+                            (teachF
+                                Codes.literal
+                                $"decimal duration literals do not exist — decimals are a rendering; write the ms form (2.5s is 2500ms)")
                 | Some(Some frac, None), _ ->
                     let text =
                         $"{digits}.{frac}"
@@ -960,7 +1045,7 @@ let private escapeList = "\\\" \\\\ \\n \\t \\e \\u{…}"
 
 let private unicodeEscape (at: Position) : Parser<string, unit> =
     let digitsMsg =
-        "'\\u{…}' takes 1 to 6 hex digits naming a code point, e.g. \\u{1F600} or \\u{e9}"
+        (teach Codes.literal "'\\u{…}' takes 1 to 6 hex digits naming a code point, e.g. \\u{1F600} or \\u{e9}")
 
     let scalar (digits: string) : Parser<string, unit> =
         let v = System.Convert.ToInt32(digits, 16)
@@ -968,7 +1053,9 @@ let private unicodeEscape (at: Position) : Parser<string, unit> =
         if v >= 0xD800 && v <= 0xDFFF then
             failFatallyAt
                 at
-                $"'\\u{{{digits}}}' is a UTF-16 surrogate, not a character — write the code point itself (\\u{{1F600}}, not its two halves)"
+                (teachF
+                    Codes.literal
+                    $"'\\u{{{digits}}}' is a UTF-16 surrogate, not a character — write the code point itself (\\u{{1F600}}, not its two halves)")
         elif v > 0x10FFFF then
             failFatallyAt at $"'\\u{{{digits}}}' is past the last Unicode code point, \\u{{10FFFF}}"
         else
@@ -982,7 +1069,7 @@ let private unicodeEscape (at: Position) : Parser<string, unit> =
 
     pchar 'u'
     >>. (pchar '{'
-         <|> failFatallyAt at "'\\u' takes its code point in braces, e.g. \\u{1F600} or \\u{e9}")
+         <|> failFatallyAt at (teach Codes.literal "'\\u' takes its code point in braces, e.g. \\u{1F600} or \\u{e9}"))
     >>. manyMinMaxSatisfy 0 7 isHex
     >>= body
 
@@ -1004,7 +1091,9 @@ let private escapedChar: Parser<string, unit> =
         | Some c when System.Char.IsLetter c ->
             failFatallyAt
                 after
-                $"'\\{c}' is not an escape (the escapes are {escapeList}) — for a Windows path use a verbatim string: @\"C:\\path\" (forward slashes also work)"
+                (teachF
+                    Codes.literal
+                    $"'\\{c}' is not an escape (the escapes are {escapeList}) — for a Windows path use a verbatim string: @\"C:\\path\" (forward slashes also work)")
         // a surrogate pair is one character [D:escape-names-char]: name it
         // whole, never a lone half
         | Some c when System.Char.IsHighSurrogate c ->
@@ -1012,7 +1101,9 @@ let private escapedChar: Parser<string, unit> =
             >>= fun pair ->
                 failFatallyAt
                     after
-                    $"'\\{pair}' is not an escape (the escapes are {escapeList}; a literal backslash is \\\\)"
+                    (teachF
+                        Codes.literal
+                        $"'\\{pair}' is not an escape (the escapes are {escapeList}; a literal backslash is \\\\)")
         // a mid-line control char (a TAB) is named, not taken for the line end
         | Some c when
             System.Char.IsControl c
@@ -1030,14 +1121,22 @@ let private escapedChar: Parser<string, unit> =
 
             failFatallyAt
                 after
-                $"a backslash followed by {name} is not an escape (the escapes are {escapeList}; a literal backslash is \\\\)"
+                (teachF
+                    Codes.literal
+                    $"a backslash followed by {name} is not an escape (the escapes are {escapeList}; a literal backslash is \\\\)")
         // a non-letter is no path shape: the list alone, no hint to misfire
         | Some c when not (System.Char.IsControl c) ->
-            failFatallyAt after $"'\\{c}' is not an escape (the escapes are {escapeList}; a literal backslash is \\\\)"
+            failFatallyAt
+                after
+                (teachF
+                    Codes.literal
+                    $"'\\{c}' is not an escape (the escapes are {escapeList}; a literal backslash is \\\\)")
         | _ ->
             failFatallyAt
                 after
-                $"a backslash at the end of a string line is not an escape (the escapes are {escapeList}) — a literal backslash is \\\\, and strings are single-line (use \\n for a line break)"
+                (teachF
+                    Codes.literal
+                    $"a backslash at the end of a string line is not an escape (the escapes are {escapeList}) — a literal backslash is \\\\, and strings are single-line (use \\n for a line break)")
 
 let private stringChar =
     choice [ many1Satisfy (fun c -> c <> '"' && c <> '\\'); escapedChar ]
@@ -1126,8 +1225,11 @@ let private wordAtom =
         if stream.Peek() = '$' && (isIdentStart (stream.Peek 1) || stream.Peek 1 = '{') then
             Reply(
                 ReplyStatus.FatalError,
-                messageError
-                    "a `$` word cannot be joined onto the name before it — put a space between them, or build one word with an interpolated string: `$\"…{$NAME}\"`"
+                messageError (
+                    teach
+                        Codes.commandArgument
+                        "a `$` word cannot be joined onto the name before it — put a space between them, or build one word with an interpolated string: `$\"…{$NAME}\"`"
+                )
             )
         else
             Reply(()))
@@ -1179,19 +1281,26 @@ let private opValue =
             | "||" ->
                 failFatallyAt
                     at
-                    $"'({op})' cannot be a value: '{op}' short-circuits its right operand, and a function value cannot — spell the lambda if eager evaluation is truly meant"
+                    (teachF
+                        Codes.operator
+                        $"'({op})' cannot be a value: '{op}' short-circuits its right operand, and a function value cannot — spell the lambda if eager evaluation is truly meant")
             | "|>"
-            | "|" -> failFatallyAt at $"'({op})' is grammar, not a function — a pipe cannot be a value"
+            | "|" ->
+                failFatallyAt
+                    at
+                    (teachF Codes.operator $"'({op})' is grammar, not a function — a pipe cannot be a value")
             | ">>" ->
                 failFatallyAt
                     at
-                    "'(>>)' as a value has no use — composition already yields the composed function; write f >> g directly"
+                    (teach
+                        Codes.operator
+                        "'(>>)' as a value has no use — composition already yields the composed function; write f >> g directly")
             // the reversed composition is not a weir operator [D:left-to-right-ops]
-            | "<<" -> failFatallyAt at "weir composes left to right — `f << g` is `g >> f`"
+            | "<<" -> failFatallyAt at (teach Codes.foreignForm "weir composes left to right — `f << g` is `g >> f`")
             // the infix teachings, for the operator-value spelling [D:left-to-right-ops]
-            | "=" -> failFatallyAt at "weir's equality is `==` — write `(==)`"
-            | "!=" -> failFatallyAt at "weir's inequality is `<>` — write `(<>)`"
-            | "<|" -> failFatallyAt at "weir has no `<|` — write `f (x)`, or pipe `x |> f`"
+            | "=" -> failFatallyAt at (teach Codes.foreignForm "weir's equality is `==` — write `(==)`")
+            | "!=" -> failFatallyAt at (teach Codes.foreignForm "weir's inequality is `<>` — write `(<>)`")
+            | "<|" -> failFatallyAt at (teach Codes.foreignForm "weir has no `<|` — write `f (x)`, or pipe `x |> f`")
             | op -> preturn (EOpValue op)
     )
     |>> mkExpr
@@ -1257,11 +1366,20 @@ let private anonRecordLit =
             .>> (followedBy (pchar ';') <|> followedBy (pstring "|}"))
         )
         >>= fun at ->
-            failFatallyAt at "anonymous record fields take field = value — write {| key = key |}, not {| key |}"
+            failFatallyAt
+                at
+                (teach
+                    Codes.anonymousRecord
+                    "anonymous record fields take field = value — write {| key = key |}, not {| key |}")
 
     let typeFence: Parser<string * Span * Expr, unit> =
         attempt (getPosition .>> identSpanned .>> ws .>> followedBy (pchar ':'))
-        >>= fun at -> failFatallyAt at "':' spells the anonymous TYPE — a literal takes field = value: {| key = expr |}"
+        >>= fun at ->
+            failFatallyAt
+                at
+                (teach
+                    Codes.anonymousRecord
+                    "':' spells the anonymous TYPE — a literal takes field = value: {| key = expr |}")
 
     // `{| source with field = value; … |}` [D:anon-with]: the source's
     // fields and the named ones, as a new anonymous record. The checker
@@ -1294,7 +1412,11 @@ let private anonRecordLit =
     let emptyFence: Parser<ExprKind, unit> =
         getPosition .>> followedBy (ws >>. pstring "|}")
         >>= fun at ->
-            failFatallyAt at "an anonymous record needs at least one field — an empty object is Map.ofPairs []"
+            failFatallyAt
+                at
+                (teach
+                    Codes.anonymousRecord
+                    "an anonymous record needs at least one field — an empty object is Map.ofPairs []")
 
     spanned (
         pstring "{|"
@@ -1330,7 +1452,9 @@ let private recordLit =
                             >>= fun p ->
                                 failFatallyAt
                                     p
-                                    "a record update needs 'with' — { r with field = v }; to group an expression, use parentheses")))
+                                    (teach
+                                        Codes.recordShape
+                                        "a record update needs 'with' — { r with field = v }; to group an expression, use parentheses"))))
                  .>>. sepBy1 updateAssign fieldSepP
                  .>> pchar '}'
                  |>> EUpdate
@@ -1531,7 +1655,9 @@ let private interpRawPart =
         >>= fun p ->
             failFatallyAt
                 p
-                "a literal brace has no spelling in a raw interpolated string — use the ordinary $\"…\" form ({{ escapes there)"
+                (teach
+                    Codes.literal
+                    "a literal brace has no spelling in a raw interpolated string — use the ordinary $\"…\" form ({{ escapes there)")
         pchar '{' >>. ws >>. expr .>> pchar '}' |>> IExpr
         attempt (pstring "\"\"" .>> notFollowedBy (pchar '"')) >>% IStr "\"\""
         attempt (pchar '"' .>> notFollowedBy (pstring "\"\"")) >>% IStr "\""
@@ -1554,7 +1680,11 @@ let private interpRawLit =
 let private dollarAtTeach: Parser<Expr, unit> =
     lookAhead (pstring "$@\"") >>. getPosition
     >>= fun p ->
-        failFatallyAt p "no $@\"…\" — the raw interpolated spelling is $\"\"\"…\"\"\" (escapes off, {holes} on)"
+        failFatallyAt
+            p
+            (teach
+                Codes.literal
+                "no $@\"…\" — the raw interpolated spelling is $\"\"\"…\"\"\" (escapes off, {holes} on)")
 
 // Command-mode sigils: explicit, delimited guest entry for command
 // chains in expression position. Interior grammar is identical to a
@@ -1623,7 +1753,9 @@ let private sigilKnownHead: Parser<Expr, unit> =
             many1Satisfy isIdentCont
             >>. failFatallyAt
                     at
-                    $"'{w}' is a weir name, not a program — $(…) runs a program and captures its output; call {w} as weir code — `({w} …)`, without the `$` — or write $(^{w} …) for a program of that name"
+                    (teachF
+                        Codes.shadowedCommand
+                        $"'{w}' is a weir name, not a program — $(…) runs a program and captures its output; call {w} as weir code — `({w} …)`, without the `$` — or write $(^{w} …) for a program of that name")
         else
             fail "not a known head"
 
@@ -1634,8 +1766,11 @@ let private captureSigil =
             ws >>. (sigilChain envO <|> sigilKnownHead)
             >>= fun chain ->
                 (if exitCodeSpine chain then
-                     failFatally
-                         "exitCode streams; $() captures — use '| complete' inside $() and read .exitCode, or move the exitCode chain to a let RHS"
+                     failFatally (
+                         teach
+                             Codes.formPosition
+                             "exitCode streams; $() captures — use '| complete' inside $() and read .exitCode, or move the exitCode chain to a let RHS"
+                     )
                  else
                      preturn chain)
                 .>> (pchar ')'
@@ -1690,7 +1825,9 @@ let private negAtom =
         (followedBy (pchar '-')
          >>. failFatallyAt
                  p
-                 "'--' is not an operator (weir has no decrement) — to negate a negative, parenthesize: -(-x); a command flag belongs on a command line, not in an expression")
+                 (teach
+                     Codes.foreignForm
+                     "'--' is not an operator (weir has no decrement) — to negate a negative, parenthesize: -(-x); a command flag belongs on a command line, not in an expression"))
         <|>
         // Int64.MinValue's magnitude has no positive literal, so the 0 - e
         // desugar cannot spell it; F# reads `-9223372036854775808` as one
@@ -1820,7 +1957,9 @@ let private holeBackslashTeaching: Parser<Expr, unit> =
         if inHole.Value && stream.Peek() = '\\' then
             (getPosition
              >>= fun at ->
-                 failFatallyAt at "'\\' is not an escape here — a quote needs none inside an interpolation hole")
+                 failFatallyAt
+                     at
+                     (teach Codes.literal "'\\' is not an escape here — a quote needs none inside an interpolation hole"))
                 stream
         else
             (ifail "not a hole backslash") stream
@@ -1834,7 +1973,9 @@ let private tildeTeaching: Parser<Expr, unit> =
     // `~x` too: no expression reading starts with `~`
     <| teachAt
         (pchar '~')
-        "'~' is the home directory only in a command line — in an expression, Path.home () is the home path ($\"{Path.home ()}/…\" for one below it)"
+        (teach
+            Codes.foreignForm
+            "'~' is the home directory only in a command line — in an expression, Path.home () is the home path ($\"{Path.home ()}/…\" for one below it)")
 
 // C negation `!x` in an expression teaches weir's word [D:left-to-right-ops]
 let private bangNegationTeaching: Parser<Expr, unit> =
@@ -1844,7 +1985,7 @@ let private bangNegationTeaching: Parser<Expr, unit> =
             .>> pchar '!'
             .>> followedBy (many1Satisfy2 isIdentStart isIdentCont)
         )
-        >>= fun at -> failFatallyAt at "weir has no `!` negation — write `not x`")
+        >>= fun at -> failFatallyAt at (teach Codes.foreignForm "weir has no `!` negation — write `not x`"))
 
 let private dotFloatTeaching =
     onHead '.' (pchar '.')
@@ -1863,7 +2004,9 @@ let private tryAtomTeaching: Parser<Expr, unit> =
     >>= fun at ->
         failFatallyAt
             at
-            "'try' goes after a pipeline: `<expr> |> try` gives an Option (None if it failed), `<expr> |> try result` a Result with the error message"
+            (teach
+                Codes.formPosition
+                "'try' goes after a pipeline: `<expr> |> try` gives an Option (None if it failed), `<expr> |> try result` a Result with the error message")
 
 // `orFail` after `|>` is a form (a term, tried before atoms) and after
 // a command's `|` a reifier; as an argument it is misplaced [D:orfail-form]
@@ -1873,7 +2016,9 @@ let private orFailAtomTeaching: Parser<Expr, unit> =
     >>= fun at ->
         failFatallyAt
             at
-            "'orFail' goes after a pipeline: `<expr> |> orFail` unwraps a Result or an Option and raises on Error/None (`|> orFail \"msg\"` adds your message); after a command, `<command> | orFail \"msg\"`"
+            (teach
+                Codes.formPosition
+                "'orFail' goes after a pipeline: `<expr> |> orFail` unwraps a Result or an Option and raises on Error/None (`|> orFail \"msg\"` adds your message); after a command, `<command> | orFail \"msg\"`")
 
 // the grammar's atom — the error oracle [D:parse-fast-path]: this
 // choice, in this order, produces every atom failure (its merged
@@ -2007,7 +2152,7 @@ let private postfixAtom =
     let dotBracketGuard =
         onHead '.' (pchar '.')
         <| attempt (getPosition .>> pchar '.' .>> followedBy (pchar '['))
-        >>= fun at -> failFatallyAt at "weir indexes without the dot: xs[i], not xs.[i]"
+        >>= fun at -> failFatallyAt at (teach Codes.foreignForm "weir indexes without the dot: xs[i], not xs.[i]")
 
     let fieldNext = attempt fieldSuffix |>> SField
 
@@ -2138,7 +2283,9 @@ let private blockArgGuard: Parser<unit, unit> =
      >>= fun at ->
          failFatallyAt
              at
-             "a text block cannot be a trailing argument — start the value with the block (`let body = <<<`, or `<<<` on its own line) and pipe it on the line that closes it: `|> File.write path`")
+             (teach
+                 Codes.formPosition
+                 "a text block cannot be a trailing argument — start the value with the block (`let body = <<<`, or `<<<` on its own line) and pipe it on the line that closes it: `|> File.write path`"))
     <|> preturn ()
 
 // a `fun` after an application is a lambda argument written without its
@@ -2158,7 +2305,9 @@ let private bareLambdaArgGuard: Parser<unit, unit> =
               >>= fun at ->
                   failFatallyAt
                       at
-                      "a lambda argument is written in parentheses — `xs |> Seq.map (fun x -> …)`; a body that runs over several lines stays inside them, and the `)` ends it")
+                      (teach
+                          Codes.formPosition
+                          "a lambda argument is written in parentheses — `xs |> Seq.map (fun x -> …)`; a body that runs over several lines stays inside them, and the `)` ends it"))
              <|> preturn ())
                 stream
 
@@ -2200,7 +2349,9 @@ let private appChain: Parser<Expr, unit> =
                  >>= fun (at, name) ->
                      failFatallyAt
                          at
-                         $"{who} needs a monomorphic record; '{name}' is generic — declare a concrete record with the field types filled in and load that")
+                         (teachF
+                             Codes.adapterSlot
+                             $"{who} needs a monomorphic record; '{name}' is generic — declare a concrete record with the field types filled in and load that"))
                 <|> preturn ()
                 >>. opt loadShapeArg
                 .>>. many postfixAtom
@@ -2451,7 +2602,9 @@ let private letInBody =
                                     | Some reif ->
                                         failFatallyAt
                                             at
-                                            ($"{exprCtxName.Value}, a command needs $(…) on a 'let' RHS — write: let {name} = $(<command> | {reif}); "
+                                            ((teachF
+                                                Codes.formPosition
+                                                $"{exprCtxName.Value}, a command needs $(…) on a 'let' RHS — write: let {name} = $(<command> | {reif}); ")
                                              + "bare command lets belong to statement bodies (top level, if/for/match arms, within blocks)")
                                     | None -> ifail "reifier-free chain — the interior element takes it"
 
@@ -2860,7 +3013,9 @@ let private fromExpr =
                  >>= fun wspan ->
                      failFatallyAtCol
                          wspan.Start.Col
-                         "the adapter slot takes a declared record name — 'from … as <Name>' is the REPL's #infer spelling; here, declare the type and write the name (draft it at the prompt: #infer let x = <src> |> from <fmt> as _)")
+                         (teach
+                             Codes.adapterSlot
+                             "the adapter slot takes a declared record name — 'from … as <Name>' is the REPL's #infer spelling; here, declare the type and write the name (draft it at the prompt: #infer let x = <src> |> from <fmt> as _)"))
             // a lowercase type in the slot (`int`, `seq<int>`) is a scalar
             // or builtin type, never a record [D:adapter-slot-teach]:
             // recognized whole first, so the fatal fires outside the
@@ -2877,7 +3032,9 @@ let private fromExpr =
                  >>= fun wspan ->
                      failFatallyAtCol
                          wspan.Start.Col
-                         "an array in the slot is written list<Name> — a decoded array is a list, in memory: `from json list<Pod>`")
+                         (teach
+                             Codes.adapterSlot
+                             "an array in the slot is written list<Name> — a decoded array is a list, in memory: `from json list<Pod>`"))
             <|> (attempt (
                      (identSpanned
                       >>= fun (w, wspan) ->
@@ -2896,7 +3053,9 @@ let private fromExpr =
                  >>= fun (sp, what) ->
                      failFatallyAtCol
                          sp.Start.Col
-                         $"{what} is not a declared record name — the adapter slot takes one: declare a record that holds the data (type Doc = {{ items: list<int> }}) and write its name, or list<Name> for a list of records")
+                         (teachF
+                             Codes.adapterSlot
+                             $"{what} is not a declared record name — the adapter slot takes one: declare a record that holds the data (type Doc = {{ items: list<int> }}) and write its name, or list<Name> for a list of records"))
             <|> attempt (
                 identSpanned
                 >>= fun (w, _) ->
@@ -3002,7 +3161,9 @@ let private matchArm =
         | Some extra ->
             failFatallyAtCol
                 extra.PSpan.Start.Col
-                $"an or-pattern takes at most {maxOrAlternatives} alternatives — test membership in a guard instead: `| x when Seq.contains x values ->`"
+                (teachF
+                    Codes.pattern
+                    $"an or-pattern takes at most {maxOrAlternatives} alternatives — test membership in a guard instead: `| x when Seq.contains x values ->`")
         | None -> preturn (p, alts)
         >>= fun (p, alts) ->
             // or-patterns desugar to one arm per alternative sharing the
@@ -3012,11 +3173,15 @@ let private matchArm =
             | Some a ->
                 failFatallyAtCol
                     a.PSpan.Start.Col
-                    "an or-pattern's alternatives cannot bind names yet — split it into one arm per alternative"
+                    (teach
+                        Codes.pattern
+                        "an or-pattern's alternatives cannot bind names yet — split it into one arm per alternative")
             | None when not alts.IsEmpty && not (List.isEmpty (patLeafNames p)) ->
                 failFatallyAtCol
                     p.PSpan.Start.Col
-                    "an or-pattern's alternatives cannot bind names yet — split it into one arm per alternative"
+                    (teach
+                        Codes.pattern
+                        "an or-pattern's alternatives cannot bind names yet — split it into one arm per alternative")
             | None ->
                 // the body is arm-body territory [D:match-arm-commands]: a command
                 // chain ends at the next `| <pattern> ->`, so `| _ -> git pull`
@@ -3044,7 +3209,7 @@ let private dupKeyTeach (pairs: ((string * Span) * Expr) list) : Parser<'a, unit
     |> Option.map (fun (k, g) ->
         // anchor on the second spelling [D:anchor-before-read]
         let ((_, ks), _) = g[1]
-        failFatallyAtCol ks.Start.Col $"duplicate key '{k}' — each option is given once")
+        failFatallyAtCol ks.Start.Col (teachF Codes.duplicate $"duplicate key '{k}' — each option is given once"))
 
 // within <kind> <binder> + block [D:within-scopes]: a scoped resource
 // as an ordinary expression — the body is a plain expression block
@@ -3083,15 +3248,21 @@ let private withinExprBody =
                                      >>% true)
                                     <|> failFatallyAt
                                             ep
-                                            "`until stopped` takes no block and nothing after it on the line — the scope's work goes in its block; an `always` cleanup comes on its own line after"
+                                            (teach
+                                                Codes.scopeForm
+                                                "`until stopped` takes no block and nothing after it on the line — the scope's work goes in its block; an `always` cleanup comes on its own line after")
                             | Some(w, sp) ->
                                 failFatallyAtCol
                                     sp.Start.Col
-                                    $"a within's until section is `until stopped` — the scope is held until the first stop signal (SIGINT, SIGTERM, SIGHUP), then closes normally; `until {w}` with a condition belongs to retry/poll/repeat"
+                                    (teachF
+                                        Codes.scopeForm
+                                        $"a within's until section is `until stopped` — the scope is held until the first stop signal (SIGINT, SIGTERM, SIGHUP), then closes normally; `until {w}` with a condition belongs to retry/poll/repeat")
                             | None ->
                                 failFatallyAt
                                     up
-                                    "a within's until section is `until stopped` — the scope is held until the first stop signal (SIGINT, SIGTERM, SIGHUP), then closes normally"
+                                    (teach
+                                        Codes.scopeForm
+                                        "a within's until section is `until stopped` — the scope is held until the first stop signal (SIGINT, SIGTERM, SIGHUP), then closes normally")
 
         // `until stopped` after `always` reads as the cleanup's — the order
         // is fixed: held, then cleaned up [D:held-scope]
@@ -3102,7 +3273,9 @@ let private withinExprBody =
                 | Some up ->
                     failFatallyAt
                         up
-                        "`until stopped` goes before `always` — write the block, then `until stopped`, then `always` and its cleanup: the scope is held, then the cleanup runs"
+                        (teach
+                            Codes.scopeForm
+                            "`until stopped` goes before `always` — write the block, then `until stopped`, then `always` and its cleanup: the scope is held, then the cleanup runs")
 
         let hold (held: bool) (body: Expr) =
             if held then
@@ -3169,7 +3342,10 @@ let private withinExprBody =
                 // here or the build fails; the teaching list still derives
                 // from the table [D:within-kinds]
                 match Ast.withinKinds |> List.tryFind (fun k -> k.Name = kind) with
-                | None -> failFatally $"unknown scope kind '{kind}' — within takes {Ast.withinKindList}"
+                | None ->
+                    failFatally (
+                        teachF Codes.scopeForm $"unknown scope kind '{kind}' — within takes {Ast.withinKindList}"
+                    )
                 | Some wk ->
                     match wk.Id with
                     | Ast.WithinPure ->
@@ -3177,16 +3353,27 @@ let private withinExprBody =
                         // the family, not behind `within` (unreachable while
                         // `pure` is a keyword — identSpanned refuses it — but
                         // the union demands the arm say so)
-                        failFatally "'pure' is its own head — write `pure` and an indented block, not `within pure`"
+                        failFatally (
+                            teach
+                                Codes.formPosition
+                                "'pure' is its own head — write `pure` and an indented block, not `within pure`"
+                        )
                     | Ast.WithinReadonly ->
                         // the second standalone head [D:pure-stage2], same
                         // posture (unreachable while it is a keyword)
-                        failFatally
-                            "'readonly' is its own head — write `readonly` and an indented block, not `within readonly`"
+                        failFatally (
+                            teach
+                                Codes.formPosition
+                                "'readonly' is its own head — write `readonly` and an indented block, not `within readonly`"
+                        )
                     | Ast.WithinPlan ->
                         // the third standalone head [D:plan-apply], same
                         // posture (unreachable while it is a keyword)
-                        failFatally "'plan' is its own head — write `plan` and an indented block, not `within plan`"
+                        failFatally (
+                            teach
+                                Codes.formPosition
+                                "'plan' is its own head — write `plan` and an indented block, not `within plan`"
+                        )
                     | Ast.WithinProc ->
                         // the scoped process [D:scoped-procs]: binder `=` then one
                         // command line (the block-let RHS grammar — splices, ^, the
@@ -3199,8 +3386,11 @@ let private withinExprBody =
                                 (match cmdE.Kind with
                                  | ECmd _ -> preturn cmdE
                                  | _ ->
-                                     failFatally
-                                         "within proc takes ONE command — a pipeline or capture is not a scoped child; compose inside sh -c \"…\"")
+                                     failFatally (
+                                         teach
+                                             Codes.scopeForm
+                                             "within proc takes ONE command — a pipeline or capture is not a scoped child; compose inside sh -c \"…\""
+                                     ))
                                 >>= fun cmdE ->
                                     stmtSepOpt
                                     // proc bodies too [D:statement-lets] — the head owns
@@ -3251,13 +3441,17 @@ let private withinExprBody =
                                       >>= fun at ->
                                           failFatallyAt
                                               at
-                                              "within serve takes one record after `=` — the handler is its `handler` field: `within serve s = { config with handler = route }`, or an option: `within serve s port=8080 handler=route`"))
+                                              (teach
+                                                  Codes.scopeForm
+                                                  "within serve takes one record after `=` — the handler is its `handler` field: `within serve s = { config with handler = route }`, or an option: `within serve s port=8080 handler=route`")))
                             .>> (notFollowedBy (attempt (identSpanned .>> pchar '='))
                                  <|> (getPosition
                                       >>= fun at ->
                                           failFatallyAt
                                               at
-                                              $"within serve takes a name for the server before its options — {shape}"))
+                                              (teachF
+                                                  Codes.scopeForm
+                                                  $"within serve takes a name for the server before its options — {shape}")))
                             |>> fun cfgE -> Some cfgE, None
 
                         let options =
@@ -3286,7 +3480,10 @@ let private withinExprBody =
 
                         ((identSpanned .>> ws)
                          <|> (getPosition
-                              >>= fun at -> failFatallyAt at $"within serve takes a name for the server — {shape}"))
+                              >>= fun at ->
+                                  failFatallyAt
+                                      at
+                                      (teachF Codes.scopeForm $"within serve takes a name for the server — {shape}")))
                         >>= fun (binder, bspan) ->
                             (record <|> options)
                             >>= fun (cfgE, handlerE) ->
@@ -3300,7 +3497,9 @@ let private withinExprBody =
                                      <|> (followedBy (eof <|> skipAnyOf ")]}")
                                           >>. failFatallyAt
                                                   at
-                                                  "within serve needs an indented block, or `until stopped` on the next line to serve until the script is stopped")
+                                                  (teach
+                                                      Codes.scopeForm
+                                                      "within serve needs an indented block, or `until stopped` on the next line to serve until the script is stopped"))
                                      <|> (withPatNames { PKind = PVar binder; PSpan = bspan } stmtBodyP
                                           <?> "the scope's block"))
                                     |>> fun body -> {
@@ -3423,7 +3622,9 @@ let private pureExprBody =
         "pure"
         Ast.WithinPure
         "the pure block's body"
-        "pure takes a block — indent its body (the body must reach no effect); a pure BINDING is `let pure f x = …`"
+        (teach
+            Codes.formPosition
+            "pure takes a block — indent its body (the body must reach no effect); a pure BINDING is `let pure f x = …`")
 
 let private pureExpr = deepenAfter [ "pure" ] pureExprBody // [D:depth-guard]
 
@@ -3440,7 +3641,9 @@ let private readonlyExprBody =
         "readonly"
         Ast.WithinReadonly
         "the readonly block's body"
-        "readonly takes a block — indent its body (the body must reach no external mutation; ambient reads are allowed)"
+        (teach
+            Codes.formPosition
+            "readonly takes a block — indent its body (the body must reach no external mutation; ambient reads are allowed)")
 
 let private readonlyExpr = deepenAfter [ "readonly" ] readonlyExprBody // [D:depth-guard]
 
@@ -3455,7 +3658,9 @@ let private planExprBody =
         "plan"
         Ast.WithinPlan
         "the plan block's body"
-        "plan takes a block — indent its body (its external mutations are captured as Ops; the block yields a Plan to inspect and apply)"
+        (teach
+            Codes.formPosition
+            "plan takes a block — indent its body (its external mutations are captured as Ops; the block yields a Plan to inspect and apply)")
 
 let private planExpr = deepenAfter [ "plan" ] planExprBody // [D:depth-guard]
 
@@ -3489,7 +3694,8 @@ let private retryExprBody =
                 skipMany (anyOf " \t") >>. getPosition
                 .>> (anyOf "+-*/%<>" .>> notFollowedBy (pchar '>'))
              )
-             >>= fun at -> failFatallyAt at $"{what} is an atom — parenthesize the compound: (…)")
+             >>= fun at ->
+                 failFatallyAt at (teachF Codes.loopForm $"{what} is an atom — parenthesize the compound: (…)"))
             <|> preturn ()
 
         let kv =
@@ -3558,7 +3764,11 @@ let private retryExprBody =
                              // nothing that starts a body [D:loop-body-teach]
                              <|> (getPosition
                                   >>= fun at ->
-                                      failFatallyAt at $"'{headWord}' needs a body — the indented lines below it"))
+                                      failFatallyAt
+                                          at
+                                          (teachF
+                                              Codes.loopForm
+                                              $"'{headWord}' needs a body — the indented lines below it")))
                         >>= fun body ->
                             // the body becomes `|loopFrom init (fun s -> body)`
                             let body =
@@ -3599,10 +3809,14 @@ let private retryExprBody =
                                                  bspan.Start.Col
                                                  (match kind with
                                                   | LoopRepeat ->
-                                                      "a repeat already ends when stopped — drop `until stopped`; use `until x` and a predicate block for a condition"
+                                                      (teach
+                                                          Codes.loopForm
+                                                          "a repeat already ends when stopped — drop `until stopped`; use `until x` and a predicate block for a condition")
                                                   | LoopRetry
                                                   | LoopPoll ->
-                                                      $"`until stopped` holds a within scope; a {headWord}'s until names the body's value and takes a predicate block (`until x`, then the condition indented)")
+                                                      (teachF
+                                                          Codes.loopForm
+                                                          $"`until stopped` holds a within scope; a {headWord}'s until names the body's value and takes a predicate block (`until x`, then the condition indented)"))
                                      else
                                          pred)
                                     |>> fun pred -> ((b, bspan), pred)
@@ -3620,7 +3834,9 @@ let private retryExprBody =
                                 | Some((s, sspan), _), None, (LoopRetry | LoopPoll) ->
                                     failFatallyAtCol
                                         sspan.Start.Col
-                                        $"a {headWord} that carries state says when the state is its answer — add `until {s}` and a predicate block"
+                                        (teachF
+                                            Codes.loopForm
+                                            $"a {headWord} that carries state says when the state is its answer — add `until {s}` and a predicate block")
                                 | _ ->
                                     preturn {
                                         Kind = ERetry(kind, optsE, watchE, body, until)
@@ -3758,7 +3974,9 @@ let private seqSepAhead: Parser<unit, unit> =
 // Effects only: the collecting spellings (`-> e`, a `yield` body)
 // refuse toward Seq.pmap
 let private pforCollectMsg =
-    "`pfor` runs effects only and collects nothing — gather parallel results with `xs |> Seq.pmap (fun x -> e)` (ordered results)"
+    (teach
+        Codes.loopForm
+        "`pfor` runs effects only and collects nothing — gather parallel results with `xs |> Seq.pmap (fun x -> e)` (ordered results)")
 
 let private loopExprBody (kw: string) (iterKey: string) =
     let isPfor = kw = "pfor"
@@ -3776,7 +3994,7 @@ let private loopExprBody (kw: string) (iterKey: string) =
             spanned (sigilChain None) .>> notFollowedBy seqSepAhead
             >>= fun (chain, span) ->
                 if exitCodeSpine chain then
-                    failFatally exitCodeDiscardMsg
+                    failFatally (teach Codes.discard exitCodeDiscardMsg)
                 else
                     preturn {
                         Kind = EPipe(chain, { Kind = EVar "|print"; Span = span })
@@ -3800,7 +4018,9 @@ let private loopExprBody (kw: string) (iterKey: string) =
             expr
             // a bare range `1..3` is F#'s for-loop shape; weir's range is a
             // list literal [D:left-to-right-ops]
-            .>> (teachAt (pstring "..") $"a range is a list — wrap it in brackets: `{kw} i in [a..b] do`"
+            .>> (teachAt
+                     (pstring "..")
+                     (teachF Codes.foreignForm $"a range is a list — wrap it in brackets: `{kw} i in [a..b] do`")
                  <|> preturn ())
             .>> collectRefusal
             .>> keyword "do"
@@ -3977,7 +4197,9 @@ let private tplForHeader (col: int) (text: string) : Result<Pattern * Expr, stri
 
         if trimmed = "do" || trimmed.EndsWith " do" || trimmed.EndsWith "\tdo" then
             Result.Error(
-                "a district `for` takes no `do` — the indented lines below it are the body (YAML entries with `$` splices); drop the `do`",
+                (teach
+                    Codes.yamlDistrict
+                    "a district `for` takes no `do` — the indented lines below it are the body (YAML entries with `$` splices); drop the `do`"),
                 col
             )
         else
@@ -4006,7 +4228,7 @@ let private tplBlockScalar
         content.RemoveAt(content.Count - 1)
 
     if content.Count = 0 then
-        Result.Error("a block scalar header needs an indented block below it", headerCol)
+        Result.Error((teach Codes.yamlDistrict "a block scalar header needs an indented block below it"), headerCol)
     else
         let cIndent =
             content
@@ -4072,7 +4294,10 @@ let rec private parseTplBlock
                 else
                     1
 
-            Result.Error($"expression nested too deeply (limit {maxDepth}, less on small stacks)", col)
+            Result.Error(
+                (teachF Codes.budget $"expression nested too deeply (limit {maxDepth}, less on small stacks)"),
+                col
+            )
         else
             parseTplBlockBody lines start fin indent
     finally
@@ -4236,7 +4461,12 @@ and private parseTplBlockBody
                                         | Some _ -> compact ()
                                         | None ->
                                             if hasNested then
-                                                Result.Error("a scalar sequence item cannot have a nested block", col)
+                                                Result.Error(
+                                                    (teach
+                                                        Codes.yamlDistrict
+                                                        "a scalar sequence item cannot have a nested block"),
+                                                    col
+                                                )
                                             else
                                                 tplValueSlot inlineCol inlinePart |> Result.map YtItem
 
@@ -4247,7 +4477,9 @@ and private parseTplBlockBody
                                 match itemR with
                                 | Result.Ok(YtItem(YtScalar("", false, _))) ->
                                     Result.Error(
-                                        "a tombstone item removes what matches the content after it — write `- $- <value>` (or `- $- key: value` under by=)",
+                                        (teach
+                                            Codes.yamlDistrict
+                                            "a tombstone item removes what matches the content after it — write `- $- <value>` (or `- $- key: value` under by=)"),
                                         col
                                     )
                                 | Result.Ok(YtItem t) -> Result.Ok(YtDropItem(t, spanAt col))
@@ -4360,7 +4592,13 @@ and private parseTplBlockBody
                             | UFor(b, src, body) ->
                                 match body with
                                 | YtMap(entries, _) -> Result.Ok(YtForEntries(b, src, entries) :: es)
-                                | _ -> Result.Error("a for under a mapping must yield 'key: value' entries", firstCol)
+                                | _ ->
+                                    Result.Error(
+                                        (teach
+                                            Codes.yamlDistrict
+                                            "a for under a mapping must yield 'key: value' entries"),
+                                        firstCol
+                                    )
                             | UItem _ -> Result.Error("unreachable: mixed block", firstCol)))
                     (Result.Ok [])
                 |> Result.map (fun es -> YtMap(List.rev es, spanAt firstCol))
@@ -4600,7 +4838,9 @@ let private heredocMarkerTeach: Parser<Expr, unit> =
     >>= fun at ->
         failFatallyAt
             at
-            "a text block marker '<<<' must end its line — nothing may follow it, not even trailing spaces or tabs; the block is the indented lines below"
+            (teach
+                Codes.formPosition
+                "a text block marker '<<<' must end its line — nothing may follow it, not even trailing spaces or tabs; the block is the indented lines below")
 
 // after a `yaml` word: the rest of an assembler-armed marker line ends
 // in a blank [D:yaml-marker-blanks] — the district's first content line
@@ -4628,7 +4868,9 @@ let private yamlMarkerTeach: Parser<Expr, unit> =
     >>= fun at ->
         failFatallyAt
             at
-            "a yaml block marker must end its line — nothing may follow it, not even trailing spaces or tabs; the block is the indented lines below"
+            (teach
+                Codes.formPosition
+                "a yaml block marker must end its line — nothing may follow it, not even trailing spaces or tabs; the block is the indented lines below")
 
 opp.TermParser <-
     choice [
@@ -4723,11 +4965,16 @@ let private seqSep = (str_ws ";" <|> str_ws sibSepStr) <?> "';'"
 let foreignKeywordWords = [ "while"; "return"; "try"; "def" ]
 
 let private foreignKeywordTeachings = [
-    "while", "'while' is not a weir word — a bounded loop is 'retry'/'poll'; iterate a seq with 'for x in xs do'"
-    "return", "'return' is not a weir word — a function's last expression is its value"
+    "while",
+    (teach
+        Codes.foreignForm
+        "'while' is not a weir word — a bounded loop is 'retry'/'poll'; iterate a seq with 'for x in xs do'")
+    "return", (teach Codes.foreignForm "'return' is not a weir word — a function's last expression is its value")
     "try",
-    "'try' goes after a pipeline, not before a block — `<expr> |> try` gives an Option (None if it failed), `<expr> |> try result` a Result; for a failing command, `<command> | complete`; for cleanup that always runs, `within … always`"
-    "def", "'def' is not a weir word — define with 'let f x = ...'"
+    (teach
+        Codes.formPosition
+        "'try' goes after a pipeline, not before a block — `<expr> |> try` gives an Option (None if it failed), `<expr> |> try result` a Result; for a failing command, `<command> | complete`; for cleanup that always runs, `within … always`")
+    "def", (teach Codes.foreignForm "'def' is not a weir word — define with 'let f x = ...'")
 ]
 
 // `def` is not reserved [D:def-shape]: `let def = 1` and `x.def` are
@@ -4851,7 +5098,7 @@ let private armSeq (all: Choice<Expr, Expr> list) : Parser<Expr, unit> =
             | Result.Error sp -> Some sp
             | _ -> None)
     with
-    | Some sp -> failFatallyAtCol sp.Start.Col exitCodeDiscardMsg
+    | Some sp -> failFatallyAtCol sp.Start.Col (teach Codes.discard exitCodeDiscardMsg)
     | None ->
         preturn (
             foldSeqExpr (
@@ -5020,15 +5267,21 @@ let private notGluedPiece: Parser<unit, unit> =
                  anyChar
                  >>. failFatallyAt
                          at
-                         $"argv words do not concatenate — a shell would expand the '$' inside these quotes, and weir passes it as written: quote the whole word for that text ({word}), or interpolate a binding (`$\"--flag={{x}}\"`)"
+                         (teachF
+                             Codes.commandArgument
+                             $"argv words do not concatenate — a shell would expand the '$' inside these quotes, and weir passes it as written: quote the whole word for that text ({word}), or interpolate a binding (`$\"--flag={{x}}\"`)")
              | Some word ->
                  anyChar
-                 >>. failFatallyAt at $"argv words do not concatenate — quote the whole word: {word}"
+                 >>. failFatallyAt
+                         at
+                         (teachF Codes.commandArgument $"argv words do not concatenate — quote the whole word: {word}")
              | None ->
                  anyChar
                  >>. failFatallyAt
                          at
-                         "argv words do not concatenate — the glued piece would be its own argument; build one word (`$\"{root}/*\"`, or `Path.under dir name` for a path) or quote the whole word")
+                         (teach
+                             Codes.commandArgument
+                             "argv words do not concatenate — the glued piece would be its own argument; build one word (`$\"{root}/*\"`, or `Path.under dir name` for a path) or quote the whole word"))
     <|> preturn ()
 
 let private spliceVar =
@@ -5042,9 +5295,13 @@ let private spliceVar =
          >>= fun isPath ->
              notMidWord (
                  if isPath then
-                     "a splice cannot join a path under construction — spell it as one interpolated arg (`$\"dir/{x}\"`), or `Path.under dir name` for a filesystem path; a space (`dir/ $x`) would pass two arguments, not one path"
+                     (teach
+                         Codes.commandArgument
+                         "a splice cannot join a path under construction — spell it as one interpolated arg (`$\"dir/{x}\"`), or `Path.under dir name` for a filesystem path; a space (`dir/ $x`) would pass two arguments, not one path")
                  else
-                     "a splice cannot join a word under construction — spell it with a space (`--flag $x`) or an interpolated arg (`$\"--flag={x}\"`)"
+                     (teach
+                         Codes.commandArgument
+                         "a splice cannot join a word under construction — spell it with a space (`--flag $x`) or an interpolated arg (`$\"--flag={x}\"`)")
              ))
     // bash's `${NAME}` [D:env-sigil]: name the spelling, as the other
     // `$` teaches do
@@ -5060,8 +5317,11 @@ let private spliceVar =
 // words cannot live inside one word under construction.
 let private spliceSplat: Parser<Expr, unit> =
     lookAhead (attempt (pstring "$@" .>> notFollowedBy (pchar '"')))
-    >>. notMidWord
+    >>. notMidWord (
+        teach
+            Codes.commandArgument
             "a splat cannot join a word under construction — map the prefix onto the elements, or pass it as a separate argument"
+    )
     >>. spanned (
         attempt (splicePath (skipString "$@"))
         <|> (pstring "$@"
@@ -5079,8 +5339,11 @@ let private spliceSplat: Parser<Expr, unit> =
 // spawn boundary see an ordinary string argument
 let private spliceJoin: Parser<Expr, unit> =
     lookAhead (pstring "$*")
-    >>. notMidWord
+    >>. notMidWord (
+        teach
+            Codes.commandArgument
             "a join splice cannot join a word under construction — pass it as its own argument (`--flag $*xs`), or build the word: `$\"--flag={xs |> Str.join \"\\n\"}\"`"
+    )
     >>. spanned (
         (attempt (pstring "$*" >>. spanned rawWord)
          .>>. many (attempt (pchar '.' >>. spanned rawWord))
@@ -5115,7 +5378,9 @@ let private verbatimArgTeach: Parser<Expr, unit> =
         // refusal is a backtrack, and a later route's error would win
         anyChar
         >>. failChain
-                "a verbatim string `@\"…\"` is not an argv word — `@` is meaningful argv text (curl's `@file`). For a literal `@` argument quote the whole word (`\"@my file\"`, `$\"@{path}\"`); for a verbatim string bind it first (`let p = @\"C:\\x\"`) and splice `$p`"
+                (teach
+                    Codes.commandArgument
+                    "a verbatim string `@\"…\"` is not an argv word — `@` is meaningful argv text (curl's `@file`). For a literal `@` argument quote the whole word (`\"@my file\"`, `$\"@{path}\"`); for a verbatim string bind it first (`let p = @\"C:\\x\"`) and splice `$p`")
                 (spanAt at)
 
 let private cmdArgStops (stopAtIn: bool) (stopAtThen: bool) (stopAtElse: bool) =
@@ -5206,7 +5471,9 @@ let private cmdArgStops (stopAtIn: bool) (stopAtThen: bool) (stopAtElse: bool) =
             // failChain: the teaching survives a speculative head probe
             // (the value-headed tail's lookAhead) that would swallow it
             failChain
-                "a text block cannot be a command argument — bind it first (`let body = <<<`, the block below it) and pass the value: `$body`"
+                (teach
+                    Codes.formPosition
+                    "a text block cannot be a command argument — bind it first (`let body = <<<`, the block below it) and pass the value: `$body`")
                 { Start = pos at; End = pos at }
 
     // rawness is a kind, never positional [D:raw-strings]: a triple
@@ -5268,8 +5535,11 @@ let private envValue: Parser<Expr, unit> =
              else
                  Reply(
                      ReplyStatus.FatalError,
-                     messageError
-                         "an environment value is one whole word — text cannot be joined onto a `$` name here. Build it with an interpolated string: `NAME=$\"{$HOME}/bin\" cmd`"
+                     messageError (
+                         teach
+                             Codes.commandArgument
+                             "an environment value is one whole word — text cannot be joined onto a `$` name here. Build it with an interpolated string: `NAME=$\"{$HOME}/bin\" cmd`"
+                     )
                  )))
         |>> fun (n, sp) -> spliceName n sp
         lookAhead (pstring "\"\"\"") >>. tripleLit
@@ -5320,7 +5590,9 @@ let private envPrefixGuard () : Parser<'a, unit> =
             ->
             failFatallyAtCol
                 sp.Start.Col
-                $"'{w}' is a weir name, not a program, and an environment prefix sets a variable for one program — write `{name}=… ^{w}` for the program of that name, or scope weir code with `within env {name}=…` and an indented body"
+                (teachF
+                    Codes.shadowedCommand
+                    $"'{w}' is a weir name, not a program, and an environment prefix sets a variable for one program — write `{name}=… ^{w}` for the program of that name, or scope weir code with `within env {name}=…` and an indented body")
         // a head that resolves was refused for another reason — that
         // route's error is the true one
         | Some(w, _) when
@@ -5331,11 +5603,15 @@ let private envPrefixGuard () : Parser<'a, unit> =
         | Some(w, sp) when not (keywords.Contains w) ->
             failFatallyAtCol
                 sp.Start.Col
-                $"command not found: {quoteData w} (after the environment prefix {quoteData name}=…) — `NAME=value cmd` sets a variable for that one command"
+                (teachF
+                    Codes.cmdNotFound
+                    $"command not found: {quoteData w} (after the environment prefix {quoteData name}=…) — `NAME=value cmd` sets a variable for that one command")
         | _ ->
             failFatallyAt
                 at
-                $"'{name}=…' is not an assignment — weir binds values with `let`; `{name}=value cmd` sets an environment variable for that one command"
+                (teachF
+                    Codes.foreignForm
+                    $"'{name}=…' is not an assignment — weir binds values with `let`; `{name}=value cmd` sets an environment variable for that one command")
 
 // a `\`-escaped command head (`\ls`, bash's alias bypass) teaches weir's
 // `^` [D:argv-backslash] — reached only after the command grammar refused
@@ -5344,7 +5620,9 @@ let private backslashHeadGuard () : Parser<'a, unit> =
     >>= fun at ->
         failFatallyAt
             at
-            "weir has no `\\`-escape for commands — `^name` runs the PATH program, skipping aliases and builtins"
+            (teach
+                Codes.foreignForm
+                "weir has no `\\`-escape for commands — `^name` runs the PATH program, skipping aliases and builtins")
 
 envPrefixStmtGuardRef.Value <- envPrefixGuard () <|> backslashHeadGuard ()
 
@@ -5422,15 +5700,21 @@ let private commandSegment
                 // string list would otherwise resolve to /usr/bin/[. The
                 // external is still reachable by a dynamic head.
                 if forced.IsSome then
-                    failFatally
-                        "'[' cannot begin a command — run `test` (the same program, with no closing `]`), or bind the name and run it: `let bracket = \"[\"` then `^$bracket … \"]\"`"
+                    failFatally (
+                        teach
+                            Codes.foreignForm
+                            "'[' cannot begin a command — run `test` (the same program, with no closing `]`), or bind the name and run it: `let bracket = \"[\"` then `^$bracket … \"]\"`"
+                    )
                 else
                     // [D:value-headed-pipe] this fail is discarded at statement
                     // level (the expression grammar takes the list); it only
                     // surfaces in command-only contexts — a district or sigil
                     // interior — where it should teach the value-headed spelling
-                    fail
-                        "'[' is command mode here (a district or sigil interior takes command lines); feed a value into a command with a value-headed pipeline bound outside the block — `let out = xs | prog`"
+                    fail (
+                        teach
+                            Codes.commandArgument
+                            "'[' is command mode here (a district or sigil interior takes command lines); feed a value into a command with a value-headed pipeline bound outside the block — `let out = xs | prog`"
+                    )
             elif w.StartsWith "~/" then
                 // a typed home path heads a command too [D:tilde], expanded
                 // at run like an argv word; existence is check's warning,
@@ -5441,7 +5725,9 @@ let private commandSegment
                 if r.IsExternal w then
                     preturn (ExternalHead, w, span)
                 else
-                    failFatally $"command not found: {quoteData w}{didYouMean w (r.ExternalNames())}"
+                    failFatally (
+                        teachF Codes.cmdNotFound $"command not found: {quoteData w}{didYouMean w (r.ExternalNames())}"
+                    )
             elif isIdentLike w && (aliasHeadOf r w).IsSome then
                 // the alias table is consulted before builtins and PATH, so
                 // an alias shadowing a real name (`#alias ls = ls --color`)
@@ -5473,15 +5759,22 @@ let private commandSegment
             >>= fun at ->
                 failFatallyAt
                     at
-                    "a splat cannot head a command (N words would be N heads) — a dynamic head takes one program: ^$name"
+                    (teach
+                        Codes.commandArgument
+                        "a splat cannot head a command (N words would be N heads) — a dynamic head takes one program: ^$name")
             getPosition .>> attempt (pstring "^$" .>> followedBy (pchar '"'))
             >>= fun at ->
                 failFatallyAt
                     at
-                    "an interpolated string cannot head a command — bind it first (let tool = $\"…\"), then run ^$tool"
+                    (teach
+                        Codes.commandArgument
+                        "an interpolated string cannot head a command — bind it first (let tool = $\"…\"), then run ^$tool")
             getPosition
             .>> attempt (pstring "^$" .>> notFollowedBy (satisfy (fun c -> isIdentStart c || c = '(')))
-            >>= fun at -> failFatallyAt at "'^$' needs a name or a capture — a dynamic head is ^$name or ^$(…)"
+            >>= fun at ->
+                failFatallyAt
+                    at
+                    (teach Codes.commandArgument "'^$' needs a name or a capture — a dynamic head is ^$name or ^$(…)")
         ]
 
     // consume the trigger, then anchor back [D:anchor-before-read]: a
@@ -5495,9 +5788,13 @@ let private commandSegment
                  failFatallyAt
                      at
                      (if stream.Peek() = '"' then
-                          "no $@\"…\" — the raw interpolated spelling is $\"\"\"…\"\"\" (escapes off, {holes} on)"
+                          (teach
+                              Codes.literal
+                              "no $@\"…\" — the raw interpolated spelling is $\"\"\"…\"\"\" (escapes off, {holes} on)")
                       else
-                          "a splat cannot head a command (N words would be N heads); a command head is one program — a dynamic one is ^$name")
+                          (teach
+                              Codes.commandArgument
+                              "a splat cannot head a command (N words would be N heads); a command head is one program — a dynamic one is ^$name"))
                      stream)
     <|> (attempt (many envAssign .>>. head) .>>. many argP)
     |>> fun ((assigns, (kind, prog, span)), args) ->
@@ -5624,7 +5921,9 @@ let private intoMarker: Parser<Desugar.Seg, unit> =
     >>= fun at ->
         failFatallyAt
             at
-            "'| into' is written with '>' in weir: `cmd > out.txt` replaces the file, `cmd >> out.txt` adds to it"
+            (teach
+                Codes.retired
+                "'| into' is written with '>' in weir: `cmd > out.txt` replaces the file, `cmd >> out.txt` adds to it")
 
 let private exitCodeMarker = reifierMarker "exitCode" Desugar.ExitCodeMarker
 let private execMarker = reifierMarker "exec" Desugar.ExecMarker
@@ -5649,9 +5948,13 @@ let private chainRhsTeach (kw: string) (r: Resolver) : Parser<Expr, unit> =
             // name the weir-code repair and (for a name) the ^ spelling
             let weirFix =
                 if kw = "and" then
-                    "to run weir code when the command succeeds, use `if <command> | succeeds then …`"
+                    (teach
+                        Codes.foreignForm
+                        "to run weir code when the command succeeds, use `if <command> | succeeds then …`")
                 else
-                    "to run weir code when the command fails, use `if not (<command> | succeeds) then …`"
+                    (teach
+                        Codes.foreignForm
+                        "to run weir code when the command fails, use `if not (<command> | succeeds) then …`")
 
             let fix =
                 if keywords.Contains w then
@@ -5662,9 +5965,16 @@ let private chainRhsTeach (kw: string) (r: Resolver) : Parser<Expr, unit> =
             let what = if keywords.Contains w then "keyword" else "name"
 
             failChain
-                $"'{w}' is a weir {what}, not a program — '| {kw}' must be followed by a command; {fix}"
+                (teachF
+                    Codes.formPosition
+                    $"'{w}' is a weir {what}, not a program — '| {kw}' must be followed by a command; {fix}")
                 (spanAt at)
-        | _ -> failChain $"'| {kw}' must be followed by a command, as in `<command> | {kw} <other command>`" (spanAt at)
+        | _ ->
+            failChain
+                (teachF
+                    Codes.formPosition
+                    $"'| {kw}' must be followed by a command, as in `<command> | {kw} <other command>`")
+                (spanAt at)
 
 // the RHS always admits a command-callable builtin head (`mkdir d | and
 // cd d`) [D:cmd-chaining]: after `| and`/`| or` the text is a command
@@ -5729,9 +6039,13 @@ let private reifierStageGuard: Parser<Seg, unit> =
 
             let msg =
                 if name = "into" then
-                    "'| into' is written with '>' in weir: `cmd > out.txt` replaces the file, `cmd >> out.txt` adds to it"
+                    (teach
+                        Codes.retired
+                        "'| into' is written with '>' in weir: `cmd > out.txt` replaces the file, `cmd >> out.txt` adds to it")
                 elif not ends then
-                    $"'{name}' takes nothing after it — it turns the command before it into a value; put arguments on the command, before the '|'"
+                    (teachF
+                        Codes.formPosition
+                        $"'{name}' takes nothing after it — it turns the command before it into a value; put arguments on the command, before the '|'")
                 else
                     reifierHereMsg name
 
@@ -5748,11 +6062,15 @@ let private doublePipeGuard: Parser<Seg, unit> =
     (getPosition .>> followedBy (pstring "|>")
      >>= fun at ->
          failChain
-             "a pipe stage is missing — nothing sits between '|' and '|>'; to hand the command's output on, drop the '|': cmd |> f"
+             (teach
+                 Codes.formPosition
+                 "a pipe stage is missing — nothing sits between '|' and '|>'; to hand the command's output on, drop the '|': cmd |> f")
              (spanAt at))
     <|> teachAt
             (pchar '|')
-            "'||' does not chain commands in weir — write `cmd | or fallback`, or branch on the exit: if cmd | succeeds then ... else ... (a literal '||' argument needs quotes)"
+            (teach
+                Codes.foreignForm
+                "'||' does not chain commands in weir — write `cmd | or fallback`, or branch on the exit: if cmd | succeeds then ... else ... (a literal '||' argument needs quotes)")
 
 // the match-arm boundary [D:match-arm-commands]: inside an arm body a
 // `|` that opens the next arm (`| <pattern> ->` or `| <pattern> when`)
@@ -5887,7 +6205,13 @@ valueHeadedTailImpl <-
                          .>>. (choice (reifierNames |> List.map pstring) .>> reifierWordEnd)
                      )
                  )
-                 >>= fun (at, name) -> failFatallyAt at (captureReifierMsg inner name)
+                 >>= fun (at, name) ->
+                     failFatallyAt
+                         at
+                         (teachBy
+                             Codes.formPosition
+                             "must directly follow a single external command segment"
+                             (captureReifierMsg inner name))
              | _ -> ifail "not a capture head")
             <|> (valueHeadedGate
                  >>. (fun stream ->
@@ -5995,7 +6319,9 @@ tySynRef.Value <-
                 if parts.Length > maxTypeArrows + 1 then
                     failFatallyAt
                         at
-                        $"a function type of {parts.Length - 1} arrows — weir's bound is {maxTypeArrows}; pass a record instead of that many arguments"
+                        (teachF
+                            Codes.typeArity
+                            $"a function type of {parts.Length - 1} arrows — weir's bound is {maxTypeArrows}; pass a record instead of that many arguments")
                 else
                     preturn (List.reduceBack (fun a b -> TFun(a, b)) parts)
     )
@@ -6017,7 +6343,9 @@ let private attrArgLit =
                       (many1Satisfy isDigit
                        <|> failFatallyAt
                                at
-                               "a '-' in an attribute argument must be followed by a number, as in [<Default -1>] — attribute arguments are literals")
+                               (teach
+                                   Codes.attribute
+                                   "a '-' in an attribute argument must be followed by a number, as in [<Default -1>] — attribute arguments are literals"))
                       |>> fun d -> "-" + d)
         .>>. opt (
             attempt (
@@ -6100,7 +6428,9 @@ let private fieldNameDecl: Parser<string, unit> =
             // is a keyword rides the attribute on a declared record
             failFatallyAt
                 at
-                $"'{w}' is a keyword — for a wire key spelled '{w}', name the field and carry the key: [<Wire \"{w}\">] {w}Field: …"
+                (teachF
+                    Codes.reservedName
+                    $"'{w}' is a keyword — for a wire key spelled '{w}', name the field and carry the key: [<Wire \"{w}\">] {w}Field: …")
         else
             preturn w
 
@@ -6131,7 +6461,9 @@ anonShapeRef.Value <-
         >>= fun at ->
             failFatallyAt
                 at
-                "field attributes need a named type — declare `type T = { … }` and use T (an anonymous type takes no attributes)"
+                (teach
+                    Codes.attribute
+                    "field attributes need a named type — declare `type T = { … }` and use T (an anonymous type takes no attributes)")
 
     between
         (attempt (pstring "{|") .>> ws)
@@ -6150,7 +6482,7 @@ let private caseDecl =
               if keywords.Contains w then
                   failFatally (keywordMsg w)
               elif not (Char.IsUpper w[0]) then
-                  failFatally "constructor names must start with an uppercase letter"
+                  failFatally (teach Codes.uppercaseName "constructor names must start with an uppercase letter")
               else
                   rawWord .>> ws >>= fun w -> opt (keyword "of" >>. tySyn) |>> fun ty -> w, ty)
     |>> fun (attrs, (w, ty)) -> w, ty, List.concat attrs
@@ -6169,7 +6501,10 @@ let private typeParams =
             |> List.indexed
             |> List.tryFind (fun (i, (_, n)) -> ps |> List.take i |> List.exists (fun (_, m) -> m = n))
         with
-        | Some(_, (at, n)) -> failFatallyAt at $"duplicate type parameter '{n} — each type parameter is declared once"
+        | Some(_, (at, n)) ->
+            failFatallyAt
+                at
+                (teachF Codes.duplicate $"duplicate type parameter '{n} — each type parameter is declared once")
         | None -> preturn (ps |> List.map snd)
 
 // `validate <binder> = <expr>` [D:validated-types]: a contextual word —
@@ -6205,7 +6540,7 @@ let private typeNameDecl: Parser<string, unit> =
             && not (Char.IsUpper w[0])
             && not (List.contains w [ "int"; "float"; "string"; "bool"; "unit"; "seq"; "list" ])
             ->
-            failFatally "type names must start with an uppercase letter"
+            failFatally (teach Codes.uppercaseName "type names must start with an uppercase letter")
         | _ -> ident
 
 let private typeDecl =
@@ -6346,8 +6681,11 @@ let private topLet (_: Resolver) =
 let private pubLet (r: Resolver) : Parser<Stmt, unit> =
     attempt (declKeyword "pub" .>> followedBy (keyword "let"))
     >>. (topLet r
-         <|> failFatally
-                 "'pub let' exports a member with its implementation — write pub let name (x: <type>) : <type> = …")
+         <|> failFatally (
+             teach
+                 Codes.export
+                 "'pub let' exports a member with its implementation — write pub let name (x: <type>) : <type> = …"
+         ))
 
 // `let <keyword>` [D:anchor-before-read]: a keyword in the binder-name
 // slot is always an error — dominate at the word so its teaching is not
@@ -6415,7 +6753,7 @@ let private upperName (role: string) : Parser<string * Span, unit> =
         if System.Char.IsUpper w[0] then
             preturn (w, sp)
         else
-            fail $"{role} must be uppercase"
+            fail (teachF Codes.uppercaseName $"{role} must be uppercase")
 
 // `module` (name derived from the filename) or `module Name`
 let private moduleDecl: Parser<Stmt, unit> =
@@ -6430,7 +6768,7 @@ let private moduleDecl: Parser<Stmt, unit> =
 let private importDecl: Parser<Stmt, unit> =
     declKeyword "import"
     >>. (spanned (between (pchar '"') (pchar '"') (manyStrings stringChar)) .>> ws
-         <|> failFatally "import takes a literal string path, e.g. import \"./lib/paths.weir\"")
+         <|> failFatally (teach Codes.import "import takes a literal string path, e.g. import \"./lib/paths.weir\""))
     .>>. (opt (keyword "as" >>. upperName "an import alias") .>> eof)
     |>> fun ((path, pathSpan), aliasOpt) -> SImport(path, pathSpan, aliasOpt)
 
@@ -6482,7 +6820,11 @@ let private noExternals = {
 // Structured failure: the position travels as data
 // [D:structured-parse-failure]. Message text is unchanged; Col is
 // Some only for the single-logical-line case the runner translates.
-type ParseFailure = { Message: string; Col: int option }
+type ParseFailure = {
+    Message: string
+    Col: int option
+    Code: string
+}
 
 // Iterative max-depth probe [D:depth-guard] — the checker/evaluator
 // walk the tree recursively, so a spine past the ceiling would overflow
@@ -6624,7 +6966,9 @@ let private pipeToCommand (r: Resolver) (root: Expr) : (Span * string option) op
             let teach =
                 r.BareHome n
                 |> Option.map (fun home ->
-                    $"'{n}' is a bare module member — spell it '{home}.{n}' (bare names live in the REPL session)")
+                    (teachF
+                        Codes.moduleQualified
+                        $"'{n}' is a bare module member — spell it '{home}.{n}' (bare names live in the REPL session)"))
 
             Some(e.Span, teach)
         | EApp(f, _) -> cmdHead bound f
@@ -6758,19 +7102,32 @@ let private dumpTeach (r: Resolver) (input: string) (idx: int) (msg: string) : s
             with :? System.Text.RegularExpressions.RegexMatchTimeoutException ->
                 false)
     then
-        Some "a for header ends with 'do' — `for x in xs do`, then the body indented below"
+        Some(teach Codes.loopForm "a for header ends with 'do' — `for x in xs do`, then the body indented below")
     // `x :: xs` builds nothing: the same glyph takes a sequence apart in a
     // pattern, which is where a reader meets it first
     elif rest.StartsWith "::" then
-        Some
-            "'::' takes a sequence apart in a pattern (`| x :: rest ->`); to put an element in front of one, write `Seq.append [x] xs`"
+        Some(
+            teach
+                Codes.foreignForm
+                "'::' takes a sequence apart in a pattern (`| x :: rest ->`); to put an element in front of one, write `Seq.append [x] xs`"
+        )
     elif System.Text.RegularExpressions.Regex.IsMatch(rest, @"^-\s+-") then
-        Some "a prefix '-' is glued to its operand (-x) — to negate a negative, parenthesize: -(-x)"
+        Some(
+            teach Codes.operator "a prefix '-' is glued to its operand (-x) — to negate a negative, parenthesize: -(-x)"
+        )
     elif rest.StartsWith "-" && beforeT.EndsWith "-" then
         if before.EndsWith "-" then
-            Some "'--' is not an operator (weir has no decrement) — to negate a negative, parenthesize: -(-x)"
+            Some(
+                teach
+                    Codes.foreignForm
+                    "'--' is not an operator (weir has no decrement) — to negate a negative, parenthesize: -(-x)"
+            )
         else
-            Some "a prefix '-' is glued to its operand (-x) — to negate a negative, parenthesize: -(-x)"
+            Some(
+                teach
+                    Codes.operator
+                    "a prefix '-' is glued to its operand (-x) — to negate a negative, parenthesize: -(-x)"
+            )
     elif
         (rx @"^\|\s*([A-Za-z]+)(?![A-Za-z0-9_-])" rest
          |> Option.exists (fun w -> List.contains w reifierNames))
@@ -6778,26 +7135,42 @@ let private dumpTeach (r: Resolver) (input: string) (idx: int) (msg: string) : s
         let name = (rx @"^\|\s*([A-Za-z]+)" rest).Value
 
         if name = "exec" then
-            Some
-                "'| exec' hands the process over and never returns, so it can't sit inside an expression — write it as a statement of its own: `<command> | exec`"
+            Some(
+                teach
+                    Codes.formPosition
+                    "'| exec' hands the process over and never returns, so it can't sit inside an expression — write it as a statement of its own: `<command> | exec`"
+            )
         else
-            Some
-                $"'| {name}' ends a command statement, so it can't sit inside an expression — bind it first: `let r = <command> | {name}`, then use r"
+            Some(
+                teachF
+                    Codes.formPosition
+                    $"'| {name}' ends a command statement, so it can't sit inside an expression — bind it first: `let r = <command> | {name}`, then use r"
+            )
     elif (rx @"^(import)(?![A-Za-z0-9_])" rest).IsSome then
-        Some "an import is a top-level statement — put it at column 0, outside any block, before the code that uses it"
+        Some(
+            teach
+                Codes.formPosition
+                "an import is a top-level statement — put it at column 0, outside any block, before the code that uses it"
+        )
     elif
         System.Text.RegularExpressions.Regex.IsMatch(before, @"\$[A-Za-z_]*\($")
         && (rx @"^([A-Za-z_][A-Za-z0-9_]*)" rest |> Option.exists r.IsKnown)
     then
         let w = (rx @"^([A-Za-z_][A-Za-z0-9_]*)" rest).Value
 
-        Some
-            $"'{w}' is a weir name, not a program — $(…) runs a program and captures its output; call {w} as weir code — `({w} …)`, without the `$` — or write $(^{w} …) for a program of that name"
+        Some(
+            teachF
+                Codes.shadowedCommand
+                $"'{w}' is a weir name, not a program — $(…) runs a program and captures its output; call {w} as weir code — `({w} …)`, without the `$` — or write $(^{w} …) for a program of that name"
+        )
     elif rest.StartsWith ")" && beforeT.EndsWith "(" then
-        Some "an empty '()' is not a command argument — quote literal text: \"()\""
+        Some(teach Codes.commandArgument "an empty '()' is not a command argument — quote literal text: \"()\"")
     elif rest.StartsWith ":" && not (rest.StartsWith "::") && parenDepth > 0 then
-        Some
-            "weir has no type annotation inside an expression — it infers the type, so drop the `: <type>`; a `let` annotates its parameters and its result: `let f (y: <type>) : <type> = …`"
+        Some(
+            teach
+                Codes.foreignForm
+                "weir has no type annotation inside an expression — it infers the type, so drop the `: <type>`; a `let` annotates its parameters and its result: `let f (y: <type>) : <type> = …`"
+        )
     elif
         (rest.StartsWith "/" || rest.StartsWith "./" || rest.StartsWith "~/")
         && lastIdent.IsSome
@@ -6810,15 +7183,22 @@ let private dumpTeach (r: Resolver) (input: string) (idx: int) (msg: string) : s
             | Some wp -> wp
             | None -> lastIdent.Value, wordAt rest
 
-        Some
-            $"'{w}' is a weir name here, so {path} is read as weir code — quote the path (\"{path}\"), or run the program: ^{w} {path}"
+        Some(
+            teachF
+                Codes.shadowedCommand
+                $"'{w}' is a weir name here, so {path} is read as weir code — quote the path (\"{path}\"), or run the program: ^{w} {path}"
+        )
     elif (rx @"^\s*(ls|pwd)\s+[-\w./~*]" input).IsSome then
         // a command-name builtin with shell arguments [D:ls-command-teach]:
         // an argument weir cannot read as code (`c++`) fails here, before
         // the checker's own teaching can
         let w = (rx @"^\s*(ls|pwd)\s+[-\w./~*]" input).Value
 
-        Some $"'{w}' is a weir name here, so its arguments are read as weir code — run the program with ^{input.Trim()}"
+        Some(
+            teachF
+                Codes.shadowedCommand
+                $"'{w}' is a weir name here, so its arguments are read as weir code — run the program with ^{input.Trim()}"
+        )
     elif
         lines |> Array.exists (fun l -> l.Trim() = "Expecting: end of input")
         && rest.Trim() <> ""
@@ -6842,7 +7222,12 @@ let private viaGrammar (r: Resolver) (input: string) : Result<Stmt, ParseFailure
     | Failure(_, _, _) when chainTeach.Value.IsSome ->
         let m, sp = chainTeach.Value.Value
 
-        Result.Error { Message = m; Col = colOf sp.Start }
+        // a chain the desugar refuses: a stage where it does not go
+        Result.Error {
+            Message = m
+            Col = colOf sp.Start
+            Code = Codes.formPosition
+        }
     | Failure(_, err, _) when
         (match cmdRouteTeach.Value with
          | Some(_, at) ->
@@ -6855,7 +7240,11 @@ let private viaGrammar (r: Resolver) (input: string) : Result<Stmt, ParseFailure
         ->
         let m, at = cmdRouteTeach.Value.Value
 
-        Result.Error { Message = m; Col = Some(int at + 1) }
+        Result.Error {
+            Message = m
+            Col = Some(int at + 1)
+            Code = taughtCode m
+        }
     | Failure(msg, err, _) ->
         let col =
             if err.Position.Line = 1L then
@@ -6889,7 +7278,11 @@ let private viaGrammar (r: Resolver) (input: string) : Result<Stmt, ParseFailure
                 | _ -> msg
             | None -> msg
 
-        Result.Error { Message = msg; Col = col }
+        Result.Error {
+            Message = msg
+            Col = col
+            Code = taughtCode msg
+        }
 
 /// the fast parser against the grammar on one statement: None when they
 /// agree (tree, and the anonymous shapes each pushed), else the report
@@ -6912,8 +7305,14 @@ let parseOracle (r: Resolver) (input: string) : string option =
                 Result.Error {
                     Message = "unclosed string"
                     Col = None
+                    Code = Codes.literal
                 }
-            | DepthExceeded _ -> Result.Error { Message = "depth"; Col = None }
+            | DepthExceeded _ ->
+                Result.Error {
+                    Message = "depth"
+                    Col = None
+                    Code = Codes.budget
+                }
 
         let slowPushes = Types.drainAnonDefs ()
 
@@ -6996,6 +7395,7 @@ let parseLineFull (r: Resolver) (input: string) : Result<Stmt, ParseFailure> =
                         Message =
                             $"expression nested too deeply (limit {maxDepth}) — a long chain (a + b + …, x |> f |> …) nests one level per operator; bind intermediates with let, or fold a list (Seq.sum, Seq.fold)"
                         Col = colOf span.Start
+                        Code = Codes.budget
                     }
                 // only a statement long enough to hold such a run is walked
                 | None when
@@ -7019,6 +7419,7 @@ let parseLineFull (r: Resolver) (input: string) : Result<Stmt, ParseFailure> =
                         Message =
                             $"a block runs more than {maxBlockRun} statements one after another — split it into functions"
                         Col = colOf span.Start
+                        Code = Codes.budget
                     }
                 | None ->
                     match s |> stmtExprs |> List.tryPick (pipeToCommand r) with
@@ -7026,6 +7427,10 @@ let parseLineFull (r: Resolver) (input: string) : Result<Stmt, ParseFailure> =
                         Result.Error {
                             Message = teach |> Option.defaultValue "'|>' applies functions; feed a program with '|'"
                             Col = colOf span.Start
+                            Code =
+                                match teach with
+                                | Some said -> taughtCode said
+                                | None -> Codes.notAFunction
                         }
                     | None -> Result.Ok s
             | Result.Error e -> Result.Error e
@@ -7035,11 +7440,13 @@ let parseLineFull (r: Resolver) (input: string) : Result<Stmt, ParseFailure> =
                 Message =
                     $"string literal not closed — the {kind} opened here needs its closing {closer}; strings are single-line (use \\n for a line break)"
                 Col = colOf p
+                Code = Codes.literal
             }
         | DepthExceeded p ->
             Result.Error {
                 Message = $"expression nested too deeply (limit {maxDepth}, less on small stacks)"
                 Col = colOf p
+                Code = Codes.budget
             }
     finally
         ambientResolver.Value <- noExternals

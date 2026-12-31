@@ -191,6 +191,7 @@ and ImportError = {
     File: string option
     Line: int
     Col: int
+    Code: string
     Message: string
 }
 
@@ -444,7 +445,7 @@ let partialEchoLines (st: SigStyle) (p: PartialApp) : string list = [
     + partialClauses (List.truncate p.Applied p.Params) (List.skip p.Applied p.Params) p.LastPiped
 ]
 
-// the partial-application lesson's marker — codeOf reads it back
+// the partial-application lesson's marker
 let partialDiscardMark = " is partially applied — "
 
 /// the statement gate's lesson for a discarded partial application; a
@@ -564,6 +565,7 @@ type StmtDiag = {
     HasCol: bool // false only for col-less parse failures
     Span: Span option // None for parse failures
     Parse: bool // parse error (FParsec text) vs type error (message)
+    Code: string // the rule it reports [D:diagnostic-codes]
     Message: string
     // multi-file [D:modules-v1]: File=Some when PhysLine/PhysCol point
     // into another file (a module's own error site); Note carries an
@@ -575,13 +577,13 @@ type StmtDiag = {
     Related: (int * int * string) list
     // the runner prints warnings even when the discard gate then
     // errors (standing behavior) — they travel with the diag
-    Warnings: (int * int * string) list
+    Warnings: (int * int * string * string) list
 }
 
 type CheckedStatement = {
     Kind: CheckedKind
     Env: TypeEnv // the env AFTER this statement (bindings added)
-    Warnings: (int * int * string) list // physical line, col, message
+    Warnings: (int * int * string * string) list // physical line, col, code, message
     // a `pub let` is its own signature [D:pub-let]: the member it exports
     Export: MemberSig option
 }
@@ -1275,6 +1277,7 @@ let rec private checkStatementCore
             HasCol = true
             Span = Some terr.Span
             Parse = false
+            Code = terr.Code
             Message = terr.Message
             File = None
             Note = None
@@ -1282,9 +1285,10 @@ let rec private checkStatementCore
             Warnings = []
         }
 
-    let typedAt (tag: StmtTag) (span: Span) (msg: string) =
+    let typedAt (code: string) (tag: StmtTag) (span: Span) (msg: string) =
         typed tag {
             Span = span
+            Code = code
             Message = msg
             Origin = None
         }
@@ -1292,7 +1296,7 @@ let rec private checkStatementCore
     let warningsOf te = [
         for w in Check.warnings te do
             let physLine, physCol = translate ll w.Span.Start.Col
-            physLine, physCol, w.Message
+            physLine, physCol, w.Code, w.Message
     ]
 
     // physical translator for the checker's boundary-crossing
@@ -1351,6 +1355,41 @@ let rec private checkStatementCore
                     let joined = String.concat ", " more
                     $" (also missing: {joined})"
 
+            let code, message =
+                (match Map.tryFind prog Builtins.bareAliasHomes with
+                 | Some home ->
+                     Codes.moduleQualified,
+                     $"'{prog}' is a bare module member, not a program — spell it '{home}.{prog}' (bare names live in the REPL session)"
+                 | None ->
+                     // a misspelled reifier after `|` reads as a program [D:reifier-term]
+                     let afterPipe =
+                         let at = min ll.Text.Length (max 0 (span.Start.Col - 1))
+                         ll.Text.Substring(0, at).TrimEnd().EndsWith "|"
+
+                     let reifier =
+                         Ast.reifierNames
+                         |> List.map (fun c -> c, editDistance prog c)
+                         |> List.filter (fun (_, d) -> d <= 2)
+                         |> List.sortBy snd
+                         |> List.tryHead
+
+                     match reifier with
+                     // an exact reifier read as a program: the position
+                     // refuses the chain, not the spelling [D:statement-lets]
+                     | Some(c, 0) when afterPipe ->
+                         Codes.formPosition,
+                         $"'{c}' is a reifier, but this position is an expression — wrap the chain: $(<command> | {c}); bare command lets belong to statement bodies (top level, if/for/match arms, within blocks)"
+                     | Some(c, _) when afterPipe ->
+                         Codes.cmdNotFound,
+                         $"unknown command '{prog}' — not found on PATH. Did you mean the reifier '{c}'? (`<command> | {c}`)"
+                     // a path head [D:path-head-warn]: nothing to install
+                     | _ when Extern.isPathy prog ->
+                         Codes.cmdNotFound,
+                         $"no executable at {prog}{others} — weir resolves command names before running; if the script creates it, name it at run time — `let tool = \"{prog}\"` then `^$tool`"
+                     | _ ->
+                         Codes.cmdNotFound,
+                         $"unknown command '{prog}' — not found on PATH{others}. weir resolves command names before running: install the tool, or, if it only exists when the script runs, name it at run time — `let tool = \"{prog}\"` then `^$tool`")
+
             Some {
                 PhysLine = physLine
                 PhysCol = physCol
@@ -1359,35 +1398,8 @@ let rec private checkStatementCore
                 HasCol = true
                 Span = Some span
                 Parse = true
-                Message =
-                    (match Map.tryFind prog Builtins.bareAliasHomes with
-                     | Some home ->
-                         $"'{prog}' is a bare module member, not a program — spell it '{home}.{prog}' (bare names live in the REPL session)"
-                     | None ->
-                         // a misspelled reifier after `|` reads as a program [D:reifier-term]
-                         let afterPipe =
-                             let at = min ll.Text.Length (max 0 (span.Start.Col - 1))
-                             ll.Text.Substring(0, at).TrimEnd().EndsWith "|"
-
-                         let reifier =
-                             Ast.reifierNames
-                             |> List.map (fun c -> c, editDistance prog c)
-                             |> List.filter (fun (_, d) -> d <= 2)
-                             |> List.sortBy snd
-                             |> List.tryHead
-
-                         match reifier with
-                         // an exact reifier read as a program: the position
-                         // refuses the chain, not the spelling [D:statement-lets]
-                         | Some(c, 0) when afterPipe ->
-                             $"'{c}' is a reifier, but this position is an expression — wrap the chain: $(<command> | {c}); bare command lets belong to statement bodies (top level, if/for/match arms, within blocks)"
-                         | Some(c, _) when afterPipe ->
-                             $"unknown command '{prog}' — not found on PATH. Did you mean the reifier '{c}'? (`<command> | {c}`)"
-                         // a path head [D:path-head-warn]: nothing to install
-                         | _ when Extern.isPathy prog ->
-                             $"no executable at {prog}{others} — weir resolves command names before running; if the script creates it, name it at run time — `let tool = \"{prog}\"` then `^$tool`"
-                         | _ ->
-                             $"unknown command '{prog}' — not found on PATH{others}. weir resolves command names before running: install the tool, or, if it only exists when the script runs, name it at run time — `let tool = \"{prog}\"` then `^$tool`")
+                Code = code
+                Message = message
                 File = None
                 Note = None
                 Related = []
@@ -1459,6 +1471,7 @@ let rec private checkStatementCore
                     HasCol = hasCol
                     Span = None
                     Parse = true
+                    Code = f.Code
                     Message = cleanParseDump ll f.Message
                     File = None
                     Note = None
@@ -1475,6 +1488,7 @@ let rec private checkStatementCore
             | Ok _ when decl.Pub && sigCtx.IsNone ->
                 Error(
                     typedAt
+                        Codes.export
                         StmtTag.Type
                         decl.Span
                         $"'pub' exports a module's type, and this is not a module — write 'type {decl.Name}'"
@@ -1500,6 +1514,7 @@ let rec private checkStatementCore
                 | t :: _ ->
                     Error(
                         typedAt
+                            Codes.privateName
                             StmtTag.Type
                             decl.Span
                             $"'pub type {decl.Name}' holds the private type '{t}' — write 'pub type {t}' too, so an importer can read the whole value"
@@ -1549,7 +1564,7 @@ let rec private checkStatementCore
                 | None ->
                     $"'let {name} : …' binds nothing — a script infers its types: drop the line, or annotate the binding itself (let {name}{head} : {formatTy res} = …)"
 
-            Error(typedAt StmtTag.Let nameSpan msg)
+            Error(typedAt Codes.retired StmtTag.Let nameSpan msg)
         | Ok(SLetPat({ PKind = PWildcard } as pat, _)) when gateExprs ->
             // a bare `_` binder discards anonymously — binding is how
             // weir silences raise-on-nonzero, so the discard gets a name
@@ -1557,6 +1572,7 @@ let rec private checkStatementCore
             // discard family (the REPL and -e keep their echo regime)
             Error(
                 typedAt
+                    Codes.unusedBinding
                     StmtTag.LetPat
                     pat.PSpan
                     "a bare '_' binder discards its value anonymously — name the discard (let _r = …) so the intent survives a grep"
@@ -1572,7 +1588,11 @@ let rec private checkStatementCore
             match exported with
             | Some(n, span) ->
                 Error(
-                    typedAt StmtTag.LetPat span $"'{n}' is already exported above — an exported member is defined once"
+                    typedAt
+                        Codes.duplicate
+                        StmtTag.LetPat
+                        span
+                        $"'{n}' is already exported above — an exported member is defined once"
                 )
             | None ->
                 // anonymous adapter shapes persist their defs [D:anon-records]
@@ -1613,15 +1633,20 @@ let rec private checkStatementCore
                 if not (Text.RegularExpressions.Regex.IsMatch(ll.Text, @"^\s*pub\s+let\s")) then
                     Ok None
                 else
-                    let pubErr (span: Span) msg = Error(typedAt StmtTag.Let span msg)
+                    let pubErr (code: string) (span: Span) msg =
+                        Error(typedAt code StmtTag.Let span msg)
 
                     match sigCtx with
                     | None ->
                         pubErr
+                            Codes.export
                             nameSpan
                             $"'pub' exports a module's member, and this is not a module — write 'let {name} …'"
                     | Some sc when Set.contains name sc.Signed || Set.contains name sc.Implemented ->
-                        pubErr nameSpan $"'{name}' is already defined above — an exported member is defined once"
+                        pubErr
+                            Codes.duplicate
+                            nameSpan
+                            $"'{name}' is already defined above — an exported member is defined once"
                     | Some _ ->
                         match pubLetSig e with
                         | Error(span, missing) ->
@@ -1631,6 +1656,7 @@ let rec private checkStatementCore
                                 | Error _ -> ""
 
                             pubErr
+                                Codes.export
                                 (defaultArg span nameSpan)
                                 $"'pub let {name}' spells its whole signature, and {missing}{inferred}"
                         | Ok ty ->
@@ -1640,6 +1666,7 @@ let rec private checkStatementCore
                                 let t = privateTypesIn tenv' ty |> List.head
 
                                 pubErr
+                                    Codes.privateName
                                     nameSpan
                                     $"the signature of '{name}' names the private type '{t}' — write 'pub type {t}' to export it, or keep it out of the signature"
                             | Ok(tenv', ty) ->
@@ -1674,7 +1701,7 @@ let rec private checkStatementCore
                     // annotations' (plus the body's constraint residue)
                     let sigErrAt (span: Span) msg =
                         Error {
-                            typedAt StmtTag.Let span msg with
+                            typedAt Codes.typeMismatch StmtTag.Let span msg with
                                 Related = [ sd.Line, sd.Col, $"the signature declares {formatTy sd.Ty}" ]
                         }
 
@@ -1743,6 +1770,7 @@ let rec private checkStatementCore
                         // first's, so the split is refused
                         Error(
                             typedAt
+                                Codes.duplicate
                                 StmtTag.Let
                                 nameSpan
                                 $"'{name}' is already exported above — an exported member is defined once"
@@ -1822,6 +1850,7 @@ let rec private checkStatementCore
                 | TBool ->
                     Error(
                         typedAt
+                            Codes.discard
                             StmtTag.Cmd
                             wholeSpan
                             ("this statement computes a bool and discards it — bind it "
@@ -1831,6 +1860,7 @@ let rec private checkStatementCore
                 | TInt when exitCodeSpine te ->
                     Error(
                         typedAt
+                            Codes.discard
                             StmtTag.Cmd
                             wholeSpan
                             ("this statement computes the exit code and discards it — bind it "
@@ -1841,6 +1871,7 @@ let rec private checkStatementCore
                 | TNamed("Completed", _) ->
                     Error(
                         typedAt
+                            Codes.discard
                             StmtTag.Cmd
                             wholeSpan
                             ("this statement computes a Completed record and discards it — bind it "
@@ -1912,7 +1943,7 @@ let rec private checkStatementCore
                     let msg = msg + dropClause
 
                     Error {
-                        typedAt StmtTag.Expr e.Span msg with
+                        typedAt Codes.discard StmtTag.Expr e.Span msg with
                             Warnings = warningsOf te
                     }
                 | None ->
@@ -1947,6 +1978,7 @@ let rec private checkStatementCore
                     HasCol = true
                     Span = None
                     Parse = false
+                    Code = e.Code
                     Message = e.Message
                     File = Some mf
                     // point at this level's import; the outermost (entry)
@@ -1963,6 +1995,7 @@ let rec private checkStatementCore
                     HasCol = true
                     Span = Some pathSpan
                     Parse = false
+                    Code = e.Code
                     Message = e.Message
                     File = None
                     Note = None
@@ -1975,6 +2008,7 @@ let rec private checkStatementCore
                     File = None
                     Line = 0
                     Col = 0
+                    Code = Codes.import
                     Message = msg
                 }
 
@@ -2122,16 +2156,21 @@ let checkStatement
             // (pure's "…forbids effects, but…" or readonly's
             // "…forbids external mutation, but…") [D:pure-stage2]; a
             // validator is a pure region of its own [D:validated-types]
+            let coded (code: string) (found: (Span * string) option) =
+                found |> Option.map (fun (span, message) -> code, span, message)
+
             let violation =
                 Purity.withTypes st.Env.Types (fun () ->
                     match st.Kind with
-                    | KType _ -> Purity.validatorViolation tenv.PureBindings te
+                    | KType _ -> Purity.validatorViolation tenv.PureBindings te |> coded Codes.effect
                     | _ ->
                         Purity.pureViolation tenv.PlanRefused tenv.PureBindings te
-                        |> Option.orElseWith (fun () -> Purity.execScopeViolation tenv.ExecHelpers te))
+                        |> coded Codes.effect
+                        |> Option.orElseWith (fun () ->
+                            Purity.execScopeViolation tenv.ExecHelpers te |> coded Codes.formPosition))
 
             match violation with
-            | Some(span, message) ->
+            | Some(code, span, message) ->
                 let physLine, physCol = translate ll span.Start.Col
 
                 Error {
@@ -2142,6 +2181,7 @@ let checkStatement
                     HasCol = true
                     Span = Some span
                     Parse = false
+                    Code = code
                     Message = message
                     File = None
                     Note = None

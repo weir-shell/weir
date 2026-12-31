@@ -1509,8 +1509,8 @@ let casingTests =
             let cases = [
                 [ "let Total = 1"; "print (show Total)" ], "lowercase-binding"
                 [ "let f () ="; "    1"; "    print \"x\""; "f ()" ], "non-unit-statement"
-                [ "let xs = [Seq.ofList [1]] |> Seq.sortBy (fun x -> x)"; "print (show xs)" ], "unsortable-key"
-                [ "let render x = show x"; "print (render print)" ], "unrenderable-function"
+                [ "let xs = [Seq.ofList [1]] |> Seq.sortBy (fun x -> x)"; "print (show xs)" ], "not-orderable"
+                [ "let render x = show x"; "print (render print)" ], "not-renderable"
                 [ "print (show (fail \"x\"))" ], "undetermined-type"
                 [
                     "let x = match \"a\" with | Regex @\"(\\d+)-(\\d+)\" a -> a | _ -> \"\""
@@ -1534,6 +1534,127 @@ let casingTests =
                 (firstErrorIn "codes.weir" [ "let Total = 1"; "print (show Total)" ]).Message
                 "(a record field keeps its name: let level = cfg.LOG_LEVEL)"
                 "the casing example"
+        }
+        test "every checker refusal names its rule: one example a code [D:diagnostic-codes]" {
+            let cases = [
+                [ "type A = X | Y"; "type B = X | Z"; "let v = X"; "print $\"{v}\"" ], "ambiguous-name"
+                [ "let c = File.readFrom \"a.log\" 0B"; "print $\"{c.next}\"" ], "argument-order"
+                [ "type T = { [<Tag \"k\">] a: int }"; "print \"x\"" ], "attribute"
+                [ "let d = 5s"; "sleep $d" ], "command-argument"
+                [ "type T = { a: int; a: int }"; "print \"x\"" ], "duplicate"
+                [ "exit 300" ], "exit-code"
+                [ "pub let f (x: int) : int = x"; "print $\"{f 1}\"" ], "export"
+                [ "if 1 != 2 then print \"x\"" ], "foreign-form"
+                [ "let g = Path.glob"; "print \"x\"" ], "glob-pattern"
+                [ "import \"./no-such-module.weir\" as N"; "print \"x\"" ], "import"
+                [ "let s = \"abc\""; "print s[0]" ], "index"
+                [ "let f x = x x"; "print \"x\"" ], "infinite-type"
+                [ "type U = A | B"; "let e = Env.load U"; "print $\"{e}\"" ], "load-shape"
+                [ "repeat"; "    print \"x\"" ], "loop-form"
+                [ "print (show (length \"abc\"))" ], "module-qualified"
+                [ "let x = 1 |> 2"; "print $\"{x}\"" ], "not-a-function"
+                [ "let n = 1"; "print $\"{n.x}\"" ], "not-a-record"
+                [ "let f = fun x -> x + 1"; "print $\"{f == f}\"" ], "not-equatable"
+                [ "let n = match 1 with | \"a\" -> 1 | _ -> 2"; "print $\"{n}\"" ], "pattern"
+                [ "let b = [1] |> Seq.length == 1"; "print $\"{b}\"" ], "precedence"
+                [
+                    "let r = { exitCode = 3; stdout = []; stderr = [] }"
+                    "print (show r.exitCode)"
+                ],
+                "read-only-record"
+                [
+                    "let o = { attempts = 3; interval = 1s; timeout = None }"
+                    "print $\"{o.attempts}\""
+                ],
+                "record-from-defaults"
+                [ "let r = { zz = 1 }"; "print $\"{r.zz}\"" ], "record-shape"
+                [ "let (Some x) = Some 1"; "print $\"{x}\"" ], "refutable-binder"
+                [ "let m = match \"a\" with | Regex @\"(\" a -> a | _ -> \"\""; "print m" ], "regex"
+                [ "type Option = A"; "print \"x\"" ], "reserved-name"
+                [ "[<Tag \"kind\">]"; "type Ev = Up of int | Down"; "print \"x\"" ], "tagged-union"
+                [ "type T = { a: Option<int, int> }"; "print \"x\"" ], "type-arity"
+                [ "print nope" ], "unbound"
+                [ "type T = { [<Shrot \"c\">] a: int }"; "print \"x\"" ], "unknown-attribute"
+                [
+                    "type V = Pull | Push"
+                    "let k = match Pull with | Pul -> 1 | _ -> 0"
+                    "print $\"{k}\""
+                ],
+                "unknown-case"
+                [ "let x = [1] |> to xml"; "print $\"{x}\"" ], "unknown-format"
+                [ "print (show (String.length \"a\"))" ], "unknown-module"
+                [ "let n = match Some 1 with | Some x -> x"; "print $\"{n}\"" ], "non-exhaustive"
+                [ "let n = match 1 with | _ -> 1 | 2 -> 2"; "print $\"{n}\"" ], "unreachable-arm"
+                [ "\"goes nowhere\"" ], "discard"
+                [ "let x = 1"; "print \"x\"" ], "unused-binding"
+                [
+                    "type E = E of string"
+                    "    validate s = if s == \"\" then fail \"empty\""
+                    "let e = E \"x\""
+                    "print $\"{e}\""
+                ],
+                "validated-type"
+                [
+                    "type T = { [<Wire \"k\">] a: int; [<Wire \"k\">] b: int }"
+                    "let x = [\"{}\"] |> from json T"
+                    "print $\"{x}\""
+                ],
+                "wire-identity"
+                [
+                    "type T = { f: int -> int }"
+                    "let x = [\"{}\"] |> from json T"
+                    "print \"x\""
+                ],
+                "wire-type"
+            ]
+
+            for lines, code in cases do
+                Expect.equal (firstErrorIn "codes.weir" lines).Code code (String.concat " / " lines)
+        }
+        test "a parser's teaching names its rule; a plain syntax error is parse [D:diagnostic-codes]" {
+            let cases = [
+                [ "let xs = [1; 2; 3] |> map (fun n -> n * 2)"; "print (show (Seq.length xs))" ], "module-qualified"
+                [ "let n = 0x1F"; "print $\"{n}\"" ], "literal"
+                [ "let d = 1.5s"; "print $\"{d}\"" ], "literal"
+                [ "let f = git status | into \"x.txt\""; "print \"x\"" ], "retired"
+                [ "type t = { a: int }"; "print \"x\"" ], "uppercase-name"
+                [ "while true do"; "    print \"x\"" ], "foreign-form"
+                [ "let y = [1].[0]"; "print \"x\"" ], "foreign-form"
+                [ "let x = try 1"; "print $\"{x}\"" ], "form-position"
+                [ "let w = [1] |> Seq.map fun x -> x"; "print $\"{w}\"" ], "form-position"
+                [ "let r = {| a |}"; "print \"x\"" ], "anonymous-record"
+                [
+                    "type T = { a: int }"
+                    "let x = [\"{}\"] |> from jsonl seq<T>"
+                    "print $\"{x}\""
+                ],
+                "adapter-slot"
+                [ "let x = ("; "print \"x\"" ], "parse"
+            ]
+
+            for lines, code in cases do
+                let d = firstErrorIn "codes.weir" lines
+                Expect.equal d.Code code (String.concat " / " lines)
+                Expect.isTrue d.Parse $"the parser refused it: {lines}"
+
+            Expect.isFalse
+                (firstErrorIn "codes.weir" [ "let n: int = \"s\""; "print (show n)" ]).Parse
+                "a checker error is not the parser's"
+        }
+        test "the registry is the whole vocabulary [D:diagnostic-codes]" {
+            let codes = Weir.Types.Codes.all |> List.map fst
+
+            Expect.equal (List.distinct codes) codes "a code is listed once"
+
+            for code, marks in Weir.Types.Codes.all do
+                Expect.isTrue
+                    (System.Text.RegularExpressions.Regex.IsMatch(code, "^[a-z]+(-[a-z]+)*$"))
+                    $"'{code}' is lower-case words joined by '-'"
+
+                Expect.isNonEmpty marks $"'{code}' says what it marks"
+
+            Expect.isFalse (List.contains "check" codes) "no catch-all: a refusal names its rule"
+            Expect.isFalse (List.contains "warning" codes) "nor a placeholder for warnings"
         }
         test "match patterns untouched: uppercase is still a constructor" {
             expectValue "match Running 1 with | Running n -> n | Stopped -> 0" (VInt 1L)

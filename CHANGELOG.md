@@ -44,6 +44,24 @@
 
 ### Changed
 
+- **Every error `weir check` reports names its rule.** The code in
+  `error [code]:` and in `weir check --json` was `check` for most
+  errors: a type with the wrong number of arguments, a duplicate
+  field, a value that is not a function, an attribute in the wrong
+  place and a few hundred others were told apart only by their
+  wording. Each now has a code of its own, such as `type-arity`,
+  `duplicate`, `not-a-function` and `attribute`, and `check` is gone.
+  [The list](docs/tooling.md#checking) says what each marks, and
+  `weir docs-json` carries it under `codes`. A warning that had the
+  placeholder code `warning` has a real one: `debug-aid` for a `Debug`
+  call left in, `foreign-form` for `&&` and `||` on a command line.
+  Two codes are renamed to match `not-equatable`: `unsortable-key` is
+  `not-orderable` and `unrenderable-function` is `not-renderable`.
+  The parser's own lessons have codes as well, where they were all
+  `parse`: `'while' is not a weir word` is `foreign-form`, `0x1F` is
+  `literal`, a bare `map` in a file is `module-qualified`. A plain
+  syntax error is still `parse`. The codes are now set where each
+  error is raised, so rewording a message no longer changes its code.
 - **`Float.near` takes the tolerance first**: `Float.near 1e-9 a b`,
   so a value pipes in (`x |> Float.near 1e-9 y`). It was
   `Float.near a b eps`.
