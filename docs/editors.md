@@ -93,8 +93,11 @@ across the workspace:
 The workspace is every `*.weir` file under the folders the editor
 opened (the file's own directory when it opened none). Directories
 whose name starts with a dot are skipped, so vendored modules under
-`.weir/` are not searched. Files are read as they are when you ask,
-open buffers first, so nothing has to be saved or re-indexed.
+`.weir/` are not searched. A symbolic link does not widen it: a linked
+directory is not entered, and a linked file counts only when what it
+points at is inside those folders. The search stops at 5,000 files or
+32 directories deep. Files are read as they are when you ask, open
+buffers first, so nothing has to be saved or re-indexed.
 
 Comments and strings are never included. A row-typed access (`let
 label r = r.id`) belongs to no named field, so it isn't listed.
@@ -461,8 +464,10 @@ diagnostic on the command line.
 ## Scope
 
 The server reads the text your editor sends, plus the files those
-documents reach through `import` or `#sig`. A file that is open in the
-editor is read from its buffer, any other from disk. The server reads
-nothing else, and it never runs anything. When you jump to a
+documents reach through `import` or `#sig`, and, to answer references,
+rename and workspace symbols, the `*.weir` files of
+[the workspace](#find-references-and-highlight). A file that is open
+in the editor is read from its buffer, any other from disk. The server
+reads nothing else, and it never runs anything. When you jump to a
 definition in another file, it's your editor that opens the file, not
 the server. [SECURITY.md](../SECURITY.md) has the full statement.

@@ -168,6 +168,15 @@
 
 ### Fixed
 
+- **The editor's workspace stops at its folders.** References, rename
+  and workspace symbols read every `*.weir` file under the folders the
+  editor opened, and followed a symbolic link out of them. A linked
+  directory is no longer entered, and a linked file counts only when
+  it points inside the folders, so a folder that links to itself no
+  longer keeps the server busy for good. SECURITY.md and the editor
+  guide now say that the server reads these files; they said it read
+  only what the open documents name.
+
 - **A script that imports thousands of modules checks in time that
   grows with their number.** The loader looked through every planned
   module each time one finished; 16,000 small modules took 26 seconds

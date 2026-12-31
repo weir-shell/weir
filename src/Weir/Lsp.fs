@@ -2825,22 +2825,13 @@ let private isVendored (path: string) : bool =
 
 // every *.weir under the roots; dot-directories are skipped (`.weir/`,
 // `.git/`), and a tree past the bound is cut, never walked to exhaustion
-// With no folder opened, the asking file's own directory is the workspace
+// With no folder opened, the asking file's own directory is the workspace.
+// The workspace is what is IN the folders [D:lsp-workspace-bound]: a
+// linked directory is not entered, and a linked file is read only where
+// its target is under a root
 let private workspaceFiles (near: string) : string list =
     let found = ResizeArray<string>()
     let seen = Collections.Generic.HashSet<string>()
-
-    let rec walk (dir: string) (depth: int) =
-        if depth < 32 && found.Count < 5000 && seen.Add dir then
-            try
-                for f in IO.Directory.EnumerateFiles(dir, "*.weir") do
-                    found.Add f
-
-                for d in IO.Directory.EnumerateDirectories dir do
-                    if not ((IO.Path.GetFileName d).StartsWith ".") then
-                        walk d (depth + 1)
-            with _ ->
-                ()
 
     let roots =
         match workspaceRoots.Value with
@@ -2850,6 +2841,28 @@ let private workspaceFiles (near: string) : string list =
             | d -> d
           ]
         | roots -> roots
+
+    let realRoots =
+        roots |> List.map (Contracts.realPath >> IO.Path.TrimEndingDirectorySeparator)
+
+    let inside (path: string) =
+        let real = Contracts.realPath path
+
+        realRoots
+        |> List.exists (fun r -> real.StartsWith(r + string IO.Path.DirectorySeparatorChar, StringComparison.Ordinal))
+
+    let rec walk (dir: string) (depth: int) =
+        if depth < 32 && found.Count < 5000 && seen.Add dir then
+            try
+                for f in IO.DirectoryInfo(dir).EnumerateFiles "*.weir" do
+                    if found.Count < 5000 && (isNull f.LinkTarget || inside f.FullName) then
+                        found.Add f.FullName
+
+                for d in IO.DirectoryInfo(dir).EnumerateDirectories() do
+                    if not (d.Name.StartsWith ".") && isNull d.LinkTarget then
+                        walk d.FullName (depth + 1)
+            with _ ->
+                ()
 
     for r in roots do
         walk r 0

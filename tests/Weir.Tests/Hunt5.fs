@@ -210,6 +210,66 @@ let hunt5Tests =
                     Weir.Lsp.setWorkspaceRoots [])
         }
 
+        test "the workspace is what is in the folders: a link out of them is not followed [D:lsp-workspace-bound]" {
+            withTempDir "weir-lspbound" (fun td ->
+                let write (rel: string) (lines: string list) =
+                    let p = Path.Combine(td, rel)
+                    Directory.CreateDirectory(Path.GetDirectoryName p) |> ignore
+                    File.WriteAllLines(p, lines)
+
+                let ws = Path.Combine(td, "ws")
+                write "ws/inside.weir" [ "let insideName = 1"; "print (show insideName)" ]
+                write "ws/real/shared.weir" [ "let sharedName = 1"; "print (show sharedName)" ]
+                write "out/secret.weir" [ "let outsideName = 1"; "print (show outsideName)" ]
+                write "out/alone.weir" [ "let aloneName = 1"; "print (show aloneName)" ]
+
+                // a platform that refuses the links has nothing to follow
+                let linked =
+                    try
+                        Directory.CreateSymbolicLink(Path.Combine(ws, "tree"), Path.Combine(td, "out"))
+                        |> ignore
+
+                        Directory.CreateSymbolicLink(Path.Combine(ws, "again"), Path.Combine(ws, "real"))
+                        |> ignore
+
+                        File.CreateSymbolicLink(Path.Combine(ws, "file.weir"), Path.Combine(td, "out", "alone.weir"))
+                        |> ignore
+
+                        File.CreateSymbolicLink(Path.Combine(ws, "near.weir"), Path.Combine(ws, "real", "shared.weir"))
+                        |> ignore
+
+                        Directory.CreateSymbolicLink(Path.Combine(td, "wslink"), ws) |> ignore
+
+                        // a folder that links to itself twice is 2^32 spellings of
+                        // one directory to a walk that follows links
+                        Directory.CreateSymbolicLink(Path.Combine(ws, "self1"), ws) |> ignore
+                        Directory.CreateSymbolicLink(Path.Combine(ws, "self2"), ws) |> ignore
+                        true
+                    with _ ->
+                        false
+
+                if linked then
+                    try
+                        for root in [ ws; Path.Combine(td, "wslink") ] do
+                            Weir.Lsp.setWorkspaceRoots [ root ]
+
+                            let named (q: string) =
+                                Weir.Lsp.workspaceSymbolsFor q
+                                |> List.map (fun (f, _, sy) ->
+                                    Path.GetRelativePath(root, f).Replace('\\', '/'), sy.Name)
+
+                            Expect.equal (named "insideName") [ "inside.weir", "insideName" ] "a file of the folder"
+                            Expect.isEmpty (named "outsideName") "a linked directory is not entered"
+                            Expect.isEmpty (named "aloneName") "nor a linked file read whose target is elsewhere"
+
+                            Expect.equal
+                                (named "sharedName")
+                                [ "near.weir", "sharedName"; "real/shared.weir", "sharedName" ]
+                                "a link between two files of the folder counts, and the linked directory adds nothing"
+                    finally
+                        Weir.Lsp.setWorkspaceRoots [])
+        }
+
         test "references and rename follow a module's names into the files that import it [D:lsp-workspace]" {
             withTempDir "weir-lspws" (fun td ->
                 let write (name: string) (lines: string list) =
