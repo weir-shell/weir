@@ -517,21 +517,22 @@ let unknownTypeMsg (env: TypeEnv) (n: string) : string =
         $"unknown type '{n}' — no import is named '{m}'{didYouMean m (Map.keys env.ModuleTypes)}"
     | _ ->
         // the types weir spells itself are candidates too, and a name that
-        // differs only in case is that name: Bool is bool, not Poll
-        let known =
-            Seq.append builtinTypeSpellings (Map.keys env.Types)
-            |> Seq.distinct
-            |> List.ofSeq
+        // differs only in case is that name: Bool is bool, not Poll. The
+        // pool is read in place, under the analysis's budget [D:hint-bounds]
+        let known = Seq.append builtinTypeSpellings (Map.keys env.Types)
 
-        match
-            known
-            |> List.tryFind (fun k -> System.String.Equals(k, n, System.StringComparison.OrdinalIgnoreCase))
-        with
-        | Some k -> $"unknown type '{n}'. Did you mean '{quoteData k}'?"
-        // the two type names that took a prefix [D:surface-0-1]
-        | None when n = "Auth" -> "unknown type 'Auth' — the type of a request's auth is 'HttpAuth'"
-        | None when n = "Op" -> "unknown type 'Op' — the type of a plan's operations is 'PlanOp'"
-        | None -> $"unknown type '{n}'{didYouMean n known}"
+        if not (HintBudget.spend 1000) then
+            $"unknown type '{n}'"
+        else
+            match
+                known
+                |> Seq.tryFind (fun k -> System.String.Equals(k, n, System.StringComparison.OrdinalIgnoreCase))
+            with
+            | Some k -> $"unknown type '{n}'. Did you mean '{quoteData k}'?"
+            // the two type names that took a prefix [D:surface-0-1]
+            | None when n = "Auth" -> "unknown type 'Auth' — the type of a request's auth is 'HttpAuth'"
+            | None when n = "Op" -> "unknown type 'Op' — the type of a plan's operations is 'PlanOp'"
+            | None -> $"unknown type '{n}'{didYouMean n known}"
 
 /// a written type with every name resolved to its env key
 /// [D:qualified-type-names]; a name nothing resolves is left as written
@@ -2894,7 +2895,9 @@ let private csvAdmittedSet =
 
 let private csvableRecord (reading: bool) (env: TypeEnv) (span: Span) (def: RecordDef) : Result<unit, TypeError> =
     allOk def.Fields (fun (name, ty) ->
-        let rec cell (t: Ty) =
+        // `seen`: the validated types already entered — one that holds
+        // itself has no cell [D:validated-no-self]
+        let rec cell (seen: Set<string>) (t: Ty) =
             match t with
             | TStr
             | TInt
@@ -2902,13 +2905,15 @@ let private csvableRecord (reading: bool) (env: TypeEnv) (span: Span) (def: Reco
             | TBool
             | TUuid -> Ok()
             | TSecret when reading -> Ok()
+            | TNamed(n, []) when Set.contains n seen ->
+                err Codes.wireType span $"field '{name}': type {n} holds itself, so it has no CSV cell"
             | TNamed(n, []) when
                 (match typeDefFor env n with
                  | Some(Union udef) -> udef.Validated.IsSome
                  | _ -> false)
                 ->
                 (match typeDefFor env n with
-                 | Some(Union { Cases = [ (_, Some pty) ] }) -> cell pty
+                 | Some(Union { Cases = [ (_, Some pty) ] }) -> cell (Set.add n seen) pty
                  | _ -> failwith "unreachable: checkDecl admits validate on one case with a payload")
             | TInstant
             | TDur
@@ -2934,8 +2939,8 @@ let private csvableRecord (reading: bool) (env: TypeEnv) (span: Span) (def: Reco
             | t -> err Codes.wireType span $"field '{name}': type {formatTy t} is not admitted; {csvAdmittedSet}"
 
         match ty with
-        | TNamed("Option", [ inner ]) -> cell inner
-        | t -> cell t)
+        | TNamed("Option", [ inner ]) -> cell Set.empty inner
+        | t -> cell Set.empty t)
 
 // the defs a shape reaches, for the reader [D:recursive-fields]: eval
 // converts nested objects without an env, so the closure rides the
@@ -3355,9 +3360,36 @@ let private pythonNamedGroup (pat: string) : string option =
 
     if m.Success then Some $"(?P<{m.Groups[1].Value}>" else None
 
+// the deepest a class may nest by subtraction (`[a-[b-[c]]]`)
+// [D:regex-class-nesting]: the code-point rewrite recurses per level and
+// compiles each enclosing class again
+let private regexClassNesting = 32
+
+let private subtractionDepth (pat: string) : int =
+    let mutable depth = 0
+    let mutable deepest = 0
+    let mutable i = 0
+
+    while i < pat.Length do
+        match pat[i] with
+        | '\\' -> i <- i + 1
+        | '-' when i + 1 < pat.Length && pat[i + 1] = '[' ->
+            depth <- depth + 1
+            deepest <- max deepest depth
+            i <- i + 1
+        | ']' when depth > 0 -> depth <- depth - 1
+        | _ -> ()
+
+        i <- i + 1
+
+    deepest
+
 let rec compileRegex (pat: string) : Result<System.Text.RegularExpressions.Regex, string> =
     match regexCache.TryGetValue pat with
     | true, rx -> Ok rx
+    | _ when subtractionDepth pat > regexClassNesting ->
+        Error
+            $"the pattern subtracts character classes more than {regexClassNesting} deep ([a-[b-[…]]]) — write the class out"
     | _ ->
         try
             // the engine runs the pattern's code-point form
@@ -3555,8 +3587,15 @@ let private fieldSetKey (names: Set<string>) : string =
 type private TypesIndex
     (
         caseOwners: System.Collections.Generic.Dictionary<string, string list>,
-        recordsByFields: Lazy<System.Collections.Generic.Dictionary<string, (string * RecordDef) list>>
+        recordsByFields: Lazy<System.Collections.Generic.Dictionary<string, (string * RecordDef) list>>,
+        fieldOwners: Lazy<System.Collections.Generic.Dictionary<string, string list>>
     ) =
+    /// the script's own plain records that declare a field, in name order
+    member _.FieldOwners(field: string) : string list =
+        match fieldOwners.Value.TryGetValue field with
+        | true, owners -> owners
+        | _ -> []
+
     member _.CaseOwners(name: string) : string list =
         match caseOwners.TryGetValue name with
         | true, owners -> owners
@@ -3618,7 +3657,26 @@ let private buildTypesIndex (types: Map<string, TypeDef>) : TypesIndex =
 
              byFields)
 
-    TypesIndex(caseOwners, recordsByFields)
+    let fieldOwners =
+        lazy
+            (let byField = System.Collections.Generic.Dictionary<string, string list>()
+
+             Map.foldBack
+                 (fun tn def () ->
+                     match def with
+                     | Record rd when isUserName tn && not (builtinTypeNames.ContainsKey tn) && rd.Params.IsEmpty ->
+                         for f, _ in rd.Fields do
+                             match byField.TryGetValue f with
+                             | true, (owner :: _) when owner = tn -> ()
+                             | true, owners -> byField[f] <- tn :: owners
+                             | _ -> byField[f] <- [ tn ]
+                     | _ -> ())
+                 types
+                 ()
+
+             byField)
+
+    TypesIndex(caseOwners, recordsByFields, fieldOwners)
 
 let private typesIndexBuilder =
     System.Runtime.CompilerServices.ConditionalWeakTable<Map<string, TypeDef>, TypesIndex>.CreateValueCallback
@@ -3632,29 +3690,23 @@ let private typesIndex (env: TypeEnv) : TypesIndex =
 // of the record is bound — `args.mode`). The prelude's records are not
 // the script's vocabulary, so they never answer.
 let fieldHint (env: TypeEnv) (name: string) : (string * bool) option =
-    let owners =
-        env.Types
-        |> Map.toList
-        |> List.choose (fun (n, d) ->
-            match d with
-            | Record rd when
-                isUserName n
-                && not (builtinTypeNames.ContainsKey n)
-                && rd.Params.IsEmpty
-                && rd.Fields |> List.exists (fun (f, _) -> f = name)
-                ->
-                Some n
-            | _ -> None)
+    // asked of the index, once per type table [D:hint-bounds] — an unbound
+    // name used to walk every declared type
+    let owners = (typesIndex env).FieldOwners name
 
+    // a walk of the bindings, charged to the analysis's budget
     let boundOf (owner: string) =
-        env.Values
-        |> Map.toList
-        |> List.tryPick (fun (v, sch) ->
-            match sch.Ty with
-            | TNamed(n, []) when n = owner && isUserName v && not (v.Contains '.') -> Some v
-            | _ -> None)
+        if not (HintBudget.spend 1000) then
+            None
+        else
+            env.Values
+            |> Map.tryPick (fun v sch ->
+                match sch.Ty with
+                | TNamed(n, []) when n = owner && isUserName v && not (v.Contains '.') -> Some v
+                | _ -> None)
 
     owners
+    |> List.truncate 8
     |> List.tryPick (fun o -> boundOf o |> Option.map (fun v -> o, v))
     |> Option.map (fun (owner, v) -> $"did you mean '{v}.{name}'? ('{name}' is a field of '{owner}')", true)
     |> Option.orElseWith (fun () ->
@@ -4982,7 +5034,11 @@ let rec private validatedChain (env: TypeEnv) (ty: Ty) (ids: string list) (last:
     match ty with
     | TNamed(n, []) ->
         match typeDefFor env n with
-        | Some(Union({ Cases = [ (_, Some p) ] } as u)) when u.Validated.IsSome ->
+        // a validator met twice is a type that holds itself: the chain
+        // ends there [D:validated-no-self]
+        | Some(Union({ Cases = [ (_, Some p) ] } as u)) when
+            u.Validated.IsSome && not (List.contains u.Validated.Value ids)
+            ->
             validatedChain env p (u.Validated.Value :: ids) n
         | _ -> ty, List.rev ids, last
     | _ -> ty, List.rev ids, last
@@ -11712,8 +11768,26 @@ let mutable private validatorSeq = 0
 
 // where `validate` cannot go [D:validated-types]: one case, with a
 // payload, monomorphic, untagged — None when the union may declare it
-let private validateRefusal (decl: Decl) (cases: (string * Ty option * AttrSpec list) list) : string option =
+let private validateRefusal
+    (env: TypeEnv)
+    (decl: Decl)
+    (cases: (string * Ty option * AttrSpec list) list)
+    : string option =
+    // the payload is this type, directly or through the validated types
+    // it wraps [D:validated-no-self]
+    let rec holdsItself (seen: Set<string>) (ty: Ty) =
+        match ty with
+        | TNamed(n, []) when n = decl.Name -> true
+        | TNamed(n, []) when not (Set.contains n seen) ->
+            match typeDefFor env n with
+            | Some(Union({ Cases = [ (_, Some p) ] } as u)) when u.Validated.IsSome -> holdsItself (Set.add n seen) p
+            | _ -> false
+        | _ -> false
+
     match cases with
+    | [ (c, Some pty, _) ] when holdsItself Set.empty pty ->
+        Some
+            $"a validated type wraps a value of another type — '{decl.Name}' holds itself, so no value of it could ever be built: type {decl.Name} = {c} of string"
     | [ (c, None, _) ] ->
         Some
             $"'validate' checks a payload, and case '{c}' carries none — a validated type wraps a value: type {decl.Name} = {c} of string"
@@ -11824,8 +11898,8 @@ let checkDecl (env: TypeEnv) (decl: Decl) : Result<TypeEnv, TypeError> =
                         Codes.validatedType
                         decl.Validate.Value.Span
                         $"'validate' guards a single-case union (type Email = Email of string), not a record — '{decl.Name}' composes validated values instead: give a field a validated type and the record holds only valid ones"
-                | DUnion cases when decl.Validate.IsSome && validateRefusal decl cases |> Option.isSome ->
-                    err Codes.validatedType decl.Validate.Value.Span (validateRefusal decl cases).Value
+                | DUnion cases when decl.Validate.IsSome && validateRefusal env decl cases |> Option.isSome ->
+                    err Codes.validatedType decl.Validate.Value.Span (validateRefusal env decl cases).Value
                 | DRecord fields ->
                     result {
                         match firstDup (fields |> List.map (fun (n, _, _) -> n)) with

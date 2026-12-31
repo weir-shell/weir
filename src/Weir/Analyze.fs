@@ -309,7 +309,7 @@ let private anchorOf (path: string) (d: Diagnostic) : int * int * int =
         | Some(_, l, c, _) -> l, c, -1
         | None -> d.Line, d.Col, 0
 
-let private analyzeLinesBare
+let private analyzeLinesUnder
     (asInit: bool)
     (path: string)
     (rawLines: string list)
@@ -1097,6 +1097,11 @@ let private analyzeLinesBare
 /// fmt's parse gate, the LSP [D:directive-diagnostic]. An init-marked
 /// file checks as the init it is [D:init-marker]; its directives are
 /// checkInit's to judge
+// one analysis, one budget of suggestion work [D:hint-bounds]: it reports
+// every error of a file, so the suggestions are bounded across them
+let private analyzeLinesBare (asInit: bool) (path: string) (rawLines: string list) =
+    Types.HintBudget.scope (fun () -> analyzeLinesUnder asInit path rawLines)
+
 let analyzeLinesAs (asInit: bool) (path: string) (rawLines: string list) =
     let misuses =
         if asInit || isInitMarked rawLines then

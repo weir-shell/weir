@@ -388,6 +388,8 @@ let internal legacySigFileName (tool: string) : string =
 /// legacy name only where the lock records it [D:sig-probe-bounds]
 let resolveSigFile (scriptDir: string) (decl: SigDecl) : Result<string, string> =
     match decl.Override with
+    | Some p when p.Contains '\000' ->
+        Error $"#sig {quoteData decl.Tool}: the signature's path holds a NUL character — no file's name does"
     | Some p -> Ok(IO.Path.GetFullPath(IO.Path.Combine(scriptDir, p)))
     | None ->
         match Contracts.findWeirDir scriptDir with

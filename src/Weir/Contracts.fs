@@ -154,6 +154,13 @@ let private resolveExistingPrefix (path: string) : Result<string, string> =
 
     result.Value
 
+/// `path` with every link on its way followed, in one walk from the root
+/// [D:lock-link-anywhere]; a path whose links loop is returned as written
+let realPath (path: string) : string =
+    match resolveExistingPrefix path with
+    | Ok real -> real
+    | Error _ -> path
+
 // the vendor root is a directory of its own: were `.weir` a link, the
 // confinement would hold inside whatever it points at (`.git`, say)
 let private linkedDir (dir: string) : bool =

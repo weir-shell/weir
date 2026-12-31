@@ -386,6 +386,86 @@ let fmtSourceTests =
 
                 File.Delete ro)
         }
+        test "one analysis spends a bounded amount on suggestions, and reports every error [D:hint-bounds]" {
+            let n = 3000
+
+            let lines =
+                [ for i in 1..n -> $"let value{i} = {i}" ]
+                @ [ for i in 1..n -> $"print valu{i}" ]
+
+            let diags, _, _, _, _ = Weir.Analyze.analyzeLines "big.weir" lines
+            let errors = diags |> List.filter (fun d -> d.Severity = "error")
+            Expect.equal (List.length errors) n "every unbound name is reported"
+            Expect.stringContains (List.head errors).Message "Did you mean" "the first ones carry their suggestion"
+
+            Expect.isFalse
+                ((List.last errors).Message.Contains "Did you mean")
+                "past the budget an error keeps its message only"
+
+            // the next analysis starts with its own budget, and outside one there is none
+            let again, _, _, _, _ =
+                Weir.Analyze.analyzeLines "small.weir" [ "let value = 1"; "print valu" ]
+
+            Expect.stringContains
+                (again |> List.map _.Message |> String.concat "\n")
+                "Did you mean 'value'"
+                "a fresh budget"
+
+            Expect.equal
+                (Weir.Types.didYouMean "nmae" [ "name" ])
+                ". Did you mean 'name'?"
+                "unbounded outside an analysis"
+        }
+        test "a validated type that holds itself is refused where it is declared [D:validated-no-self]" {
+            for body in
+                [
+                    [ "type Cli = { v: V }"; "let cli = Args.load Cli"; "print $\"{cli}\"" ]
+                    [
+                        "type Row = { v: V }"
+                        "let rows = [\"v\"; \"x\"] |> from csv Row"
+                        "print $\"{rows |> Seq.length}\""
+                    ]
+                    [ "type Cfg = { V: V }"; "let cfg = Env.load Cfg"; "print $\"{cfg}\"" ]
+                ] do
+                let diags, _, _, _, _ =
+                    Weir.Analyze.analyzeLines "v.weir" ([ "type V = V of V"; "    validate s = ()" ] @ body)
+
+                Expect.isTrue
+                    (diags
+                     |> List.exists (fun d -> d.Severity = "error" && d.Line = 2 && d.Message.Contains "holds itself"))
+                    $"the declaration is refused: {diags |> List.map _.Message}"
+        }
+        test "long runs format in one pass [D:single-pass-scans]" {
+            let docs =
+                [ for i in 1..30000 -> $"  /// line {i}" ] @ [ "let x = 1"; "print (show x)" ]
+
+            match Weir.Fmt.formatLines docs with
+            | Ok out ->
+                Expect.equal (List.head out) "/// line 1" "every doc line takes the anchor of the code below"
+                Expect.equal (List.item 29999 out) "/// line 30000" "the last one too"
+            | Error e -> failtest e
+
+            let depth = 1500
+
+            let nested = [
+                "let x = " + String.replicate depth "["
+                String.replicate depth "["
+                "1"
+                String.replicate depth "]"
+                String.replicate depth "]"
+            ]
+
+            match Weir.Fmt.formatLines nested with
+            | Ok out -> Expect.equal (List.length out) 5 "a deep bracket stack is walked once per line"
+            | Error _ -> ()
+
+            // a bracket closed and reopened on one line keeps its place in the layout
+            let src = [ "let f = g (fun x ->"; "    x) (fun y ->"; "    y)"; "print (show f)" ]
+
+            match Weir.Fmt.formatLines src with
+            | Ok out -> Expect.equal out src "unchanged"
+            | Error e -> failtest e
+        }
         test "a misplaced directive refuses fmt with check's message, not a parser dump [D:directive-diagnostic]" {
             match Weir.Fmt.formatSource "t.weir" "print \"a\"\n#sig git\n" with
             | Error e ->

@@ -168,6 +168,37 @@
 
 ### Fixed
 
+- **A regex whose character classes subtract more than 32 deep
+  (`[a-[b-[…]]]`) is refused.** Such a pattern could take minutes to
+  compile or end the process; it is now an ordinary pattern error.
+
+- **`weir fmt` and `weir schema types` no longer slow down on long
+  runs.** A long run of `///` lines, a deeply nested bracket, a `yaml`
+  line with many modifiers and a schema with thousands of `anyOf`
+  notes each took time that grew with the square of their length.
+
+- **An import path or `#sig` path holding a NUL character, and an
+  empty script path, are ordinary errors.** `weir check`, `weir fmt` and
+  the language server answered `internal error` for them.
+
+- **An import path of very many segments, and a declaration with very
+  many `[<…>]` lists, check in time that grows with their length**, not
+  its square.
+
+- **A validated type that holds itself is a check error.** `type V = V
+  of V` with a `validate` block was accepted, and `weir check` then did
+  not return for a record with such a field under `Args.load`,
+  `Env.load` or `from csv`. No value of such a type can be built; the
+  declaration is now refused.
+
+- **`weir check` stays fast on a file with thousands of unknown
+  names.** Each unknown name looked for its "did you mean" over every
+  declared name, so the time grew with the square of the file, and two
+  very long names of similar length could exhaust memory. A suggestion
+  now costs the length of the names, none is looked up for a name over
+  256 characters, and past a budget of suggestion work per file an
+  error keeps its message and loses only the suggestion.
+
 - **A comment after a single-quoted word is always a comment.** On a
   `|` continuation line that held the word `of`, and on a line that
   held `fun `, a quoted word such as `'a b'` was read as a type
