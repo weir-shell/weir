@@ -267,6 +267,75 @@ let lockfileConfinementTests =
 
             Expect.stringContains real "x" "a path of many segments resolves"
         }
+        test "a schema's definitions are walked a bounded way [D:schema-ref-depth]" {
+            // a $ref that reaches itself through its own siblings, checked against a yaml block
+            withTempDir "weir-schema-loop" (fun td ->
+                let schemas = System.IO.Path.Combine(td, ".weir", "schemas")
+                System.IO.Directory.CreateDirectory schemas |> ignore
+
+                let schema =
+                    """{ "$ref": "#/$defs/A", "$defs": { "A": { "$ref": "#/$defs/B", "properties": { "kind": { "type": "string" } } }, "B": { "$ref": "#/$defs/A", "properties": { "n": { "type": "integer" } } } } }"""
+
+                System.IO.File.WriteAllText(System.IO.Path.Combine(schemas, "loop.json"), schema)
+
+                let sha =
+                    System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes schema)
+                    |> System.Convert.ToHexString
+                    |> fun h -> h.ToLowerInvariant()
+
+                System.IO.File.WriteAllText(
+                    System.IO.Path.Combine(td, ".weir", "lock.json"),
+                    $"{{ \"artifacts\": [ {{ \"kind\": \"schema\", \"name\": \"loop\", \"url\": \"https://example.com/loop.json\", \"sha256\": \"{sha}\", \"path\": \"schemas/loop.json\" }} ] }}"
+                )
+
+                let entry = System.IO.Path.Combine(td, "main.weir")
+
+                let diags, _, _, _, _ =
+                    Weir.Analyze.analyzeLines entry [
+                        "let d = yaml schema=loop"
+                        "    kind: Service"
+                        "    n:"
+                        "        - 1"
+                        ""
+                        "d |> to yaml |> print"
+                    ]
+
+                Expect.isFalse (diags |> List.exists (fun d -> d.Code = "internal")) "the walk ends"
+
+                Expect.isTrue
+                    (diags |> List.exists (fun d -> d.Line = 3 || d.Line = 4))
+                    $"both definitions still apply: {diags |> List.map _.Message}")
+
+            // a chain of definitions far deeper than any type
+            let chain = 6000
+
+            let defs =
+                [ for i in 0 .. chain - 1 -> $"\"d{i}\": {{ \"$ref\": \"#/$defs/d{i + 1}\" }}" ]
+                @ [ $"\"d{chain}\": {{ \"type\": \"string\" }}" ]
+                |> String.concat ", "
+
+            let src =
+                $"{{ \"type\": \"object\", \"properties\": {{ \"a\": {{ \"$ref\": \"#/$defs/d0\" }}, \"b\": {{ \"$ref\": \"#/$defs/d{chain - 3}\" }} }}, \"$defs\": {{ {defs} }} }}"
+
+            match Weir.Contracts.parseSchema "t" src with
+            | Error e -> failtest e
+            | Ok doc ->
+                match
+                    Weir.SchemaTypes.moduleText
+                        Weir.Parser.keywords
+                        Set.empty
+                        "t"
+                        None
+                        "0123456789abcdef"
+                        "http://src"
+                        doc
+                with
+                | Ok g ->
+                    Expect.stringContains g.Text "a: Option<DNode>" "the deep chain is drafted opaque"
+                    Expect.stringContains g.Text "more than 256 deep" "and says why"
+                    Expect.stringContains g.Text "b: Option<string>" "a short way to the same end still resolves"
+                | Error e -> failtest e
+        }
         test "a module re-fetch carries the WEIR_TOKEN_<host> credential add sent (H13)" {
             let var = Weir.Contracts.hostTokenVar "modules.example.test"
             let gl = Weir.Contracts.hostTokenVar "gitlab.com"

@@ -112,6 +112,13 @@ let generate
     // into `DNode` [D:json-yaml-field]
     let cyc = "\u0000cycle"
 
+    // a chain of definitions is followed this deep [D:schema-ref-depth]:
+    // each level is a stack frame, and a type reached through hundreds
+    // of definitions is drafted as the opaque `DNode` a cycle gets
+    let deep = "\u0000deep"
+    let refDepthMax = 256
+    let mutable refDepth = 0
+
     // defName -> its JSON kinds, computed once: a diamond of $refs costs
     // its definitions, not 2^depth (`None` marks in-progress, so a
     // re-entrant walk is a cycle and contributes nothing)
@@ -351,7 +358,12 @@ let generate
                     let core = shape (Infer.capitalize (Infer.identStem k)) k thisStem childPath sub
 
                     let core =
-                        if core.Contains cyc then
+                        if core.Contains deep then
+                            reg.AddNote
+                                $"{childPath}: its definitions refer on more than {refDepthMax} deep — drafted DNode (the node holds the subtree whole)"
+
+                            core.Replace(deep, "DNode").Replace(cyc, "DNode")
+                        elif core.Contains cyc then
                             reg.AddNote
                                 $"{childPath}: refers back to its own definition — drafted DNode (a weir record is a finite tree; the node holds the subtree whole)"
 
@@ -423,8 +435,10 @@ let generate
             // the referring field an opaque DNode with a note, never
             // a hang and never a silent guess
             cyc
+        | _ when refDepth >= refDepthMax -> deep
         | _ ->
             memo[key] <- None
+            refDepth <- refDepth + 1
 
             // a def's collision prefix is its second-to-last segment
             // (io.k8s.api.core.v1.EnvVar → V1EnvVar when EnvVar is
@@ -445,7 +459,15 @@ let generate
                 | Some s -> shape (defStem key) key parentSeg key s
                 | None -> "string" // unreachable: parseSchema refuses dangling refs
 
-            memo[key] <- Some t
+            refDepth <- refDepth - 1
+
+            // a type cut short for depth is not this definition's type: a
+            // later, shallower reference resolves it whole
+            if t.Contains deep then
+                memo.Remove key |> ignore
+            else
+                memo[key] <- Some t
+
             t
 
     // the top: a root $ref generates its target under the top name (the
@@ -470,6 +492,9 @@ let generate
         | root -> shape topName schemaName "" "" root
 
     match reg.Decls with
+    | _ when top.Contains deep ->
+        Error
+            $"the schema's top level is reached through more than {refDepthMax} definitions, one referring to the next — there is no record to generate"
     | _ when top.Contains cyc ->
         Error
             "the schema's top level is defined only through itself — a weir record is a finite tree, so there is no record to generate"
