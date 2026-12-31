@@ -910,6 +910,134 @@ let completionTests =
             finally
                 System.IO.Directory.Delete(d, true)
         }
+        test "a name from outside reads back as that name where it lands, or is not offered [D:complete-outside-names]" {
+            skipOnWindows ()
+            let d = tempPath "weir-outside"
+            System.IO.Directory.CreateDirectory d |> ignore
+
+            for name in
+                [
+                    "plain.txt"
+                    "qu\"ote.txt"
+                    "tr\"\"\"\nprint 1"
+                    "br{(print 1)}ce.txt"
+                    "do$(x).txt"
+                    "ti'ck.txt"
+                    "nl\ntouch pwn"
+                    "cr\rtouch pwn"
+                    "ls\u2028touch pwn"
+                ] do
+                System.IO.File.WriteAllText(System.IO.Path.Combine(d, name), "x")
+
+            let dir = d.Replace("\\", "/")
+
+            try
+                let ask (line: string) =
+                    suggest line (Weir.Complete.wordStartAt line line.Length)
+
+                let stems (line: string) =
+                    ask line |> List.map (fun c -> c.Substring(c.LastIndexOf '/' + 1)) |> List.sort
+
+                // a name with a line break has no spelling in any slot
+                for line in
+                    [
+                        "cat " + dir + "/"
+                        "File.read " + dir + "/"
+                        "File.read \"" + dir + "/"
+                        "File.read @\"" + dir + "/"
+                        "let s = \"\"\"" + dir + "/"
+                        "let s = $\"\"\"" + dir + "/"
+                        "echo ' " + dir + "/"
+                        "// see " + dir + "/"
+                    ] do
+                    Expect.isFalse
+                        (ask line |> List.exists (fun c -> not (Weir.Complete.oneLine c)))
+                        $"one line each: {line}"
+
+                    Expect.isFalse (ask line |> List.exists (fun c -> c.Contains "touch pwn")) $"not offered: {line}"
+
+                // a raw string has no escapes: a quote would end it
+                Expect.equal
+                    (stems ("let s = \"\"\"" + dir + "/"))
+                    [ "br{(print 1)}ce.txt"; "do$(x).txt"; "plain.txt"; "ti'ck.txt" ]
+                    "inside \"\"\"…: no name with a quote"
+
+                // a raw interpolated string has no literal brace either
+                Expect.equal
+                    (stems ("let s = $\"\"\"" + dir + "/"))
+                    [ "do$(x).txt"; "plain.txt"; "ti'ck.txt" ]
+                    "inside $\"\"\"…: no name with a quote or a brace"
+
+                // a '…' word is raw: the name as it is, and none with a tick
+                Expect.equal
+                    (stems ("echo ' " + dir + "/"))
+                    [ "br{(print 1)}ce.txt"; "do$(x).txt"; "plain.txt"; "qu\"ote.txt" ]
+                    "inside '…: verbatim, no name with a tick"
+
+                // in a comment or a block's body the word is text: one plain
+                // word, as it is
+                let inText above (line: string) =
+                    let ws = Weir.Complete.wordStartAt line line.Length
+
+                    Weir.Complete.offeredInText above (line.Substring(0, ws)) (suggest line ws)
+                    |> List.map (fun c -> c.Substring(c.LastIndexOf '/' + 1))
+
+                Expect.equal (inText [||] ("// see " + dir + "/")) [ "plain.txt" ] "a comment"
+                Expect.equal (inText [||] ("/// see \"" + dir + "/")) [ "plain.txt" ] "a doc comment, a quote typed"
+                Expect.equal (inText [| "let s = <<<" |] ("    " + dir + "/")) [ "plain.txt" ] "a text block"
+
+                Expect.equal
+                    (inText [| "let p = 1"; "let s = $<<<" |] ("    \"" + dir + "/"))
+                    [ "plain.txt" ]
+                    "an interpolated text block, a quote typed"
+
+                Expect.equal
+                    (inText [| "let s = $$<<<" |] ("    {\"path\": \"" + dir + "/"))
+                    [ "plain.txt" ]
+                    "a splice text block"
+
+                Expect.equal
+                    (inText [| "let d = yaml"; "    data:"; "        x: |" |] ("            " + dir + "/"))
+                    [ "plain.txt" ]
+                    "a yaml block scalar"
+
+                Expect.equal
+                    (inText [| "let d = yaml"; "    data:" |] ("        x: 1 # \"" + dir + "/"))
+                    [ "plain.txt" ]
+                    "a yaml comment"
+
+                // code is not text: the quoted spellings stay
+                Expect.isTrue
+                    (inText [| "let a = 1" |] ("cat " + dir + "/") |> List.length > 1)
+                    "a command line keeps what it can quote"
+
+                // a variable's name is data too
+                System.Environment.SetEnvironmentVariable("WEIRQ\"); touch pwn", "1")
+                System.Environment.SetEnvironmentVariable("WEIRQ_PLAIN", "1")
+
+                Expect.equal
+                    (ask "print (Env.get \"WEIRQ")
+                    [ "WEIRQ\\\"); touch pwn"; "WEIRQ_PLAIN" ]
+                    "inside Env.get \"…: the quote is escaped"
+
+                // PATH takes any file name; a command's head is a program's name
+                for ok in [ "git"; "g++"; "python3.12"; "x86_64-linux-gnu-gcc" ] do
+                    Expect.isTrue (Weir.Complete.plainProgram ok) ok
+
+                for bad in [ ""; "cat|sh -c 'x'"; "a b"; "a\nb"; "a;b"; "a$b"; "a>b"; "A=1"; "a/b"; "[" ] do
+                    Expect.isFalse (Weir.Complete.plainProgram bad) bad
+
+                // schema= takes lowercase letters, digits and '-'
+                for ok in [ "pod"; "k8s-configmap" ] do
+                    Expect.isTrue (Weir.Parser.isSchemaName ok) ok
+
+                for bad in [ ""; "evil\n    a: 1\ntouch pwn"; "evil\rx"; "a b"; "Pod"; "a_b" ] do
+                    Expect.isFalse (Weir.Parser.isSchemaName bad) bad
+            finally
+                System.Environment.SetEnvironmentVariable("WEIRQ\"); touch pwn", null)
+                System.Environment.SetEnvironmentVariable("WEIRQ_PLAIN", null)
+                System.IO.Directory.Delete(d, true)
+        }
         test "command argv completes paths, never fields — and an unbound scrutinee offers NOTHING [D:complete-argv]" {
             let sug (t: string) =
                 // the word under completion runs from after the last
@@ -5029,6 +5157,15 @@ let sigCompleteTests =
                         "    [<Wire \"x y\">] spaced: bool"
                         "    [<Wire \"q\\\"uote\">] quoted: bool"
                         "    [<Wire \"nl\\nprint 1\">] newline: bool"
+                        "    [<Wire \"-x|./x\">] piped: bool"
+                        "    [<Wire \"--a$b\">] spliced: bool"
+                        "    [<Wire \"--a(b)\">] grouped: bool"
+                        "    [<Wire \"--a;b\">] chained: bool"
+                        "    [<Wire \"--a>b\">] redirected: bool"
+                        "    [<Wire \"--a\\\\b\">] escaped: bool"
+                        "    [<Wire \"--a'b\">] ticked: bool"
+                        "    [<Wire \"--a&b\">] backgrounded: bool"
+                        "    [<Wire \"--key=val\">] glued: bool"
                         "}"
                     ]
                 )
@@ -5043,6 +5180,17 @@ let sigCompleteTests =
                          w
                          |> Seq.exists (fun c -> System.Char.IsWhiteSpace c || System.Char.IsControl c || c = '"')))
                     $"no spaced/quoted/control spelling: {offered}"
+
+                // one plain word, or nothing [D:complete-outside-names]
+                let dashes = words si " -"
+                Expect.contains dashes "--key=val" "a glued value is one word"
+
+                Expect.equal
+                    (dashes |> List.filter (fun w -> not (Weir.Complete.bareArgvSafe w)))
+                    []
+                    "no spelling that is more than a word"
+
+                Expect.isFalse (dashes |> List.exists (fun w -> w.Contains '|')) $"no pipe: {dashes}"
                 // a one-character flag name under dashWords
                 at si " -=" |> ignore
                 at si " -= " |> ignore)

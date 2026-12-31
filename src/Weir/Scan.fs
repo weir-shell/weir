@@ -275,6 +275,30 @@ let endsInsideString (s: string) : bool =
     let struct (_, modes) = stringScanFrom [] (fun () _ _ -> ()) () s
     not modes.IsEmpty
 
+/// the literal a text ends in, innermost [D:complete-outside-names]: what
+/// a name put at its end is read as. An interpolation hole is code
+type OpenLiteral =
+    | InCode
+    | InPlain
+    | InSingle
+    | InVerbatim
+    | InTriple
+    | InInterp
+    | InInterpTriple
+
+let openLiteral (s: string) : OpenLiteral =
+    let struct (_, modes) = stringScanFrom [] (fun () _ _ -> ()) () s
+
+    match modes with
+    | []
+    | Hole _ :: _ -> InCode
+    | Plain :: _ -> InPlain
+    | Single :: _ -> InSingle
+    | Verbatim :: _ -> InVerbatim
+    | Triple :: _ -> InTriple
+    | Interp :: _ -> InInterp
+    | InterpTriple :: _ -> InInterpTriple
+
 // endsInsideString over a text fed in chunks, linear in the total
 // [D:one-scanner]: the state after `a` then `b` is the state after
 // `a + b` whenever `b` starts with a newline (no lookahead or lookbehind

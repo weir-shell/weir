@@ -304,6 +304,13 @@ let bareStageBefore (before: string) : bool = before.TrimEnd().EndsWith "|>"
 
 /// text ends at the cursor (both callers truncate — the LSP's `upto`,
 /// the REPL's Substring): the word runs from wordStart to the end
+/// a candidate is one line [D:complete-outside-names]: no literal and no
+/// comment holds a line break, so a name with one (a file's, a variable's)
+/// has no spelling an editor could insert as a name
+let oneLine (s: string) : bool =
+    s
+    |> Seq.forall (fun c -> not (System.Char.IsControl c) && c <> '\u2028' && c <> '\u2029')
+
 // filesystem completion [D:repl-quality] for an explicit path word (has a
 // `/` or leads with `~`): list the directory, keep prefix matches,
 // trailing `/` on directories. A leading `~` completes to the literal home
@@ -346,7 +353,9 @@ let private filesystemComplete (word: string) : string list =
             // the dotfile law, mirrored from Path.glob: a leading `.` must be
             // typed to be offered, so a bare Tab does not bury real entries
             // under .git/.DS_Store
-            name.StartsWith prefix && (prefix.StartsWith "." || not (name.StartsWith ".")))
+            name.StartsWith prefix
+            && (prefix.StartsWith "." || not (name.StartsWith "."))
+            && oneLine name)
         |> Array.map (fun e ->
             // the candidate must extend the typed word — the editor
             // replaces the word with it, so a shape the user never
@@ -369,37 +378,55 @@ let private filesystemComplete (word: string) : string list =
     with _ -> []
 
 // a completed path spelled for where it lands [D:repl-path-quote]. Inside
-// an open literal it is escaped for that literal's kind (`@"` doubles a
-// quote, `$"` doubles a brace, `"""` has no escapes); as a fresh string
+// an open literal it is escaped for that literal's kind; as a fresh string
 // literal it is quoted and escaped; as an argv word it stays bare unless a
 // character would end or split the word, then it becomes a string literal
 // (one argv word, `"my file.txt"`).
-let private escapeFor (opener: string) (s: string) : string =
-    match opener with
-    | "@\"" -> s.Replace("\"", "\"\"")
-    | "\"\"\"" -> s
-    | "$\"" -> s.Replace("\\", "\\\\").Replace("\"", "\\\"").Replace("{", "{{").Replace("}", "}}")
-    | _ -> s.Replace("\\", "\\\\").Replace("\"", "\\\"")
+//
+// A name from outside the script — a file's, a variable's, a map key —
+// is spelled so that it reads back as that name [D:complete-outside-names].
+// `@"` doubles a quote, `$"` also doubles a brace; where the literal has
+// no spelling for a character the name is not offered: a raw `"""` string
+// cannot hold a quote next to its close, a raw interpolated one has no
+// literal brace, a `'…'` word no `'`
+let private inLiteral (kind: Weir.Scan.OpenLiteral) (s: string) : string option =
+    match kind with
+    | Weir.Scan.InVerbatim -> Some(s.Replace("\"", "\"\""))
+    | Weir.Scan.InTriple -> if s.Contains '"' then None else Some s
+    | Weir.Scan.InInterpTriple ->
+        if s.Contains '"' || s.Contains '{' || s.Contains '}' then
+            None
+        else
+            Some s
+    | Weir.Scan.InInterp -> Some(s.Replace("\\", "\\\\").Replace("\"", "\\\"").Replace("{", "{{").Replace("}", "}}"))
+    | Weir.Scan.InSingle -> if s.Contains '\'' then None else Some s
+    | Weir.Scan.InPlain
+    | Weir.Scan.InCode -> Some(s.Replace("\\", "\\\\").Replace("\"", "\\\""))
 
-let private stringLiteral (s: string) = "\"" + escapeFor "\"" s + "\""
+let private stringLiteral (s: string) =
+    "\"" + s.Replace("\\", "\\\\").Replace("\"", "\\\"") + "\""
 
+/// one plain word: a spelling that is the same text in an argv word, in
+/// any literal, in a comment and in a text block
 let bareArgvSafe (s: string) =
     s <> ""
     && s
        |> Seq.forall (fun c -> System.Char.IsLetterOrDigit c || "._-/~+,=:%@^".IndexOf c >= 0)
 
+/// a file on PATH that can head a command line as written
+/// [D:complete-outside-names]: PATH takes any file name, and one with a
+/// `|`, a quote or a space would be read as more than a program's name
+let plainProgram (s: string) =
+    s <> ""
+    && s
+       |> Seq.forall (fun c -> System.Char.IsLetterOrDigit c || "._-+@".IndexOf c >= 0)
+
+/// the programs on PATH a completion offers
+let programNames () : Set<string> =
+    Extern.names () |> Set.filter plainProgram
+
 let private argvWord (s: string) =
     if bareArgvSafe s then s else stringLiteral s
-
-// the literal a completion word sits inside, read from its opening quote
-let private openerAt (text: string) (wordStart: int) : string =
-    let ends (o: string) =
-        wordStart >= o.Length && text.Substring(wordStart - o.Length, o.Length) = o
-
-    if ends "\"\"\"" then "\"\"\""
-    elif ends "@\"" then "@\""
-    elif ends "$\"" then "$\""
-    else "\""
 
 /// where the completion word starts, scanning back from the cursor. One
 /// rule, consulted by the REPL and the LSP alike — diverging copies once
@@ -1246,6 +1273,18 @@ let dollarBindingOnly (above: string[]) (pre: string) : bool =
 
     walk (indentOf pre) (above.Length - 1)
 
+/// the candidates for a word that sits in text, not code
+/// [D:complete-outside-names] — a comment, or the body of a text block or
+/// a yaml block, which the line alone does not show. Only a candidate
+/// that is one plain word is kept: whatever it names, it can neither end
+/// the text nor open a hole in it. `above` is the lines before the
+/// cursor's, `pre` its line up to the word
+let offeredInText (above: string[]) (pre: string) (candidates: string list) : string list =
+    if Weir.Scan.commentAt pre >= 0 || dollarBindingOnly above pre then
+        candidates |> List.filter bareArgvSafe
+    else
+        candidates
+
 // the binder scope can be wider than the completion text: the LSP
 // completes one line but its binders (a let's params two lines up)
 // live in the whole document [D:complete-argv]
@@ -1254,6 +1293,15 @@ let dollarBindingOnly (above: string[]) (pre: string) : bool =
 // head-slot pool (never argv, never the `^`-forced PATH pool: the
 // sigil skips the table). Scripts and the LSP pass none (REPL-only).
 let rec suggestScopedWith
+    (aliasHeads: Set<string>)
+    (env: TypeEnv)
+    (binderScope: string)
+    (text: string)
+    (wordStart: int)
+    : string list =
+    suggestedAt aliasHeads env binderScope text wordStart |> List.filter oneLine
+
+and private suggestedAt
     (aliasHeads: Set<string>)
     (env: TypeEnv)
     (binderScope: string)
@@ -1533,12 +1581,23 @@ let rec suggestScopedWith
 
                     stmt.Split([| ' '; '\t' |], System.StringSplitOptions.RemoveEmptyEntries) = [| "cd" |]
 
-                let opener = openerAt text wordStart
+                // the literal the word sits in, as the scanner reads the line
+                // [D:complete-outside-names]
+                let opener = Weir.Scan.openLiteral (text.Substring(0, min wordStart text.Length))
+
+                let inString = insideOpenQuote || opener <> Weir.Scan.InCode
+
+                // a quote that is no opener (it closed a literal): only a
+                // name that is one plain word reads as itself there
+                let literalNames (candidates: string list) : string list =
+                    match opener with
+                    | Weir.Scan.InCode -> candidates |> List.filter bareArgvSafe
+                    | kind -> candidates |> List.choose (inLiteral kind)
 
                 // a word glued to a prefix (`--file=`, `if=`) cannot be
                 // quoted alone [D:glued-argv-complete]
                 let glued =
-                    not insideOpenQuote
+                    not inString
                     && wordStart > 0
                     && wordStart <= text.Length
                     && not (System.Char.IsWhiteSpace text[wordStart - 1])
@@ -1550,8 +1609,8 @@ let rec suggestScopedWith
                         candidates |> List.map argvWord
 
                 let quoteFor (before: string) (candidates: string list) : string list =
-                    if insideOpenQuote then
-                        candidates |> List.map (escapeFor opener)
+                    if inString then
+                        literalNames candidates
                     elif cdCommandArg before then
                         argvWords candidates
                     elif expressionSlot before then
@@ -1560,8 +1619,8 @@ let rec suggestScopedWith
                         argvWords candidates
 
                 let argvPaths (candidates: string list) : string list =
-                    if insideOpenQuote then
-                        candidates |> List.map (escapeFor opener)
+                    if inString then
+                        literalNames candidates
                     else
                         argvWords candidates
 
@@ -1647,7 +1706,7 @@ let rec suggestScopedWith
                 elif importArg then
                     filesystemComplete word
                     |> List.filter (fun c -> c.EndsWith "/" || c.EndsWith ".weir")
-                    |> List.map (if insideOpenQuote then escapeFor opener else stringLiteral)
+                    |> (if inString then literalNames else List.map stringLiteral)
                 elif headKeys.IsSome then
                     headKeys.Value |> List.filter (fun k -> k.StartsWith word && k <> word)
                 elif adapter.IsSome then
@@ -1684,7 +1743,7 @@ let rec suggestScopedWith
                         if word = "" then
                             []
                         else
-                            (Extern.names () |> Set.toList)
+                            (programNames () |> Set.toList)
                             @ (Builtins.commandCallable |> Set.toList)
                             @ (aliasHeads |> Set.toList)
 
@@ -1697,7 +1756,7 @@ let rec suggestScopedWith
                     // bindings and the alias table, so the pool is exactly the
                     // PATH cache — bare (the word starts after the sigil), at
                     // the statement head and the let-RHS alike
-                    Extern.names ()
+                    programNames ()
                     |> Set.filter (fun n -> n.StartsWith word && n <> word)
                     |> Set.toList
                 elif commandArgvPosition env false before then
@@ -1744,6 +1803,7 @@ let rec suggestScopedWith
                         |> Seq.filter (fun n -> n.StartsWith word && n <> word)
                         |> Seq.sort
                         |> Seq.toList
+                        |> literalNames
                     else
                         []
                 elif word.Contains '.' then
@@ -1892,8 +1952,11 @@ let rec suggestScopedWith
                         let dir = System.IO.Path.Combine(weirDir, "schemas")
 
                         if System.IO.Directory.Exists dir then
+                            // a file there is offered when `schema=` can
+                            // name it [D:complete-outside-names]
                             System.IO.Directory.GetFiles(dir, "*.json")
                             |> Array.map System.IO.Path.GetFileNameWithoutExtension
+                            |> Array.filter Weir.Parser.isSchemaName
                             |> Array.filter (fun n -> n.StartsWith word && n <> word)
                             |> Array.sort
                             |> Array.toList
@@ -1932,7 +1995,7 @@ let rec suggestScopedWith
                             // let-RHS stays pool-only (the empty-prompt rationale
                             // — never the whole-pool dump); the empty statement
                             // head routed to the directive teaching above
-                            (Extern.names () |> Set.toList)
+                            (programNames () |> Set.toList)
                             @ (Builtins.commandCallable |> Set.toList)
                             @ (aliasHeads |> Set.toList)
                         | _ -> []
@@ -2061,8 +2124,15 @@ let private valueKeySlot (values: Map<string, Weir.Eval.Value>) (text: string) (
             // typed key) — strip that stem from each offered key
             let stem = literal.Substring(0, literal.Length - word.Length)
 
+            // a key is data: one with a quote, a backslash or a line break is
+            // not the text it would be read as [D:complete-outside-names]
             keys
-            |> List.filter (fun k -> k.StartsWith literal && k <> literal && not (k.Contains '"'))
+            |> List.filter (fun k ->
+                k.StartsWith literal
+                && k <> literal
+                && not (k.Contains '"')
+                && not (k.Contains '\\')
+                && oneLine k)
             |> List.map (fun k -> k.Substring stem.Length)
             |> List.distinct
             |> List.sort

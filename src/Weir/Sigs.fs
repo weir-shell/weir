@@ -1806,18 +1806,11 @@ module SigComplete =
 
     // an offer is inserted into the user's command line verbatim, and a
     // signature (a project's, possibly untrusted) spells it: whitespace
-    // would split it into extra argv words, a control character (a
-    // newline) into another statement, a quote would reopen a string —
-    // such a spelling is never offered [D:sig-arg-complete]
-    let private spellable (w: string) =
-        w <> ""
-        && w
-           |> Seq.forall (fun c ->
-               not (Char.IsWhiteSpace c)
-               && not (Char.IsControl c)
-               && c <> '"'
-               && c <> '\''
-               && c <> '`')
+    // would split it into extra argv words, a newline into another
+    // statement, a quote would reopen a string, a `|` start another
+    // command — only a spelling that is one plain word is offered
+    // [D:sig-arg-complete] [D:complete-outside-names]
+    let private spellable (w: string) = Complete.bareArgvSafe w
 
     let complete (si: SigInfo) (argText: string) (word: string) : SigCompletion =
         match completeRaw si argText word with

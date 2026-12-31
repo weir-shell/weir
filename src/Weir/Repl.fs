@@ -2706,6 +2706,14 @@ let private readLineTty () : string option =
                             else
                                 offered
 
+                        // in a comment or a block's body the word is text
+                        // [D:complete-outside-names]
+                        let offered =
+                            Complete.offeredInText
+                                [| for i in 0 .. row - 1 -> lines[i].ToString() |]
+                                (text.Substring(0, ws))
+                                offered
+
                         if row = 0 then
                             offered
                         elif text.Substring(0, ws).Trim() = "#" then
