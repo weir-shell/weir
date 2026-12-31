@@ -4030,6 +4030,10 @@
       "marks": "a \u0060Debug\u0060 call left in (a warning)"
     },
     {
+      "code": "string-literal-dollar",
+      "marks": "\u0060$name\u0060 inside a plain \u0022\u2026\u0022 where \u0060name\u0060 is a binding: the string holds the text, not the value (a warning)"
+    },
+    {
       "code": "doc-align",
       "marks": "a \u0060///\u0060 doc that does not sit on its declaration"
     },

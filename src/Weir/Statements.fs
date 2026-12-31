@@ -580,6 +580,101 @@ type StmtDiag = {
     Warnings: (int * int * string * string) list
 }
 
+// ---- `$name` in a plain string [D:string-literal-dollar] -------------------
+// A plain "…" never interpolates, so `echo "hello $name"` prints the
+// dollar and the word. The `$name`s written inside the plain string
+// literals of a statement, each with the logical column of its `$`: the
+// literal is told by its opening quote in the line's own text (not `@"`,
+// `$"`, `"""` or a single-quoted word, whose writers chose their form)
+let private dollarName =
+    Text.RegularExpressions.Regex @"\$(?:@?([A-Za-z_][A-Za-z0-9_]*)|\{([A-Za-z_][A-Za-z0-9_]*)\})"
+
+/// one `$name` as written (`$name`, `$@name`, `${name}`), the logical
+/// column of its `$`, the column its literal opens at, and whether the
+/// statement itself binds the name around the literal
+type DollarName = {
+    Written: string
+    Name: string
+    Col: int
+    Literal: int
+    Local: bool
+}
+
+let dollarNamesIn (ll: LogicalLine) (te: Check.TypedExpr) : DollarName list =
+    if not (ll.Text.Contains '$') then
+        []
+    else
+        [
+            for s, locals in Check.stringLiterals te do
+                let at = s.Span.Start.Col - 1
+                let width = s.Span.End.Col - s.Span.Start.Col
+
+                if
+                    s.Span.Start.Line = s.Span.End.Line
+                    && at >= 0
+                    && width >= 2
+                    && at + width <= ll.Text.Length
+                    && ll.Text[at] = '"'
+                    && not (at > 0 && (ll.Text[at - 1] = '@' || ll.Text[at - 1] = '$'))
+                    && not (ll.Text.Substring(at, width).StartsWith "\"\"\"")
+                then
+                    for m in dollarName.Matches(ll.Text.Substring(at, width)) do
+                        let name =
+                            if m.Groups[1].Success then
+                                m.Groups[1].Value
+                            else
+                                m.Groups[2].Value
+
+                        {
+                            Written = m.Value
+                            Name = name
+                            Col = at + m.Index + 1
+                            Literal = at
+                            Local = Set.contains name locals
+                        }
+        ]
+
+/// a name the script bound itself: in scope, and not the builtin of
+/// that name (a shell snippet's `$ls` is not about weir's `ls`)
+let private ownBinding (tenv: TypeEnv) (name: string) : bool =
+    match Map.tryFind name tenv.Values with
+    | Some mine ->
+        not (System.Char.IsUpper name[0])
+        && [ Builtins.typeEnv; Builtins.typeEnvStrict ]
+           |> List.forall (fun b ->
+               match Map.tryFind name b.Values with
+               | Some theirs -> not (obj.ReferenceEquals(mine, theirs))
+               | None -> true)
+    | None -> false
+
+/// the `$name`s of a statement that name a binding in scope at them —
+/// none from a literal that also holds a lowercase `$word` naming nothing:
+/// that literal is a template with words of its own (a prompt format's
+/// "$symbol$branch in $style"), not a missed interpolation
+let dollarBindingsIn (tenv: TypeEnv) (ll: LogicalLine) (te: Check.TypedExpr) : DollarName list =
+    let bound (d: DollarName) = d.Local || ownBinding tenv d.Name
+
+    dollarNamesIn ll te
+    |> List.groupBy (fun d -> d.Literal)
+    |> List.collect (fun (_, ds) ->
+        if
+            ds
+            |> List.exists (fun d -> not (bound d) && not (System.Char.IsUpper d.Name[0]))
+        then
+            []
+        else
+            List.filter bound ds)
+
+/// what the warning says [D:string-literal-dollar]
+let dollarMessage (d: DollarName) : string =
+    let repair =
+        if d.Written.StartsWith "$@" then
+            $"pass {d.Written} outside the quotes"
+        else
+            $"write $\"… {{{d.Name}}} …\", or pass ${d.Name} outside the quotes"
+
+    $"'{d.Written}' inside \"…\" is text, not the value of '{d.Name}' — a plain string does not interpolate: {repair} (to mean the text, quote it '…' in a command, @\"…\" in an expression)"
+
 type CheckedStatement = {
     Kind: CheckedKind
     Env: TypeEnv // the env AFTER this statement (bindings added)
@@ -1297,6 +1392,12 @@ let rec private checkStatementCore
         for w in Check.warnings te do
             let physLine, physCol = translate ll w.Span.Start.Col
             physLine, physCol, w.Code, w.Message
+
+        // a plain string holds `$name` as text [D:string-literal-dollar]:
+        // where `name` is a binding the script can see, its value was meant
+        for d in dollarBindingsIn tenv ll te do
+            let physLine, physCol = translate ll d.Col
+            physLine, physCol, Codes.stringLiteralDollar, dollarMessage d
     ]
 
     // physical translator for the checker's boundary-crossing
@@ -2260,9 +2361,17 @@ type UnusedTracker() =
 
     let found = ResizeArray<UnusedFinding>()
     let mutable poisoned = false
+    // the names written as `$name` inside a plain string somewhere in the
+    // file [D:string-literal-dollar]
+    let quoted = System.Collections.Generic.HashSet<string>()
 
+    // a binder whose only mention sits in a plain string was meant to be
+    // read there: the message says so, where it used to blame the binder
     let plainMsg (n: string) =
-        $"'{n}' is bound but never used — read it, or name it '_{n}' to keep it deliberately"
+        if quoted.Contains n then
+            $"'{n}' is bound but never used — the '${n}' inside \"…\" is text, not its value: a plain string does not interpolate. Write $\"… {{{n}}} …\", or pass ${n} outside the quotes"
+        else
+            $"'{n}' is bound but never used — read it, or name it '_{n}' to keep it deliberately"
 
     member _.Poison() = poisoned <- true
 
@@ -2328,6 +2437,9 @@ type UnusedTracker() =
     /// no `let rec` exists)
     member this.Feed (ll: LogicalLine) (chk: CheckedStatement) =
         let usage (te: Check.TypedExpr) =
+            for d in dollarNamesIn ll te do
+                quoted.Add d.Name |> ignore
+
             let free, locals = Check.bindingUsage te
             this.Uses free
             this.Locals ll locals
