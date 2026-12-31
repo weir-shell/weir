@@ -75,10 +75,10 @@ let private vendoredDirEntry (weirDir: string) (name: string) : Result<string, s
         | Some({ Closure = Some c } as e) -> Contracts.closureFileDest weirDir e c.Entry
         | Some _ ->
             Error
-                $"'{quoteData dir}' is a vendored module directory, but the lock records module '{quoteData name}' as a single file — re-add it: weir module add <host>/<org>/<repo>//<file>@<ref> --as {quoteData name}"
+                $"'{quoteData dir}' is a vendored module directory, but the lock records module '{quoteData name}' as a single file — re-add it: weir module add <host>/<org>/<repo>//<file>@<ref> --as {Contracts.shellWord name}"
         | None ->
             Error
-                $"'{quoteData dir}' is a vendored module directory the lock has no entry for, so its entry file is unknown — re-add it (weir module add <host>/<org>/<repo>//<file>@<ref> --as {quoteData name}) or remove the directory"
+                $"'{quoteData dir}' is a vendored module directory the lock has no entry for, so its entry file is unknown — re-add it (weir module add <host>/<org>/<repo>//<file>@<ref> --as {Contracts.shellWord name}) or remove the directory"
 
 let private resolveImportPathRaw (importingAbsPath: string) (path: string) : string =
     let dir = IO.Path.GetDirectoryName importingAbsPath
@@ -144,8 +144,10 @@ let rec internal realPath (full: string) : string =
 let private vendoredFault (importingAbsPath: string) (path: string) : string option =
     if path.StartsWith "weir:" then
         let name = path.Substring 5
+        let dir = IO.Path.GetDirectoryName importingAbsPath
 
-        match Contracts.findWeirDir (IO.Path.GetDirectoryName importingAbsPath) with
+        match Contracts.findWeirDir dir with
+        | Error _ when (Contracts.foreignWeirDir dir).IsSome -> Contracts.foreignWeirDir dir
         | Ok wd ->
             let m = IO.Path.GetFullPath(IO.Path.Combine(wd, "modules", name + ".weir"))
             let md = IO.Path.GetFullPath(IO.Path.Combine(wd, "modules", name))
@@ -154,7 +156,7 @@ let private vendoredFault (importingAbsPath: string) (path: string) : string opt
 
             if IO.File.Exists m && hasDir then
                 Some
-                    $"'{quoteData path}' names two vendored forms, {quoteData m} and {quoteData md} — a module is one file or one directory; re-add it (weir module add … --as {quoteData name}) to settle the form, or remove the stale one"
+                    $"'{quoteData path}' names two vendored forms, {quoteData m} and {quoteData md} — a module is one file or one directory; re-add it (weir module add … --as {Contracts.shellWord name}) to settle the form, or remove the stale one"
             elif (IO.File.Exists m || hasDir) && IO.File.Exists t then
                 let m = if hasDir then md else m
 
@@ -666,7 +668,13 @@ let private vendoredIdentities (root: string) (files: string list) : Map<string,
         match ids.TryGetValue file with
         | true, id -> id
         | _ ->
-            let bytes = IO.File.ReadAllBytes file
+            // a module is a text file within the source ceiling; anything
+            // else has no content to share an identity over [D:artifact-not-a-pipe]
+            let bytes =
+                if Contracts.pipeLike file || IO.FileInfo(file).Length > sourceCap then
+                    Text.Encoding.UTF8.GetBytes("not a module: " + file)
+                else
+                    IO.File.ReadAllBytes file
 
             let deps =
                 importsOfSource bytes
@@ -699,8 +707,17 @@ let private vendoredTables =
 // file -> identity for one .weir/modules tree, recomputed when a file in
 // it changes (an editor outlives a `weir module add`)
 let private vendoredIdsOf (root: string) : Map<string, string> =
+    // the tree as it is on disk: a link is neither walked into nor read
+    // through, so the scan stays inside .weir/modules
+    let onDisk =
+        IO.EnumerationOptions(
+            RecurseSubdirectories = true,
+            AttributesToSkip = IO.FileAttributes.ReparsePoint,
+            IgnoreInaccessible = true
+        )
+
     let files =
-        IO.Directory.EnumerateFiles(root, "*.weir", IO.SearchOption.AllDirectories)
+        IO.Directory.EnumerateFiles(root, "*.weir", onDisk)
         |> Seq.map realPath
         |> Seq.distinct
         |> Seq.sortWith (fun a b -> String.CompareOrdinal(a, b))
@@ -862,7 +879,7 @@ let rec loadModuleCachedWith
                     let n = path.Substring 5
 
                     stmt
-                        $"no vendored module '{quoteData n}' ({quoteData absPath}) — vendor it: weir module add {quoteData n} (an official library module, its latest release; @<tag> pins one), or <host>/<org>/<repo>//<file>@<ref> --as {quoteData n} (a generated types module lands here via: weir schema types {quoteData n})"
+                        $"no vendored module '{quoteData n}' ({quoteData absPath}) — vendor it: weir module add {Contracts.shellWord n} (an official library module, its latest release; @<tag> pins one), or <host>/<org>/<repo>//<file>@<ref> --as {Contracts.shellWord n} (a generated types module lands here via: weir schema types {Contracts.shellWord n})"
                 else
                     stmt $"cannot resolve import: no file at {quoteData absPath}"
             | IUnreadable reason -> stmt $"cannot read import {quoteData absPath}: {quoteData reason}"
@@ -1649,7 +1666,7 @@ let private namingVendored (r: Result<LoadedModule, ImportError>) : Result<Loade
             e with
                 Message =
                     e.Message
-                    + $" — this is inside the vendored module '{name}', which may have been written for an older weir: `weir module update {name}` fetches it again (`{name}@<ref>` for a commit or a tag)"
+                    + $" — this is inside the vendored module '{name}', which may have been written for an older weir: `weir module update {Contracts.shellWord name}` fetches it again (`{Contracts.shellWord name}@<ref>` for a commit or a tag)"
           }
         | _ -> e)
 

@@ -148,6 +148,12 @@ stop it. That is deliberate.
   checked-in lockfile, vendored as readable source, and fetched only by
   an explicit `weir module|sig|schema add` or `weir lock restore`,
   never during check, completion or a run.
+- **A `.weir/` is taken from whoever owns the place you work in.** On
+  Linux and macOS, weir uses the first `.weir/` above a script only if
+  it belongs to you, to root, or to the owner of the directory the
+  search started in; another user's is refused. On Windows there is no
+  such check, so do not run scripts from a directory other users can
+  write above.
 
 ### Secrets
 

@@ -105,6 +105,43 @@
 
 ### Fixed
 
+- **A lock entry is held to the path of its kind.** `weir lock
+  restore`, `weir lock verify`, `weir schema remove` and `weir schema
+  types` accepted any `path` under `.weir/`, and missed a symbolic
+  link that sat above a real directory on the way. An entry's path is
+  now the one weir writes for its kind and name
+  (`schemas/<name>.json`, `modules/<name>.weir`, `modules/<name>`,
+  `sigs/<file>.weir`), every link on the way is followed before the
+  path is judged, and an entry whose name, path or hash runs longer
+  than 4096 characters is refused when the lock is read. A lock weir
+  wrote is unaffected; a hand-edited one may now be refused, with an
+  error naming the entry.
+
+- **A `.weir/` that belongs to another user is refused.** On Linux and
+  macOS the upward search for `.weir/` now accepts one only if it
+  belongs to you, to root, or to the owner of the directory the search
+  started in. Before, a script in a shared directory used whichever
+  `.weir/` sat above it. The error names the directory and its owner.
+
+- **`weir module add` fetches a module's files only from under the
+  root it was given.** An import path written with an encoded `..`
+  (`%2e%2e`) or a backslash is refused. It used to be fetched from
+  outside the root, and `weir lock restore` then refused the lock the
+  add had written.
+
+- **`weir schema types` writes its `// source:` line as one comment
+  line**, whatever the lock records as the URL.
+
+- **A command weir suggests is quoted for the shell.** The `weir sig
+  add`, `weir module add` and `weir schema types` lines in `weir lock`
+  and `weir check` messages now quote a name that holds a space or a
+  shell character.
+
+- **`weir check` no longer waits on a link under `.weir/modules`.** A
+  symbolic link there to a pipe, a device or a directory outside was
+  read while working out which vendored copies are the same module.
+  Links are now left alone.
+
 - **An inlay hint no longer lands inside `{| x with field = v |}`.**
   The editor showed the type of `x` a second time, in the middle of
   the first field's name: `{| x with hos: {| workspace: string |}t =

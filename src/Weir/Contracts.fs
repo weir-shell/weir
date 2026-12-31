@@ -74,44 +74,73 @@ let private underResolved (realRoot: string) (realPath: string) : bool =
     let prefix = if root.EndsWith sep then root else root + sep
     realPath = root || realPath.StartsWith prefix
 
-/// the real path of `p` when it exists (symlinks resolved to their final
-/// target), or None when it does not. Uses .NET link resolution — a
-/// non-link returns itself, a link chases to the final target; a broken
-/// link resolves to a non-existent target and reads as None here.
-let private realPathOf (p: string) : string option =
-    let real (info: FileSystemInfo) =
-        match info.ResolveLinkTarget true with
-        | null -> info.FullName
-        | tgt -> tgt.FullName
-
-    try
-        if Directory.Exists p then
-            Some(Path.TrimEndingDirectorySeparator(real (DirectoryInfo p)))
-        elif File.Exists p then
-            Some(real (FileInfo p))
-        else
-            None
-    with _ ->
-        None
-
-/// resolve `path`'s symlinks up to its deepest existing ancestor, then
-/// re-append the not-yet-existing lexical tail. Nothing on disk is created.
-/// Returns the real absolute path a write/read would actually land on, or
-/// Error when an existing ancestor cannot be resolved. `path` is absolute
-/// and lexically normalized (confineUnder's output).
+/// the real path a read or a write of `path` reaches
+/// [D:lockfile-symlink-confinement]: each component that exists is taken as
+/// the filesystem holds it, so a link is followed wherever on the way it
+/// sits — also above a real directory — and the components past the last
+/// existing one are appended as written. Nothing on disk is created.
+/// `path` is absolute and lexically normalized (confineUnder's output).
+/// A component that does not exist ends the walk: the rest is one join,
+/// whatever its length [D:lock-path-bounds]
 let private resolveExistingPrefix (path: string) : Result<string, string> =
-    let rec walk (dir: string) (tail: string list) : Result<string, string> =
-        match realPathOf dir with
-        | Some real -> Ok(List.fold (fun acc seg -> Path.Combine(acc, seg)) real tail)
-        | None ->
-            match Directory.GetParent dir with
-            | null ->
-                // the filesystem root itself does not resolve — a hostile
-                // shape rather than a real tree; refuse in the safe direction
-                Error $"'{path}': its filesystem root does not resolve"
-            | parent -> walk parent.FullName (Path.GetFileName dir :: tail)
+    let seps = [| Path.DirectorySeparatorChar; Path.AltDirectorySeparatorChar |]
 
-    walk (Path.TrimEndingDirectorySeparator path) []
+    let segsOf (p: string) =
+        p.Split(seps, StringSplitOptions.RemoveEmptyEntries)
+
+    let pending = Collections.Generic.Stack<string>()
+
+    let push (segs: string[]) =
+        for i in segs.Length - 1 .. -1 .. 0 do
+            pending.Push segs[i]
+
+    let root = Path.GetPathRoot path
+    push (segsOf (path.Substring root.Length))
+
+    let mutable cur = root
+    let mutable hops = 0
+    let mutable result = None
+
+    while result.IsNone do
+        if pending.Count = 0 then
+            result <- Some(Ok cur)
+        else
+            match pending.Pop() with
+            | "." -> ()
+            | ".." ->
+                match Directory.GetParent cur with
+                | null -> ()
+                | parent -> cur <- parent.FullName
+            | seg ->
+                let next = Path.Combine(cur, seg)
+
+                let target =
+                    try
+                        FileInfo(next).LinkTarget
+                    with _ ->
+                        null
+
+                if not (isNull target) then
+                    hops <- hops + 1
+
+                    // the kernel's own bound on a chain of links
+                    if hops > 40 then
+                        result <- Some(Error $"'{path}': too many symbolic links on the way")
+                    elif Path.IsPathRooted target then
+                        let targetRoot = Path.GetPathRoot target
+                        cur <- targetRoot
+                        push (segsOf (target.Substring targetRoot.Length))
+                    else
+                        push (segsOf target)
+                elif File.Exists next || Directory.Exists next then
+                    cur <- next
+                else
+                    // nothing is here, so no link is below it; a `..` a link
+                    // left pending folds as if the missing names were made
+                    let rest = Array.append [| next |] (pending.ToArray())
+                    result <- Some(Ok(Path.GetFullPath(String.Join(string Path.DirectorySeparatorChar, rest))))
+
+    result.Value
 
 // the vendor root is a directory of its own: were `.weir` a link, the
 // confinement would hold inside whatever it points at (`.git`, say)
@@ -130,7 +159,7 @@ let private linkedRootRefusal (dir: string) : string =
 /// still redirect the actual object outside. Resolve both the root and the
 /// destination's existing prefix to their real paths and require the
 /// destination under the root. The final component is checked too: if it
-/// exists as a link out, realPathOf chases it and the check fails.
+/// exists as a link out, the walk follows it and the check fails.
 let confineRealUnder (root: string) (dest: string) : Result<string, string> =
     if linkedDir root then
         Error(linkedRootRefusal root)
@@ -566,26 +595,115 @@ let plainName (name: string) : bool =
 
 // ---- discovery -------------------------------------------------------------
 
-/// walk up from `fromDir` to the first `.weir/`; stop there. Bounded by
-/// a `.git` (dir or file — worktrees) and the filesystem root. The
-/// error names both what was looked for and where the walk stopped.
-let findWeirDir (fromDir: string) : Result<string, string> =
+/// who owns a path [D:weir-dir-owner]. None where the question has no
+/// answer: Windows, or a platform whose stat layout is not listed here
+module private Owner =
+    // struct statx is one layout on every Linux architecture: stx_uid at 20
+    [<DllImport("libc", SetLastError = true)>]
+    extern int private statx(int dirfd, string pathname, int flags, uint32 mask, byte[] buf)
+
+    // struct stat on arm64 macOS: st_uid at 16
+    [<DllImport("libc", SetLastError = true, EntryPoint = "stat")>]
+    extern int private statMac(string pathname, byte[] buf)
+
+    [<DllImport("libc", SetLastError = true, EntryPoint = "lstat")>]
+    extern int private lstatMac(string pathname, byte[] buf)
+
+    [<DllImport("libc")>]
+    extern uint32 private geteuid()
+
+    /// the owner of `path` — of a link itself when `link`, else of what it names
+    let ofPath (link: bool) (path: string) : uint32 option =
+        try
+            let buf = Array.zeroCreate<byte> 256
+
+            if OperatingSystem.IsLinux() then
+                // AT_FDCWD; AT_SYMLINK_NOFOLLOW; STATX_UID
+                if statx (-100, path, (if link then 0x100 else 0), 0x8u, buf) = 0 then
+                    Some(BitConverter.ToUInt32(buf, 20))
+                else
+                    None
+            elif
+                OperatingSystem.IsMacOS()
+                && RuntimeInformation.ProcessArchitecture = Architecture.Arm64
+            then
+                if (if link then lstatMac (path, buf) else statMac (path, buf)) = 0 then
+                    Some(BitConverter.ToUInt32(buf, 16))
+                else
+                    None
+            else
+                None
+        with _ ->
+            None
+
+    let me () : uint32 option =
+        try
+            if OperatingSystem.IsWindows() then
+                None
+            else
+                Some(geteuid ())
+        with _ ->
+            None
+
+/// the owner a `.weir` must not have [D:weir-dir-owner]: Some uid when it
+/// is neither root, nor the user running weir, nor the owner of the
+/// directory the walk started in. An owner that cannot be read is no one's
+let foreignOwner (owner: uint32 option) (me: uint32 option) (startOwner: uint32 option) : uint32 option =
+    match owner with
+    | Some o when o <> 0u && me <> Some o && startOwner <> Some o -> Some o
+    | _ -> None
+
+// what the upward walk met first
+type private WeirDirSearch =
+    | Found of string
+    | Foreign of string
+    | Missing of string
+
+// a `.weir` supplies the modules a script imports and the schemas it is
+// checked against, so it is taken only from someone the script already
+// trusts [D:weir-dir-owner]: the user running weir, root, or the owner of
+// the directory the walk started in. Another user's — in a shared parent,
+// or beside a script in a world-writable directory — is refused, not
+// skipped: skipping would let it hide the project's own
+let private searchWeirDir (fromDir: string) : WeirDirSearch =
+    let start = Path.GetFullPath fromDir
+
     let rec walk (dir: string) =
         let candidate = Path.Combine(dir, ".weir")
 
         if Directory.Exists candidate then
-            Ok candidate
+            match foreignOwner (Owner.ofPath true candidate) (Owner.me ()) (Owner.ofPath false start) with
+            | Some owner ->
+                Foreign
+                    $"{candidate} belongs to another user (uid {owner}) — a .weir is read when it is yours, root's, or belongs to the owner of {start}; this one could supply the modules and schemas a script here runs with. Work in a directory of your own, or have its owner remove it"
+            | None -> Found candidate
         elif
             Directory.Exists(Path.Combine(dir, ".git"))
             || File.Exists(Path.Combine(dir, ".git"))
         then
-            Error $"no .weir directory between {fromDir} and the repo root {dir}"
+            Missing $"no .weir directory between {fromDir} and the repo root {dir}"
         else
             match Directory.GetParent dir with
-            | null -> Error $"no .weir directory between {fromDir} and the filesystem root"
+            | null -> Missing $"no .weir directory between {fromDir} and the filesystem root"
             | parent -> walk parent.FullName
 
-    walk (Path.GetFullPath fromDir)
+    walk start
+
+/// walk up from `fromDir` to the first `.weir/`; stop there. Bounded by
+/// a `.git` (dir or file — worktrees) and the filesystem root. The
+/// error names both what was looked for and where the walk stopped.
+let findWeirDir (fromDir: string) : Result<string, string> =
+    match searchWeirDir fromDir with
+    | Found dir -> Ok dir
+    | Foreign why
+    | Missing why -> Error why
+
+/// the refusal of a `.weir` that is someone else's [D:weir-dir-owner], for
+/// a caller that reads "no .weir" as "none yet"
+let foreignWeirDir (fromDir: string) : string option =
+    match searchWeirDir fromDir with
+    | Foreign why -> Some why
+    | _ -> None
 
 /// the name a tool given by path is recorded under [D:sig-root-relative]:
 /// its path from the project root (the directory holding `.weir/`), so
@@ -679,20 +797,57 @@ and ModuleClosure = {
     Files: (string * string) list
 }
 
+/// where an entry of its kind and name lives [D:lock-path-kind]: a schema
+/// at schemas/<name>.json, a module at modules/<name>.weir (modules/<name>
+/// as a closure), a signature in one .weir file directly in sigs/. weir
+/// writes the path from the kind and the name, so another value is a hand
+/// edit — and would let one kind's entry write where another kind's file,
+/// or a generated types module, is read from
+let private pathOfKind (e: LockEntry) : bool =
+    let p = e.Path.Replace('\\', '/')
+
+    match e.Kind, e.Closure with
+    | "schema", _ -> vendorNameSafe e.Name && p = "schemas/" + e.Name + ".json"
+    | "module", Some _ -> vendorNameSafe e.Name && p = "modules/" + e.Name
+    | "module", None -> vendorNameSafe e.Name && p = "modules/" + e.Name + ".weir"
+    | "sig", _ ->
+        p.StartsWith "sigs/"
+        && p.EndsWith ".weir"
+        && p.Length > "sigs/.weir".Length
+        && p.IndexOf('/', "sigs/".Length) < 0
+    | _ -> false
+
+let private kindRefusal (e: LockEntry) : string =
+    let home =
+        match e.Kind, e.Closure with
+        | "schema", _ -> $"schemas/{e.Name}.json"
+        | "module", Some _ -> $"modules/{e.Name}"
+        | "module", None -> $"modules/{e.Name}.weir"
+        | _ -> "a .weir file directly in sigs/"
+
+    $"{e.Kind} {e.Name}: the lock records path '{e.Path}', and a {e.Kind} of this name lives at {home} — the path follows from the kind and the name; this lock was tampered with or hand-edited"
+
 /// the confined dest for a lock entry [D:lockfile-confinement] — every
 /// consumer (restore/verify/gen types) resolves an entry's Path through
 /// this, per entry: a hostile path (absolute, `..`) is a located refusal
 /// naming the entry, never a write/read outside `.weir/`. Per-entry, not
 /// whole-lock: a tampered entry does not strand the benign siblings — the
 /// hostile one refuses, the rest proceed.
-let entryDest (weirDir: string) (e: LockEntry) : Result<string, string> =
+let rec entryDest (weirDir: string) (e: LockEntry) : Result<string, string> =
+    if not (pathOfKind e) then
+        Error(kindRefusal e)
+    else
+        confinedDest weirDir e e.Path
+
+// an entry's path, or a closure file's under it, through the two gates
+and private confinedDest (weirDir: string) (e: LockEntry) (path: string) : Result<string, string> =
     // two gates [D:lockfile-symlink-confinement]: the lexical confineUnder
     // (an absolute/`..` path), then the real-path check (a symlinked
     // intermediate dir or final component that redirects the actual object
     // outside .weir/ — DA-04). Both refuse per entry, naming the entry, so
     // a benign sibling still restores.
     let tampered () =
-        $"{e.Kind} {e.Name}: the lock records path '{e.Path}', which escapes .weir/ — a lock entry must stay under the vendor directory; this lock was tampered with or hand-edited"
+        $"{e.Kind} {e.Name}: the lock records path '{path}', which escapes .weir/ — a lock entry must stay under the vendor directory; this lock was tampered with or hand-edited"
 
     // the lockfile and the vendor root itself are inside .weir/ but are
     // never an artifact [D:lockfile-confinement] — an entry naming either
@@ -712,13 +867,13 @@ let entryDest (weirDir: string) (e: LockEntry) : Result<string, string> =
             || String.Equals(realDest, Path.Combine(realRoot, "lock.json"), StringComparison.OrdinalIgnoreCase)
         | _ -> false
 
-    confineUnder weirDir e.Path
+    confineUnder weirDir path
     |> Result.bind (confineRealUnder weirDir)
     |> Result.mapError (fun _ -> tampered ())
     |> Result.bind (fun dest ->
         if reserved dest || reservedReal dest then
             Error
-                $"{e.Kind} {e.Name}: the lock records path '{e.Path}', which names .weir/lock.json or .weir/ itself — an artifact never overwrites the lockfile; this lock was tampered with or hand-edited"
+                $"{e.Kind} {e.Name}: the lock records path '{path}', which names .weir/lock.json or .weir/ itself — an artifact never overwrites the lockfile; this lock was tampered with or hand-edited"
         else
             Ok dest)
 
@@ -737,13 +892,8 @@ let closureFileDest (weirDir: string) (e: LockEntry) (rel: string) : Result<stri
     | Error _ ->
         Error
             $"{e.Kind} {e.Name}: the lock records file '{rel}', which escapes .weir/{e.Path}/ — a lock entry must stay under the vendor directory; this lock was tampered with or hand-edited"
-    | Ok _ ->
-        entryDest weirDir {
-            e with
-                Path = e.Path + "/" + rel
-                Closure = None
-                Source = None
-        }
+    | Ok _ when not (pathOfKind e) -> Error(kindRefusal e)
+    | Ok _ -> confinedDest weirDir e (e.Path + "/" + rel)
 
 /// one hash for a whole closure [D:add-module-closure]: sha256 over
 /// `<sha256>  <path>` lines in path order (the sha256sum shape), so a
@@ -827,6 +977,9 @@ let private artifactSha (path: string) : string =
 
 exception private LockShape of string
 
+// the longest path a filesystem takes [D:lock-path-bounds]
+let private lockFieldMax = 4096
+
 let readLock (weirDir: string) : Result<LockEntry list, string> =
     let p = lockPath weirDir
 
@@ -867,6 +1020,24 @@ let readLock (weirDir: string) : Result<LockEntry list, string> =
             // consumer
             let bad (msg: string) = raise (LockShape msg)
 
+            // a name, a path or a hash is no longer than a path gets
+            // [D:lock-path-bounds]: weir writes them itself and splices them
+            // into file paths. No field holds a NUL — a path with one would
+            // reach the filesystem calls as it is. A `url` and a `source`
+            // are what `add` was given and a signature's `version` is a
+            // tool's own output: kept as recorded. Any other character is
+            // data, shown escaped wherever a field is printed
+            // [D:lock-print-sanitize]
+            let lineField (where: string) (field: string) (v: string) : string =
+                let asRecorded = field = "version" || field = "url" || field = "source"
+
+                if v.Contains '\000' then
+                    bad $"{where}: \"{field}\" holds a NUL character"
+                elif not asRecorded && v.Length > lockFieldMax then
+                    bad $"{where}: \"{field}\" is {v.Length} characters long — weir writes at most {lockFieldMax} there"
+                else
+                    v
+
             let artifacts =
                 match doc.RootElement.TryGetProperty "artifacts" with
                 | true, a when a.ValueKind = Text.Json.JsonValueKind.Array -> a
@@ -882,11 +1053,8 @@ let readLock (weirDir: string) : Result<LockEntry list, string> =
 
                 let str (field: string) (required: bool) : string option =
                     match e.TryGetProperty field with
-                    // no field of a lock holds a NUL — a path with one would
-                    // reach the filesystem calls as it is
-                    | true, v when v.ValueKind = Text.Json.JsonValueKind.String && v.GetString().Contains '\000' ->
-                        bad $"{at}: \"{field}\" holds a NUL character"
-                    | true, v when v.ValueKind = Text.Json.JsonValueKind.String -> Some(v.GetString())
+                    | true, v when v.ValueKind = Text.Json.JsonValueKind.String ->
+                        Some(lineField at field (v.GetString()))
                     | true, _ -> bad $"{at}: \"{field}\" must be a string"
                     | _ when required -> bad $"{at}: missing \"{field}\""
                     | _ -> None
@@ -931,12 +1099,8 @@ let readLock (weirDir: string) : Result<LockEntry list, string> =
                                          else
                                              bad $"{fat} must be an object")
                                     with
-                                    | true, v when
-                                        v.ValueKind = Text.Json.JsonValueKind.String && v.GetString().Contains '\000'
-                                        ->
-                                        bad $"{fat}: \"{field}\" holds a NUL character"
                                     | true, v when v.ValueKind = Text.Json.JsonValueKind.String && v.GetString() <> "" ->
-                                        v.GetString()
+                                        lineField fat field (v.GetString())
                                     | _ -> bad $"{fat}: \"{field}\" must be a non-empty string"
 
                                 let fp = fstr "path"
@@ -2830,6 +2994,24 @@ let addFetched (weirDir: string) (kind: string) (name: string) (url: string) : R
                             |> Result.map (fun hash ->
                                 $"added {kind} {quoteData name} ({hash.Substring(0, 12)}…) from {quoteData (Http.redactUrl url)}"))))
 
+/// is `url` the base's own origin, at or below the base's path
+/// [D:closure-url-under] — asked of the URL as the HTTP client reads it, so
+/// a `%2e%2e` or a backslash that the client folds into `..` is seen folded.
+/// A closure file is fetched with the entry's token only from there
+let urlUnder (baseUrl: string) (url: string) : bool =
+    try
+        let b = Uri baseUrl
+        let u = Uri url
+
+        u.Scheme = b.Scheme
+        && u.Host = b.Host
+        && u.Port = b.Port
+        && u.UserInfo = b.UserInfo
+        && b.AbsolutePath.EndsWith "/"
+        && u.AbsolutePath.StartsWith(b.AbsolutePath, StringComparison.Ordinal)
+    with _ ->
+        false
+
 /// restore one closure entry [D:add-module-closure]: every file present
 /// and true is left alone; an absent or drifted one is refetched at the
 /// pinned commit (the locked base + its path) and hash-checked against
@@ -2854,19 +3036,7 @@ let private restoreClosure (weirDir: string) (e: LockEntry) (c: ModuleClosure) :
                     // the file is fetched where the entry lives: a path that
                     // moves the url to another origin, or out from under the
                     // entry's own, would carry the entry's token there
-                    let under =
-                        try
-                            let b = Uri e.Url
-                            let u = Uri url
-
-                            u.Scheme = b.Scheme
-                            && u.Host = b.Host
-                            && u.Port = b.Port
-                            && u.UserInfo = b.UserInfo
-                            && b.AbsolutePath.EndsWith "/"
-                            && u.AbsolutePath.StartsWith(b.AbsolutePath, StringComparison.Ordinal)
-                        with _ ->
-                            false
+                    let under = urlUnder e.Url url
 
                     match
                         (if under then
@@ -2943,7 +3113,7 @@ let restore (weirDir: string) : Result<string list, string> =
                             // it — never `present`; restore cannot refetch it and never
                             // regenerates [D:command-signatures]
                             Error
-                                $"{e.Kind} {e.Name}: MODIFIED — sha256 {actual.Value.Substring(0, 12)}…, lock records {e.Sha256.Substring(0, 12)}… — a generated file is not refetched; restore the checked-in copy, or regenerate deliberately with `weir sig add {e.Name}`"
+                                $"{e.Kind} {e.Name}: MODIFIED — sha256 {actual.Value.Substring(0, 12)}…, lock records {e.Sha256.Substring(0, 12)}… — a generated file is not refetched; restore the checked-in copy, or regenerate deliberately with `weir sig add {shellWord e.Name}`"
                         elif e.Url.StartsWith "generated:" then
                             // the ruled restore behaviour for a generated entry
                             // [D:command-signatures]: never regenerate (that would
@@ -2952,7 +3122,7 @@ let restore (weirDir: string) : Result<string list, string> =
                             // pass; absent = it was never checked in, and only
                             // regeneration can recreate it — say so.
                             Error
-                                $"{e.Kind} {e.Name}: ABSENT and generated (nothing to fetch) — the file should be checked in; recreate deliberately with `weir sig add {e.Name}`"
+                                $"{e.Kind} {e.Name}: ABSENT and generated (nothing to fetch) — the file should be checked in; recreate deliberately with `weir sig add {shellWord e.Name}`"
                         else
                             // a module re-fetch carries the host token `module add`
                             // sent, or a private module 404s
@@ -3899,7 +4069,7 @@ let verify (weirDir: string) (probePaths: bool) : Result<string list * VerifyFin
                         findings.Add(Absent e)
                         // a sig is generated, never fetched: restore cannot bring it back
                         if e.Kind = "sig" then
-                            lines.Add $"{e.Kind} {e.Name}: ABSENT — regenerate it: weir sig add '{e.Name}'"
+                            lines.Add $"{e.Kind} {e.Name}: ABSENT — regenerate it: weir sig add {shellWord e.Name}"
                         else
                             lines.Add $"{e.Kind} {e.Name}: ABSENT — run `weir lock restore`"
                     | _ ->
@@ -3939,12 +4109,12 @@ let verify (weirDir: string) (probePaths: bool) : Result<string list * VerifyFin
                                     )
 
                                     lines.Add
-                                        $"{e.Kind} {e.Name}: VERSION MISMATCH — the installed tool answers neither --version nor version, the signature records '{recorded.Trim()}' — regenerate: weir sig add {e.Name}"
+                                        $"{e.Kind} {e.Name}: VERSION MISMATCH — the installed tool answers neither --version nor version, the signature records '{recorded.Trim()}' — regenerate: weir sig add {shellWord e.Name}"
                                 | ToolVersion actual when versionIdentity actual <> versionIdentity recorded ->
                                     findings.Add(VersionMismatch(e, actual))
 
                                     lines.Add
-                                        $"{e.Kind} {e.Name}: VERSION MISMATCH — installed says '{actual.Trim()}', the signature records '{recorded.Trim()}' — regenerate: weir sig add {e.Name}"
+                                        $"{e.Kind} {e.Name}: VERSION MISMATCH — installed says '{actual.Trim()}', the signature records '{recorded.Trim()}' — regenerate: weir sig add {shellWord e.Name}"
                                 | ToolVersion _ -> lines.Add $"{e.Kind} {e.Name}: ok (hash + version)"
                             | None -> lines.Add $"{e.Kind} {e.Name}: ok"
 

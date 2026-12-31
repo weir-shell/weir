@@ -540,7 +540,7 @@ let loadSigs (path: string) (decls: SigDecl list) : Diagnostic list * SigInfo li
                     if locked then
                         "the lock records it; the file should be checked in — restore cannot regenerate a signature"
                     else
-                        $"generate it: weir sig add {quoteData decl.Tool}"
+                        $"generate it: weir sig add {Contracts.shellWord decl.Tool}"
 
                 diags.Add(
                     mk

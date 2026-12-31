@@ -1228,6 +1228,18 @@ and if nothing is found, the error says what was looked for and where
 the search stopped. One `.weir/` at the repo root serves every script
 below it.
 
+On Linux and macOS the `.weir/` found must belong to you, to root, or
+to the owner of the directory the search started in. Another user's,
+such as one left in a shared directory above your script, is refused
+with an error that names it. It is never skipped in favour of one
+further up.
+
+In the lock, an entry's `path` is the one weir writes for its kind and
+name: `schemas/<name>.json`, `modules/<name>.weir` (or
+`modules/<name>` for a module with files), and a `.weir` file directly
+in `sigs/`. An entry with another path is refused as hand-edited, and
+so is a field holding a line break.
+
 ### Commit all of it
 
 Check in the whole directory, including the lock, signatures and

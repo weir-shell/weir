@@ -132,14 +132,14 @@ let lockfileConfinementTests =
         test "entryDest confines PER ENTRY — a hostile entry is a located refusal naming it" {
             let root = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "weir-conf-root")
 
-            match Weir.Contracts.entryDest root (mkEntry "schemas/ok.json") with
+            match Weir.Contracts.entryDest root (mkEntry "schemas/n.json") with
             | Ok _ -> ()
             | Error e -> failtest $"a benign entry resolves: {e}"
 
             match Weir.Contracts.entryDest root (mkEntry "../ESCAPE.json") with
             | Ok d -> failtest $"a hostile entry must refuse, got {d}"
             | Error msg ->
-                Expect.stringContains msg "escapes .weir/" "the refusal names the escape"
+                Expect.stringContains msg "follows from the kind and the name" "the refusal names the rule"
                 Expect.stringContains msg "../ESCAPE.json" "and the offending path"
         }
         test "entryDest refuses the lockfile and .weir/ itself — restore never overwrites lock.json (H5)" {
@@ -156,7 +156,11 @@ let lockfileConfinementTests =
                 ] do
                 match Weir.Contracts.entryDest root (mkEntry bad) with
                 | Ok d -> failtest $"'{bad}' must refuse, got {d}"
-                | Error msg -> Expect.stringContains msg "lockfile" $"'{bad}': the refusal names the lockfile"
+                | Error msg ->
+                    Expect.stringContains
+                        msg
+                        "follows from the kind and the name"
+                        $"'{bad}': no entry's path is the lock's"
         }
         test "a malformed lock entry is a weir-worded refusal naming the entry and field (H12)" {
             let dir = tempDir "weir-h12"
@@ -179,6 +183,11 @@ let lockfileConfinementTests =
                     // [D:lock-print-sanitize]: weir writes schema, module and sig only
                     entry (full.Replace("\"kind\": \"schema\"", "\"kind\": \"evil\"")), "unknown \"kind\" 'evil'"
                     "[]", "must be a JSON object"
+                    // [D:lock-path-bounds]: no field holds a NUL; a name or a path is of a path's length at most
+                    entry (full.Replace("\"name\": \"n\"", "\"name\": \"n\\u0000\"")), "\"name\" holds a NUL character"
+                    entry (full.Replace("http://x", "http://x\\u0000")), "\"url\" holds a NUL character"
+                    entry (full.Replace("schemas/n.json", String.replicate 3000 "a/" + "x")),
+                    "\"path\" is 6001 characters long"
                 ]
 
                 for text, want in cases do
@@ -195,6 +204,26 @@ let lockfileConfinementTests =
                 match Weir.Contracts.readLock dir with
                 | Ok [ e ] -> Expect.equal e.Path "schemas/n.json" "a well-formed entry reads"
                 | other -> failtest $"a well-formed lock reads: {other}"
+
+                // a url is what `add` was given [D:lock-print-sanitize]
+                System.IO.File.WriteAllText(
+                    System.IO.Path.Combine(dir, "lock.json"),
+                    entry (full.Replace("http://x", "http://x\\r\\u001b"))
+                )
+
+                match Weir.Contracts.readLock dir with
+                | Ok [ e ] -> Expect.equal e.Url "http://x\r\027" "a url is kept as recorded"
+                | other -> failtest $"a url's control characters read: {other}"
+
+                // any other field's control character is data too, shown escaped where it is printed
+                System.IO.File.WriteAllText(
+                    System.IO.Path.Combine(dir, "lock.json"),
+                    entry (full.Replace("\"name\": \"n\"", "\"name\": \"n\\u0007\""))
+                )
+
+                match Weir.Contracts.readLock dir with
+                | Ok [ e ] -> Expect.equal e.Name "n\007" "a name is kept as recorded"
+                | other -> failtest $"a name's control character reads: {other}"
             finally
                 System.IO.Directory.Delete(dir, true)
         }
@@ -347,6 +376,103 @@ let lockfileConfinementTests =
                 l.Stop()
                 System.IO.Directory.Delete(dir, true)
         }
+        test "an entry's path follows from its kind and name [D:lock-path-kind]" {
+            let root = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "weir-kind-root")
+
+            let entry kind name path closure : Weir.Contracts.LockEntry = {
+                Kind = kind
+                Name = name
+                Url = "http://x/"
+                Sha256 = System.String('a', 64)
+                Path = path
+                Version = None
+                Closure = closure
+                Source = None
+            }
+
+            let closure: Weir.Contracts.ModuleClosure option =
+                Some {
+                    Commit = None
+                    Entry = "e.weir"
+                    Files = [ "e.weir", System.String('a', 64) ]
+                }
+
+            for e in
+                [
+                    entry "schema" "pod" "schemas/pod.json" None
+                    entry "schema" "k8s-configmap" "schemas\\k8s-configmap.json" None
+                    entry "module" "m" "modules/m.weir" None
+                    entry "module" "m" "modules/m" closure
+                    entry "sig" "git" "sigs/git.weir" None
+                    entry "sig" "./tools/x" "sigs/.%2Ftools%2Fx.weir" None
+                ] do
+                match Weir.Contracts.entryDest root e with
+                | Ok _ -> ()
+                | Error msg -> failtest $"{e.Kind} {e.Path} is its own path: {msg}"
+
+            for e in
+                [
+                    // one kind's entry over another kind's file, or over generated types
+                    entry "schema" "pod" "types/pod.weir" None
+                    entry "schema" "pod" "modules/pod.weir" None
+                    entry "schema" "pod" "schemas/other.json" None
+                    entry "schema" "pod" "a/b/pod.json" None
+                    entry "schema" "../pod" "schemas/../pod.json" None
+                    entry "module" "m" "modules/m" None
+                    entry "module" "m" "modules/m.weir" closure
+                    entry "module" "m" "types/m.weir" None
+                    entry "sig" "git" "sigs/a/git.weir" None
+                    entry "sig" "git" "modules/git.weir" None
+                    entry "sig" "git" "sigs/git.json" None
+                ] do
+                match Weir.Contracts.entryDest root e with
+                | Ok d -> failtest $"{e.Kind} {e.Name} at {e.Path} must refuse, got {d}"
+                | Error msg ->
+                    Expect.stringContains msg "follows from the kind and the name" msg
+                    Expect.stringContains msg $"{e.Kind} {e.Name}" "the refusal names the entry"
+
+            match Weir.Contracts.closureFileDest root (entry "module" "m" "types" closure) "e.weir" with
+            | Ok d -> failtest $"a closure outside modules/<name> must refuse, got {d}"
+            | Error msg -> Expect.stringContains msg "follows from the kind and the name" msg
+        }
+        test "a .weir is someone the script trusts: you, root, or the owner of where the walk began [D:weir-dir-owner]" {
+            let foreign = Weir.Contracts.foreignOwner
+            Expect.equal (foreign (Some 1000u) (Some 1000u) (Some 0u)) None "yours"
+            Expect.equal (foreign (Some 0u) (Some 1000u) (Some 1000u)) None "root's"
+
+            Expect.equal
+                (foreign (Some 1001u) (Some 0u) (Some 1001u))
+                None
+                "the owner's of the directory the walk began in"
+
+            Expect.equal (foreign None (Some 1000u) (Some 1000u)) None "an owner that cannot be read"
+
+            Expect.equal
+                (foreign (Some 1001u) (Some 1000u) (Some 1000u))
+                (Some 1001u)
+                "another user's, above your directory"
+
+            Expect.equal
+                (foreign (Some 1001u) (Some 1000u) (Some 0u))
+                (Some 1001u)
+                "another user's, in a shared directory"
+
+            Expect.equal (foreign (Some 1001u) None None) (Some 1001u) "another user's, nothing else known"
+
+            withTempDir "weir-own" (fun td ->
+                let sub = System.IO.Path.Combine(td, "a", "b")
+                System.IO.Directory.CreateDirectory sub |> ignore
+
+                System.IO.Directory.CreateDirectory(System.IO.Path.Combine(td, ".weir"))
+                |> ignore
+
+                Expect.equal
+                    (Weir.Contracts.findWeirDir sub)
+                    (Ok(System.IO.Path.Combine(td, ".weir")))
+                    "your own .weir, above"
+
+                Expect.equal (Weir.Contracts.foreignWeirDir sub) None "and it is not foreign")
+        }
         test "entryDest refuses a leaf symlinked to the lockfile (H5)" {
             if not (System.OperatingSystem.IsWindows()) then
                 let dir = tempDir "weir-h5"
@@ -360,12 +486,12 @@ let lockfileConfinementTests =
                     System.IO.File.WriteAllText(System.IO.Path.Combine(weirDir, "lock.json"), "{}")
 
                     System.IO.File.CreateSymbolicLink(
-                        System.IO.Path.Combine(weirDir, "schemas", "x.json"),
+                        System.IO.Path.Combine(weirDir, "schemas", "n.json"),
                         System.IO.Path.Combine(weirDir, "lock.json")
                     )
                     |> ignore
 
-                    match Weir.Contracts.entryDest weirDir (mkEntry "schemas/x.json") with
+                    match Weir.Contracts.entryDest weirDir (mkEntry "schemas/n.json") with
                     | Ok d -> failtest $"a leaf linked to lock.json must refuse, got {d}"
                     | Error msg -> Expect.stringContains msg "lockfile" "the refusal names the lockfile"
                 finally
@@ -1218,6 +1344,83 @@ let vendorClosureTests =
                     finally
                         System.IO.Directory.Delete(outside, true))
         }
+        test "a link above a real directory is followed: a closure file through it is refused, and nothing is written" {
+            if not (System.OperatingSystem.IsWindows()) then
+                withTempDir "weir-closure-ancestor" (fun td ->
+                    let wd = System.IO.Path.Combine(td, ".weir")
+                    System.IO.Directory.CreateDirectory wd |> ignore
+
+                    // <td>/m/sub is a real directory; through .weir/modules -> ..
+                    // it is also .weir/modules/m/sub
+                    System.IO.Directory.CreateDirectory(System.IO.Path.Combine(td, "m", "sub"))
+                    |> ignore
+
+                    System.IO.Directory.CreateSymbolicLink(System.IO.Path.Combine(wd, "modules"), "..")
+                    |> ignore
+
+                    let e = closureEntry [ "sub/f.weir", sha 'a' ]
+
+                    match Weir.Contracts.closureFileDest wd e "sub/f.weir" with
+                    | Ok d -> failtest $"a link above a real directory must refuse, got {d}"
+                    | Error msg -> Expect.stringContains msg "escapes .weir/" msg
+
+                    let through = System.IO.Path.Combine(wd, "modules", "m", "sub", "f.weir")
+
+                    match Weir.Contracts.writeConfined wd through [| 1uy |] with
+                    | Ok() -> failtest "the write must refuse"
+                    | Error _ -> ()
+
+                    Expect.isFalse
+                        (System.IO.File.Exists(System.IO.Path.Combine(td, "m", "sub", "f.weir")))
+                        "nothing landed outside .weir/"
+
+                    // a chain of links that never ends is an answer, not a wait
+                    System.IO.Directory.CreateSymbolicLink(System.IO.Path.Combine(wd, "loop"), "loop")
+                    |> ignore
+
+                    match Weir.Contracts.confineRealUnder wd (System.IO.Path.Combine(wd, "loop", "x")) with
+                    | Ok d -> failtest $"a link loop must refuse, got {d}"
+                    | Error msg -> Expect.stringContains msg "too many symbolic links" msg
+
+                    // a link that stays inside is still a path inside
+                    System.IO.Directory.CreateDirectory(System.IO.Path.Combine(wd, "real"))
+                    |> ignore
+
+                    System.IO.Directory.CreateSymbolicLink(System.IO.Path.Combine(wd, "alias"), "real")
+                    |> ignore
+
+                    match Weir.Contracts.confineRealUnder wd (System.IO.Path.Combine(wd, "alias", "x")) with
+                    | Ok _ -> ()
+                    | Error msg -> failtest msg)
+        }
+        test "a closure file is fetched under its entry's url, as the client reads the url [D:closure-url-under]" {
+            let under = Weir.Contracts.urlUnder "http://h/lib/"
+
+            for ok in
+                [
+                    "http://h/lib/a.weir"
+                    "http://h/lib/sub/b.weir"
+                    "http://h/lib/sub/../c.weir"
+                ] do
+                Expect.isTrue (under ok) ok
+
+            for out in
+                [
+                    "http://h/lib/%2e%2e/%2e%2e/outside.weir"
+                    "http://h/lib/%2E%2E/outside.weir"
+                    "http://h/lib/.%2e/outside.weir"
+                    "http://h/lib/sub/%2e%2e/%2e%2e/outside.weir"
+                    "http://h/lib/..\\..\\outside.weir"
+                    "http://h/lib/../outside.weir"
+                    "http://other/lib/a.weir"
+                    "https://h/lib/a.weir"
+                    "http://h:81/lib/a.weir"
+                    "http://u@h/lib/a.weir"
+                ] do
+                Expect.isFalse (under out) out
+
+            Expect.isFalse (Weir.Contracts.urlUnder "http://h/lib" "http://h/lib/a.weir") "a base is a directory"
+        }
         test "weir:<name> resolves <name>.weir, then <name>/ by its lock entry, then types/; faults are named" {
             withTempDir "weir-closure-resolve" (fun td ->
                 System.IO.Directory.CreateDirectory(System.IO.Path.Combine(td, ".git"))
@@ -1321,7 +1524,7 @@ let lockfileSymlinkConfinementTests =
                     |> ignore
 
                     // the lock path is lexically clean — no `..`, not absolute
-                    match Weir.Contracts.entryDest weirDir (mkEntry "schemas/marker.json") with
+                    match Weir.Contracts.entryDest weirDir (mkEntry "schemas/n.json") with
                     | Ok d -> failtest $"a symlinked intermediate dir must refuse, got {d}"
                     | Error msg ->
                         Expect.stringContains msg "schema n" "the refusal names the entry"
@@ -1348,10 +1551,10 @@ let lockfileSymlinkConfinementTests =
                     // the leaf itself is a link pointing to a file outside
                     let leak = System.IO.Path.Combine(outside, "leak.json")
                     System.IO.File.WriteAllText(leak, "{}")
-                    let leaf = System.IO.Path.Combine(schemas, "marker.json")
+                    let leaf = System.IO.Path.Combine(schemas, "n.json")
                     System.IO.File.CreateSymbolicLink(leaf, leak) |> ignore
 
-                    match Weir.Contracts.entryDest weirDir (mkEntry "schemas/marker.json") with
+                    match Weir.Contracts.entryDest weirDir (mkEntry "schemas/n.json") with
                     | Ok d -> failtest $"a symlinked final component must refuse, got {d}"
                     | Error msg -> Expect.stringContains msg "escapes .weir/" "the refusal names the escape"
                 finally
@@ -1369,7 +1572,7 @@ let lockfileSymlinkConfinementTests =
             |> ignore
 
             try
-                match Weir.Contracts.entryDest weirDir (mkEntry "schemas/marker.json") with
+                match Weir.Contracts.entryDest weirDir (mkEntry "schemas/n.json") with
                 | Ok _ -> ()
                 | Error e -> failtest $"a real directory + clean path must confine: {e}"
             finally
@@ -1388,7 +1591,7 @@ let lockfileSymlinkConfinementTests =
                 for bad in [ "../escape.json"; "/etc/passwd" ] do
                     match Weir.Contracts.entryDest weirDir (mkEntry bad) with
                     | Ok d -> failtest $"'{bad}' must still refuse, got {d}"
-                    | Error msg -> Expect.stringContains msg "escapes .weir/" "the lexical refusal is unchanged"
+                    | Error msg -> Expect.stringContains msg "follows from the kind and the name" "refused by its shape"
             finally
                 try
                     System.IO.Directory.Delete(baseDir, true)
