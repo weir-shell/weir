@@ -2171,36 +2171,125 @@ module MonitorDefs =
 // a suggestion is at most two edits away, and the lengths alone put a
 // floor under the distance: text far longer than a candidate is answered
 // from the lengths, never by a matrix over it [D:regex-typed-groups]
+/// Exact up to two edits; any farther pair gives three (or, when the
+/// lengths alone say so, their difference). Only the cells within two of
+/// the diagonal can hold a distance of two or less, so two rows over that
+/// band are all it reads [D:hint-bounds]: a pair of long names costs
+/// their length, where the whole matrix cost its square
 let editDistance (a: string) (b: string) : int =
-    if abs (a.Length - b.Length) > 2 then
+    let reach = 2
+    let far = reach + 1
+
+    if abs (a.Length - b.Length) > reach then
         abs (a.Length - b.Length)
     else
+        let mutable prev = Array.create (b.Length + 2) far
+        let mutable cur = Array.create (b.Length + 2) far
 
-        let d = Array2D.create (a.Length + 1) (b.Length + 1) 0
+        for j in 0 .. min b.Length reach do
+            prev[j] <- j
 
-        for i in 0 .. a.Length do
-            d[i, 0] <- i
+        let mutable alive = true
+        let mutable i = 1
 
-        for j in 0 .. b.Length do
-            d[0, j] <- j
+        while alive && i <= a.Length do
+            let lo = max 1 (i - reach)
+            let hi = min b.Length (i + reach)
+            // the cell left of the band: the first column while it is in
+            // reach, out of reach after
+            cur[lo - 1] <- (if lo = 1 && i <= reach then i else far)
+            let mutable best = cur[lo - 1]
 
-        for i in 1 .. a.Length do
-            for j in 1 .. b.Length do
+            for j in lo..hi do
                 let cost = if a[i - 1] = b[j - 1] then 0 else 1
-                d[i, j] <- min (min (d[i - 1, j] + 1) (d[i, j - 1] + 1)) (d[i - 1, j - 1] + cost)
+                let v = min far (min (min (prev[j] + 1) (cur[j - 1] + 1)) (prev[j - 1] + cost))
+                cur[j] <- v
 
-        d[a.Length, b.Length]
+                if v < best then
+                    best <- v
+
+            // the cell right of the band is out of reach for the next row
+            cur[hi + 1] <- far
+
+            if best > reach then
+                alive <- false
+
+            let t = prev
+            prev <- cur
+            cur <- t
+            i <- i + 1
+
+        if alive then min far prev[b.Length] else far
+
+/// the did-you-mean work one analysis may spend [D:hint-bounds]. A
+/// suggestion reads every candidate, and a file can raise one per line
+/// over a pool that grows per line: the product is bounded here, in
+/// candidates read. Past the budget an error keeps its message and
+/// loses only the suggestion. Outside an analysis (one REPL line) there
+/// is no budget to run out.
+module HintBudget =
+    let perAnalysis = 4_000_000
+
+    let private unbounded = System.Int32.MaxValue
+
+    let private left =
+        new System.Threading.ThreadLocal<int ref>(fun () -> ref unbounded)
+
+    /// run one analysis under a fresh budget
+    let scope (f: unit -> 'a) : 'a =
+        let prior = left.Value
+        left.Value <- ref perAnalysis
+
+        try
+            f ()
+        finally
+            left.Value <- prior
+
+    /// the budget this thread reads from
+    let current () : int ref = left.Value
+
+    /// spend `n` candidate reads; false once the analysis has none left
+    let spend (n: int) : bool =
+        let r = left.Value
+
+        if r.Value = unbounded then
+            true
+        elif r.Value <= 0 then
+            false
+        else
+            r.Value <- r.Value - n
+            true
+
+// the longest name a suggestion is looked up for [D:hint-bounds]
+let private hintNameMax = 256
 
 let didYouMean (name: string) (candidates: seq<string>) : string =
     // a one-letter name is two edits from every short name: `f` is not
     // `Off`, and saying so sends the reader the wrong way
-    (if name.Length < 2 then Seq.empty else candidates)
-    |> Seq.map (fun c -> c, editDistance name c)
-    |> Seq.filter (fun (_, d) -> d <= 2)
-    |> Seq.sortBy snd
-    |> Seq.tryHead
-    |> Option.map (fun (c, _) -> $". Did you mean '{quoteData c}'?")
-    |> Option.defaultValue ""
+    if name.Length < 2 || name.Length > hintNameMax then
+        ""
+    else
+        let budget = HintBudget.current ()
+        let bounded = budget.Value <> System.Int32.MaxValue
+        let mutable best = null
+        let mutable bestD = 3
+        use e = candidates.GetEnumerator()
+
+        // the first of the nearest, as a stable sort by distance gives
+        while (not bounded || budget.Value > 0) && e.MoveNext() do
+            if bounded then
+                budget.Value <- budget.Value - 1
+
+            let d = editDistance name e.Current
+
+            if d < bestD then
+                best <- e.Current
+                bestD <- d
+
+        if bestD <= 2 then
+            $". Did you mean '{quoteData best}'?"
+        else
+            ""
 
 /// a name another language's habit reaches for, and what weir has in its
 /// place [D:fs-reflexes] — said in place of a guess from the registry

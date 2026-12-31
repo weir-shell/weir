@@ -332,21 +332,27 @@ let private stripYamlModifiers (piece: string) (strip: bool) : string =
         || (tok.StartsWith "schema=" && tok.Length > 7)
         || (tok.StartsWith "by=" && tok.Length > 3)
 
-    let mutable core = piece
+    // the end of what is kept moves left over the text: a line of many
+    // modifiers is read once, not copied per modifier
+    let mutable keep = piece.Length
     let mutable go = strip
 
     while go do
-        let lastTok =
-            match core.LastIndexOf ' ' with
-            | -1 -> core
-            | i -> core.Substring(i + 1)
+        match (if keep = 0 then -1 else piece.LastIndexOf(' ', keep - 1)) with
+        | -1 -> go <- false
+        | i ->
+            if isModifier (piece.Substring(i + 1, keep - i - 1)) then
+                keep <- i
 
-        if lastTok <> core && isModifier lastTok then
-            core <- core.Substring(0, core.Length - lastTok.Length).TrimEnd()
-        else
-            go <- false
+                while keep > 0 && System.Char.IsWhiteSpace piece[keep - 1] do
+                    keep <- keep - 1
+            else
+                go <- false
 
-    core
+    if keep = piece.Length then
+        piece
+    else
+        piece.Substring(0, keep)
 
 /// Line-end `yaml` arms a district; `to yaml` / `from yaml` are the
 /// boundary adapters [D:yaml-district]. One predicate, shared with the

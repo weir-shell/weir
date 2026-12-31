@@ -81,6 +81,9 @@ let private vendoredDirEntry (weirDir: string) (name: string) : Result<string, s
                 $"'{quoteData dir}' is a vendored module directory the lock has no entry for, so its entry file is unknown — re-add it (weir module add <host>/<org>/<repo>//<file>@<ref> --as {Contracts.shellWord name}) or remove the directory"
 
 let private resolveImportPathRaw (importingAbsPath: string) (path: string) : string =
+    // a NUL names no file and the path calls refuse one [D:import-path-nul]:
+    // it resolves made visible, to a file that is not there
+    let path = path.Replace("\000", "\\0")
     let dir = IO.Path.GetDirectoryName importingAbsPath
 
     if path.StartsWith "weir:" then
@@ -122,18 +125,9 @@ let private resolveImportPathRaw (importingAbsPath: string) (path: string) : str
 
 // a module's identity is its real path [D:module-once]: every symlinked
 // component resolved, so two links to one file import one module
-let rec internal realPath (full: string) : string =
-    match IO.Path.GetDirectoryName full with
-    | null -> full
-    | parent ->
-        let here = IO.Path.Combine(realPath parent, IO.Path.GetFileName full)
-
-        try
-            match IO.FileInfo(here).ResolveLinkTarget true with
-            | null -> here
-            | target -> realPath target.FullName
-        with _ ->
-            here
+// One walk from the root [D:path-walk-linear]: a path of many segments
+// costs their count, and no segment is resolved twice
+let internal realPath (full: string) : string = Contracts.realPath full
 
 
 // one `weir:` name, two vendored homes: a module under .weir/modules and a
@@ -340,6 +334,8 @@ let readSourceFile (path: string) : Result<string list, SourceFault> =
         with
         | :? IO.FileNotFoundException
         | :? IO.DirectoryNotFoundException -> Error NotFound
+        // an empty path, or one with a NUL in it: no file has such a name
+        | :? ArgumentException -> Error NotFound
         | :? UnauthorizedAccessException -> Error PermissionDenied
         | :? IO.InvalidDataException -> Error NotRegular
         | SourceTooLarge -> Error(IoFault "the file is larger than 64 MiB, and no weir source is")
@@ -846,7 +842,9 @@ let rec loadModuleCachedWith
     let notAModule =
         stmt $"{quoteData absPath} is not a module; add `module` at the top, or invoke it as a command"
 
-    if vendoredNameFault path then
+    if path.Contains '\000' then
+        stmt "an import path holds a NUL character — no file's name does"
+    elif vendoredNameFault path then
         stmt "a weir: import names a vendored module, never a path — weir:<name>, no separators"
     elif (vendoredFault importingAbsPath path).IsSome then
         stmt (vendoredFault importingAbsPath path).Value

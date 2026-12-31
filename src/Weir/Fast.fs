@@ -4088,15 +4088,17 @@ let private attrList (st: St) : AttrSpec list =
     else List.rev specs
 
 let private attrLists (st: St) : AttrSpec list =
+    // newest list first, each one reversed onto it: one pass however
+    // many `[<…>]` stand in a row
     let mutable all = []
 
     while st.Ok && matches st "[<" do
         let l = attrList st
 
         if st.Ok then
-            all <- all @ l
+            all <- List.fold (fun acc a -> a :: acc) all l
 
-    if st.Ok then all else Unchecked.defaultof<_>
+    if st.Ok then List.rev all else Unchecked.defaultof<_>
 
 // `pub type` [D:pub-types]: `pub` is a word everywhere else
 let private pubAhead (st: St) (word: string) =

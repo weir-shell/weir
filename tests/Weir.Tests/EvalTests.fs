@@ -351,6 +351,31 @@ let warningTests =
             Expect.equal (Weir.Types.editDistance (System.String('a', 200_000)) "Fast") 199_996 "the lengths answer"
             Expect.equal (Weir.Types.editDistance "Fsat" "Fast") 2 "near words are still measured"
 
+            // a class subtraction nests 32 deep at most [D:regex-class-nesting]
+            let nested (d: int) =
+                String.replicate d "[a-" + "b" + String.replicate d "]"
+
+            match Weir.Check.compileRegex (nested 8000) with
+            | Error why -> Expect.stringContains why "more than 32 deep" why
+            | Ok _ -> failtest "a class nested 8000 deep must refuse"
+
+            Expect.isOk (Weir.Check.compileRegex (nested 3)) "an ordinary subtraction compiles"
+            Expect.isOk (Weir.Check.compileRegex @"[a-z-[aeiou]]+\-\[x") "an escaped -[ opens nothing"
+
+            // two long names a letter apart cost their length, not its square [D:hint-bounds]
+            let long = System.String('a', 200_000)
+            Expect.equal (Weir.Types.editDistance long (long.Substring 1 + "b")) 1 "measured along the diagonal"
+            Expect.equal (Weir.Types.editDistance long ("b" + long.Substring 2 + "b")) 2 "two letters apart"
+            Expect.equal (Weir.Types.editDistance long long) 0 "the same name"
+            Expect.equal (Weir.Types.editDistance "abcdef" "ghijkl") 3 "past two edits the count is not kept"
+            Expect.equal (Weir.Types.editDistance "" "ab") 2 "an empty name"
+            Expect.equal (Weir.Types.editDistance "ab" "ba") 2 "a swap is two edits"
+
+            Expect.equal
+                (Weir.Types.didYouMean long [ long.Substring 1 ])
+                ""
+                "no suggestion is looked up for a name that long"
+
             // the guard sees the read value
             expectValue (arm "9 x" "(n: int, _) when n > 5" "\"big\"") (VStr "big")
             expectValue (arm "3 x" "(n: int, _) when n > 5" "\"big\"") (VStr "no match")

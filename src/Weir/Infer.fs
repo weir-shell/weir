@@ -277,6 +277,7 @@ type Registry(taken: Set<string>, topName: string) =
     // emission order preserved: finalName -> fields (rendered), in insert order
     let order = ResizeArray<string * (string * string) list>()
     let notes = ResizeArray<Note>()
+    let noted = System.Collections.Generic.HashSet<Note>()
     // every name handed out, whichever desired name it came from: a
     // parent-prefixed landing (`PodSpec` for pod.spec) is taken for a
     // later key that desires it (`podSpec`)
@@ -292,7 +293,7 @@ type Registry(taken: Set<string>, topName: string) =
     member _.AddNote(n: Note) =
         let n = Weir.Types.quoteData n
 
-        if not (notes.Contains n) then
+        if noted.Add n then
             notes.Add n
 
     member _.Decls = List.ofSeq order

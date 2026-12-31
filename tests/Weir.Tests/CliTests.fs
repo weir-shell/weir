@@ -227,6 +227,46 @@ let lockfileConfinementTests =
             finally
                 System.IO.Directory.Delete(dir, true)
         }
+        test "a path no file can have is a located error, never a crash [D:import-path-nul]" {
+            let errorsOf (lines: string list) =
+                let diags, _, _, _, _ = Weir.Analyze.analyzeLines "n.weir" lines
+                diags |> List.filter (fun d -> d.Severity = "error")
+
+            for lines in
+                [
+                    [ "import \"a\\u{0}b\" as M"; "print \"x\"" ]
+                    [ "import \"a\000b\" as M"; "print \"x\"" ]
+                    [ "import \"weir:a\\u{0}b\" as M"; "print \"x\"" ]
+                ] do
+                match errorsOf lines with
+                | [ d ] ->
+                    Expect.equal d.Line 1 "at the import"
+                    Expect.stringContains d.Message "NUL" "says what is wrong with the path"
+                | other -> failtest $"one located error expected: {other |> List.map _.Message}"
+
+            match errorsOf [ "#sig git ./s\000igs.weir"; "git status" ] with
+            | [] -> failtest "a #sig path with a NUL must be reported"
+            | ds -> Expect.isTrue (ds |> List.forall (fun d -> d.Line = 1)) "at the directive"
+
+            match Weir.ModuleLoader.readEntryScript "" with
+            | Error msg -> Expect.stringContains msg "no such script" "an empty path is a script that is not there"
+            | Ok _ -> failtest "an empty path names no script"
+        }
+        test "a row of attribute lists keeps its order, however long [D:path-walk-linear]" {
+            let lists = String.replicate 20000 "[<NoShort>] "
+
+            let diags, _, _, _, _ =
+                Weir.Analyze.analyzeLines "a.weir" [ $"type T = {{ {lists}[<Short \"c\">] [<Default 1>] x: int }}" ]
+
+            Expect.isFalse (diags |> List.exists (fun d -> d.Code = "internal")) "twenty thousand lists parse"
+
+            let real =
+                Weir.Contracts.realPath (
+                    System.IO.Path.Combine(System.IO.Path.GetTempPath(), String.replicate 20000 "x/" + "f")
+                )
+
+            Expect.stringContains real "x" "a path of many segments resolves"
+        }
         test "a module re-fetch carries the WEIR_TOKEN_<host> credential add sent (H13)" {
             let var = Weir.Contracts.hostTokenVar "modules.example.test"
             let gl = Weir.Contracts.hostTokenVar "gitlab.com"

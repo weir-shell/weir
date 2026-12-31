@@ -83,12 +83,16 @@ let private canonicalizeDocs (out: string list) : string list =
     // inside one is data, never re-anchored
     let masked = Assemble.districtContentMask out
 
+    // where the run of doc lines holding each line ends, found in one
+    // pass from the bottom
+    let runEnd = Array.create (arr.Length + 1) arr.Length
+
+    for i in arr.Length - 1 .. -1 .. 0 do
+        runEnd[i] <- if isDoc arr[i] then runEnd[i + 1] else i
+
     for i in 0 .. arr.Length - 1 do
         if not masked[i] && isDoc arr[i] then
-            let mutable j = i + 1
-
-            while j < arr.Length && isDoc arr[j] do
-                j <- j + 1
+            let j = runEnd[i + 1]
 
             // a run followed by content sits inside the block (an
             // outdented comment never ends a district) — no anchor
@@ -702,16 +706,19 @@ let private formatLinesCore (lineOffset: int) (body: string list) : Result<strin
                         let raw = braces |> List.map (fun b -> b.Kind, b.Col)
                         let newRaw = Assemble.braceStack raw code
 
+                        // the brackets open before the line and still open
+                        // after it: one past the two stacks' common bottom —
+                        // a bracket closed and reopened on the line keeps its
+                        // entry — and never more than either holds. One walk
+                        // from the bottoms
                         let survived =
-                            let rec common j =
-                                let tailOf (l: (char * int) list) = List.skip (List.length l - j) l
+                            let rec common n (a: (char * int) list) (b: (char * int) list) =
+                                match a, b with
+                                | x :: a', y :: b' when x = y -> common (n + 1) a' b'
+                                | _ -> n
 
-                                if j < List.length raw && j < List.length newRaw && tailOf raw = tailOf newRaw then
-                                    common (j + 1)
-                                else
-                                    j
-
-                            common 0
+                            let shared = common 0 (List.rev raw) (List.rev newRaw)
+                            min (min (List.length raw) (List.length newRaw)) (shared + 1)
 
                         let trimmed = code.TrimEnd(parserWs)
 
