@@ -2141,13 +2141,34 @@ let private blockArgGuard: Parser<unit, unit> =
              "a text block cannot be a trailing argument — start the value with the block (`let body = <<<`, or `<<<` on its own line) and pipe it on the line that closes it: `|> File.write path`")
     <|> preturn ()
 
+// a `fun` after an application is a lambda argument written without its
+// parentheses [D:lambda-parens]: the parentheses are what end the
+// lambda, so there is no form without them
+let private bareLambdaArgGuard: Parser<unit, unit> =
+    fun stream ->
+        if stream.Peek() <> 'f' then
+            Reply(())
+        else
+            ((getPosition
+              .>> attempt (
+                  pstring "fun"
+                  .>> notFollowedBy (satisfy isIdentCont)
+                  .>> followedBy (anyOf " \t(_")
+              )
+              >>= fun at ->
+                  failFatallyAt
+                      at
+                      "a lambda argument is written in parentheses — `xs |> Seq.map (fun x -> …)`; a body that runs over several lines stays inside them, and the `)` ends it")
+             <|> preturn ())
+                stream
+
 // one small frame per nesting level, as before the guard
 // [D:depth-stack-probe]: the guard and the fold run in their own frame
 // after the atoms return, off the recursion path; the guard's no-op
 // error never merges into the chain's
 [<System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)>]
 let private finishAppChain (stream: CharStream<unit>) (negHead: bool) (reply: Reply<Expr list>) : Reply<Expr> =
-    let guard = blockArgGuard stream
+    let guard = (blockArgGuard >>. bareLambdaArgGuard) stream
 
     if guard.Status <> ReplyStatus.Ok then
         Reply(guard.Status, guard.Error)

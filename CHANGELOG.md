@@ -9,6 +9,11 @@
   the first field's name: `{| x with hos: {| workspace: string |}t =
   h |}`. The hint belonged to a binding weir makes internally to read
   `x` once, and it is no longer shown.
+- **A lambda argument written without its parentheses is told so.**
+  `xs |> Seq.map fun x -> …` got a list of the tokens the parser
+  expected. The error now says a lambda argument is written in
+  parentheses, `xs |> Seq.map (fun x -> …)`, and that a body running
+  over several lines stays inside them.
 
 ## v0.0.120
 
