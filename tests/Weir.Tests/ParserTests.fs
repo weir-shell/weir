@@ -21,6 +21,36 @@ let parserTests =
         test "comparison binds looser than plus" { expectParse "1 + 2 > 2" "(> (+ 1 2) 2)" }
         test "lambda body extends right" { expectParse "fun x -> x + 1" "(fun x (+ x 1))" }
         test "let-in" { expectParse "let x = 1 in x" "(let x 1 x)" }
+        test "a lambda argument without parentheses is told to take them [D:lambda-parens]" {
+            let teaching = "a lambda argument is written in parentheses"
+
+            for lines in
+                [
+                    [ "let w = [1] |> Seq.map fun x -> x"; "print $\"{w}\"" ]
+                    [
+                        "let w ="
+                        "    [1]"
+                        "    |> Seq.collect fun x ->"
+                        "        [x]"
+                        "print $\"{w}\""
+                    ]
+                    [ "let f = Seq.map fun x -> x"; "print \"x\"" ]
+                ] do
+                mustSayIn "lam.weir" lines teaching (String.concat " / " lines)
+
+            cleanIn
+                "lam.weir"
+                [
+                    "let w ="
+                    "    [1]"
+                    "    |> Seq.collect (fun x ->"
+                    "        [x])"
+                    "let fun1 = 2"
+                    "let g = Seq.map (fun x -> x + fun1)"
+                    "print $\"{w} {g [1]}\""
+                ]
+                "the parenthesised form, and a name that starts with fun"
+        }
         test "field access chains" { expectParse "f.bytes > 1048576" "(> f.bytes 1048576)" }
         test "shell pipe is pipe" { expectParse "ls |> where p |> take 5" "((ls |> (where p)) |> (take 5))" }
         test "less-than without space parses as comparison (transition-recognizer guard)" {
