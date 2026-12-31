@@ -430,6 +430,12 @@ stops with a line naming the new one.
   command's lines. Any unrecognized invocation exits 2 with a message on stderr: the
   usage (of the subcommand, if one was named), or for an unknown
   option a pointer to `weir --help`.
+- An argument that cannot be what its place takes also exits 2, with
+  the reason alone: a `module add` source that is not a spec
+  (`semver@0.1.0` for `semver@v0.1.0`, a shorthand without `//` or
+  `@ref`), an `--as` that is not a plain name, a `schema add` source
+  that is not an http(s) URL. Exit 1 is for what was tried and failed:
+  a host that does not answer, a file that does not check.
 - If you mistype an option, weir suggests the closest one. A mistyped
   command (`weir chek x.weir`) is named too, when no file has that
   name.

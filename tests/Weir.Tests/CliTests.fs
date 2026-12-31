@@ -1931,6 +1931,29 @@ let windowsV1Tests =
 
             Expect.stringContains (Weir.Contracts.rawUrlHint "https://example.com/x.json") "use the raw URL" "generic"
         }
+        test "a module spec refused as typed is told without a request [D:cli-values-usage]" {
+            for spec, path, says in
+                [
+                    "github.com/acme/lib/x.weir@v1", None, "needs the // repo/path separator"
+                    "github.com/acme/lib//x.weir", None, "an explicit @ref is required"
+                    "github.com//x.weir@v1", None, "has no repo part"
+                    "sr.ht/a/b//x.weir@v1", None, "unknown host 'sr.ht'"
+                    "github.com/acme/lib//x.weir@v1", Some "y.weir", "--path goes with a raw root URL"
+                    "https://h/base?x=1", Some "lib/x.weir", "without a query or fragment"
+                ] do
+                match Weir.Contracts.moduleSpecRefusal spec path with
+                | Some e -> Expect.stringContains e says spec
+                | None -> failtest $"{spec}: expected a refusal"
+
+            for spec, path in
+                [
+                    "github.com/acme/lib//x.weir@main", None
+                    "gitlab.com/g/sub/repo//lib/x.weir@v1.2.0", None
+                    "https://h/base/x.weir", None
+                    "https://h/base", Some "lib/x.weir"
+                ] do
+                Expect.isNone (Weir.Contracts.moduleSpecRefusal spec path) $"{spec}: only the host can say"
+        }
         test "schema add refuses a local path or file:// URL by usage, writing nothing [D:http-url-refused]" {
             let dir =
                 System.IO.Path.Combine(System.IO.Path.GetTempPath(), $"weir-add-{System.Guid.NewGuid():N}")

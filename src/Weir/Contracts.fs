@@ -1671,7 +1671,11 @@ let private listRefs (host: string) (repo: string) (listUser: string) : Result<(
 let private pathNeedsRawRoot =
     "--path goes with a raw root URL (weir module add https://host/base/ --path lib/x.weir --as <name>); the shorthand already carries the path after // — <host>/<org>/<repo>//<path>@<ref>"
 
-let resolveModuleSpec (spec: string) (entryPath: string option) : Result<ResolvedModuleSource, string> =
+let private resolveModuleSpecBy
+    (listing: string -> string -> string -> Result<(string * string) list, string>)
+    (spec: string)
+    (entryPath: string option)
+    : Result<ResolvedModuleSource, string> =
     if spec.StartsWith "http://" || spec.StartsWith "https://" then
         // the explicit raw-URL form — any host, no expansion
         let host = hostOf spec
@@ -1743,7 +1747,7 @@ let resolveModuleSpec (spec: string) (entryPath: string option) : Result<Resolve
                                 match pickRef [] refName with
                                 | Some sha -> Ok sha
                                 | None ->
-                                    listRefs host repo listUser
+                                    listing host repo listUser
                                     |> Result.bind (fun refs ->
                                         match pickRef refs refName with
                                         | Some sha -> Ok sha
@@ -1781,6 +1785,19 @@ let resolveModuleSpec (spec: string) (entryPath: string option) : Result<Resolve
                         | h ->
                             Error
                                 $"unknown host '{quoteData h}' — the shorthand knows github.com and gitlab.com; any other host takes the full raw URL: weir module add https://… --as <name>"
+
+let resolveModuleSpec (spec: string) (entryPath: string option) : Result<ResolvedModuleSource, string> =
+    resolveModuleSpecBy listRefs spec entryPath
+
+// stands in for the listing a look at the spec's own shape never makes
+let private unlisted = "\000unlisted"
+
+/// what is wrong with a module spec as it was typed, told before any
+/// request is made [D:cli-values-usage]; None when only the host can say
+let moduleSpecRefusal (spec: string) (entryPath: string option) : string option =
+    match resolveModuleSpecBy (fun _ _ _ -> Error unlisted) spec entryPath with
+    | Error e when e <> unlisted -> Some e
+    | _ -> None
 
 /// a library spec resolved [D:lib-module-tags]: a full sha skips the
 /// listing; a version names the tag `<name>/v<ver>`; a bare name takes
