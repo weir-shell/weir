@@ -242,6 +242,7 @@ let allTests =
         paramSugarTests
         showTests
         receiptTests
+        defaultsRecordTests
         seqAccessTests
         sequencingTests
         siblingSentinelTests
