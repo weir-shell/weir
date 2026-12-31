@@ -1644,6 +1644,19 @@ let main argv =
             dispatch ()
         with
         | Eval.ExitRequest code -> code
+        // An output stream that cannot be written — a full disk, a quota,
+        // an I/O error behind a redirect — is the system's failure, not a
+        // weir bug [D:output-write-fails]: one line, exit 1. ENOSPC 28,
+        // EIO 5, EFBIG 27, EDQUOT 122; a closed pipe exits 141 where it is
+        // met [D:stdout-epipe]
+        | :? IO.IOException as io when List.contains io.HResult [ 28; 5; 27; 122 ] ->
+            (try
+                Console.Error.WriteLine
+                    $"weir: cannot write output: {Eval.sanitizeIfTty Console.IsErrorRedirected io.Message}"
+             with _ ->
+                 ())
+
+            1
         | ex ->
             // located like a lint error: file:1:1 with the class, non-zero
             // (2 — the tool's own failure, distinct from a script's exit 1)

@@ -18754,6 +18754,18 @@ for redir in full closed; do
     [ "$(echo "$out" | tr '\n' ,)" = "body-done,cleanup-ran," ] || fail "console-write: a $redir stderr runs the script and its cleanup: $out"
 done
 echo "e2e ok: console-write a full or closed stderr never aborts — writes dropped, cleanup runs, exit kept"
+# a stdout that cannot be written is the system's failure, said in one
+# line with exit 1 — never the internal-error banner [D:output-write-fails]
+if [ -e /dev/full ]; then
+    printf 'let x = 1\nprint (show x)\n' > "$cw/ok.weir"
+    for cmd in "check --json $cw/ok.weir" "--help" "doc Seq.map"; do
+        rc=0; err=$("$BIN" $cmd 2>&1 >/dev/full) || rc=$?
+        [ "$rc" = 1 ] || fail "output-write-fails: 'weir $cmd' into a full stdout exits 1 (got $rc): $err"
+        echo "$err" | grep -qF "weir: cannot write output:" || fail "output-write-fails: 'weir $cmd' must say the output could not be written: $err"
+        echo "$err" | grep -qF "weir bug" && fail "output-write-fails: a full disk is no weir bug: $err"
+    done
+    echo "e2e ok: a full stdout ends check, --help and doc with one line and exit 1 [D:output-write-fails]"
+fi
 # C1-6: a closed stdin or stdout is /dev/null too — never the runtime's own
 # fd, which the lowest-fd rule hands the first open [D:console-write]
 if [ "$IS_WINDOWS" != "1" ]; then
