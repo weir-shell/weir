@@ -270,6 +270,87 @@ let hunt5Tests =
                         Weir.Lsp.setWorkspaceRoots [])
         }
 
+        test "a signature check grows with the line and the signature, not with their product [D:sig-check-bounded]" {
+            withTempDir "weir-sigbound" (fun td ->
+                let check (name: string) (sigText: string list) (script: string list) () =
+                    let dir = Path.Combine(td, name)
+                    Directory.CreateDirectory dir |> ignore
+                    File.WriteAllLines(Path.Combine(dir, "cat.sig.weir"), sigText)
+                    diagsIn (Path.Combine(dir, "s.weir")) ("#sig cat \"./cat.sig.weir\"" :: script)
+
+                let scoped = [
+                    "module Cat"
+                    "let version = \"cat 1\""
+                    "type Globals = {"
+                    "    help: bool"
+                    "}"
+                    "type RunArgs = {"
+                    "    verbose: bool"
+                    "}"
+                    "type BuildArgs = {"
+                    "    fast: bool"
+                    "}"
+                    "type Cmd ="
+                    "    | Run of RunArgs"
+                    "    | Build of BuildArgs"
+                ]
+
+                // a line of flags the level does not know, each judged by
+                // where the rest of the line lands
+                let unknown (n: int) =
+                    check $"u{n}" scoped [ "cat " + String.concat " " (List.init n (fun i -> $"--bad{i}")) ]
+
+                Expect.equal
+                    (unknown 5 () |> List.map (fun d -> d.Col))
+                    [ 5; 12; 19; 26; 33 ]
+                    "each flag is named, at its word"
+
+                growsLinearly "unknown flags before a subcommand" (unknown 300 >> ignore) (unknown 3000 >> ignore)
+
+                // a known flag repeated against a signature of many Globals
+                let globals (n: int) =
+                    check
+                        $"g{n}"
+                        ([ "module Cat"; "let version = \"cat 1\""; "type Globals = {" ]
+                         @ List.init n (fun i -> $"    g{i}: bool")
+                         @ [
+                             "}"
+                             "type RunArgs = {"
+                             "    verbose: bool"
+                             "}"
+                             "type Cmd ="
+                             "    | Run of RunArgs"
+                         ])
+                        [ "cat run " + String.concat " " (List.replicate n "--g1") ]
+
+                Expect.isEmpty (globals 5 ()) "a global is known under a case"
+                growsLinearly "a line of flags against many Globals" (globals 300 >> ignore) (globals 3000 >> ignore)
+
+                // many cases of two-word names, each named once
+                let wide (n: int) =
+                    check
+                        $"w{n}"
+                        ([
+                            "module Cat"
+                            "let version = \"cat 1\""
+                            "let hyphenated = ["
+                            + String.concat "; " (List.init n (fun i -> $"\"sub-cmd{i}\""))
+                            + "]"
+                         ]
+                         @ List.init n (fun i -> $"type C{i}Args = {{ v: bool }}")
+                         @ [ "type Cmd =" ]
+                         @ List.init n (fun i -> $"    | SubCmd{i} of C{i}Args"))
+                        (List.init n (fun i -> $"cat sub-cmd{i} --v") @ [ "cat sub-cmd0 --nope" ])
+
+                Expect.equal
+                    (wide 5 ()
+                     |> List.map (fun d -> d.Line, d.Message.Contains "unknown flag '--nope' for cat sub-cmd0"))
+                    [ 7, true ]
+                    "a hyphenated case is found by its word, and its flags are its own"
+
+                growsLinearly "a wide signature under as many lines" (wide 200 >> ignore) (wide 2000 >> ignore))
+        }
+
         test "a file the editor does not hold is read as the command line reads it [D:lsp-disk-read-bound]" {
             skipUnlessLinux ()
 
