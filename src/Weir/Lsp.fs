@@ -3151,17 +3151,7 @@ let private renameBreaks
     let through (file: string) : string list option =
         match edited |> List.tryFind (fun (f, _) -> samePath f file) with
         | Some(_, lines) -> Some lines
-        | None ->
-            match saved with
-            | Some f -> f file
-            | None ->
-                try
-                    if IO.File.Exists file then
-                        Some(ModuleLoader.splitSourceText (IO.File.ReadAllText file))
-                    else
-                        None
-                with _ ->
-                    None
+        | None -> saved |> Option.bind (fun held -> held file)
 
     let errorsIn (file: string) (diags: Diagnostics.Diagnostic list) =
         diags |> List.filter (fun d -> d.Severity = "error" && samePath d.File file)
@@ -5227,23 +5217,16 @@ let run (debug: bool) : int =
     let docs = Collections.Generic.Dictionary<string, string>()
 
     // buffer-over-disk [D:modules-v1]: an imported file open in the editor is
-    // read from its (possibly unsaved) buffer, else disk (decision 14)
+    // read from its (possibly unsaved) buffer (decision 14); one that is not
+    // open is the loader's own read of the disk [D:lsp-disk-read-bound]
     ModuleLoader.importSourceOverride.Value <-
         Some(fun absPath ->
             // match by decoded path, not a re-derived URI spelling — a
             // dependency open under the client's own spelling (%6C…) must
             // still read from its buffer [D:lsp-uri-spelling]
-            let buffered =
-                docs
-                |> Seq.tryPick (fun kv -> if uriToPath kv.Key = absPath then Some kv.Value else None)
-
-            match buffered with
-            | Some text -> Some(ModuleLoader.splitSourceText text)
-            | None ->
-                if IO.File.Exists absPath then
-                    Some(IO.File.ReadAllLines absPath |> Array.toList)
-                else
-                    None)
+            docs
+            |> Seq.tryPick (fun kv -> if uriToPath kv.Key = absPath then Some kv.Value else None)
+            |> Option.map ModuleLoader.splitSourceText)
 
     // transport hardening [D:lsp-transport-caps]: the shared reader never
     // allocates for a client-supplied length before reading, bounds a

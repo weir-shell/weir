@@ -270,6 +270,56 @@ let hunt5Tests =
                         Weir.Lsp.setWorkspaceRoots [])
         }
 
+        test "a file the editor does not hold is read as the command line reads it [D:lsp-disk-read-bound]" {
+            skipUnlessLinux ()
+
+            withTempDir "weir-lspread" (fun td ->
+                let lib = Path.Combine(td, "lib.weir")
+                File.WriteAllLines(lib, [ "module Lib"; ""; "pub let onDisk : int = 1" ])
+                let main = Path.Combine(td, "main.weir")
+                let saved = Weir.ModuleLoader.importSourceOverride.Value
+
+                // the editor's answer: the one buffer it holds, nothing for the rest
+                let held = Path.Combine(td, "open.weir")
+
+                Weir.ModuleLoader.importSourceOverride.Value <-
+                    Some(fun p ->
+                        if p = held then
+                            Some [ "module Open"; ""; "pub let inBuffer : int = 2" ]
+                        else
+                            None)
+
+                try
+                    let clock = System.Diagnostics.Stopwatch.StartNew()
+
+                    let device =
+                        diagsIn main [ "import \"/dev/zero\" as Z"; "print \"x\"" ]
+                        |> List.map (fun d -> d.Message)
+
+                    Expect.exists
+                        device
+                        (fun m -> m.Contains "not a regular file")
+                        $"a device is refused, located: {device}"
+
+                    Expect.isNone (Weir.Sigs.targetSourceLines "/dev/zero") "and gives hover and definition no source"
+                    Expect.isLessThan clock.Elapsed.TotalSeconds 30.0 "without being read to an end it does not have"
+
+                    Expect.isEmpty
+                        (diagsIn main [
+                            "import \"./lib.weir\""
+                            "import \"./open.weir\""
+                            "print (show (Lib.onDisk + Open.inBuffer))"
+                        ])
+                        "a module on disk and a module only in a buffer both load"
+
+                    Expect.exists
+                        (diagsIn main [ "import \"./\" as D"; "print \"x\"" ])
+                        (fun d -> d.Message.Contains "directory")
+                        "a directory is named as one, as the command line names it"
+                finally
+                    Weir.ModuleLoader.importSourceOverride.Value <- saved)
+        }
+
         test "references and rename follow a module's names into the files that import it [D:lsp-workspace]" {
             withTempDir "weir-lspws" (fun td ->
                 let write (name: string) (lines: string list) =

@@ -168,6 +168,21 @@
 
 ### Fixed
 
+- **Completion on a line of nested braces or interpolation holes
+  answers at once.** The editor and the REPL looked for the record in
+  `{ r with ` by parsing from every `{` of the line, and peeled
+  `$"{…` holes one level a pass, copying the line each time: a long
+  nested line kept the language server busy for seconds to minutes.
+  Both now cost a pass over the line. Holes nested more than 64 deep
+  complete nothing.
+
+- **The editor reads a module that is not open as `weir check` does.**
+  A file the editor does not hold in a buffer was read whole with no
+  check on what it is, so an `import` of a device or of a huge file
+  filled the language server's memory. It is now the same bounded
+  read, with the same diagnostics: not a regular file, a directory,
+  larger than 64 MiB, invalid UTF-8.
+
 - **The editor's workspace stops at its folders.** References, rename
   and workspace symbols read every `*.weir` file under the folders the
   editor opened, and followed a symbolic link out of them. A linked

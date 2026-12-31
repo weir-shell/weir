@@ -579,7 +579,12 @@ let loadSigs (path: string) (decls: SigDecl list) : Diagnostic list * SigInfo li
                     // [D:sig-arg-complete]
                     let fieldDocs =
                         try
-                            let raw = IO.File.ReadAllLines sigFile |> List.ofArray
+                            let raw =
+                                match readImportSource sigFile with
+                                | ISource lines -> lines
+                                | IAbsent
+                                | IUnreadable _
+                                | IBadUtf8 _ -> []
 
                             let numbered =
                                 raw
