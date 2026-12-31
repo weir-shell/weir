@@ -29,6 +29,11 @@ There is one constructor per method: `get`, `post`, `put`, `delete`,
 `patch`, `head`, `options`, `query`. Any other verb is
 `method = Other "PURGE"`.
 
+A request is always built from `Http.defaults` or a constructor. A
+literal that names every field is refused: the record can gain a field
+in any release, and a request built from the defaults takes the new
+field's default.
+
 | Field | Type | Default |
 |---|---|---|
 | `method` | `HttpMethod` | `Get` |

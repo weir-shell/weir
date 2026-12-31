@@ -434,8 +434,9 @@ server's threads, outside the capture.
 | `handler` | `HttpServerRequest -> HttpServerResponse` | answers `GET /` with a page saying no handler is set, anything else with 404 | what answers each request |
 
 These are the defaults of `Server.defaults`, which `key=value` options
-and `{ Server.defaults with … }` start from. A record literal written
-out in full must name `port` and `maxConcurrent` itself.
+and `{ Server.defaults with … }` start from. A `ServerConfig` is built
+from them: a literal that names every field is refused, since the
+record can gain a field in any release.
 
 The body is read before a handler slot is taken, so a slow upload
 doesn't hold one. Pipelined requests are answered in order.

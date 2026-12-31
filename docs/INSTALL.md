@@ -213,6 +213,9 @@ These are not breaking, and can land in a patch release:
 - **A new warning.** A new check *error*, a warning that becomes an
   error and a new reserved word are breaking.
 - **A new member, attribute, adapter, subcommand or flag.**
+- **A new field on `HttpRequest`, `ServerConfig`, `Retry` or `Poll`.**
+  Each is built from its `defaults`, so a script gets the new field's
+  default.
 - **A different spelling of the same data.** `to json`, `to yaml`,
   `to toml` and `to csv` may change how they write a value, such as
   which strings they quote, as long as every reader gets the same

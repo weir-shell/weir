@@ -58,8 +58,11 @@ it fail at once if the watched child dies.
 When attempts or time run out, the error states the attempts made and
 the time elapsed.
 
-The options are an ordinary record, so you can compute and share them:
+The options are a record, so you can compute and share them:
 `let fast = { Retry.defaults with attempts = 3 }`, then `retry fast`.
+A `Retry` or a `Poll` is built from its `defaults`; a literal that
+names every field is refused, since the record can gain a field in any
+release.
 
 ## `repeat`
 
