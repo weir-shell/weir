@@ -124,7 +124,14 @@ let inStringMask (s: string) : bool[] =
 // changes reverts — so a rule misfiring on a command line (argv
 // `{x}`, literal `;`, an `a||b` word, `attempts=3`) can never change
 // meaning, only be skipped.
-let respaceLine (line: string) : string =
+// The house spellings [D:fmt-house-style]: a `;` between two expressions
+// stands apart (`e1 ; e2`), one inside a record or a list follows its
+// item (`[1; 2]`); an operator alone in parentheses is a section and
+// stays whole (`(==)`); `within lock`'s `timeout=10s` is glued like the
+// named arguments of the other keyword forms, which the grammar reads
+// glued only. `openBefore`: the `{` and `[` open where the line starts,
+// which only the caller's walk of the statement knows.
+let respaceLineIn (openBefore: int) (line: string) : string =
     let mask = inStringMask line
     let indent = line |> Seq.takeWhile ((=) ' ') |> Seq.length
     let sb = System.Text.StringBuilder()
@@ -132,6 +139,26 @@ let respaceLine (line: string) : string =
     let lastEmitted () =
         if sb.Length = 0 then ' ' else sb[sb.Length - 1]
 
+    let isIdent (ch: char) =
+        System.Char.IsLetterOrDigit ch || ch = '_'
+
+    // is `w` a whole word of code at this position
+    let wordAt (w: string) (at: int) =
+        at + w.Length <= line.Length
+        && System.String.CompareOrdinal(line, at, w, 0, w.Length) = 0
+        && (at = 0 || not (isIdent line[at - 1]))
+        && (at + w.Length = line.Length || not (isIdent line[at + w.Length]))
+        && not mask[at]
+
+    // `within lock … timeout = d` takes blanks round its `=`: the one
+    // named argument the grammar reads spaced, written glued like the rest
+    let lockAt =
+        seq { indent .. line.Length - 1 }
+        |> Seq.tryFind (fun at -> wordAt "within" at && line.Substring(at).StartsWith "within lock ")
+        |> Option.defaultValue -1
+
+    // the `{` and `[` open at the point reached
+    let mutable depth = openBefore
     let mutable i = 0
 
     // the operator at i, length included — two-char first, then the
@@ -166,11 +193,49 @@ let respaceLine (line: string) : string =
     while i < line.Length do
         let c = line[i]
 
+        // the blanks after position p
+        let blanksFrom (p: int) =
+            let mutable q = p
+
+            while q < line.Length && line[q] = ' ' do
+                q <- q + 1
+
+            q
+
         if i < indent || mask[i] then
             sb.Append c |> ignore
             i <- i + 1
+        elif
+            lockAt >= 0
+            && i > lockAt
+            && wordAt "timeout" i
+            && (let e = blanksFrom (i + 7)
+
+                e < line.Length
+                && line[e] = '='
+                && not mask[e]
+                && (e + 1 = line.Length || line[e + 1] <> '='))
+        then
+            sb.Append "timeout=" |> ignore
+            i <- blanksFrom (blanksFrom (i + 7) + 1)
         else
             match opAt i with
+            // an operator alone in parentheses is a section: `(==)`
+            | Some len when
+                (let mutable b = sb.Length - 1
+
+                 while b >= 0 && sb[b] = ' ' do
+                     b <- b - 1
+
+                 b >= 0 && sb[b] = '(')
+                && (let e = blanksFrom (i + len)
+                    e < line.Length && line[e] = ')' && not mask[e])
+                ->
+                while sb.Length > indent && lastEmitted () = ' ' do
+                    sb.Remove(sb.Length - 1, 1) |> ignore
+
+                sb.Append(line.Substring(i, len)) |> ignore
+                i <- blanksFrom (i + len)
             | Some len ->
                 if lastEmitted () <> ' ' then
                     sb.Append ' ' |> ignore
@@ -182,6 +247,11 @@ let respaceLine (line: string) : string =
 
                 i <- i + len
             | None ->
+                if c = '{' || c = '[' then
+                    depth <- depth + 1
+                elif c = '}' || c = ']' then
+                    depth <- max 0 (depth - 1)
+
                 (match c with
                  | ' ' when lastEmitted () = ' ' -> () // collapse runs
                  | '{' when
@@ -193,9 +263,13 @@ let respaceLine (line: string) : string =
                      sb.Append "{ " |> ignore
                  | '}' when lastEmitted () <> ' ' -> sb.Append " }" |> ignore
                  | ';' ->
-                     // no space before, one after
+                     // one space after; before it, one between two
+                     // expressions and none inside a record or a list
                      while sb.Length > indent && lastEmitted () = ' ' do
                          sb.Remove(sb.Length - 1, 1) |> ignore
+
+                     if depth = 0 && sb.Length > indent then
+                         sb.Append ' ' |> ignore
 
                      sb.Append ';' |> ignore
 
@@ -206,6 +280,8 @@ let respaceLine (line: string) : string =
                 i <- i + 1
 
     sb.ToString()
+
+let respaceLine (line: string) : string = respaceLineIn 0 line
 
 // the 1-based column of the first tab in a line's leading whitespace
 // [D:spaces-only-indent]

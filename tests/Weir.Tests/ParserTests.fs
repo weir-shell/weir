@@ -5817,7 +5817,39 @@ let agentFindingsTests =
                 ""
 
             Expect.equal (Weir.Assemble.respaceLine "let x = {A = {B = 1}}") "let x = { A = { B = 1 } }" ""
-            Expect.equal (Weir.Assemble.respaceLine "let a = 1 ;  print \"x\"") "let a = 1; print \"x\"" ""
+            Expect.equal (Weir.Assemble.respaceLine "let a = 1 ;  print \"x\"") "let a = 1 ; print \"x\"" ""
+
+            Expect.equal
+                (Weir.Assemble.respaceLine "let a = 1;print \"x\"")
+                "let a = 1 ; print \"x\""
+                "between two expressions"
+
+            Expect.equal
+                (Weir.Assemble.respaceLine "let xs = [1 ;2;  3]")
+                "let xs = [1; 2; 3]"
+                "inside a list it follows its item"
+
+            Expect.equal (Weir.Assemble.respaceLineIn 1 "    1 ; 2") "    1; 2" "a line inside a bracket opened above"
+
+            Expect.equal
+                (Weir.Assemble.respaceLine "(print \"a\";print \"b\")")
+                "(print \"a\" ; print \"b\")"
+                "parentheses do not make a list"
+        }
+        test "respaceLine: an operator section and a named argument keep their spelling [D:fmt-house-style]" {
+            for line, want in
+                [
+                    "let eq = (==)", "let eq = (==)"
+                    "let ne = ( <> )", "let ne = (<>)"
+                    "xs |> Seq.fold ( + ) 0", "xs |> Seq.fold (+) 0"
+                    "let n = (a==b)", "let n = (a == b)"
+                    "within lock \"x\" timeout=10s", "within lock \"x\" timeout=10s"
+                    "within lock \"x\" timeout = 10s", "within lock \"x\" timeout=10s"
+                    "let r = within lock lf timeout = t", "let r = within lock lf timeout=t"
+                    "let timeout=5", "let timeout = 5"
+                    "let r=within lock \"x\" timeout=10s", "let r = within lock \"x\" timeout=10s"
+                ] do
+                Expect.equal (Weir.Assemble.respaceLine line) want line
         }
         test "fmt never re-spaces command argv words [D:fmt-argv-verbatim]" {
             for line in

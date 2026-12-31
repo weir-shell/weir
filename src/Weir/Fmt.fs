@@ -795,6 +795,25 @@ let private formatLinesCore (lineOffset: int) (body: string list) : Result<strin
 
                     mask
 
+                // the `{` and `[` open before each line, from a walk of
+                // its statement: a `;` inside one follows its item
+                // [D:fmt-house-style]
+                let openBefore =
+                    let arr = List.toArray formatted
+                    let counts = Array.zeroCreate arr.Length
+
+                    for ll in formattedLogical do
+                        let mutable stack: (char * int) list = []
+
+                        for (_, pl, _) in ll.Segments do
+                            let i = pl - 1 - lineOffset
+
+                            if i >= 0 && i < arr.Length then
+                                counts[i] <- stack |> List.filter (fun (k, _) -> k = '{' || k = '[') |> List.length
+                                stack <- Assemble.braceStack stack (Assemble.stripComment arr[i])
+
+                    counts
+
                 let respaced =
                     formatted
                     |> List.mapi (fun i raw ->
@@ -806,7 +825,7 @@ let private formatLinesCore (lineOffset: int) (body: string list) : Result<strin
                             let code = Assemble.stripComment raw
                             let codeTrim = code.TrimEnd(parserWs)
 
-                            Assemble.respaceLine codeTrim
+                            Assemble.respaceLineIn openBefore[i] codeTrim
                             + code.Substring codeTrim.Length
                             + raw.Substring code.Length)
 

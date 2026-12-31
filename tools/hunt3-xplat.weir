@@ -1273,7 +1273,7 @@ let x41 d =
         allOf [ res; check (Seq.equal (File.read p) ["orig"]) "content changed after the denial" ] |> withNote (snd res)
 
 let lockOnce lf t =
-    within lock lf timeout = t
+    within lock lf timeout=t
         print ()
 
 // X42 — `within lock` excludes a cooperating locker in another process until the holder releases (SKILL scopes: within lock) [D:within-lock]

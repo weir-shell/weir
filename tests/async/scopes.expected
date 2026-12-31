@@ -7,4 +7,4 @@ cleanup 2
 cleanup-cmd
 true
 --stderr--
-scopes.weir:37:77: error: located raise
+scopes.weir:37:78: error: located raise
