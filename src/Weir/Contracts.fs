@@ -4243,6 +4243,22 @@ let rec validateTpl
     (schema: Schema)
     (tpl: Check.TypedYamlTpl)
     : (Span * string) list =
+    validateTplAt (Collections.Generic.HashSet<string>()) name defs path schema tpl
+
+// `entered`: the definitions already applied to this template node
+// [D:schema-ref-depth]. The template drives the walk downward, but a
+// `$ref` with shape siblings, an `allOf` and a nullable all stay on the
+// node they are at: without the set a `$ref` that reaches itself through
+// its siblings never ended, and a chain of them doubled per level. A
+// definition met again at the same node has nothing new to say
+and private validateTplAt
+    (entered: Collections.Generic.HashSet<string>)
+    (name: string)
+    (defs: Map<string, Schema>)
+    (path: string)
+    (schema: Schema)
+    (tpl: Check.TypedYamlTpl)
+    : (Span * string) list =
     let child k = if path = "" then k else path + "." + k
 
     let mismatch (expects: string) (tpl: Check.TypedYamlTpl) : (Span * string) list =
@@ -4259,7 +4275,19 @@ let rec validateTpl
     // an in-document ref validates against its target; a pure ref cycle
     // derefs to SAny (the template drives every other recursion, so it
     // always terminates) [D:schema-types]
-    | SRef _, tpl -> validateTpl name defs path (deref defs Set.empty schema) tpl
+    | SRef _, tpl ->
+        let rec follow (s: Schema) =
+            match s with
+            | SRef n when not (entered.Add n) -> None
+            | SRef n ->
+                match Map.tryFind n defs with
+                | Some t -> follow t
+                | None -> Some SAny
+            | s -> Some s
+
+        match follow schema with
+        | Some target -> validateTplAt entered name defs path target tpl
+        | None -> []
     // a general anyOf is unvalidated — a value legal under any variant
     // must not error, and the checker picks no variant (stated
     // relaxation, never a false positive) [D:schema-types]
@@ -4267,13 +4295,13 @@ let rec validateTpl
     // a $ref with shape siblings: every member applies [D:schema-ref-siblings]
     | SAllOf members, tpl ->
         members
-        |> List.collect (fun m -> validateTpl name defs path m tpl)
+        |> List.collect (fun m -> validateTplAt entered name defs path m tpl)
         |> List.distinct
     // nullable: a null scalar passes; anything else validates the inner
     | SNullable _, Check.TYtScalar(raw, quoted, _) when literalKind raw quoted = "null" -> []
-    | SNullable inner, tpl -> validateTpl name defs path inner tpl
+    | SNullable inner, tpl -> validateTplAt entered name defs path inner tpl
     | SIntOrStringFormat inner, tpl
-    | SUint64Format inner, tpl -> validateTpl name defs path inner tpl
+    | SUint64Format inner, tpl -> validateTplAt entered name defs path inner tpl
     // the node's kind picks its alternative [D:schema-mixed-kinds]
     | SMixed(kinds, alts), tpl ->
         let pick =
@@ -4289,7 +4317,7 @@ let rec validateTpl
                 | _ -> false)
 
         match pick, tpl with
-        | Some alt, tpl -> validateTpl name defs path alt tpl
+        | Some alt, tpl -> validateTplAt entered name defs path alt tpl
         | None, tpl -> mismatch (kindsText kinds) tpl
     | SObject(props, required, additional), Check.TYtMap(entries, mspan) ->
         let hasDynamic =

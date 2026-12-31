@@ -168,6 +168,14 @@
 
 ### Fixed
 
+- **A schema whose definitions refer to each other in a loop or a very
+  long chain no longer hangs or ends weir.** `weir check` on a `yaml
+  schema=` block did not return for a `$ref` that reached itself
+  through its own sibling keywords, and `weir schema types` ended with
+  a stack overflow on a chain of several hundred thousand definitions.
+  A field reached through more than 256 definitions is drafted as
+  `DNode`, with a note.
+
 - **A regex whose character classes subtract more than 32 deep
   (`[a-[b-[…]]]`) is refused.** Such a pattern could take minutes to
   compile or end the process; it is now an ordinary pattern error.
