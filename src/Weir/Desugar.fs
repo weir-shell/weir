@@ -894,16 +894,79 @@ let private bareWord (word: string) (a: Expr) : bool =
         && a.Span.End.Col - a.Span.Start.Col = word.Length
     | _ -> false
 
+// an argv word as it was written, when it was written bare: a quoted,
+// spliced or computed word is wider or narrower than its text
+let private bareText (a: Expr) : string option =
+    match a.Kind with
+    | EStr s when
+        s <> ""
+        && a.Span.Start.Line = a.Span.End.Line
+        && a.Span.End.Col - a.Span.Start.Col = s.Length
+        ->
+        Some s
+    | _ -> None
+
+/// what each refusal below always says: the parser gives a message
+/// carrying one of these the `foreign-form` code [D:shell-leftovers]
+let shellLeftoverTexts = [
+    "does not chain commands in weir"
+    "does not run a command in the background"
+    "is shell redirection weir does not have"
+    "does not feed a command its input in weir"
+    "is one argument here, not a redirect"
+]
+
+// Shell syntax weir does not take, written bare on a command line
+// [D:shell-leftovers]: the word would reach the program as an argument
+// and the script would run on, having done something else than it reads.
+// Each is refused with the weir spelling and the quoted form that passes
+// the word itself. `>` and `>>` alone are the redirect [D:redirect]
+let private shellLeftover (w: string) : string option =
+    let shown = Weir.Types.quoteData w
+    let literal = $"a literal '{shown}' argument is quoted: \"{shown}\""
+    let afterDigits = w.TrimStart [| '0' .. '9' |]
+
+    if w = "&&" then
+        Some
+            $"'&&' does not chain commands in weir — write `cmd | and next`, or put the commands on separate lines ({literal})"
+    elif w = "&" then
+        Some
+            $"'&' does not run a command in the background — weir has no background jobs; a command runs to its end ({literal})"
+    elif
+        w.StartsWith "&>"
+        || w.StartsWith ">&"
+        || (afterDigits.Length < w.Length
+            && (afterDigits.StartsWith ">" || afterDigits.StartsWith "<"))
+    then
+        Some
+            $"'{shown}' is shell redirection weir does not have — a command's error output comes with `cmd | complete`, and its output goes to a file with `cmd > path` ({literal})"
+    elif w.StartsWith "<" then
+        Some
+            $"'{shown}' does not feed a command its input in weir — put the value on the left of the pipe: `File.read \"in.txt\" | cmd` ({literal})"
+    elif w.StartsWith ">" && w <> ">" && w <> ">>" then
+        let glyph = if w.StartsWith ">>" then ">>" else ">"
+        let path = Weir.Types.quoteData (w.Substring glyph.Length)
+
+        Some
+            $"'{shown}' is one argument here, not a redirect — the redirect stands apart from its file: `cmd {glyph} {path}` ({literal})"
+    else
+        None
+
 // the command without its redirect, and the redirect's (append, path) pair
 let private redirectOf (e: Expr) : Result<Expr * (Expr * Span) option, string * Span> =
     match e.Kind with
     | ECmd(head, args, env) ->
-        match args |> List.tryFind (bareWord ";") with
-        | Some semi ->
-            Result.Error(
+        match
+            args
+            |> List.tryFind (bareWord ";")
+            |> Option.map (fun semi ->
                 "';' does not separate commands in weir — put each command on its own line (a literal ';' argument, as `find -exec` takes, is quoted: \";\")",
-                semi.Span
-            )
+                semi.Span)
+            |> Option.orElseWith (fun () ->
+                args
+                |> List.tryPick (fun a -> bareText a |> Option.bind shellLeftover |> Option.map (fun m -> m, a.Span)))
+        with
+        | Some(message, span) -> Result.Error(message, span)
         | None ->
             match args |> List.tryFindIndex (fun a -> bareWord ">" a || bareWord ">>" a) with
             | None -> Result.Ok(e, None)

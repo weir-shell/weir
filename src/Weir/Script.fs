@@ -365,7 +365,8 @@ let run (path: string) (scriptArgs: string list) : int =
                                             if d.HasCol then
                                                 // the original source line + caret — never
                                                 // the assembled text
-                                                framed "parse error [parse]" d.PhysLine d.PhysCol "^" d.Message
+                                                // the rule's own code, as check names it
+                                                framed $"parse error [{d.Code}]" d.PhysLine d.PhysCol "^" d.Message
                                             else
                                                 located path d.PhysLine d.Message
                                         else

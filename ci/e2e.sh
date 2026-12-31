@@ -1648,13 +1648,30 @@ echo "$errout" | grep -qF "scrutinee" && fail "messages must not say 'scrutinee'
 echo "e2e ok: tuple/cons precedence did-you-mean names the repair; no 'scrutinee' jargon"
 
 cat > "$scriptdir/warn.weir" <<'WEOF'
-echo one && two
+let xs = [1, 2]
+print $"{xs |> Seq.length}"
 print "ran"
 WEOF
 errout=$($BIN "$scriptdir/warn.weir" 2>&1 >/dev/null)
-echo "$errout" | grep -qF "does not chain commands" || fail "runner must surface warnings: $errout"
+echo "$errout" | grep -qF "this list has one item, a tuple" || fail "runner must surface warnings: $errout"
 out=$($BIN "$scriptdir/warn.weir" 2>/dev/null)
 expect "warnings do not block execution" "ran" "$out"
+
+# shell syntax weir does not take is refused before anything runs
+# [D:shell-leftovers]; quoted, each is a word the program gets
+for line in 'echo ok && touch MARKER' 'echo hi >out.txt' 'sh -c "echo e" 2> err.txt' 'sh -c "echo e" 2>&1' 'cat < in.txt' 'sleep 0 &'; do
+    printf 'touch "%s"\n%s\n' "$scriptdir/leftover-ran" "$line" > "$scriptdir/leftover.weir"
+    rc=0; errout=$( cd "$scriptdir" && $BIN leftover.weir 2>&1 ) || rc=$?
+    [ "$rc" -eq 1 ] || fail "shell-leftovers: '$line' must refuse (rc=$rc): $errout"
+    echo "$errout" | grep -qF "[foreign-form]" || fail "shell-leftovers: '$line' must carry its code: $errout"
+    [ ! -e "$scriptdir/leftover-ran" ] || fail "shell-leftovers: nothing runs before the refusal: $line"
+    [ ! -e "$scriptdir/MARKER" ] && [ ! -e "$scriptdir/out.txt" ] && [ ! -e "$scriptdir/err.txt" ] || fail "shell-leftovers: '$line' wrote a file"
+    out=$( cd "$scriptdir" && $BIN check leftover.weir 2>&1 ) && fail "shell-leftovers: check must refuse '$line' too: $out" || true
+    echo "$out" | grep -qF "error [foreign-form]" || fail "shell-leftovers: check names the code for '$line': $out"
+done
+out=$($BIN -e 'echo a "&&" ">x" "2>&1" "<" "&"' 2>&1) || fail "shell-leftovers: quoted words are arguments: $out"
+expect "quoted shell glyphs are arguments" 'a && >x 2>&1 < &' "$out"
+echo "e2e ok: shell leftovers refuse at check and at run, with a code; quoted they pass [D:shell-leftovers]"
 
 # unreachable arms are hard errors, coverage's dual (2026-07-21: the
 # casing-law footgun — a typo'd constructor becomes a catch-all binder)
@@ -1674,9 +1691,9 @@ errout=$($BIN "$scriptdir/noelse.weir" 2>&1) && fail "non-unit no-else should be
 echo "$errout" | grep -qF "add an else" || fail "tailored no-else error missing: $errout"
 echo "e2e ok: non-unit no-else rejected with the tailored fix"
 
-errout=$($BIN -e 'echo a && b' 2>&1 >/dev/null)
-echo "$errout" | grep -qF "does not chain commands" || fail "-e must surface warnings: $errout"
-echo "e2e ok: -e surfaces warnings ('&&' argv nudge)"
+errout=$($BIN -e '[1, 2] |> Seq.length' 2>&1 >/dev/null)
+echo "$errout" | grep -qF "this list has one item, a tuple" || fail "-e must surface warnings: $errout"
+echo "e2e ok: -e surfaces warnings (the comma-list nudge)"
 
 if $BIN -e 'match 1 == 1 with | true -> 1' 2>/dev/null; then
     fail "-e must hard-reject a non-exhaustive match"
@@ -6147,7 +6164,7 @@ out=$($BIN check "$ckdir/clean.weir"); rc=$?
 echo "e2e ok: clean file exits 0 silently"
 
 cat > "$ckdir/warn.weir" <<'WEOF'
-git add -A && git push
+print $"{[1, 2] |> Seq.length}"
 WEOF
 rc=0; out=$($BIN check "$ckdir/warn.weir") || rc=$?
 [ $rc -eq 0 ] || fail "warnings-only must exit 0 (rc=$rc)"

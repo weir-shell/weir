@@ -49,6 +49,17 @@
 
 ### Changed
 
+- **Shell operators weir does not take are check errors on a command
+  line.** Unquoted `&&`, a trailing `&`, `2>`, `2>&1`, `&>`, `<` and a
+  redirect glued to its file (`>out.txt`) used to reach the program as
+  literal arguments: the script checked clean and ran, without the
+  file, the redirect or the second command it appeared to have. `&&`
+  warned; the others said nothing. Each is now an error with the code
+  `foreign-form`, at check and at run alike, naming the weir spelling
+  (`cmd | and next`, `cmd | complete`, `value | cmd`, `cmd > out.txt`).
+  Quoted, each is still an ordinary argument: `grep -E "a&&b"`. A
+  script that passed one of these to a tool unquoted needs the quotes.
+
 - **Every error `weir check` reports names its rule.** The code in
   `error [code]:` and in `weir check --json` was `check` for most
   errors: a type with the wrong number of arguments, a duplicate
