@@ -6,7 +6,7 @@
   the type's limit, so every value it yields is correct.
 - `float`: always finite. An operation that would give `NaN` or
   `Infinity` raises. `==` compares floats exactly; for computed
-  values `Float.near a b eps` allows a tolerance (`0.1 + 0.2 == 0.3`
+  values `Float.near eps a b` allows a tolerance (`0.1 + 0.2 == 0.3`
   is `false`).
 - `string`: positions and lengths count Unicode code points
   (`Str.length`, `Str.sub`, slices, `Str.padLeft`, and regex
@@ -55,7 +55,7 @@ Arithmetic works within a type where it makes sense. Across types it
 doesn't exist: `1s + 2` is a type error (`expected Duration, got
 int`). Convert one side first. A number becomes a unit with
 `Duration.ms`, `Duration.s` or `Size.bytes`; a unit becomes a number
-with `Duration.toMillis`, `Size.toBytes` or `Instant.epochMs`.
+with `Duration.toMillis`, `Size.toBytes` or `Instant.toEpochMillis`.
 
 `Duration.measure f` runs `f ()` and returns `(result, Duration)`: the
 time on a monotonic clock, in whole milliseconds. `Instant.now () - t`
@@ -347,7 +347,7 @@ block accepted.
 - The binder takes the payload. The body only checks, returning
   `unit`.
 - It refuses by raising: `fail` with the message users see, or any
-  other raise (a failing `Str.toInt`, an `|> orFail`), whose message
+  other raise (a failing `Int.parse`, an `|> orFail`), whose message
   becomes the refusal. The idiom is `if … then fail …` with no `else`.
 - It can't change the value. An accepted payload is stored exactly as
   given, so a wire round trip is byte-identical and `==` compares what
@@ -428,7 +428,7 @@ let e = Email "x" // 'Email' is validated — build it with Email.create (it rai
 ## `Option`
 
 `Some x` / `None`: a value that may be missing. The `try` functions
-return them (`Seq.tryFind`, `Str.tryToInt`, `Bytes.tryFromBase64`).
+return them (`Seq.tryFind`, `Int.tryParse`, `Bytes.tryFromBase64`).
 Handle them with `match` or the `Option` module (`defaultValue`,
 `map`, `orFail`).
 

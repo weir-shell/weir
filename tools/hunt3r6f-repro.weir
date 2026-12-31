@@ -350,7 +350,7 @@ let withPy dir name src args body =
         let v = body (reported |> Option.defaultValue "")
         v
 
-let portOf line = line |> Str.fields |> Seq.head |> Str.toInt
+let portOf line = line |> Str.fields |> Seq.head |> Int.parse
 
 type PtyRun = { text: string; code: string; exitMs: int; sent: seq<int>; statuses: seq<string>; ttyMode: string }
 
@@ -364,11 +364,11 @@ let ptyRun d secs args steps =
         let r = steps | timeout 120 python3 -I $py $secs env $@noProxy $"TMPDIR={d}" $@args | complete
         if codeOf r <> 0 then fail $"the pty driver failed (exit {codeOf r}): {errOf r}"
         let ls = r.stdout
-        let ints s = s |> Str.fields |> Seq.map Str.toInt
+        let ints s = s |> Str.fields |> Seq.map Int.parse
         {
             text = outOf r
             code = fieldOf ls "EXIT" |> Option.defaultValue "none"
-            exitMs = fieldOf ls "EXITMS" |> Option.map Str.toInt |> Option.defaultValue -1
+            exitMs = fieldOf ls "EXITMS" |> Option.map Int.parse |> Option.defaultValue -1
             sent = fieldOf ls "SENT" |> Option.map ints |> Option.defaultValue []
             statuses = ls |> Seq.choose (fun l -> if l |> Str.startsWith "STATUS " then Some (Str.sub 7 (Str.length l - 7) l) else None)
             ttyMode = fieldOf ls "TTYMODE" |> Option.defaultValue "none"
@@ -410,7 +410,7 @@ let sigRunEnv d extra specs tmo mark args =
         let line = outOf r |> Str.trim
         let err = linesOf $"{d}/err" |> Str.join "\n"
         match line with
-        | Regex @"rc=(\S+) ms=(\d+) left=(\d+) sig=(\S+)" (rc, ms, left, s) -> { rc = rc; ms = Str.toInt ms; left = Str.toInt left; out = linesOf $"{d}/out"; err = err; summary = $"{s}, rc={rc}, {ms}ms after the last, {left} left" }
+        | Regex @"rc=(\S+) ms=(\d+) left=(\d+) sig=(\S+)" (rc, ms, left, s) -> { rc = rc; ms = Int.parse ms; left = Int.parse left; out = linesOf $"{d}/out"; err = err; summary = $"{s}, rc={rc}, {ms}ms after the last, {left} left" }
         | _ -> fail $"the signal driver said '{line}' ({errOf r |> oneLine})"
 
 let sigRun d specs tmo mark args = sigRunEnv d [] specs tmo mark args
@@ -574,7 +574,7 @@ let c13Fixture = <<<
         print $"{code} {ms t0}"
 
 let c13Times r =
-    r.stdout |> Seq.choose (function | Regex @"^(\d+) (\d+)$" (c, ms) -> Some (c, Str.toInt ms) | _ -> None) |> Seq.toList
+    r.stdout |> Seq.choose (function | Regex @"^(\d+) (\d+)$" (c, ms) -> Some (c, Int.parse ms) | _ -> None) |> Seq.toList
 
 let h3r6c13 d =
     let r = runIn d "60" [put d "c13.weir" c13Fixture; "1"; "129"; "131"; "143"]
@@ -609,7 +609,7 @@ let h3r6c23 d =
     let run = ptyRun d "40" (replArgv d) steps
     let num tag =
         match Str.rmatch (tag + @"=(\d+) n=20") run.text with
-        | Some g -> g |> Seq.head |> Str.toInt
+        | Some g -> g |> Seq.head |> Int.parse
         | None -> -1
     let one = num "ONE"
     let sg = num "SIG"
@@ -759,7 +759,7 @@ let c16Run d name lines redir =
     let p = put d name lines
     within cd d
         let r = timeout 20 sh -c $"unset HTTP_PROXY http_proxy HTTPS_PROXY https_proxy ALL_PROXY all_proxy NO_PROXY no_proxy; TMPDIR='{d}' '{cli.bin}' '{p}' {redir} 2>'{d}/{name}.err'; echo RC=$?" | complete
-        let rc = r.stdout |> Seq.tryPick (function | Regex @"^RC=(\d+)$" c -> Some (Str.toInt c) | _ -> None) |> Option.defaultValue -1
+        let rc = r.stdout |> Seq.tryPick (function | Regex @"^RC=(\d+)$" c -> Some (Int.parse c) | _ -> None) |> Option.defaultValue -1
         (rc, linesOf $"{d}/{name}.err" |> Str.join " | ")
 
 // /dev/null on both: no lines, the write succeeds
@@ -883,7 +883,7 @@ let d1Capture mark = d1Script mark $"let r = $(sh -c $\"[ {{i}} -eq 32 ] || slee
 
 let d1Ms r =
     match Str.rmatch @"winner 32 ms=(\d+)" (outOf r) with
-    | Some g -> g |> Seq.head |> Str.toInt
+    | Some g -> g |> Seq.head |> Int.parse
     | None -> -1
 
 // the `| complete` race returns its winner's output
@@ -1028,8 +1028,8 @@ let h3r6f5 d =
 let d2Script = <<<
     let a = Self.args |> Seq.toList
     let root = a |> Seq.head
-    let d = a |> Seq.item 1 |> Str.toInt
-    let n = a |> Seq.item 2 |> Str.toInt
+    let d = a |> Seq.item 1 |> Int.parse
+    let n = a |> Seq.item 2 |> Int.parse
     let rel = [1..d] |> Seq.map (fun _ -> "d") |> Str.join "/"
     let t0 = Instant.now ()
     let pf =
@@ -1063,12 +1063,12 @@ let h3r6d2 d =
     let o = outOf r
     match o with
     | Regex @"fast=(\d+) copy=(\d+) link=(\d+) ops=(\d+),(\d+),(\d+)" (f, c, l, n1, n2, n3) ->
-        let fast = Str.toInt f
+        let fast = Int.parse f
         let bound = 4 * fast + 200
         let opsOk = n1 == $"{d2N}" && n2 == $"{d2N + 1}" && n3 == $"{d2N}"
         failing [
-            ($"{d2N} plan writes at depth {d2Depth} under a copied dir must cost at most 4x the same writes on a plain path, +200ms ({c}ms vs {fast}ms, ops {n2})", opsOk && Str.toInt c <= bound)
-            ($"{d2N} plan writes at depth {d2Depth} through a top-level symlink must cost at most 4x the plain path, +200ms ({l}ms vs {fast}ms, ops {n3})", opsOk && Str.toInt l <= bound)
+            ($"{d2N} plan writes at depth {d2Depth} under a copied dir must cost at most 4x the same writes on a plain path, +200ms ({c}ms vs {fast}ms, ops {n2})", opsOk && Int.parse c <= bound)
+            ($"{d2N} plan writes at depth {d2Depth} through a top-level symlink must cost at most 4x the plain path, +200ms ({l}ms vs {fast}ms, ops {n3})", opsOk && Int.parse l <= bound)
         ]
     | _ -> fail $"the plan script said '{o}' (exit {codeOf r}: {errOf r |> oneLine})"
 
@@ -1258,7 +1258,7 @@ let bSrv d body = withPy d "srv.py" bSrvPy [] (fun line -> body (portOf line))
 
 let bPair d body =
     withPy d "pair.py" bPairPy [] (fun line ->
-        match line |> Str.fields |> Seq.map Str.toInt with
+        match line |> Str.fields |> Seq.map Int.parse with
         | [pp; p4] -> body pp p4
         | _ -> fail $"the pair server said '{line}'")
 
@@ -1668,7 +1668,7 @@ let sTool proj name ver help =
     help |> Seq.map (Str.replace "<T>" sTab) |> File.write $"{proj}/bin/{name}.help"
     sChmod (put proj $"bin/{name}" sFake)
 
-let sPathOf proj = $"""PATH={proj}/bin:{Env.get "PATH" |> Option.defaultValue "/usr/bin:/bin"}"""
+let sPathOf proj = $"""PATH={proj}/bin:{Env.tryGet "PATH" |> Option.defaultValue "/usr/bin:/bin"}"""
 
 let sAdd proj tool = runEnv proj "60" [sPathOf proj] ["sig"; "add"; tool]
 

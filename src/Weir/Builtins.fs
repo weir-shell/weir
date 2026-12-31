@@ -25,7 +25,7 @@ let fileRow: RecordDef =
                 "kind", TNamed("FileKind", [])
                 // the one fact no File.* query can answer [D:filerow]
                 "target", TNamed("Option", [ TStr ])
-                "bytes", TSize
+                "size", TSize
                 // the file's own fact [D:instant] — unlike age (derived,
                 // snapshotted per pull, stale after binding)
                 "modified", TInstant
@@ -88,7 +88,7 @@ let file (name: string) (bytes: int64) (hidden: bool) : Value =
         "name", VStr name
         "kind", VUnion("Regular", None)
         "target", VUnion("None", None)
-        "bytes", VSize bytes
+        "size", VSize bytes
         "modified", VInstant 0L
         "hidden", VBool hidden
         "path", VStr name
@@ -124,7 +124,7 @@ let private lsRow (info: FileSystemInfo) : Value =
         (match info.LinkTarget with
          | null -> VUnion("None", None)
          | t -> VUnion("Some", Some(VStr t)))
-        "bytes", VSize bytes
+        "size", VSize bytes
         "modified",
         VInstant(System.DateTimeOffset(info.LastWriteTimeUtc, System.TimeSpan.Zero).ToUnixTimeMilliseconds())
         "hidden", VBool hidden
@@ -1856,11 +1856,11 @@ let private trySplitOnceImpl: Value =
 // split at the last occurrence [D:split-once] — splitOnce from the
 // right (Rust's rsplit_once): `user@host:port` wants the last colon,
 // a path its last `/`. Same at-most-one-split shape, LastIndexOf.
-let private rsplitOnceImpl: Value =
-    splitOnceWith "rsplitOnce" (fun (s: string) (sep: string) -> s.LastIndexOf sep) (noSep "rsplitOnce") id
+let private splitOnceLastImpl: Value =
+    splitOnceWith "splitOnceLast" (fun (s: string) (sep: string) -> s.LastIndexOf sep) (noSep "splitOnceLast") id
 
-let private tryRsplitOnceImpl: Value =
-    splitOnceWith "tryRsplitOnce" (fun (s: string) (sep: string) -> s.LastIndexOf sep) (fun _ -> vNone) vSome
+let private trySplitOnceLastImpl: Value =
+    splitOnceWith "trySplitOnceLast" (fun (s: string) (sep: string) -> s.LastIndexOf sep) (fun _ -> vNone) vSome
 
 let private joinImpl: Value =
     VBuiltin(fun sep ->
@@ -1904,9 +1904,9 @@ let private toIntImpl: Value =
             // digits past the 64-bit range are an integer weir cannot hold,
             // which is not the same mistake as text that is no number
             | _ when System.Text.RegularExpressions.Regex.IsMatch(s, @"^\s*[+-]?[0-9]+\s*$") ->
-                failwith $"toInt: out of range for a 64-bit integer: \"{excerpt s}\""
-            | _ -> failwith $"toInt: not an integer: \"{excerpt s}\""
-        | v -> unreachable $"the checker rejects 'toInt' on {formatValue v}")
+                failwith $"Int.parse: out of range for a 64-bit integer: \"{excerpt s}\""
+            | _ -> failwith $"Int.parse: not an integer: \"{excerpt s}\""
+        | v -> unreachable $"the checker rejects 'Int.parse' on {formatValue v}")
 
 let private tryToIntImpl: Value =
     VBuiltin(fun v ->
@@ -1915,7 +1915,7 @@ let private tryToIntImpl: Value =
             match System.Int64.TryParse s with
             | true, n -> vSome (VInt n)
             | _ -> vNone
-        | v -> unreachable $"the checker rejects 'tryToInt' on {formatValue v}")
+        | v -> unreachable $"the checker rejects 'Int.tryParse' on {formatValue v}")
 
 let private tryFindImpl: Value =
     VBuiltin(fun pred ->
@@ -4416,8 +4416,8 @@ let private strMembers: (string * Ty * Value) list = [
     "fields", TFun(TStr, listTy TStr), fieldsImpl
     "splitOnce", TFun(TStr, TFun(TStr, TTuple [ TStr; TStr ])), splitOnceImpl
     "trySplitOnce", TFun(TStr, TFun(TStr, TNamed("Option", [ TTuple [ TStr; TStr ] ]))), trySplitOnceImpl
-    "rsplitOnce", TFun(TStr, TFun(TStr, TTuple [ TStr; TStr ])), rsplitOnceImpl
-    "tryRsplitOnce", TFun(TStr, TFun(TStr, TNamed("Option", [ TTuple [ TStr; TStr ] ]))), tryRsplitOnceImpl
+    "splitOnceLast", TFun(TStr, TFun(TStr, TTuple [ TStr; TStr ])), splitOnceLastImpl
+    "trySplitOnceLast", TFun(TStr, TFun(TStr, TNamed("Option", [ TTuple [ TStr; TStr ] ]))), trySplitOnceLastImpl
     "join", TFun(TStr, TFun(TSeq TStr, TStr)), joinImpl
     "replace", TFun(TStr, TFun(TStr, TFun(TStr, TStr))), replaceImpl
     "length", TFun(TStr, TInt), strLenImpl
@@ -4431,8 +4431,6 @@ let private strMembers: (string * Ty * Value) list = [
     "replicate", TFun(TInt, TFun(TStr, TStr)), strReplicateImpl
     "padLeft", TFun(TInt, TFun(TStr, TStr)), padImpl "padLeft" CodePoints.padLeft
     "padRight", TFun(TInt, TFun(TStr, TStr)), padImpl "padRight" CodePoints.padRight
-    "toInt", TFun(TStr, TInt), toIntImpl
-    "tryToInt", TFun(TStr, TNamed("Option", [ TInt ])), tryToIntImpl
     // sha256 and sha1 [D:encoding-law] [D:sha1]: md5 is broken
     // (offering it invites its use), sha512 has no receipt; sha1 is
     // here for the protocols that name it (git object ids, legacy
@@ -4784,7 +4782,7 @@ let pathToName (s: string) : string =
 // `$HOME` verbatim when set, as bash reads it — even a missing dir;
 // the OS lookup only when unset; no home at all raises, never "" (an
 // empty home would turn `~/x` into `/x`) [D:home-verbatim]. HOME and
-// XDG_* are read through the `within env` overlay, as Env.get reads
+// XDG_* are read through the `within env` overlay, as Env.tryGet reads
 // them — the home a child would see [D:home-overlay]
 let homeDir () : string =
     let home =
@@ -5007,17 +5005,13 @@ let private resultMembers: (string * Ty * Value) list = [
 ]
 
 // Args — script-only scanners over the invocation argv (Session.ScriptArgs;
-// empty in the REPL by design). Long-only flags: empty short form.
+// empty in the REPL by design). One spelling per call, as written on
+// the command line [D:surface-0-1].
 let private argsFlagImpl: Value =
     VBuiltin(fun l ->
-        VBuiltin(fun sh ->
-            match l, sh with
-            | VStr long, VStr short ->
-                VBool(
-                    Session.ScriptArgs |> List.contains long
-                    || (short <> "" && Session.ScriptArgs |> List.contains short)
-                )
-            | _ -> unreachable "the checker rejects 'Args.flag' on these arguments"))
+        match l with
+        | VStr flag -> VBool(Session.ScriptArgs |> List.contains flag)
+        | v -> unreachable $"the checker rejects 'Args.flag' on {formatValue v}")
 
 let private argsValueImpl: Value =
     VBuiltin(fun l ->
@@ -5030,7 +5024,7 @@ let private argsValueImpl: Value =
         | v -> unreachable $"the checker rejects 'Args.value' on {formatValue v}")
 
 let private argsMembers: (string * Ty * Value) list = [
-    "flag", TFun(TStr, TFun(TStr, TBool)), argsFlagImpl
+    "flag", TFun(TStr, TBool), argsFlagImpl
     "value", TFun(TStr, TNamed("Option", [ TStr ])), argsValueImpl
 ]
 
@@ -5210,25 +5204,25 @@ let private envVarsImpl: Value = envVarsFor None
 let private envMembers: (string * Ty * Value) list = [
     "pair", TFun(TStr, TFun(TStr, TNamed("EnvVar", []))), envPairImpl
     "ofPairs", TFun(TSeq(TTuple [ TStr; TStr ]), listTy (TNamed("EnvVar", []))), lists 1 envOfPairsImpl
-    "get",
+    "tryGet",
     TFun(TStr, TNamed("Option", [ TStr ])),
     VBuiltin(fun v ->
         match v with
         | VStr name ->
             // the `within env` overlay included [D:env-overlay-read]
             Session.getEnv name |> Option.map VStr |> vOpt
-        | v -> unreachable $"the checker rejects 'Env.get' on {formatValue v}")
-    // the one-var string forms [D:env-need-getor]: Env.get's read
+        | v -> unreachable $"the checker rejects 'Env.tryGet' on {formatValue v}")
+    // the one-var string forms [D:env-need-getor]: Env.tryGet's read
     // (overlay included, set-but-empty is set) with the unwrap built in
-    "need",
+    "get",
     TFun(TStr, TStr),
     VBuiltin(fun v ->
         match v with
         | VStr name ->
             match Session.getEnv name with
             | Some value -> VStr value
-            | None -> failwith $"Env.need: {quoteData name} is not set"
-        | v -> unreachable $"the checker rejects 'Env.need' on {formatValue v}")
+            | None -> failwith $"Env.get: {quoteData name} is not set"
+        | v -> unreachable $"the checker rejects 'Env.get' on {formatValue v}")
     "getOr",
     TFun(TStr, TFun(TStr, TStr)),
     VBuiltin(fun n ->
@@ -5336,10 +5330,10 @@ let private ioGuarded (op: string) (r: string) (f: unit -> 'a) : 'a =
 
 // ---- plan/apply capture [D:plan-apply] ------------------------------
 // The mutation builtins consult PlanMode: inside a `plan` block they
-// capture an Op (a `VUnion` of the prelude `Op` type) and return
+// capture an PlanOp (a `VUnion` of the prelude `PlanOp` type) and return
 // VUnit instead of performing. Ambient reads do not call these — they
 // run. Each helper returns Some VUnit (captured — the builtin returns
-// it) or None (not planning — the builtin performs). The Op carries
+// it) or None (not planning — the builtin performs). The PlanOp carries
 // the user's path (apply re-resolves through the normal builtin); the
 // resolved path is the known-after-apply target key. Content is
 // forced here (ruling 6: every plan is all-data, preview == apply) —
@@ -5376,7 +5370,7 @@ let private capPath1 (pre: FsProbe -> unit) (case: string) (resolved: string) : 
     else
         None
 
-/// capture a two-path op (Copy / Move): the destination is the target a
+/// capture a two-path op (CopyFile / Move): the destination is the target a
 /// later read would see stale, and a move's source (a copy's is only
 /// read). Both
 /// paths are stored resolved absolute [D:plan-path-bound] — apply
@@ -5388,7 +5382,7 @@ let private capPath2 (pre: FsProbe -> unit) (case: string) (resolvedSrc: string)
         // a move also changes its source (gone after apply) [D:plan-stale-reads]
         let targets =
             match case with
-            | "Move"
+            | "MoveFile"
             | "MoveDir" -> [ resolvedSrc; resolvedDst ]
             | _ -> [ resolvedDst ]
 
@@ -5397,14 +5391,14 @@ let private capPath2 (pre: FsProbe -> unit) (case: string) (resolvedSrc: string)
     else
         None
 
-/// a mutation builtin with no Plan Op in v1 refuses inside a plan
+/// a mutation builtin with no PlanOp in v1 refuses inside a plan
 /// [D:plan-apply] — the kind-first discipline: an uncaptured mutation
 /// cannot silently perform under a plan. File.append/writeBytes are the
-/// two fs.write members outside the v1 Op union.
+/// two fs.write members outside the v1 PlanOp union.
 let private refuseInPlan (op: string) (why: string) : Value option =
     if PlanMode.active () then
         failwith
-            $"{op}: no Plan Op in v1 — {why}; a plan captures File.write/writeAtomic/writeText/delete/copy/move, Dir.create/delete/deleteAll/move/copy, and mutating Http.send. Restructure to those, or run this outside the plan"
+            $"{op}: no PlanOp in v1 — {why}; a plan captures File.write/writeAtomic/writeText/delete/copy/move, Dir.create/delete/deleteAll/move/copy, and mutating Http.send. Restructure to those, or run this outside the plan"
     else
         None
 
@@ -5423,7 +5417,7 @@ let private doWriteText (op: string) (r: string) (text: string) : unit =
         | None -> System.IO.File.WriteAllBytes(r, b))
 
 // the performers [D:plan-apply]: one body per mutation, shared by the
-// direct builtin and Plan.apply's replay of its Op, so an applied plan
+// direct builtin and Plan.apply's replay of its PlanOp, so an applied plan
 // runs exactly the direct call's checks. `op` names the caller in messages.
 let private requireFileIn (pr: FsProbe) (op: string) (r: string) (dirHint: string) : unit =
     let k = pr.Kind r
@@ -5838,7 +5832,7 @@ let private fileMembers: (string * Ty * Value) list = [
             | VStr path, VSeq lines ->
                 let r = Session.resolveFs path
 
-                match refuseInPlan "File.append" "an append is a read-modify-write with no captured Op" with
+                match refuseInPlan "File.append" "an append is a read-modify-write with no captured PlanOp" with
                 | Some _ -> VUnit
                 | None ->
                     writeGuard "File.append" r
@@ -5977,8 +5971,8 @@ let private logMembers: (string * Ty * Value) list =
 // exception: an existing directory is create's post-condition, where
 // an existing copy destination is data the caller did not ask to
 // destroy. Every path resolves against the session cwd.
-// a two-path fs mutation [D:plan-apply]: `opCase` is its Plan Op (Copy /
-// Move) — inside a plan it captures (src, dst) and records the dst as
+// a two-path fs mutation [D:plan-apply]: `opCase` is its PlanOp (CopyFile /
+// MoveFile) — inside a plan it captures (src, dst) and records the dst as
 // the known-after-apply target; otherwise it performs f.
 let private fsStr2
     (name: string)
@@ -6151,7 +6145,7 @@ let private fsMoreFileMembers: (string * Ty * Value) list = [
             | VStr path, VBytes b ->
                 let r = Session.resolveFs path
 
-                match refuseInPlan "File.writeBytes" "the WriteFile Op carries text lines, not bytes" with
+                match refuseInPlan "File.writeBytes" "the WriteFile PlanOp carries text lines, not bytes" with
                 | Some _ -> VUnit
                 | None ->
                     writeGuard "File.writeBytes" r
@@ -6193,7 +6187,7 @@ let private fsMoreFileMembers: (string * Ty * Value) list = [
             | VStr path, VStr text ->
                 let r = Session.resolveFs path
 
-                match refuseInPlan "File.appendText" "an append is a read-modify-write with no captured Op" with
+                match refuseInPlan "File.appendText" "an append is a read-modify-write with no captured PlanOp" with
                 | Some _ -> VUnit
                 | None ->
                     writeGuard "File.appendText" r
@@ -6220,8 +6214,8 @@ let private fsMoreFileMembers: (string * Ty * Value) list = [
     TFun(TStr, TStr),
     fileHashImpl "File.sha1" (fun s -> System.Security.Cryptography.SHA1.HashData s)
     "delete", TFun(TStr, TUnit), fsStr1 "File.delete" "DeleteFile" preFileDelete doFileDelete
-    "copy", TFun(TStr, TFun(TStr, TUnit)), fsStr2 "File.copy" "Copy" preFileCopy (doFileCopy "File.copy")
-    "move", TFun(TStr, TFun(TStr, TUnit)), fsStr2 "File.move" "Move" preFileMove (doFileMove "File.move")
+    "copy", TFun(TStr, TFun(TStr, TUnit)), fsStr2 "File.copy" "CopyFile" preFileCopy (doFileCopy "File.copy")
+    "move", TFun(TStr, TFun(TStr, TUnit)), fsStr2 "File.move" "MoveFile" preFileMove (doFileMove "File.move")
     "size",
     // Size, not int [D:size] — the type is the point: show can
     // render what the type names (a deliberate break)
@@ -6270,7 +6264,7 @@ let private fsMoreFileMembers: (string * Ty * Value) list = [
 ]
 
 let private dirMembers: (string * Ty * Value) list = [
-    "create", TFun(TStr, TUnit), fsStr1 "Dir.create" "MakeDir" preDirCreate doDirCreate
+    "create", TFun(TStr, TUnit), fsStr1 "Dir.create" "CreateDir" preDirCreate doDirCreate
     "exists",
     TFun(TStr, TBool),
     VBuiltin(fun v ->
@@ -6304,29 +6298,29 @@ let private dirMembers: (string * Ty * Value) list = [
                 |> Array.map VStr
             )
         | v -> unreachable $"the checker rejects 'Dir.list' on {formatValue v}")
-    "stat",
+    "entries",
     TFun(TStr, listTy (TNamed(fileRow.Name, []))),
     VBuiltin(fun v ->
         match v with
         | VStr p ->
             let r = Session.resolveFs p
-            PlanMode.checkTree "Dir.stat" r
+            PlanMode.checkTree "Dir.entries" r
 
             if not (System.IO.Directory.Exists r) then
-                failwith $"Dir.stat: no such directory: {quoteData r}"
+                failwith $"Dir.entries: no such directory: {quoteData r}"
 
             // the rows form of Dir.list [D:dir-stat]: ls's own
             // enumeration and row constructor over the named
             // directory, so the discovery surfaces cannot diverge;
             // eager like list (a listing is bounded)
             VSeq(
-                ioGuarded "Dir.stat" r (fun () ->
+                ioGuarded "Dir.entries" r (fun () ->
                     DirectoryInfo(r).GetFileSystemInfos()
                     |> Array.sortWith (fun a b -> CodePoints.compare a.Name b.Name)
                     |> Array.map lsRow
                     |> List.ofArray)
             )
-        | v -> unreachable $"the checker rejects 'Dir.stat' on {formatValue v}")
+        | v -> unreachable $"the checker rejects 'Dir.entries' on {formatValue v}")
     "move", TFun(TStr, TFun(TStr, TUnit)), fsStr2 "Dir.move" "MoveDir" preDirMove (doDirMove "Dir.move")
     // the tree copy [D:sized-findings] — see doDirCopy
     "copy", TFun(TStr, TFun(TStr, TUnit)), fsStr2 "Dir.copy" "CopyDir" preDirCopy (doDirCopy "Dir.copy")
@@ -6342,7 +6336,7 @@ let private floatFn (name: string) (f: float -> Value) : Value =
 // the X.parse/X.tryParse pair builder [D:maintenance-2]: one shape
 // for the three families (Float, Size, Duration), which had drifted
 // apart when each spelled the pair by hand. parse raises with
-// "{label}.parse: {e}"; tryParse wraps Option. (The toInt/fromBase64
+// "{label}.parse: {e}"; tryParse wraps Option. (The Int and fromBase64
 // pairs stay separate: their message shapes differ.)
 let private parsePairImpl (label: string) (parser: string -> Result<'a, string>) (ctor: 'a -> Value) =
     let parseImpl =
@@ -6392,13 +6386,13 @@ let private floatMembers: (string * Ty * Value) list = [
     "abs", TFun(TFloat, TFloat), floatFn "abs" (fun x -> VFloat(abs x))
     "near",
     TFun(TFloat, TFun(TFloat, TFun(TFloat, TBool))),
-    floatFn "near" (fun a ->
+    floatFn "near" (fun eps ->
         VBuiltin(fun v ->
             match v with
-            | VFloat b ->
+            | VFloat a ->
                 VBuiltin(fun v2 ->
                     match v2 with
-                    | VFloat eps -> VBool(abs (a - b) <= eps)
+                    | VFloat b -> VBool(abs (a - b) <= eps)
                     | v2 -> unreachable $"the checker rejects 'Float.near' on {formatValue v2}")
             | v -> unreachable $"the checker rejects 'Float.near' on {formatValue v}"))
     "parse", TFun(TStr, TFloat), fst (parsePairImpl "Float" parseFloat VFloat)
@@ -6662,7 +6656,7 @@ let private colorHelper (code: string) : Value =
 // (piped, redirected) or the query fails, it falls back to 80 rather than
 // raising — a pipe has no width, and a tool sizing its output should not
 // crash. The columns primitive the git-status/tput-cols shapes wanted.
-// Term.title's text [D:term-title]: the title rides inside an OSC 0, so
+// Term.setTitle's text [D:term-title]: the title rides inside an OSC 0, so
 // nothing in it may end or start another sequence — C0 (ESC/BEL among
 // them), DEL, C1 and the bidi controls are DROPPED (not shown as \xNN:
 // a title is display, not data to keep honest), then the result is
@@ -6733,14 +6727,14 @@ let private termMembers: (string * Ty * Value) list = [
                 0
 
         VInt(int64 (if w > 0 then w else 80)))
-    "title",
+    "setTitle",
     TFun(TStr, TUnit),
     VBuiltin(fun v ->
         match v with
         | VStr t ->
             setTermTitle (sanitizeTermTitle t)
             VUnit
-        | v -> unreachable $"the checker rejects 'Term.title' on {formatValue v}")
+        | v -> unreachable $"the checker rejects 'Term.setTitle' on {formatValue v}")
 ]
 
 let private colorMembers: (string * Ty * Value) list = [
@@ -6765,7 +6759,7 @@ let private colorMembers: (string * Ty * Value) list = [
             | _ -> unreachable "the checker rejects 'Color.sgr' on these arguments"))
 ]
 
-// the builtin names a raise leads with (`toInt: …`, `Bytes.fromHex: …`),
+// the builtin names a raise leads with (`Int.parse: …`, `Bytes.fromHex: …`),
 // filled once the module table exists [D:secret-map-withheld]
 let private raiseNames = System.Collections.Generic.HashSet<string>()
 
@@ -7156,7 +7150,7 @@ let private respBodyLines (resp: Http.Resp) : seq<Value> =
 // status is data [D:http]: a 4xx/5xx binds, never raises (the `| complete`
 // posture for exit codes); only transport failure raises
 // a captured send's placeholder response [D:plan-apply]: a mutating
-// Http.send inside a plan does not run (it is a pending HttpSend Op), so
+// Http.send inside a plan does not run (it is a pending HttpSend PlanOp), so
 // it has no real response. It yields an empty response (status 0) — the
 // body ran for its capture, its value is discarded; a script that reads
 // this response inside the plan is reading a not-yet-sent request, the
@@ -7199,7 +7193,7 @@ let private runRequestAsync (reqV: Value) : Task<Value> =
     )
 
 // a captured request is read whole while the plan is still capturing
-// [D:plan-apply], as a write's content is: a lazy body left in the Op
+// [D:plan-apply], as a write's content is: a lazy body left in the PlanOp
 // would run when the plan is shown or applied, outside the capture
 let rec private planSnapshot (v: Value) : Value =
     match v with
@@ -7213,7 +7207,7 @@ let private httpSendImpl: Value =
     let sync =
         VBuiltin(fun reqV ->
             // reads (GET/HEAD/OPTIONS/QUERY) run even inside a plan — they
-            // inform it; only a mutating method is captured as an Op
+            // inform it; only a mutating method is captured as an PlanOp
             // [D:plan-apply] (the per-method class resolves from the
             // request value)
             if PlanMode.active () && httpRequestClass reqV = Weir.Effects.Mutation then
@@ -7286,11 +7280,11 @@ let private httpExpectImpl: Value =
         match reqV with
         | VRecord("HttpRequest", f) ->
             // a mutating read inside a plan has no response to return —
-            // the request would be a pending Op [D:plan-apply]; refuse
+            // the request would be a pending PlanOp [D:plan-apply]; refuse
             // loudly where send captures
             if PlanMode.active () && httpRequestClass reqV = Weir.Effects.Mutation then
                 failwith
-                    "inside a plan a mutating request is a pending Op with no response, and Http.expect needs one — Http.send captures it as the Op"
+                    "inside a plan a mutating request is a pending PlanOp with no response, and Http.expect needs one — Http.send captures it as the PlanOp"
             else
                 expectedBody f (runRequest reqV)
         | v -> unreachable $"the checker rejects 'Http.expect' on {formatValue v}")
@@ -7354,7 +7348,7 @@ let private streamHandle (f: (string * Value) list) (opened: Result<Http.Opened,
 let private planRefusesStream (reqV: Value) : unit =
     if PlanMode.active () && httpRequestClass reqV = Weir.Effects.Mutation then
         failwith
-            "inside a plan a mutating request is a pending Op with no response, and Http.stream needs one — Http.send captures it as the Op"
+            "inside a plan a mutating request is a pending PlanOp with no response, and Http.stream needs one — Http.send captures it as the PlanOp"
 
 [<System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)>]
 let private openSuspended (reqV: Value) =
@@ -7594,10 +7588,10 @@ let private httpMembers: (string * Ty * Value) list =
 
 // ---- plan/apply: the Plan.* members [D:plan-apply] -----------------
 // A Plan is a VRecord("Plan", ["ops", VSeq ops]) built by the `plan`
-// region (Eval). Its ops are Op VUnions. The members inspect (ops /
+// region (Eval). Its ops are PlanOp VUnions. The members inspect (ops /
 // isEmpty), render (preview — Secrets masked by formatValue), and
 // perform (apply — replay through the normal mutation path,
-// sequential, stopping at the first failing Op with prior ops done,
+// sequential, stopping at the first failing PlanOp with prior ops done,
 // no rollback).
 
 let private planOps (v: Value) : Value seq =
@@ -7608,7 +7602,7 @@ let private planOps (v: Value) : Value seq =
         | v -> unreachable $"a Plan's ops is not a seq: {formatValue v}"
     | v -> unreachable $"the checker rejects a Plan member on {formatValue v}"
 
-// human render of one Op [D:plan-apply] — formatValue masks a Secret in
+// human render of one PlanOp [D:plan-apply] — formatValue masks a Secret in
 // an HttpSend request via the recursive renderer, so a preview line
 // never leaks an auth token
 let private previewOp (op: Value) : string =
@@ -7624,17 +7618,17 @@ let private previewOp (op: Value) : string =
     | VUnion("WriteText", Some(VTuple [ VStr p; VStr text ])) ->
         $"write {shown p} ({System.Text.Encoding.UTF8.GetByteCount text} byte(s) of text)"
     | VUnion("DeleteFile", Some(VStr p)) -> $"delete file {shown p}"
-    | VUnion("MakeDir", Some(VStr p)) -> $"make dir {shown p}"
+    | VUnion("CreateDir", Some(VStr p)) -> $"make dir {shown p}"
     | VUnion("DeleteDir", Some(VStr p)) -> $"delete dir {shown p}"
     | VUnion("DeleteTree", Some(VStr p)) -> $"delete tree {shown p}"
-    | VUnion("Copy", Some(VTuple [ VStr s; VStr d ])) -> $"copy {shown s} -> {shown d}"
+    | VUnion("CopyFile", Some(VTuple [ VStr s; VStr d ])) -> $"copy {shown s} -> {shown d}"
     | VUnion("CopyDir", Some(VTuple [ VStr s; VStr d ])) -> $"copy dir {shown s} -> {shown d}"
-    | VUnion("Move", Some(VTuple [ VStr s; VStr d ])) -> $"move {shown s} -> {shown d}"
+    | VUnion("MoveFile", Some(VTuple [ VStr s; VStr d ])) -> $"move {shown s} -> {shown d}"
     | VUnion("MoveDir", Some(VTuple [ VStr s; VStr d ])) -> $"move dir {shown s} -> {shown d}"
     | VUnion("HttpSend", Some req) -> $"http send {shown (formatValue req)}"
     | v -> shown (formatValue v)
 
-// perform one Op through the real IO [D:plan-apply] — each Op names
+// perform one PlanOp through the real IO [D:plan-apply] — each PlanOp names
 // exactly one mutation builtin, and replays through that builtin's own
 // performer, so apply runs the direct call's checks (Dir.delete's
 // not-empty refusal, File.copy's file-only source). Apply runs with no
@@ -7653,15 +7647,15 @@ let private applyOp (op: Value) : unit =
         ioGuarded "Plan.apply (WriteFileAtomic)" r (fun () -> atomicReplace r lines)
     | VUnion("WriteText", Some(VTuple [ VStr r; VStr text ])) -> doWriteText "Plan.apply (WriteText)" r text
     | VUnion("DeleteFile", Some(VStr r)) -> doFileDelete "Plan.apply (DeleteFile)" r
-    | VUnion("MakeDir", Some(VStr r)) -> doDirCreate "Plan.apply (MakeDir)" r
+    | VUnion("CreateDir", Some(VStr r)) -> doDirCreate "Plan.apply (CreateDir)" r
     | VUnion("DeleteDir", Some(VStr r)) -> doDirDelete "Plan.apply (DeleteDir)" r
     | VUnion("DeleteTree", Some(VStr r)) -> doDirDeleteAll "Plan.apply (DeleteTree)" r
-    | VUnion("Copy", Some(VTuple [ VStr s; VStr d ])) -> doFileCopy "Plan.apply (Copy)" s d
+    | VUnion("CopyFile", Some(VTuple [ VStr s; VStr d ])) -> doFileCopy "Plan.apply (CopyFile)" s d
     | VUnion("CopyDir", Some(VTuple [ VStr s; VStr d ])) -> doDirCopy "Plan.apply (CopyDir)" s d
-    | VUnion("Move", Some(VTuple [ VStr s; VStr d ])) -> doFileMove "Plan.apply (Move)" s d
+    | VUnion("MoveFile", Some(VTuple [ VStr s; VStr d ])) -> doFileMove "Plan.apply (MoveFile)" s d
     | VUnion("MoveDir", Some(VTuple [ VStr s; VStr d ])) -> doDirMove "Plan.apply (MoveDir)" s d
     | VUnion("HttpSend", Some req) -> runRequest req |> ignore
-    | v -> unreachable $"an unknown Op reached Plan.apply: {formatValue v}"
+    | v -> unreachable $"an unknown PlanOp reached Plan.apply: {formatValue v}"
 
 let private planApplyImpl: Value =
     VBuiltin(fun v ->
@@ -7672,7 +7666,7 @@ let private planApplyImpl: Value =
             failwith
                 "Plan.apply is refused inside a 'plan' block — a mutation cannot be coherently captured; apply the plan OUTSIDE the block"
 
-        // sequential, in capture order; stops at the first failing Op
+        // sequential, in capture order; stops at the first failing PlanOp
         // (prior ops stay done); no rollback — the non-claim, stated
         for op in planOps v do
             applyOp op
@@ -7683,7 +7677,7 @@ let private planMembers: (string * Ty * Value) list =
     let planTy = TNamed("Plan", [])
 
     [
-        "ops", TFun(planTy, listTy (TNamed("Op", []))), lists 1 (VBuiltin(fun v -> VSeq(planOps v)))
+        "ops", TFun(planTy, listTy (TNamed("PlanOp", []))), lists 1 (VBuiltin(fun v -> VSeq(planOps v)))
         "preview",
         TFun(planTy, listTy TStr),
         lists 1 (VBuiltin(fun v -> VSeq(planOps v |> Seq.map (previewOp >> VStr))))
@@ -8000,41 +7994,60 @@ let private replyMembers: (string * Ty * Value) list = [
     "redirect",
     TFun(TInt, TFun(TStr, replyTy)),
     VBuiltin(fun status -> VBuiltin(fun url -> replyWith [ "location", url ] status (VUnion("NoBody", None))))
-    "header",
+    "withHeader",
     TFun(TStr, TFun(TStr, TFun(replyTy, replyTy))),
     VBuiltin(fun name -> VBuiltin(fun value -> VBuiltin(replyHeader name value)))
 ]
 
-// Net [D:scoped-procs]: one readiness probe — poll's body. Remote
-// hosts on a receipt; localhost is the scoped-process pattern.
+// Net [D:scoped-procs]: one readiness probe — poll's body. The host
+// is an argument [D:surface-0-1]; localhost is the scoped-process
+// pattern.
 let private netMembers: (string * Ty * Value) list = [
     "portOpen",
-    TFun(TInt, TBool),
-    VBuiltin(fun v ->
-        match v with
-        | VInt port ->
-            if port < 1L || port > 65535L then
-                failwith $"Net.portOpen: a port is 1..65535; got {port}"
+    TFun(TStr, TFun(TInt, TBool)),
+    VBuiltin(fun h ->
+        VBuiltin(fun v ->
+            match h, v with
+            | VStr host, VInt port ->
+                if port < 1L || port > 65535L then
+                    failwith $"Net.portOpen: a port is 1..65535; got {port}"
 
-            // a raw v4 socket to the loopback address — never the
-            // host-string path (getaddrinfo on a loaded macOS runner
-            // turned "127.0.0.1" into ~400ms per probe and the poll
-            // starved past its own timeout)
-            use sock =
-                new System.Net.Sockets.Socket(
-                    System.Net.Sockets.AddressFamily.InterNetwork,
-                    System.Net.Sockets.SocketType.Stream,
-                    System.Net.Sockets.ProtocolType.Tcp
-                )
+                if System.String.IsNullOrWhiteSpace host then
+                    failwith "Net.portOpen: the host is empty — name one, such as \"127.0.0.1\""
 
-            VBool(
-                try
-                    sock.ConnectAsync(System.Net.IPAddress.Loopback, toIntArg "Net.portOpen" Amount port).Wait 250
-                    && sock.Connected
-                with _ ->
-                    false
-            )
-        | v -> unreachable $"the checker rejects 'Net.portOpen' on {formatValue v}")
+                // an address literal, and localhost as the loopback
+                // addresses, connect with no lookup (getaddrinfo on a
+                // loaded macOS runner turned "127.0.0.1" into ~400ms
+                // per probe and the poll starved past its own timeout);
+                // any other name is resolved, and one that does not
+                // resolve is a port that is not open
+                let addresses =
+                    if host = "localhost" then
+                        [| System.Net.IPAddress.Loopback; System.Net.IPAddress.IPv6Loopback |]
+                    else
+                        match System.Net.IPAddress.TryParse host with
+                        | true, address -> [| address |]
+                        | _ ->
+                            try
+                                System.Net.Dns.GetHostAddresses host
+                            with _ -> [||]
+
+                let accepts (address: System.Net.IPAddress) =
+                    try
+                        use sock =
+                            new System.Net.Sockets.Socket(
+                                address.AddressFamily,
+                                System.Net.Sockets.SocketType.Stream,
+                                System.Net.Sockets.ProtocolType.Tcp
+                            )
+
+                        sock.ConnectAsync(address, toIntArg "Net.portOpen" Amount port).Wait 250
+                        && sock.Connected
+                    with _ ->
+                        false
+
+                VBool(addresses |> Array.exists accepts)
+            | _ -> unreachable $"the checker rejects 'Net.portOpen' on {formatValue h} and {formatValue v}"))
 ]
 
 // a point on the UTC timeline [D:instant]: the boring subset — no
@@ -8072,18 +8085,18 @@ let private instantMembers: (string * Ty * Value) list =
                          | Ok ms -> VUnion("Some", Some(VInstant ms))
                          | Error _ -> VUnion("None", None))
                 | _ -> unreachable "the checker rejects 'Instant.tryParseWith' on these arguments"))
-        "epochMs",
+        "toEpochMillis",
         TFun(TInstant, TInt),
         VBuiltin(fun v ->
             match v with
             | VInstant ms -> VInt ms
-            | v -> unreachable $"the checker rejects 'Instant.epochMs' on {formatValue v}")
-        "ofEpochMs",
+            | v -> unreachable $"the checker rejects 'Instant.toEpochMillis' on {formatValue v}")
+        "ofEpochMillis",
         TFun(TInt, TInstant),
         VBuiltin(fun v ->
             match v with
-            | VInt ms -> VInstant(checkInstant "Instant.ofEpochMs" ms)
-            | v -> unreachable $"the checker rejects 'Instant.ofEpochMs' on {formatValue v}")
+            | VInt ms -> VInstant(checkInstant "Instant.ofEpochMillis" ms)
+            | v -> unreachable $"the checker rejects 'Instant.ofEpochMillis' on {formatValue v}")
     ]
 
 // the uuid generators [D:uuid]. Bytes are big-endian (RFC 9562 network
@@ -8263,7 +8276,6 @@ let private uuidMembers: (string * Ty * Value) list =
         )
         "parse", TFun(TStr, TUuid), parseP
         "tryParse", TFun(TStr, optUuid), tryParseP
-        "toString", TFun(TUuid, TStr), one "toString" (fun g -> VStr(formatUuid g))
         "version", TFun(TUuid, TInt), one "version" (fun g -> VInt(int64 (uuidVersion g)))
         "instant",
         TFun(TUuid, TNamed("Option", [ TInstant ])),
@@ -8325,7 +8337,7 @@ let private mapMembers: (string * Ty * Value) list = [
     "has",
     TFun(tK, TFun(mapTy tA, TBool)),
     VBuiltin(fun k -> VBuiltin(fun mv -> VBool(Map.containsKey k (asMap "Map.has" mv))))
-    "count", TFun(mapTy tA, TInt), VBuiltin(fun v -> VInt(int64 (asMap "Map.count" v).Count))
+    "length", TFun(mapTy tA, TInt), VBuiltin(fun v -> VInt(int64 (asMap "Map.length" v).Count))
     "add",
     TFun(tK, TFun(tA, TFun(mapTy tA, mapTy tA))),
     VBuiltin(fun k -> VBuiltin(fun value -> VBuiltin(fun mv -> VMap(Map.add k value (asMap "Map.add" mv)))))
@@ -8755,6 +8767,12 @@ let private tableModuleMembers: (string * Ty * Value) list = [
         | _ -> unreachable $"the checker rejects 'Table.render' on {formatValue v}")
 ]
 
+// text to int reads as every other type's text does [D:surface-0-1]
+let private intMembers: (string * Ty * Value) list = [
+    "parse", TFun(TStr, TInt), toIntImpl
+    "tryParse", TFun(TStr, TNamed("Option", [ TInt ])), tryToIntImpl
+]
+
 let private moduleTable: (string * (string * Ty * Value) list) list = [
     "Seq", seqMembers
     "Str", strMembers
@@ -8818,7 +8836,7 @@ let private moduleTable: (string * (string * Ty * Value) list) list = [
     [
         "defaults",
         TNamed("Retry", []),
-        VRecord("Retry", [ "attempts", VInt 5L; "delay", VDur 1000L; "timeout", VUnion("None", None) ])
+        VRecord("Retry", [ "attempts", VInt 5L; "interval", VDur 1000L; "timeout", VUnion("None", None) ])
     ]
     "Poll",
     [
@@ -8831,6 +8849,7 @@ let private moduleTable: (string * (string * Ty * Value) list) list = [
     "Plan", planMembers
     "Diff", diffMembers
     "Float", floatMembers
+    "Int", intMembers
 ]
 
 // ---- builtin docs [D:builtin-docs] (PLAN-doc-comments half 2) --------
@@ -8956,8 +8975,8 @@ let builtinDocs: Lazy<Map<string, BuiltinDoc>> =
                 (Some "Commands have their own form: `<command> | complete` gives the exit code and output as a record.")
             "retry",
             bd
-                "Re-run an indented body until it succeeds: `retry attempts=5 delay=30s` followed by the body. If the body returns a bool, true means success. If it returns another value, add `until r` and a predicate block; retry then returns the value that passed. Running out of attempts raises. An error raised inside the body is not retried, it propagates; to retry a failing command, turn its result into data with `| succeeds` or `| complete`."
-                (Some "retry attempts=2 delay=1ms true")
+                "Re-run an indented body until it succeeds: `retry attempts=5 interval=30s` followed by the body. If the body returns a bool, true means success. If it returns another value, add `until r` and a predicate block; retry then returns the value that passed. Running out of attempts raises. An error raised inside the body is not retried, it propagates; to retry a failing command, turn its result into data with `| succeeds` or `| complete`."
+                (Some "retry attempts=2 interval=1ms true")
                 (Some
                     "The options are a record, so you can also write `retry { Retry.defaults with attempts = 3 }`. `timeout=2m` sets the optional ceiling on the whole retry: in key=value options a plain value for an optional key means Some.")
             "poll",
@@ -8965,7 +8984,7 @@ let builtinDocs: Lazy<Map<string, BuiltinDoc>> =
                 "Like retry, but bounded by time instead of attempts: `poll timeout=5m interval=10s` followed by a body that checks readiness. With `watch=<proc>`, poll fails immediately if that scoped process dies (the error includes its last output), and a timeout error reports the process's state."
                 (Some "poll timeout=1s interval=1ms true")
                 (Some
-                    "To wait for a server to come up, start it with `within proc srv = …`, then `poll timeout=10s watch=srv` with `Net.portOpen <port>` as the body.")
+                    "To wait for a server to come up, start it with `within proc srv = …`, then `poll timeout=10s watch=srv` with `Net.portOpen \"127.0.0.1\" <port>` as the body.")
             "repeat",
             bd
                 "Run an indented block until the program is asked to stop: `repeat interval=1s` followed by the block, which runs, then the interval passes, then it runs again. The first stop signal (`SIGINT`, `SIGTERM`, `SIGHUP`; Ctrl+C on Windows) lets the iteration in hand finish and returns, so the code after the loop runs and the program exits 0; a second signal tears down as usual. A bool block ends the loop when true; `until r` binds a value block's result and returns it once the predicate holds; `timeout=5m` raises when it passes, as poll's does. Waits inside the block are not ended by the request — only the interval is."
@@ -9062,7 +9081,7 @@ let builtinDocs: Lazy<Map<string, BuiltinDoc>> =
             "readonly",
             bd
                 "Assert that an indented block changes nothing outside the program: no file writes, commands, `cd`, console output, mutating requests or `within` resources. Reads are allowed: files, the environment, the clock, query requests. `weir check` reports a reachable change as an error naming it."
-                (Some "readonly\n    Env.get \"HOME\" |> Option.defaultValue \"/\"")
+                (Some "readonly\n    Env.tryGet \"HOME\" |> Option.defaultValue \"/\"")
                 (Some
                     "`pure` is the stricter block, which allows no reads either. A request whose method the checker cannot determine counts as a change.")
             "always",
@@ -9074,7 +9093,7 @@ let builtinDocs: Lazy<Map<string, BuiltinDoc>> =
             "until",
             bd
                 "Two uses. After the body of `retry` or `poll`, `until r` and an indented predicate decide whether the body's value `r` is the one to keep. After a `within`'s block, `until stopped` holds the scope open until the first stop signal, then closes it normally and exits 0."
-                (Some "retry attempts=3 delay=1ms\n    2\nuntil r\n    r > 1")
+                (Some "retry attempts=3 interval=1ms\n    2\nuntil r\n    r > 1")
                 (Some "See `#help retry`, `#help poll` and `#help within`.")
             "from",
             bd
@@ -9136,16 +9155,16 @@ let builtinDocs: Lazy<Map<string, BuiltinDoc>> =
                 (Some "Instant.tryParseWith \"%Y-%m-%d\" \"no timestamp here\"")
                 None
             |> named [ "format"; "text" ]
-            "Instant.epochMs",
+            "Instant.toEpochMillis",
             bd
                 "Milliseconds since the Unix epoch, as an int. Useful for JSON fields and other tools (like `date +%s%3N`)."
-                (Some "Instant.parse \"1970-01-01T00:00:01Z\" |> Instant.epochMs")
+                (Some "Instant.parse \"1970-01-01T00:00:01Z\" |> Instant.toEpochMillis")
                 None
             |> named [ "t" ]
-            "Instant.ofEpochMs",
+            "Instant.ofEpochMillis",
             bd
                 "The instant for a number of milliseconds since the Unix epoch."
-                (Some "Instant.ofEpochMs 0 |> show")
+                (Some "Instant.ofEpochMillis 0 |> show")
                 None
             |> named [ "ms" ]
             // ---- Uuid: 128-bit identifiers [D:uuid] ----
@@ -9190,12 +9209,6 @@ let builtinDocs: Lazy<Map<string, BuiltinDoc>> =
                 (Some "Uuid.tryParse \"{f81d4fae-7dec-11d0-a765-00a0c91e6bf6}\"")
                 None
             |> named [ "text" ]
-            "Uuid.toString",
-            bd
-                "The standard text form: lowercase 8-4-4-4-12. This is what show, JSON and command arguments use."
-                (Some "Uuid.toString Uuid.nil")
-                None
-            |> named [ "id" ]
             "Uuid.version",
             bd
                 "The version field: 4, 5, 7 and so on (0 for nil, 15 for max). Meaningful for the RFC 9562 variant."
@@ -9256,8 +9269,8 @@ let builtinDocs: Lazy<Map<string, BuiltinDoc>> =
             "Map.has",
             bd "True when a key is present." (Some "Map.ofPairs [(\"aaa\", 1)] |> Map.has \"aaa\"") None
             |> named [ "key"; "m" ]
-            "Map.count",
-            bd "The number of entries." (Some "Map.ofPairs [(\"aaa\", 1)] |> Map.count") None
+            "Map.length",
+            bd "The number of entries." (Some "Map.ofPairs [(\"aaa\", 1)] |> Map.length") None
             |> named [ "m" ]
             "Map.add",
             bd
@@ -9369,7 +9382,7 @@ let builtinDocs: Lazy<Map<string, BuiltinDoc>> =
             |> named [ "status"; "body" ]
             "Reply.lines",
             bd
-                "A response with this status whose body is plain text sent a line at a time, each element as it is produced: the way to stream JSON lines, a log or a long download. One element is one line; an element holding a line break fails the stream. The content type is text/plain unless you set one with `Reply.header`. For server-sent events use `Reply.events`."
+                "A response with this status whose body is plain text sent a line at a time, each element as it is produced: the way to stream JSON lines, a log or a long download. One element is one line; an element holding a line break fails the stream. The content type is text/plain unless you set one with `Reply.withHeader`. For server-sent events use `Reply.events`."
                 (Some "[ \"one\"; \"two\" ] |> Reply.lines 200")
                 None
             |> named [ "status"; "lines" ]
@@ -9385,19 +9398,19 @@ let builtinDocs: Lazy<Map<string, BuiltinDoc>> =
                 (Some "Reply.redirect 302 \"/login\"")
                 None
             |> named [ "status"; "location" ]
-            "Reply.header",
+            "Reply.withHeader",
             bd
                 "The response with one more header. The headers it already has are kept, which a `with headers = …` update would replace."
-                (Some "Reply.html 200 \"<h1>ok</h1>\" |> Reply.header \"cache-control\" \"no-store\"")
+                (Some "Reply.html 200 \"<h1>ok</h1>\" |> Reply.withHeader \"cache-control\" \"no-store\"")
                 None
             |> named [ "name"; "value"; "response" ]
             // ---- Net: readiness probes [D:scoped-procs] ----
             "Net.portOpen",
             bd
-                "True when 127.0.0.1:<port> accepts a TCP connection within 250ms. Meant as a readiness check inside poll. Only local ports are supported for now."
-                (Some "Net.portOpen 1")
+                "True when the host's port accepts a TCP connection within 250ms. Meant as a readiness check inside poll. The host is an address or a name: `localhost` tries 127.0.0.1 and ::1, and a name that does not resolve gives false."
+                (Some "Net.portOpen \"127.0.0.1\" 1")
                 None
-            |> named [ "port" ]
+            |> named [ "host"; "port" ]
             // ---- Seq: the functions of list<T> and seq<T> alike [D:list-type] ----
             "Seq.map",
             bd "Apply a function to every element." (Some "[1; 2; 3] |> Seq.map (fun x -> x + 1)") None
@@ -9630,13 +9643,13 @@ let builtinDocs: Lazy<Map<string, BuiltinDoc>> =
             "Seq.tryPick",
             bd
                 "Apply a function to each element and return the first Some result, or None."
-                (Some "[\"a\"; \"12\"] |> Seq.tryPick Str.tryToInt")
+                (Some "[\"a\"; \"12\"] |> Seq.tryPick Int.tryParse")
                 None
             |> named [ "f"; "xs" ]
             "Seq.pick",
             bd
                 "Apply a function to each element and return the value of the first Some result. Raises when there is none; use tryPick to get an Option instead."
-                (Some "[\"a\"; \"12\"] |> Seq.pick Str.tryToInt")
+                (Some "[\"a\"; \"12\"] |> Seq.pick Int.tryParse")
                 None
             |> named [ "f"; "xs" ]
             "Seq.except",
@@ -9766,7 +9779,7 @@ let builtinDocs: Lazy<Map<string, BuiltinDoc>> =
             "Result.bind",
             (bd
                 "Chain a step that can itself fail: apply a function returning a Result to the value inside Ok; an Error stays as it is and the function is not called."
-                (Some "\"42\" |> Str.toInt |> try result |> Result.bind (fun n -> n / 2 |> try result)")
+                (Some "\"42\" |> Int.parse |> try result |> Result.bind (fun n -> n / 2 |> try result)")
                 None
              |> named [ "f"; "r" ])
             "Result.mapError",
@@ -9805,11 +9818,11 @@ let builtinDocs: Lazy<Map<string, BuiltinDoc>> =
             "Option.isSome",
             (bd
                 "True for Some, false for None. It works for any Option, where == None needs a value that compares: an Option of a sequence or of a function has no ==."
-                (Some "Env.get \"HOME\" |> Option.isSome")
+                (Some "Env.tryGet \"HOME\" |> Option.isSome")
                 None
              |> named [ "opt" ])
             "Option.isNone",
-            (bd "True for None, false for Some." (Some "Env.get \"NO_SUCH_VARIABLE\" |> Option.isNone") None
+            (bd "True for None, false for Some." (Some "Env.tryGet \"NO_SUCH_VARIABLE\" |> Option.isNone") None
              |> named [ "opt" ])
             "Option.flatten",
             (bd
@@ -9886,7 +9899,7 @@ let builtinDocs: Lazy<Map<string, BuiltinDoc>> =
              |> named [ "pair" ])
             "ls",
             (bd
-                "The current directory's entries as typed rows (name, kind, target, bytes, modified, hidden, path), sorted by name. Dir.stat gives the same rows for a named directory; ^ls runs the external ls."
+                "The current directory's entries as typed rows (name, kind, target, size, modified, hidden, path), sorted by name. Dir.entries gives the same rows for a named directory; ^ls runs the external ls."
                 (Some "ls |> Seq.where (fun f -> f.kind == Directory)")
                 None)
             "pwd", (bd "The session's current directory, read where it is used." (Some "pwd") None)
@@ -9972,16 +9985,17 @@ let builtinDocs: Lazy<Map<string, BuiltinDoc>> =
                 (Some "match Str.trySplitOnce \"=\" \"key=val\" with | Some (k, v) -> print k | None -> print \"no\"")
                 None
              |> named [ "sep"; "s" ])
-            "Str.rsplitOnce",
+            "Str.splitOnceLast",
             (bd
-                "Split at the last occurrence of the separator into (before, after). Raises when the separator is missing; tryRsplitOnce returns an Option instead. Useful for host:port when the host may contain colons."
-                (Some "Str.rsplitOnce \":\" \"[::1]:8080\" |> snd |> print")
+                "Split at the last occurrence of the separator into (before, after). Raises when the separator is missing; trySplitOnceLast returns an Option instead. Useful for host:port when the host may contain colons."
+                (Some "Str.splitOnceLast \":\" \"[::1]:8080\" |> snd |> print")
                 None
              |> named [ "sep"; "s" ])
-            "Str.tryRsplitOnce",
+            "Str.trySplitOnceLast",
             (bd
-                "Like rsplitOnce, but returns an Option: Some (before, after) at the last occurrence, None when the separator is missing."
-                (Some "match Str.tryRsplitOnce \"@\" \"a@b@host\" with | Some (u, h) -> print h | None -> print \"no\"")
+                "Like splitOnceLast, but returns an Option: Some (before, after) at the last occurrence, None when the separator is missing."
+                (Some
+                    "match Str.trySplitOnceLast \"@\" \"a@b@host\" with | Some (u, h) -> print h | None -> print \"no\"")
                 None
              |> named [ "sep"; "s" ])
             "Str.join",
@@ -10026,11 +10040,11 @@ let builtinDocs: Lazy<Map<string, BuiltinDoc>> =
                 (Some "Str.padRight 6 \"name\"")
                 None
              |> named [ "width"; "s" ])
-            "Str.toInt",
-            (bd "Parse an int (raises on a non-number)." (Some "Str.toInt \"42\"") None
+            "Int.parse",
+            (bd "Parse an int (raises on a non-number)." (Some "Int.parse \"42\"") None
              |> named [ "s" ])
-            "Str.tryToInt",
-            (bd "Parse an int as an Option, None when it is not a number." (Some "Str.tryToInt \"42\"") None
+            "Int.tryParse",
+            (bd "Parse an int as an Option, None when it is not a number." (Some "Int.tryParse \"42\"") None
              |> named [ "s" ])
             "Str.sha256",
             (bd
@@ -10227,7 +10241,10 @@ let builtinDocs: Lazy<Map<string, BuiltinDoc>> =
 
             // ---- File (read/write touch the filesystem — no inline example) ----
             "File.exists",
-            (bd "True when a path exists." (Some "File.exists \"README.md\"") None
+            (bd
+                "True when the path is a file. A directory gives false; Dir.exists asks for one."
+                (Some "File.exists \"README.md\"")
+                None
              |> named [ "path" ])
             "File.delete",
             (bd
@@ -10291,10 +10308,10 @@ let builtinDocs: Lazy<Map<string, BuiltinDoc>> =
                 (Some "let d = Path.newTempDir ()\nprint $\"{Dir.list d |> Seq.length}\"\nDir.delete d")
                 None
              |> named [ "path" ])
-            "Dir.stat",
+            "Dir.entries",
             (bd
                 "The directory's entries as FileRow values, the same rows ls shows, but for any directory (ls only lists the current one). Sorted by name and read immediately."
-                (Some "let d = Path.newTempDir ()\nprint $\"{Dir.stat d |> Seq.length}\"\nDir.delete d")
+                (Some "let d = Path.newTempDir ()\nprint $\"{Dir.entries d |> Seq.length}\"\nDir.delete d")
                 None
              |> named [ "path" ])
             "Dir.move",
@@ -10475,13 +10492,13 @@ let builtinDocs: Lazy<Map<string, BuiltinDoc>> =
              |> named [ "level" ])
 
             // ---- Env ----
-            "Env.get",
-            (bd "A process environment variable as an Option." (Some "Env.get \"PATH\"") None
+            "Env.tryGet",
+            (bd "A process environment variable as an Option." (Some "Env.tryGet \"PATH\"") None
              |> named [ "name" ])
-            "Env.need",
+            "Env.get",
             (bd
                 "A required environment variable as a string; raises naming the variable when it is unset. A set-but-empty variable gives \"\"."
-                (Some "Env.need \"PATH\"")
+                (Some "Env.get \"PATH\"")
                 (Some "For a typed or multi-variable read, use Env.load.")
              |> named [ "name" ])
             "Env.getOr",
@@ -10515,11 +10532,17 @@ let builtinDocs: Lazy<Map<string, BuiltinDoc>> =
 
             // ---- Args ----
             "Args.flag",
-            (bd "True when a --flag (or its short form) is present in argv." (Some "Args.flag \"verbose\"") None
-             |> named [ "name" ])
+            (bd
+                "True when the flag is among the script's arguments, spelled as on the command line. A short form is its own call: `Args.flag \"--clean\" || Args.flag \"-c\"`."
+                (Some "Args.flag \"--verbose\"")
+                None
+             |> named [ "flag" ])
             "Args.value",
-            (bd "The value of a --name option as an Option." (Some "Args.value \"name\"") None
-             |> named [ "name" ])
+            (bd
+                "The argument that follows an option, as an Option: `Args.value \"--out\"` is Some \"x\" for `--out x`. The option is spelled as on the command line."
+                (Some "Args.value \"--out\"")
+                None
+             |> named [ "flag" ])
             "Args.load",
             bd
                 "Parse argv into a typed record or union."
@@ -10564,10 +10587,10 @@ let builtinDocs: Lazy<Map<string, BuiltinDoc>> =
             "Float.abs", (bd "The absolute value." (Some "Float.abs (0.0 - 1.5)") None |> named [ "f" ])
             "Float.near",
             (bd
-                "True when a and b differ by at most eps. This is how to compare floats, since `==` does not accept them."
-                (Some "Float.near (0.1 + 0.2) 0.3 1e-9")
+                "True when a and b differ by at most eps. `==` compares floats exactly, so this is how to compare computed values. The tolerance comes first, so a value pipes in: `x |> Float.near 1e-9 y`."
+                (Some "Float.near 1e-9 (0.1 + 0.2) 0.3")
                 None
-             |> named [ "a"; "b"; "eps" ])
+             |> named [ "eps"; "a"; "b" ])
             "Float.parse",
             (bd
                 "Parse a float in the form show prints. Raises on anything else, including NaN and Infinity, because weir floats are always finite."
@@ -10581,7 +10604,7 @@ let builtinDocs: Lazy<Map<string, BuiltinDoc>> =
             // ---- retry/poll option templates [D:retry-poll] --------------
             "Retry.defaults",
             bd
-                "The default retry options: attempts = 5, delay = 1s, timeout = None. `retry attempts=5` is short for `retry { Retry.defaults with attempts = 5 }`."
+                "The default retry options: attempts = 5, interval = 1s, timeout = None. `retry attempts=5` is short for `retry { Retry.defaults with attempts = 5 }`."
                 None
                 None
             "Poll.defaults", bd "The default poll options: timeout = 1m, interval = 1s." None None
@@ -10657,7 +10680,7 @@ let builtinDocs: Lazy<Map<string, BuiltinDoc>> =
             // ---- plan/apply [D:plan-apply]: the Plan value's members ------
             "Plan.ops",
             (bd
-                "The operations recorded in a plan, in the order they were recorded, as a seq<Op>. Useful for tests and inspection (`plan <block> == [WriteFile(p, c)]`); Op values can be compared and shown, with Secrets masked."
+                "The operations recorded in a plan, in the order they were recorded, as a seq<PlanOp>. Useful for tests and inspection (`plan <block> == [WriteFile(p, c)]`); PlanOp values can be compared and shown, with Secrets masked."
                 None
                 None
              |> named [ "plan" ])
@@ -10838,10 +10861,10 @@ let builtinDocs: Lazy<Map<string, BuiltinDoc>> =
                 (Some "print (show (Term.width ()))")
                 None
              |> named [ "()" ])
-            "Term.title",
+            "Term.setTitle",
             (bd
                 "Set the terminal window title. Control characters, escape sequences and bidi controls in the text are dropped, and it is cut to 256 characters. Does nothing when there is no terminal (output piped or redirected). Call it from the init.weir prompt function to keep the title current."
-                (Some "Term.title $\"weir: {pwd |> Path.fileName}\"")
+                (Some "Term.setTitle $\"weir: {pwd |> Path.fileName}\"")
                 None
              |> named [ "text" ])
             "Size.parse",
@@ -10943,7 +10966,7 @@ let builtinDocs: Lazy<Map<string, BuiltinDoc>> =
                 (Some "Use it as a pipe stage: `DMap [(\"n\", DInt 1)] |> from node Tick`.")
             "from xml",
             bd
-                "Parse one XML document (a .csproj, .slnx or any XML) into a declared record. The root element is the record, and each field matches a child element by local name (a default xmlns is ignored). Use [<Attr>] to read an attribute, [<Elem \"X\">] for a repeated child, and a nested record for a child element. All values are text: fields are string, Option<string>, a record, or a seq of these, so declare a number as string and convert it with Str.toInt. Reading only; there is no `to xml`."
+                "Parse one XML document (a .csproj, .slnx or any XML) into a declared record. The root element is the record, and each field matches a child element by local name (a default xmlns is ignored). Use [<Attr>] to read an attribute, [<Elem \"X\">] for a repeated child, and a nested record for a child element. All values are text: fields are string, Option<string>, a record, or a seq of these, so declare a number as string and convert it with Int.parse. Reading only; there is no `to xml`."
                 None
                 (Some "Use it as a pipe stage: `File.read \"App.csproj\" |> from xml Proj`.")
             "from table",
@@ -11065,7 +11088,7 @@ let builtinDocs: Lazy<Map<string, BuiltinDoc>> =
                 None
             "FileRow",
             bd
-                "A directory entry, as returned by `ls`. Fields: name; kind (Regular, Directory or Symlink); target (Some link target for a symlink, None otherwise; no File.* function gives you this); bytes (0 B for a directory); modified (the last-write time as an Instant, which does not change after you read it; tables show it as relative time, show prints ISO); hidden; and path. `ls` lists files and subdirectories sorted by name, case-sensitively with uppercase first, regardless of locale. Use name for matching and display and path when calling File.* functions. Less common details are separate functions rather than fields, such as File.mode for permissions."
+                "A directory entry, as returned by `ls`. Fields: name; kind (Regular, Directory or Symlink); target (Some link target for a symlink, None otherwise; no File.* function gives you this); size (0 B for a directory); modified (the last-write time as an Instant, which does not change after you read it; tables show it as relative time, show prints ISO); hidden; and path. `ls` lists files and subdirectories sorted by name, case-sensitively with uppercase first, regardless of locale. Use name for matching and display and path when calling File.* functions. Less common details are separate functions rather than fields, such as File.mode for permissions."
                 None
                 None
             "EnvVar",
@@ -11115,7 +11138,7 @@ let builtinDocs: Lazy<Map<string, BuiltinDoc>> =
                 None
             "Retry",
             bd
-                "retry's options: attempts (default 5), delay between attempts (default 1s) and timeout, an optional ceiling on the whole retry (default None). `retry attempts=3 delay=10s` sets them; `Retry.defaults` is the record."
+                "retry's options: attempts (default 5), interval, the wait between attempts (default 1s), and timeout, an optional ceiling on the whole retry (default None). `retry attempts=3 interval=10s` sets them; `Retry.defaults` is the record."
                 None
                 None
             "Poll",
@@ -11140,7 +11163,7 @@ let builtinDocs: Lazy<Map<string, BuiltinDoc>> =
                 None
             "PromptStatus",
             bd
-                "What a REPL prompt function gets about the last entry: ok, exit (a failed command's exit code, None otherwise) and duration. Give `prompt` in init.weir as a `PromptStatus -> string` function."
+                "What a REPL prompt function gets about the last entry: ok, exitCode (a failed command's exit code, None otherwise) and elapsed (how long the entry took). Give `prompt` in init.weir as a `PromptStatus -> string` function."
                 None
                 None
             "HttpMethod",
@@ -11148,7 +11171,7 @@ let builtinDocs: Lazy<Map<string, BuiltinDoc>> =
                 "An HTTP verb: Get, Post, Put, Delete, Patch, Head, Options, Query, or Other of string for any other. A request's method; `within serve` hands a handler the verb it received, unknown ones as Other."
                 None
                 None
-            "Auth",
+            "HttpAuth",
             bd
                 "How a request sends credentials: NoAuth, Bearer of a Secret token, or Basic of a user name and a Secret password (Basic does the base64). Set it as a request's auth; `show` masks the secret."
                 None
@@ -11198,7 +11221,7 @@ let builtinDocs: Lazy<Map<string, BuiltinDoc>> =
                 "`within serve`'s settings: bind (a ServerBind, where to listen: `Server.loopback` for 127.0.0.1 and ::1, where only the loopback names are accepted as Host; `Server.any` for every interface; or `ServerBind.create` of one IP address), port (Some n for that port, None for a free one the kernel picks), maxConcurrent (handlers at once; the rest queue), maxQueued (how many may queue; past it the answer is 503), bodyTimeout (how long a request body may take to arrive), maxBody (the largest request body accepted) and handler (the function from a request to its response). `Server.defaults` holds the default for each."
                 None
                 None
-            "Op",
+            "PlanOp",
             bd
                 "One change a `plan` block captured instead of performing: WriteFile, WriteFileAtomic, WriteText, DeleteFile, Copy, Move, CopyDir, MoveDir, MakeDir, DeleteDir, DeleteTree or HttpSend. `Plan.ops` lists them; `Plan.apply` performs them in order."
                 None
@@ -11302,9 +11325,9 @@ let attrDocs: Map<string, string> =
         "Ord",
         "[<Ord n>] — a position in the type's ordering key, on a record field or a union case: the type then sorts, min/max-es, keys sortBy and compares with < > <= >= by its numbered members in ascending n (a union by case position, then payload). Unnumbered record fields take no part: two values equal on the key but different elsewhere are neither < nor > nor ==; Seq.sort keeps their input order, min/max return the first"
         "Iso8601", "[<Iso8601>] — an Instant field crosses json/yaml as an ISO 8601 string"
-        "EpochMs", "[<EpochMs>] — an Instant field crosses json/yaml as integer epoch milliseconds"
-        "EpochSec",
-        "[<EpochSec>] — an Instant field crosses json/yaml as integer epoch seconds (a sub-second value raises on write)"
+        "EpochMillis", "[<EpochMillis>] — an Instant field crosses json/yaml as integer epoch milliseconds"
+        "EpochSeconds",
+        "[<EpochSeconds>] — an Instant field crosses json/yaml as integer epoch seconds (a sub-second value raises on write)"
         "Millis", "[<Millis>] — a Duration field crosses json/yaml as integer milliseconds"
         "Seconds",
         "[<Seconds>] — a Duration field crosses json/yaml as integer seconds (a sub-second value raises on write)"
@@ -12108,10 +12131,10 @@ let valueEnv: Lazy<Env> =
         // keep the standing values-shadow-builtins rule: Seq.max is the
         // escape `let max = …` leaves open; these have none)
         // escapes that are not aliases [D:dir-stat]: `ls` (a value) and
-        // Dir.stat (a function) are not one value with two names, so no
+        // Dir.entries (a function) are not one value with two names, so no
         // bareAliasHomes entry — that map means alias (strict mode removes
         // its names; hover claims the home). But [D:strict-only]'s criterion
-        // is an escape's existence, and `Dir.stat "."` is ls's way back:
+        // is an escape's existence, and `Dir.entries "."` is ls's way back:
         // shadowing ls no longer strands the rows.
         // `id` too [D:id-builtin]: its way back is `fun x -> x`, and `id` is an
         // everyday binder name (`let id = Uuid.v7 ()`, `for id in ids`)

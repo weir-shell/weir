@@ -6,7 +6,7 @@ within serve outer handler=handler
         within tmp d
             let sorted = $(sh -c "printf 'b\nc\na\n'") |> Seq.sort |> Str.join ""
             let by = $(sh -c "printf 'bb\nc\naaa\n'") |> Seq.sortBy Str.length |> Seq.take 2 |> Str.join ","
-            let desc = $(sh -c "seq 1 5") |> Seq.map Str.toInt |> Seq.sortDescending |> Seq.head
+            let desc = $(sh -c "seq 1 5") |> Seq.map Int.parse |> Seq.sortDescending |> Seq.head
             let rev = $(sh -c "seq 1 4") |> Seq.rev |> Str.join ""
             let grp = $(sh -c "printf 'a1\nb1\na2\n'") |> Seq.groupBy (fun l -> l[0..0]) |> Seq.map (fun (k, g) -> $"{k}{Seq.length g}") |> Str.join ""
             let cnt = $(sh -c "printf 'x\ny\nx\n'") |> Seq.countBy (fun l -> l) |> Seq.map (fun (k, c) -> $"{k}{c}") |> Str.join ""

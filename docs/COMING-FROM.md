@@ -109,7 +109,7 @@ print "unreached"
   variable for one command, as in bash.
 - `while`. weir has none. Instead:
   - [`retry` and `poll`](GUIDE.md#retrying-and-polling), bounded by
-    attempts or time (`retry attempts=5 delay=30s` + a block). Running
+    attempts or time (`retry attempts=5 interval=30s` + a block). Running
     out raises.
   - [`repeat interval=…`](reference/loops.md#repeat) runs until you
     stop it. On Ctrl+C or SIGTERM it finishes the iteration in hand
@@ -272,7 +272,7 @@ can't define your own type classes.
 **The one thing that will catch you out:** `==` versus `=`, from the
 first minute. `==` is weir's equality and an error in F#; `=` is F#'s
 equality and weir's binding. (Floats compare exactly with `==`; for
-computed values `Float.near a b eps` allows a tolerance. See
+computed values `Float.near eps a b` allows a tolerance. See
 [GUIDE.md](GUIDE.md#rates-and-percentages-floats-finite-only).)
 
 Equality on collections surprises you the other way: weir's `==`
@@ -320,7 +320,7 @@ what you'd expect from a statically typed language.
 
 | PowerShell | weir |
 |---|---|
-| `Get-ChildItem \| Where-Object Length -gt 1kb` | `ls \|> Seq.where (fun f -> f.bytes > 1KiB)` |
+| `Get-ChildItem \| Where-Object Length -gt 1kb` | `ls \|> Seq.where (fun f -> f.size > 1KiB)` |
 | `… \| ForEach-Object { $_.Name }` | `… \|> Seq.map _.name` |
 | `ConvertFrom-Json` | `\|> from json T`, against a shape you declared |
 | `"$($x.Name) ready"` | `$"{x.name} ready"` |
@@ -379,14 +379,14 @@ does weir's `echo $x`), so neither has word-splitting injection bugs.
 
 | Nushell | weir |
 |---|---|
-| `ls \| where size > 1kb` | `ls \|> Seq.where (fun f -> f.bytes > 1KiB)` |
+| `ls \| where size > 1kb` | `ls \|> Seq.where (fun f -> f.size > 1KiB)` |
 | `$rows \| each { \|r\| $r.name }` | `rows \|> Seq.map _.name` |
 | `'…' \| from json \| get host` | `… \|> from json T`, then `r.host` |
 | `^cmd \| complete \| get exit_code` | `cmd \| complete`, then `.exitCode` |
 | `$"(…)"` | `$"{…}"` |
 
 ```weir
-ls |> Seq.where (fun f -> f.bytes > 1KiB) |> Seq.length |> print
+ls |> Seq.where (fun f -> f.size > 1KiB) |> Seq.length |> print
 ```
 
 **Where the two part company: when the check happens.** Nushell
@@ -425,7 +425,7 @@ ever re-parses your command line.
 | `subprocess.run(["git", "add", f])` | `git add $f` |
 | `f"{n} files"` | `$"{n} files"` |
 | `with tempfile.TemporaryDirectory() as d:` | `within tmp d` + an indented block |
-| `os.environ["PORT"]` | `$PORT` (raises when unset); `os.environ.get("PORT")` is `Env.get "PORT"`, an `Option`, and `.get("PORT", "8080")` is `Env.getOr "PORT" "8080"`. For typed settings, `Env.load Config` (one error reports every bad field) |
+| `os.environ["PORT"]` | `$PORT` (raises when unset); `os.environ.get("PORT")` is `Env.tryGet "PORT"`, an `Option`, and `.get("PORT", "8080")` is `Env.getOr "PORT" "8080"`. For typed settings, `Env.load Config` (one error reports every bad field) |
 | `argparse` | `Args.load Cli`; the flags come from a record you declare |
 | `json.loads(...)` → dict soup | `\|> from json T` → your declared record |
 | `csv.DictReader` / `csv.DictWriter` | `\|> from csv Row` → your declared record / `rows \|> to csv` |
@@ -465,7 +465,7 @@ within tmp d
 
 **Not here, and what to write instead:**
 
-- `while`. `retry attempts=… delay=…` and `poll timeout=… interval=…`
+- `while`. `retry attempts=… interval=…` and `poll timeout=… interval=…`
   are the bounded loops, `repeat interval=…` is the `while True:` that
   stops cleanly on Ctrl+C or SIGTERM, `for x in xs do` runs an effect
   per item, and transformations are pipelines.

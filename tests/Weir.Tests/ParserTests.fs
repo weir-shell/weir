@@ -51,7 +51,7 @@ let parserTests =
                 ]
                 "the parenthesised form, and a name that starts with fun"
         }
-        test "field access chains" { expectParse "f.bytes > 1048576" "(> f.bytes 1048576)" }
+        test "field access chains" { expectParse "f.size > 1048576" "(> f.size 1048576)" }
         test "shell pipe is pipe" { expectParse "ls |> where p |> take 5" "((ls |> (where p)) |> (take 5))" }
         test "less-than without space parses as comparison (transition-recognizer guard)" {
             expectParse "1<2" "(< 1 2)"
@@ -328,7 +328,7 @@ let session3Tests =
             Expect.equal (checkOk "[\"a\"] |> head").Ty TStr "singleton extraction types to the element"
         }
         test "head on an empty sequence raises" {
-            Expect.throws (fun () -> run "ls |> where (fun f -> f.bytes > 999999999B) |> head" |> ignore) ""
+            Expect.throws (fun () -> run "ls |> where (fun f -> f.size > 999999999B) |> head" |> ignore) ""
         }
         test "stderr passes through: stdout stream stays clean" {
             skipOnWindows ()
@@ -1323,7 +1323,7 @@ let pureRegionTests =
                 [ "let x ="; "    pure"; "        print \"no\"" ], "'print' writes to the console"
                 [ "pure"; "    echo hi" ], "'echo' runs a command"
                 [ "let x ="; "    pure"; "        File.write \"f\" [\"y\"]" ], "'File.write' writes the filesystem"
-                [ "let x ="; "    pure"; "        Env.get \"HOME\"" ], "'Env.get' reads the environment"
+                [ "let x ="; "    pure"; "        Env.tryGet \"HOME\"" ], "'Env.tryGet' reads the environment"
                 [ "let t ="; "    pure"; "        Instant.now ()" ], "'Instant.now' reads the clock"
                 [ "let t ="; "    pure"; "        Duration.measure (fun () -> 1)" ],
                 "'Duration.measure' reads the clock"
@@ -1346,7 +1346,7 @@ let pureRegionTests =
                     "Path.configHome ()", "'Path.configHome' reads the environment"
                     "Path.which \"sh\"", "'Path.which' reads PATH and the filesystem"
                     "Term.width ()", "'Term.width' reads the terminal"
-                    "Term.title \"t\"", "'Term.title' writes to the terminal"
+                    "Term.setTitle \"t\"", "'Term.setTitle' writes to the terminal"
                     "Color.red \"x\"", "'Color.red' reads the terminal"
                 ] do
                 let e = firstErr [ "let x ="; "    pure"; "        " + body; "print $\"{x}\"" ]
@@ -1552,7 +1552,7 @@ let readonlyBlockTests =
                 (errsOf [
                     "let x ="
                     "    readonly"
-                    "        let home = Env.get \"HOME\""
+                    "        let home = Env.tryGet \"HOME\""
                     "        let _now = Instant.now ()"
                     "        home |> Option.defaultValue \"none\""
                     "print x"
@@ -1578,12 +1578,12 @@ let readonlyBlockTests =
         test "cd is a mutation readonly refuses; pwd, home dirs, Term, Color are reads [D:purity-ambient]" {
             let e = firstErr [ "let x ="; "    readonly"; "        cd \"/tmp\""; "print x" ]
             Expect.stringContains e.Message "'cd' changes the working directory" "cd writes process state"
-            let e = firstErr [ "readonly"; "    Term.title \"t\"" ]
+            let e = firstErr [ "readonly"; "    Term.setTitle \"t\"" ]
 
             Expect.stringContains
                 e.Message
-                "'Term.title' writes to the terminal"
-                "Term.title writes the terminal [D:term-title]"
+                "'Term.setTitle' writes to the terminal"
+                "Term.setTitle writes the terminal [D:term-title]"
 
             for body in
                 [
@@ -1779,7 +1779,7 @@ let readonlyBlockTests =
             // but not pure; the (pure) badge stays absent (effect-normal
             // display is untouched — readonly is the looser tier)
             let lines = [
-                "let reader () = Env.get \"HOME\""
+                "let reader () = Env.tryGet \"HOME\""
                 "print (show (reader () |> Option.defaultValue \"x\"))"
             ]
 
@@ -1834,7 +1834,7 @@ let planApplyTests =
             | Ok te -> Expect.equal te.Ty (TNamed("Plan", [])) "the region is Plan-typed"
             | Error terr -> failtest (formatError terr)
         }
-        test "capture: a write becomes a WriteFile Op, no file written; equality holds" {
+        test "capture: a write becomes a WriteFile PlanOp, no file written; equality holds" {
             // under the OS temp dir: capture checks the parent exists [D:plan-preconditions]
             let path = (System.IO.Path.GetTempPath() + "weir-plan-never").Replace('\\', '/')
 
@@ -1855,7 +1855,7 @@ let planApplyTests =
                         ]
                     ]
                 ))
-                "one WriteFile Op captured"
+                "one WriteFile PlanOp captured"
 
             Expect.isFalse (System.IO.File.Exists path) "the plan wrote nothing"
         }
@@ -1875,7 +1875,7 @@ let planApplyTests =
                 "        File.write \"x\" [\"bye\"]"
                 "let e ="
                 "    plan"
-                "        let _h = Env.get \"HOME\""
+                "        let _h = Env.tryGet \"HOME\""
                 "        print \"read only\""
                 "if not (a == b) then fail \"a==b\""
                 "if a == c then fail \"a<>c\""
@@ -1934,7 +1934,7 @@ let planApplyTests =
 
             Expect.equal (runFile prog) 0 "an http send preview renders ESC visibly"
         }
-        test "Http.send{post} captures as an HttpSend Op — the per-method split" {
+        test "Http.send{post} captures as an HttpSend PlanOp — the per-method split" {
             let prog = [
                 "let p ="
                 "    plan"
@@ -1944,7 +1944,7 @@ let planApplyTests =
                 "print \"ok\""
             ]
 
-            Expect.equal (runFile prog) 0 "a POST captures one HttpSend Op"
+            Expect.equal (runFile prog) 0 "a POST captures one HttpSend PlanOp"
         }
         test "Http.send{Other \"PURGE\"} captures, never sends [D:http-safe-verbs]" {
             // port 9 (discard) refuses: a send would raise "cannot reach"
@@ -1957,7 +1957,7 @@ let planApplyTests =
                 "print \"ok\""
             ]
 
-            Expect.equal (runFile prog) 0 "an Other PURGE captures one HttpSend Op"
+            Expect.equal (runFile prog) 0 "an Other PURGE captures one HttpSend PlanOp"
         }
         test "proc inside a plan HARD-REFUSES — a spawn is uncapturable" {
             let e =
@@ -2025,7 +2025,7 @@ let planApplyTests =
                 ]
 
             let refusal =
-                "'Http.expect' with a mutating method is refused inside 'plan' — the request is a pending Op with no response to return; Http.send captures it as the Op"
+                "'Http.expect' with a mutating method is refused inside 'plan' — the request is a pending PlanOp with no response to return; Http.send captures it as the PlanOp"
 
             for req in
                 [
@@ -2167,7 +2167,7 @@ let planApplyTests =
             finally
                 System.IO.Directory.Delete(root, true)
         }
-        // [D:plan-apply] B1: every mutation builtin's Op replays through
+        // [D:plan-apply] B1: every mutation builtin's PlanOp replays through
         // the direct call's own checks — plan + apply on a fixture leaves
         // the same tree and the same success/failure as the direct call
         test "B1: every plan op is equivalent to its direct call on every fixture kind" {
@@ -2307,7 +2307,7 @@ let planApplyTests =
         // lazy `ls`/`glob` built inside `within cd A` but FORCED after the
         // scope exits (the REPL echo, or under cd B) still lists A — the
         // cwd is captured where the identifier/call is evaluated, not at
-        // force time (the within-cd `ls` bug, matching Dir.list/Dir.stat).
+        // force time (the within-cd `ls` bug, matching Dir.list/Dir.entries).
         test "AMB: ls and glob capture the within-cd cwd at eval, not at force [D:ambient-capture]" {
             let root = td ()
             let dirA = weirPath (System.IO.Path.Combine(root, "A"))
@@ -2480,7 +2480,7 @@ let planApplyTests =
             finally
                 System.IO.Directory.Delete(root, true)
         }
-        test "File.append inside a plan refuses — no v1 Op arm (kind-first)" {
+        test "File.append inside a plan refuses — no v1 PlanOp arm (kind-first)" {
             let dir = td ()
             System.IO.Directory.CreateDirectory dir |> ignore
             let f = weirPath (System.IO.Path.Combine(dir, "a.txt"))
@@ -2488,7 +2488,7 @@ let planApplyTests =
             try
                 Expect.throwsC
                     (fun () -> run ("plan" + Weir.Parser.sibSepStr + $"File.append \"{f}\" [\"x\"]") |> ignore)
-                    (fun ex -> Expect.stringContains ex.Message "no Plan Op in v1" "the kind-first refusal")
+                    (fun ex -> Expect.stringContains ex.Message "no PlanOp in v1" "the kind-first refusal")
             finally
                 System.IO.Directory.Delete(dir, true)
         }
@@ -3409,10 +3409,10 @@ let withinEnvPairsTests =
                 | Error f -> failtest f.Message
             | other -> failtest $"unexpected assembly: {other}"
         }
-        test "Env.get and Env.vars see the overlay; a bare Env.vars keeps its site's [D:env-overlay-read]" {
+        test "Env.tryGet and Env.vars see the overlay; a bare Env.vars keeps its site's [D:env-overlay-read]" {
             let pin = "[Env.pair \"WEIR_T_OVL\" \"bar\"]"
-            expectValue $"within env {pin} Env.get \"WEIR_T_OVL\"" (VUnion("Some", Some(VStr "bar")))
-            expectValue "Env.get \"WEIR_T_OVL\"" (VUnion("None", None))
+            expectValue $"within env {pin} Env.tryGet \"WEIR_T_OVL\"" (VUnion("Some", Some(VStr "bar")))
+            expectValue "Env.tryGet \"WEIR_T_OVL\"" (VUnion("None", None))
 
             expectValue
                 $"within env {pin} Env.vars |> Seq.where (fun v -> v.name == \"WEIR_T_OVL\") |> Seq.map _.value |> Seq.toList"
@@ -3595,7 +3595,7 @@ let withinAlwaysLockTests =
 
             clean
                 [
-                    "let _r = retry attempts=2 delay=10ms"
+                    "let _r = retry attempts=2 interval=10ms"
                     "    sh -c \"true\""
                     "until r"
                     "    true"
@@ -3619,7 +3619,7 @@ let withinAlwaysLockTests =
                     "within"
                     "    print \"b\""
                     "always"
-                    "    retry attempts=2 delay=10ms"
+                    "    retry attempts=2 interval=10ms"
                     "        true"
                 ]
                 "retry in cleanup"
@@ -4017,7 +4017,7 @@ let bracketLambdaBodyTests =
                     "        name = path"
                     "        cursor ="
                     "        {"
-                    "            read = fun () -> File.read path |> Seq.exactlyOne |> Str.toInt |> Size.bytes"
+                    "            read = fun () -> File.read path |> Seq.exactlyOne |> Int.parse |> Size.bytes"
                     "            write = fun new ->"
                     "                let _a = 10"
                     "                [$\"{new |> Size.toBytes}\"] |> File.writeAtomic path"
@@ -4922,7 +4922,7 @@ let depthGuardTests =
                     "let f x = within tmp d git init -q $d"
                     "within proc p = sleep 10" + sib + "print \"started\""
                     "let f files = for f in files do git add $f"
-                    "let f x = retry attempts=3 delay=1s git fetch | complete"
+                    "let f x = retry attempts=3 interval=1s git fetch | complete"
                     + sib
                     + "until r r.exitCode == 0"
                     "let f x = git add $x" + sib + "git commit -m x"
@@ -10339,13 +10339,13 @@ let fieldSpliceTests =
             | Ok s -> failtest $"must refuse, got {Weir.Ast.sexprStmt s}"
             | Error f -> Expect.stringContains f.Message "a name or (expr) after '$@'" "label"
         }
-        test "$NAME is Env.need \"NAME\" wherever a $ name stands [D:env-sigil]" {
+        test "$NAME is Env.get \"NAME\" wherever a $ name stands [D:env-sigil]" {
             for sugar, plain in
                 [
-                    "echo $HOME", "echo (Env.need \"HOME\")"
-                    "echo -C $Project_dir x", "echo -C (Env.need \"Project_dir\") x"
-                    "let h = $HOME", "let h = Env.need \"HOME\""
-                    "print $\"{$HOME}/bin\"", "print $\"{Env.need \"HOME\"}/bin\""
+                    "echo $HOME", "echo (Env.get \"HOME\")"
+                    "echo -C $Project_dir x", "echo -C (Env.get \"Project_dir\") x"
+                    "let h = $HOME", "let h = Env.get \"HOME\""
+                    "print $\"{$HOME}/bin\"", "print $\"{Env.get \"HOME\"}/bin\""
                 ] do
                 Expect.equal (sx sugar) (sx plain) sugar
 
@@ -10353,7 +10353,7 @@ let fieldSpliceTests =
                 | Some a, Some b -> Expect.equal (Weir.Ast.sexprStmt a) (Weir.Ast.sexprStmt b) $"fast: {sugar}"
                 | _ -> ()
 
-            Expect.stringContains (sx "FOO=$HOME echo a") "Env.need" "an env-prefix value"
+            Expect.stringContains (sx "FOO=$HOME echo a") "Env.get" "an env-prefix value"
             Expect.stringContains (sx "^$EDITOR f") "^$EDITOR" "a dynamic head shows as it was written"
             Expect.isFalse ((sx "echo $home").Contains "Env") "a lowercase name is the binding"
         }
@@ -10378,7 +10378,7 @@ let fieldSpliceTests =
                 (errs [ "let n = $(echo $@Self.args) |> Seq.length"; "print (show n)" ])
                 "a module member splats as it did"
 
-            Expect.stringContains (sx "echo $@Self.args") "Self.args" "the module path, no Env.need"
+            Expect.stringContains (sx "echo $@Self.args") "Self.args" "the module path, no Env.get"
             Expect.isFalse ((sx "echo $@Self.args").Contains "Env") "no environment read"
 
             let ms = errs [ "echo $HX.txt" ]
@@ -10398,7 +10398,7 @@ let fieldSpliceTests =
             refuses "let a = ${HX}" "`${NAME}` is bash"
             refuses "FOO=${HX} env" "`${NAME}` is bash"
             refuses "let v = $x" "in an expression the binding is just `x`"
-            refuses "let v = $_X" "Env.need \"_X\""
+            refuses "let v = $_X" "Env.get \"_X\""
             refuses "let a = f$HX" "cannot be joined onto the name before it"
             refuses "within env FOO=$HX/bin" "an environment value is one whole word"
             refuses "within env A=1 FOO=${HX}" "`${NAME}` is bash"
@@ -10419,7 +10419,7 @@ let fieldSpliceTests =
 
             let ms = errs [ "let a = $HX $X"; "print a" ]
             Expect.isTrue (ms |> List.exists (fun m -> m.Contains "`$HX` is a string, not a function")) $"{ms}"
-            Expect.isFalse (ms |> List.exists (fun m -> m.Contains "Env.need")) "the desugar is not named"
+            Expect.isFalse (ms |> List.exists (fun m -> m.Contains "Env.get")) "the desugar is not named"
 
             Expect.isEmpty
                 (errs [

@@ -32,7 +32,7 @@ let repo = "weir-shell/weir"
 let carriesMusl =
     match cli.tag with
     | Regex @"^v(\d+)\.(\d+)\.(\d+)" (ma, mi, pa) ->
-        (Str.toInt ma) * 1000000 + (Str.toInt mi) * 1000 + (Str.toInt pa) >= 96
+        (Int.parse ma) * 1000000 + (Int.parse mi) * 1000 + (Int.parse pa) >= 96
     | _ -> true
 
 let musl =
@@ -56,7 +56,7 @@ let expected =
         "grammar-manifest.json" ] ]
     |> Seq.concat
 
-let token = Env.get "GH_TOKEN" |> Option.orElse (Env.get "GITHUB_TOKEN")
+let token = Env.tryGet "GH_TOKEN" |> Option.orElse (Env.tryGet "GITHUB_TOKEN")
 
 // a transient 5xx retries (the preflight pattern); a 4xx is a fact
 let send url =
@@ -65,7 +65,7 @@ let send url =
         match token with
         | Some t -> { req with auth = Bearer (Secret.of t) }
         | None -> req
-    retry attempts=3 delay=5s
+    retry attempts=3 interval=5s
         Http.send authed
     until r
         r.status < 500

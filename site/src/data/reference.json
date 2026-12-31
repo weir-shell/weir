@@ -5,16 +5,16 @@
       "members": [
         {
           "name": "flag",
-          "signature": "Args.flag (name: string) : string -\u003E bool",
-          "summary": "True when a --flag (or its short form) is present in argv.",
-          "example": "Args.flag \u0022verbose\u0022",
+          "signature": "Args.flag (flag: string) : bool",
+          "summary": "True when the flag is among the script\u0027s arguments, spelled as on the command line. A short form is its own call: \u0060Args.flag \u0022--clean\u0022 || Args.flag \u0022-c\u0022\u0060.",
+          "example": "Args.flag \u0022--verbose\u0022",
           "pointer": null
         },
         {
           "name": "value",
-          "signature": "Args.value (name: string) : Option\u003Cstring\u003E",
-          "summary": "The value of a --name option as an Option.",
-          "example": "Args.value \u0022name\u0022",
+          "signature": "Args.value (flag: string) : Option\u003Cstring\u003E",
+          "summary": "The argument that follows an option, as an Option: \u0060Args.value \u0022--out\u0022\u0060 is Some \u0022x\u0022 for \u0060--out x\u0060. The option is spelled as on the command line.",
+          "example": "Args.value \u0022--out\u0022",
           "pointer": null
         }
       ]
@@ -239,6 +239,13 @@
           "pointer": null
         },
         {
+          "name": "entries",
+          "signature": "Dir.entries (path: string) : list\u003CFileRow\u003E",
+          "summary": "The directory\u0027s entries as FileRow values, the same rows ls shows, but for any directory (ls only lists the current one). Sorted by name and read immediately.",
+          "example": "let d = Path.newTempDir ()\nprint $\u0022{Dir.entries d |\u003E Seq.length}\u0022\nDir.delete d",
+          "pointer": null
+        },
+        {
           "name": "exists",
           "signature": "Dir.exists (path: string) : bool",
           "summary": "True when the directory exists.",
@@ -257,13 +264,6 @@
           "signature": "Dir.move (src: string) (dst: string) : unit",
           "summary": "Move (rename) a directory from src to dst. Raises if the destination exists.",
           "example": "let d = Path.newTempDir ()\nDir.move d $\u0022{d}-m\u0022\nDir.delete $\u0022{d}-m\u0022",
-          "pointer": null
-        },
-        {
-          "name": "stat",
-          "signature": "Dir.stat (path: string) : list\u003CFileRow\u003E",
-          "summary": "The directory\u0027s entries as FileRow values, the same rows ls shows, but for any directory (ls only lists the current one). Sorted by name and read immediately.",
-          "example": "let d = Path.newTempDir ()\nprint $\u0022{Dir.stat d |\u003E Seq.length}\u0022\nDir.delete d",
           "pointer": null
         }
       ]
@@ -355,10 +355,10 @@
         },
         {
           "name": "get",
-          "signature": "Env.get (name: string) : Option\u003Cstring\u003E",
-          "summary": "A process environment variable as an Option.",
+          "signature": "Env.get (name: string) : string",
+          "summary": "A required environment variable as a string; raises naming the variable when it is unset. A set-but-empty variable gives \u0022\u0022.",
           "example": "Env.get \u0022PATH\u0022",
-          "pointer": null
+          "pointer": "For a typed or multi-variable read, use Env.load."
         },
         {
           "name": "getOr",
@@ -366,13 +366,6 @@
           "summary": "An environment variable as a string, or the default when it is unset. A set-but-empty variable gives \u0022\u0022, not the default.",
           "example": "Env.getOr \u0022PORT\u0022 \u00228080\u0022",
           "pointer": null
-        },
-        {
-          "name": "need",
-          "signature": "Env.need (name: string) : string",
-          "summary": "A required environment variable as a string; raises naming the variable when it is unset. A set-but-empty variable gives \u0022\u0022.",
-          "example": "Env.need \u0022PATH\u0022",
-          "pointer": "For a typed or multi-variable read, use Env.load."
         },
         {
           "name": "ofPairs",
@@ -386,6 +379,13 @@
           "signature": "Env.pair (name: string) (value: string) : EnvVar",
           "summary": "Build one EnvVar from a name and value. A name that is empty or contains \u0060=\u0060 is an error.",
           "example": "Env.pair \u0022K\u0022 \u0022V\u0022",
+          "pointer": null
+        },
+        {
+          "name": "tryGet",
+          "signature": "Env.tryGet (name: string) : Option\u003Cstring\u003E",
+          "summary": "A process environment variable as an Option.",
+          "example": "Env.tryGet \u0022PATH\u0022",
           "pointer": null
         },
         {
@@ -431,7 +431,7 @@
         {
           "name": "exists",
           "signature": "File.exists (path: string) : bool",
-          "summary": "True when a path exists.",
+          "summary": "True when the path is a file. A directory gives false; Dir.exists asks for one.",
           "example": "File.exists \u0022README.md\u0022",
           "pointer": null
         },
@@ -561,9 +561,9 @@
         },
         {
           "name": "near",
-          "signature": "Float.near (a: float) (b: float) (eps: float) : bool",
-          "summary": "True when a and b differ by at most eps. This is how to compare floats, since \u0060==\u0060 does not accept them.",
-          "example": "Float.near (0.1 \u002B 0.2) 0.3 1e-9",
+          "signature": "Float.near (eps: float) (a: float) (b: float) : bool",
+          "summary": "True when a and b differ by at most eps. \u0060==\u0060 compares floats exactly, so this is how to compare computed values. The tolerance comes first, so a value pipes in: \u0060x |\u003E Float.near 1e-9 y\u0060.",
+          "example": "Float.near 1e-9 (0.1 \u002B 0.2) 0.3",
           "pointer": null
         },
         {
@@ -748,13 +748,6 @@
       "name": "Instant",
       "members": [
         {
-          "name": "epochMs",
-          "signature": "Instant.epochMs (t: Instant) : int",
-          "summary": "Milliseconds since the Unix epoch, as an int. Useful for JSON fields and other tools (like \u0060date \u002B%s%3N\u0060).",
-          "example": "Instant.parse \u00221970-01-01T00:00:01Z\u0022 |\u003E Instant.epochMs",
-          "pointer": null
-        },
-        {
           "name": "now",
           "signature": "Instant.now () : Instant",
           "summary": "The current instant (UTC).",
@@ -762,10 +755,10 @@
           "pointer": null
         },
         {
-          "name": "ofEpochMs",
-          "signature": "Instant.ofEpochMs (ms: int) : Instant",
+          "name": "ofEpochMillis",
+          "signature": "Instant.ofEpochMillis (ms: int) : Instant",
           "summary": "The instant for a number of milliseconds since the Unix epoch.",
-          "example": "Instant.ofEpochMs 0 |\u003E show",
+          "example": "Instant.ofEpochMillis 0 |\u003E show",
           "pointer": null
         },
         {
@@ -783,6 +776,13 @@
           "pointer": null
         },
         {
+          "name": "toEpochMillis",
+          "signature": "Instant.toEpochMillis (t: Instant) : int",
+          "summary": "Milliseconds since the Unix epoch, as an int. Useful for JSON fields and other tools (like \u0060date \u002B%s%3N\u0060).",
+          "example": "Instant.parse \u00221970-01-01T00:00:01Z\u0022 |\u003E Instant.toEpochMillis",
+          "pointer": null
+        },
+        {
           "name": "tryParse",
           "signature": "Instant.tryParse (text: string) : Option\u003CInstant\u003E",
           "summary": "Some instant, or None when the text is not ISO 8601.",
@@ -794,6 +794,25 @@
           "signature": "Instant.tryParseWith (format: string) (text: string) : Option\u003CInstant\u003E",
           "summary": "Some instant, or None when the text does not match. An unknown directive in the format still raises, because that is a bug in the format, not in the data.",
           "example": "Instant.tryParseWith \u0022%Y-%m-%d\u0022 \u0022no timestamp here\u0022",
+          "pointer": null
+        }
+      ]
+    },
+    {
+      "name": "Int",
+      "members": [
+        {
+          "name": "parse",
+          "signature": "Int.parse (s: string) : int",
+          "summary": "Parse an int (raises on a non-number).",
+          "example": "Int.parse \u002242\u0022",
+          "pointer": null
+        },
+        {
+          "name": "tryParse",
+          "signature": "Int.tryParse (s: string) : Option\u003Cint\u003E",
+          "summary": "Parse an int as an Option, None when it is not a number.",
+          "example": "Int.tryParse \u002242\u0022",
           "pointer": null
         }
       ]
@@ -896,13 +915,6 @@
           "pointer": null
         },
         {
-          "name": "count",
-          "signature": "Map.count (m: Map\u003C\u0027k, \u0027a\u003E) : int",
-          "summary": "The number of entries.",
-          "example": "Map.ofPairs [(\u0022aaa\u0022, 1)] |\u003E Map.count",
-          "pointer": null
-        },
-        {
           "name": "get",
           "signature": "Map.get (key: \u0027k) (m: Map\u003C\u0027k, \u0027a\u003E) : \u0027a",
           "summary": "The value for a key. Raises, naming the key (as show renders it), when it is missing; use tryGet to get an Option instead.",
@@ -921,6 +933,13 @@
           "signature": "Map.keys (m: Map\u003C\u0027k, \u0027a\u003E) : list\u003C\u0027k\u003E",
           "summary": "The keys, sorted.",
           "example": "Map.ofPairs [(\u0022b\u0022, 2); (\u0022a\u0022, 1)] |\u003E Map.keys",
+          "pointer": null
+        },
+        {
+          "name": "length",
+          "signature": "Map.length (m: Map\u003C\u0027k, \u0027a\u003E) : int",
+          "summary": "The number of entries.",
+          "example": "Map.ofPairs [(\u0022aaa\u0022, 1)] |\u003E Map.length",
           "pointer": null
         },
         {
@@ -965,9 +984,9 @@
       "members": [
         {
           "name": "portOpen",
-          "signature": "Net.portOpen (port: int) : bool",
-          "summary": "True when 127.0.0.1:\u003Cport\u003E accepts a TCP connection within 250ms. Meant as a readiness check inside poll. Only local ports are supported for now.",
-          "example": "Net.portOpen 1",
+          "signature": "Net.portOpen (host: string) (port: int) : bool",
+          "summary": "True when the host\u0027s port accepts a TCP connection within 250ms. Meant as a readiness check inside poll. The host is an address or a name: \u0060localhost\u0060 tries 127.0.0.1 and ::1, and a name that does not resolve gives false.",
+          "example": "Net.portOpen \u0022127.0.0.1\u0022 1",
           "pointer": null
         }
       ]
@@ -1007,14 +1026,14 @@
           "name": "isNone",
           "signature": "Option.isNone (opt: Option\u003C\u0027a\u003E) : bool",
           "summary": "True for None, false for Some.",
-          "example": "Env.get \u0022NO_SUCH_VARIABLE\u0022 |\u003E Option.isNone",
+          "example": "Env.tryGet \u0022NO_SUCH_VARIABLE\u0022 |\u003E Option.isNone",
           "pointer": null
         },
         {
           "name": "isSome",
           "signature": "Option.isSome (opt: Option\u003C\u0027a\u003E) : bool",
           "summary": "True for Some, false for None. It works for any Option, where == None needs a value that compares: an Option of a sequence or of a function has no ==.",
-          "example": "Env.get \u0022HOME\u0022 |\u003E Option.isSome",
+          "example": "Env.tryGet \u0022HOME\u0022 |\u003E Option.isSome",
           "pointer": null
         },
         {
@@ -1211,8 +1230,8 @@
         },
         {
           "name": "ops",
-          "signature": "Plan.ops (plan: Plan) : list\u003COp\u003E",
-          "summary": "The operations recorded in a plan, in the order they were recorded, as a seq\u003COp\u003E. Useful for tests and inspection (\u0060plan \u003Cblock\u003E == [WriteFile(p, c)]\u0060); Op values can be compared and shown, with Secrets masked.",
+          "signature": "Plan.ops (plan: Plan) : list\u003CPlanOp\u003E",
+          "summary": "The operations recorded in a plan, in the order they were recorded, as a seq\u003CPlanOp\u003E. Useful for tests and inspection (\u0060plan \u003Cblock\u003E == [WriteFile(p, c)]\u0060); PlanOp values can be compared and shown, with Secrets masked.",
           "example": null,
           "pointer": null
         },
@@ -1295,13 +1314,6 @@
           "pointer": null
         },
         {
-          "name": "header",
-          "signature": "Reply.header (name: string) (value: string) (response: HttpServerResponse) : HttpServerResponse",
-          "summary": "The response with one more header. The headers it already has are kept, which a \u0060with headers = \u2026\u0060 update would replace.",
-          "example": "Reply.html 200 \u0022\u003Ch1\u003Eok\u003C/h1\u003E\u0022 |\u003E Reply.header \u0022cache-control\u0022 \u0022no-store\u0022",
-          "pointer": null
-        },
-        {
           "name": "html",
           "signature": "Reply.html (status: int) (body: string) : HttpServerResponse",
           "summary": "A response with this status and an HTML body: a Text body sent as \u0060text/html; charset=utf-8\u0060. The text is sent as written, so escape anything that came from a request.",
@@ -1318,7 +1330,7 @@
         {
           "name": "lines",
           "signature": "Reply.lines (status: int) (lines: seq\u003Cstring\u003E) : HttpServerResponse",
-          "summary": "A response with this status whose body is plain text sent a line at a time, each element as it is produced: the way to stream JSON lines, a log or a long download. One element is one line; an element holding a line break fails the stream. The content type is text/plain unless you set one with \u0060Reply.header\u0060. For server-sent events use \u0060Reply.events\u0060.",
+          "summary": "A response with this status whose body is plain text sent a line at a time, each element as it is produced: the way to stream JSON lines, a log or a long download. One element is one line; an element holding a line break fails the stream. The content type is text/plain unless you set one with \u0060Reply.withHeader\u0060. For server-sent events use \u0060Reply.events\u0060.",
           "example": "[ \u0022one\u0022; \u0022two\u0022 ] |\u003E Reply.lines 200",
           "pointer": null
         },
@@ -1342,6 +1354,13 @@
           "summary": "A response with this status and a text body.",
           "example": "{ Reply.text 200 \u0022ok\u0022 with headers = [(\u0022cache-control\u0022, \u0022no-store\u0022)] }",
           "pointer": null
+        },
+        {
+          "name": "withHeader",
+          "signature": "Reply.withHeader (name: string) (value: string) (response: HttpServerResponse) : HttpServerResponse",
+          "summary": "The response with one more header. The headers it already has are kept, which a \u0060with headers = \u2026\u0060 update would replace.",
+          "example": "Reply.html 200 \u0022\u003Ch1\u003Eok\u003C/h1\u003E\u0022 |\u003E Reply.withHeader \u0022cache-control\u0022 \u0022no-store\u0022",
+          "pointer": null
         }
       ]
     },
@@ -1352,7 +1371,7 @@
           "name": "bind",
           "signature": "Result.bind (f: \u0027a -\u003E Result\u003C\u0027b, \u0027e\u003E) (r: Result\u003C\u0027a, \u0027e\u003E) : Result\u003C\u0027b, \u0027e\u003E",
           "summary": "Chain a step that can itself fail: apply a function returning a Result to the value inside Ok; an Error stays as it is and the function is not called.",
-          "example": "\u002242\u0022 |\u003E Str.toInt |\u003E try result |\u003E Result.bind (fun n -\u003E n / 2 |\u003E try result)",
+          "example": "\u002242\u0022 |\u003E Int.parse |\u003E try result |\u003E Result.bind (fun n -\u003E n / 2 |\u003E try result)",
           "pointer": null
         },
         {
@@ -1398,7 +1417,7 @@
         {
           "name": "defaults",
           "signature": "Retry.defaults : Retry",
-          "summary": "The default retry options: attempts = 5, delay = 1s, timeout = None. \u0060retry attempts=5\u0060 is short for \u0060retry { Retry.defaults with attempts = 5 }\u0060.",
+          "summary": "The default retry options: attempts = 5, interval = 1s, timeout = None. \u0060retry attempts=5\u0060 is short for \u0060retry { Retry.defaults with attempts = 5 }\u0060.",
           "example": null,
           "pointer": null
         }
@@ -1729,7 +1748,7 @@
           "name": "pick",
           "signature": "Seq.pick (f: \u0027a -\u003E Option\u003C\u0027b\u003E) (xs: seq\u003C\u0027a\u003E) : \u0027b",
           "summary": "Apply a function to each element and return the value of the first Some result. Raises when there is none; use tryPick to get an Option instead.",
-          "example": "[\u0022a\u0022; \u002212\u0022] |\u003E Seq.pick Str.tryToInt",
+          "example": "[\u0022a\u0022; \u002212\u0022] |\u003E Seq.pick Int.tryParse",
           "pointer": null
         },
         {
@@ -1911,7 +1930,7 @@
           "name": "tryPick",
           "signature": "Seq.tryPick (f: \u0027a -\u003E Option\u003C\u0027b\u003E) (xs: seq\u003C\u0027a\u003E) : Option\u003C\u0027b\u003E",
           "summary": "Apply a function to each element and return the first Some result, or None.",
-          "example": "[\u0022a\u0022; \u002212\u0022] |\u003E Seq.tryPick Str.tryToInt",
+          "example": "[\u0022a\u0022; \u002212\u0022] |\u003E Seq.tryPick Int.tryParse",
           "pointer": null
         },
         {
@@ -2161,13 +2180,6 @@
           "pointer": null
         },
         {
-          "name": "rsplitOnce",
-          "signature": "Str.rsplitOnce (sep: string) (s: string) : string * string",
-          "summary": "Split at the last occurrence of the separator into (before, after). Raises when the separator is missing; tryRsplitOnce returns an Option instead. Useful for host:port when the host may contain colons.",
-          "example": "Str.rsplitOnce \u0022:\u0022 \u0022[::1]:8080\u0022 |\u003E snd |\u003E print",
-          "pointer": null
-        },
-        {
           "name": "sha1",
           "signature": "Str.sha1 (s: string) : string",
           "summary": "The SHA-1 digest of the string\u0027s UTF-8 bytes, as lowercase hex (same output as sha1sum). SHA-1 is broken for security; use it only where a protocol names it (git object ids, legacy checksums), and Str.sha256 otherwise.",
@@ -2196,6 +2208,13 @@
           "pointer": null
         },
         {
+          "name": "splitOnceLast",
+          "signature": "Str.splitOnceLast (sep: string) (s: string) : string * string",
+          "summary": "Split at the last occurrence of the separator into (before, after). Raises when the separator is missing; trySplitOnceLast returns an Option instead. Useful for host:port when the host may contain colons.",
+          "example": "Str.splitOnceLast \u0022:\u0022 \u0022[::1]:8080\u0022 |\u003E snd |\u003E print",
+          "pointer": null
+        },
+        {
           "name": "startsWith",
           "signature": "Str.startsWith (prefix: string) (s: string) : bool",
           "summary": "True when the string starts with a prefix.",
@@ -2214,13 +2233,6 @@
           "signature": "Str.toBase64 (s: string) : string",
           "summary": "Base64 of the string\u0027s UTF-8 bytes, on one line. It is never wrapped at 76 columns, so there is no need for base64 -w0.",
           "example": "Str.toBase64 \u0022caf\u00E9\u0022",
-          "pointer": null
-        },
-        {
-          "name": "toInt",
-          "signature": "Str.toInt (s: string) : int",
-          "summary": "Parse an int (raises on a non-number).",
-          "example": "Str.toInt \u002242\u0022",
           "pointer": null
         },
         {
@@ -2287,13 +2299,6 @@
           "pointer": null
         },
         {
-          "name": "tryRsplitOnce",
-          "signature": "Str.tryRsplitOnce (sep: string) (s: string) : Option\u003Cstring * string\u003E",
-          "summary": "Like rsplitOnce, but returns an Option: Some (before, after) at the last occurrence, None when the separator is missing.",
-          "example": "match Str.tryRsplitOnce \u0022@\u0022 \u0022a@b@host\u0022 with | Some (u, h) -\u003E print h | None -\u003E print \u0022no\u0022",
-          "pointer": null
-        },
-        {
           "name": "trySplitOnce",
           "signature": "Str.trySplitOnce (sep: string) (s: string) : Option\u003Cstring * string\u003E",
           "summary": "Like splitOnce, but returns an Option: Some (before, after) at the first occurrence, None when the separator is missing. Handy for parsing \u0060KEY=VALUE\u0060.",
@@ -2301,10 +2306,10 @@
           "pointer": null
         },
         {
-          "name": "tryToInt",
-          "signature": "Str.tryToInt (s: string) : Option\u003Cint\u003E",
-          "summary": "Parse an int as an Option, None when it is not a number.",
-          "example": "Str.tryToInt \u002242\u0022",
+          "name": "trySplitOnceLast",
+          "signature": "Str.trySplitOnceLast (sep: string) (s: string) : Option\u003Cstring * string\u003E",
+          "summary": "Like splitOnceLast, but returns an Option: Some (before, after) at the last occurrence, None when the separator is missing.",
+          "example": "match Str.trySplitOnceLast \u0022@\u0022 \u0022a@b@host\u0022 with | Some (u, h) -\u003E print h | None -\u003E print \u0022no\u0022",
           "pointer": null
         },
         {
@@ -2353,10 +2358,10 @@
       "name": "Term",
       "members": [
         {
-          "name": "title",
-          "signature": "Term.title (text: string) : unit",
+          "name": "setTitle",
+          "signature": "Term.setTitle (text: string) : unit",
           "summary": "Set the terminal window title. Control characters, escape sequences and bidi controls in the text are dropped, and it is cut to 256 characters. Does nothing when there is no terminal (output piped or redirected). Call it from the init.weir prompt function to keep the title current.",
-          "example": "Term.title $\u0022weir: {pwd |\u003E Path.fileName}\u0022",
+          "example": "Term.setTitle $\u0022weir: {pwd |\u003E Path.fileName}\u0022",
           "pointer": null
         },
         {
@@ -2437,13 +2442,6 @@
           "signature": "Uuid.toBytes (id: Uuid) : Bytes",
           "summary": "The 16 bytes in big-endian (network) order, the same order as the text form.",
           "example": "Uuid.nil |\u003E Uuid.toBytes |\u003E Bytes.toBase64",
-          "pointer": null
-        },
-        {
-          "name": "toString",
-          "signature": "Uuid.toString (id: Uuid) : string",
-          "summary": "The standard text form: lowercase 8-4-4-4-12. This is what show, JSON and command arguments use.",
-          "example": "Uuid.toString Uuid.nil",
           "pointer": null
         },
         {
@@ -2640,7 +2638,7 @@
     {
       "name": "from xml",
       "signature": null,
-      "summary": "Parse one XML document (a .csproj, .slnx or any XML) into a declared record. The root element is the record, and each field matches a child element by local name (a default xmlns is ignored). Use [\u003CAttr\u003E] to read an attribute, [\u003CElem \u0022X\u0022\u003E] for a repeated child, and a nested record for a child element. All values are text: fields are string, Option\u003Cstring\u003E, a record, or a seq of these, so declare a number as string and convert it with Str.toInt. Reading only; there is no \u0060to xml\u0060.",
+      "summary": "Parse one XML document (a .csproj, .slnx or any XML) into a declared record. The root element is the record, and each field matches a child element by local name (a default xmlns is ignored). Use [\u003CAttr\u003E] to read an attribute, [\u003CElem \u0022X\u0022\u003E] for a repeated child, and a nested record for a child element. All values are text: fields are string, Option\u003Cstring\u003E, a record, or a seq of these, so declare a number as string and convert it with Int.parse. Reading only; there is no \u0060to xml\u0060.",
       "example": null,
       "pointer": "Use it as a pipe stage: \u0060File.read \u0022App.csproj\u0022 |\u003E from xml Proj\u0060."
     },
@@ -2717,7 +2715,7 @@
     {
       "name": "ls",
       "signature": "ls : seq\u003CFileRow\u003E",
-      "summary": "The current directory\u0027s entries as typed rows (name, kind, target, bytes, modified, hidden, path), sorted by name. Dir.stat gives the same rows for a named directory; ^ls runs the external ls.",
+      "summary": "The current directory\u0027s entries as typed rows (name, kind, target, size, modified, hidden, path), sorted by name. Dir.entries gives the same rows for a named directory; ^ls runs the external ls.",
       "example": "ls |\u003E Seq.where (fun f -\u003E f.kind == Directory)",
       "pointer": null
     },
@@ -2775,7 +2773,7 @@
       "signature": null,
       "summary": "Like retry, but bounded by time instead of attempts: \u0060poll timeout=5m interval=10s\u0060 followed by a body that checks readiness. With \u0060watch=\u003Cproc\u003E\u0060, poll fails immediately if that scoped process dies (the error includes its last output), and a timeout error reports the process\u0027s state.",
       "example": "poll timeout=1s interval=1ms true",
-      "pointer": "To wait for a server to come up, start it with \u0060within proc srv = \u2026\u0060, then \u0060poll timeout=10s watch=srv\u0060 with \u0060Net.portOpen \u003Cport\u003E\u0060 as the body."
+      "pointer": "To wait for a server to come up, start it with \u0060within proc srv = \u2026\u0060, then \u0060poll timeout=10s watch=srv\u0060 with \u0060Net.portOpen \u0022127.0.0.1\u0022 \u003Cport\u003E\u0060 as the body."
     },
     {
       "name": "print",
@@ -2809,7 +2807,7 @@
       "name": "readonly",
       "signature": null,
       "summary": "Assert that an indented block changes nothing outside the program: no file writes, commands, \u0060cd\u0060, console output, mutating requests or \u0060within\u0060 resources. Reads are allowed: files, the environment, the clock, query requests. \u0060weir check\u0060 reports a reachable change as an error naming it.",
-      "example": "readonly\n    Env.get \u0022HOME\u0022 |\u003E Option.defaultValue \u0022/\u0022",
+      "example": "readonly\n    Env.tryGet \u0022HOME\u0022 |\u003E Option.defaultValue \u0022/\u0022",
       "pointer": "\u0060pure\u0060 is the stricter block, which allows no reads either. A request whose method the checker cannot determine counts as a change."
     },
     {
@@ -2829,8 +2827,8 @@
     {
       "name": "retry",
       "signature": null,
-      "summary": "Re-run an indented body until it succeeds: \u0060retry attempts=5 delay=30s\u0060 followed by the body. If the body returns a bool, true means success. If it returns another value, add \u0060until r\u0060 and a predicate block; retry then returns the value that passed. Running out of attempts raises. An error raised inside the body is not retried, it propagates; to retry a failing command, turn its result into data with \u0060| succeeds\u0060 or \u0060| complete\u0060.",
-      "example": "retry attempts=2 delay=1ms true",
+      "summary": "Re-run an indented body until it succeeds: \u0060retry attempts=5 interval=30s\u0060 followed by the body. If the body returns a bool, true means success. If it returns another value, add \u0060until r\u0060 and a predicate block; retry then returns the value that passed. Running out of attempts raises. An error raised inside the body is not retried, it propagates; to retry a failing command, turn its result into data with \u0060| succeeds\u0060 or \u0060| complete\u0060.",
+      "example": "retry attempts=2 interval=1ms true",
       "pointer": "The options are a record, so you can also write \u0060retry { Retry.defaults with attempts = 3 }\u0060. \u0060timeout=2m\u0060 sets the optional ceiling on the whole retry: in key=value options a plain value for an optional key means Some."
     },
     {
@@ -2935,7 +2933,7 @@
       "name": "until",
       "signature": null,
       "summary": "Two uses. After the body of \u0060retry\u0060 or \u0060poll\u0060, \u0060until r\u0060 and an indented predicate decide whether the body\u0027s value \u0060r\u0060 is the one to keep. After a \u0060within\u0060\u0027s block, \u0060until stopped\u0060 holds the scope open until the first stop signal, then closes it normally and exits 0.",
-      "example": "retry attempts=3 delay=1ms\n    2\nuntil r\n    r \u003E 1",
+      "example": "retry attempts=3 interval=1ms\n    2\nuntil r\n    r \u003E 1",
       "pointer": "See \u0060#help retry\u0060, \u0060#help poll\u0060 and \u0060#help within\u0060."
     },
     {
@@ -2980,27 +2978,6 @@
     }
   ],
   "types": [
-    {
-      "name": "Auth",
-      "summary": "How a request sends credentials: NoAuth, Bearer of a Secret token, or Basic of a user name and a Secret password (Basic does the base64). Set it as a request\u0027s auth; \u0060show\u0060 masks the secret.",
-      "example": null,
-      "pointer": null,
-      "kind": "union",
-      "cases": [
-        {
-          "name": "NoAuth",
-          "payload": null
-        },
-        {
-          "name": "Bearer",
-          "payload": "Secret"
-        },
-        {
-          "name": "Basic",
-          "payload": "string * Secret"
-        }
-      ]
-    },
     {
       "name": "Completed",
       "summary": "A finished command: ok, exitCode, stdout, stderr, elapsed. ok is exitCode == 0; elapsed is the time from starting the command to its exit with the output captured, in whole milliseconds on a monotonic clock; a tool whose nonzero codes mean something (grep\u0027s 1) reads the code. You get one from \u0060| complete\u0060, and only from there: it is a receipt of a run, so a literal or \u0060{ r with \u2026 }\u0060 is refused.",
@@ -3141,7 +3118,7 @@
     },
     {
       "name": "FileRow",
-      "summary": "A directory entry, as returned by \u0060ls\u0060. Fields: name; kind (Regular, Directory or Symlink); target (Some link target for a symlink, None otherwise; no File.* function gives you this); bytes (0 B for a directory); modified (the last-write time as an Instant, which does not change after you read it; tables show it as relative time, show prints ISO); hidden; and path. \u0060ls\u0060 lists files and subdirectories sorted by name, case-sensitively with uppercase first, regardless of locale. Use name for matching and display and path when calling File.* functions. Less common details are separate functions rather than fields, such as File.mode for permissions.",
+      "summary": "A directory entry, as returned by \u0060ls\u0060. Fields: name; kind (Regular, Directory or Symlink); target (Some link target for a symlink, None otherwise; no File.* function gives you this); size (0 B for a directory); modified (the last-write time as an Instant, which does not change after you read it; tables show it as relative time, show prints ISO); hidden; and path. \u0060ls\u0060 lists files and subdirectories sorted by name, case-sensitively with uppercase first, regardless of locale. Use name for matching and display and path when calling File.* functions. Less common details are separate functions rather than fields, such as File.mode for permissions.",
       "example": null,
       "pointer": null,
       "kind": "record",
@@ -3159,7 +3136,7 @@
           "type": "Option\u003Cstring\u003E"
         },
         {
-          "name": "bytes",
+          "name": "size",
           "type": "Size"
         },
         {
@@ -3173,6 +3150,27 @@
         {
           "name": "path",
           "type": "string"
+        }
+      ]
+    },
+    {
+      "name": "HttpAuth",
+      "summary": "How a request sends credentials: NoAuth, Bearer of a Secret token, or Basic of a user name and a Secret password (Basic does the base64). Set it as a request\u0027s auth; \u0060show\u0060 masks the secret.",
+      "example": null,
+      "pointer": null,
+      "kind": "union",
+      "cases": [
+        {
+          "name": "NoAuth",
+          "payload": null
+        },
+        {
+          "name": "Bearer",
+          "payload": "Secret"
+        },
+        {
+          "name": "Basic",
+          "payload": "string * Secret"
         }
       ]
     },
@@ -3271,7 +3269,7 @@
         },
         {
           "name": "auth",
-          "type": "Auth"
+          "type": "HttpAuth"
         },
         {
           "name": "headers",
@@ -3421,7 +3419,24 @@
       ]
     },
     {
-      "name": "Op",
+      "name": "Option",
+      "summary": "A value that may be absent: Some value or None. \u0060Option.defaultValue\u0060 unwraps with a fallback and \u0060|\u003E orFail\u0060 raises on None. json and yaml read a missing or null field as None, and \u0060to json\u0060 omits it.",
+      "example": null,
+      "pointer": null,
+      "kind": "union",
+      "cases": [
+        {
+          "name": "Some",
+          "payload": "\u0027a"
+        },
+        {
+          "name": "None",
+          "payload": null
+        }
+      ]
+    },
+    {
+      "name": "PlanOp",
       "summary": "One change a \u0060plan\u0060 block captured instead of performing: WriteFile, WriteFileAtomic, WriteText, DeleteFile, Copy, Move, CopyDir, MoveDir, MakeDir, DeleteDir, DeleteTree or HttpSend. \u0060Plan.ops\u0060 lists them; \u0060Plan.apply\u0060 performs them in order.",
       "example": null,
       "pointer": null,
@@ -3444,11 +3459,11 @@
           "payload": "string"
         },
         {
-          "name": "Copy",
+          "name": "CopyFile",
           "payload": "string * string"
         },
         {
-          "name": "Move",
+          "name": "MoveFile",
           "payload": "string * string"
         },
         {
@@ -3460,7 +3475,7 @@
           "payload": "string * string"
         },
         {
-          "name": "MakeDir",
+          "name": "CreateDir",
           "payload": "string"
         },
         {
@@ -3474,23 +3489,6 @@
         {
           "name": "HttpSend",
           "payload": "HttpRequest"
-        }
-      ]
-    },
-    {
-      "name": "Option",
-      "summary": "A value that may be absent: Some value or None. \u0060Option.defaultValue\u0060 unwraps with a fallback and \u0060|\u003E orFail\u0060 raises on None. json and yaml read a missing or null field as None, and \u0060to json\u0060 omits it.",
-      "example": null,
-      "pointer": null,
-      "kind": "union",
-      "cases": [
-        {
-          "name": "Some",
-          "payload": "\u0027a"
-        },
-        {
-          "name": "None",
-          "payload": null
         }
       ]
     },
@@ -3513,7 +3511,7 @@
     },
     {
       "name": "PromptStatus",
-      "summary": "What a REPL prompt function gets about the last entry: ok, exit (a failed command\u0027s exit code, None otherwise) and duration. Give \u0060prompt\u0060 in init.weir as a \u0060PromptStatus -\u003E string\u0060 function.",
+      "summary": "What a REPL prompt function gets about the last entry: ok, exitCode (a failed command\u0027s exit code, None otherwise) and elapsed (how long the entry took). Give \u0060prompt\u0060 in init.weir as a \u0060PromptStatus -\u003E string\u0060 function.",
       "example": null,
       "pointer": null,
       "kind": "record",
@@ -3523,11 +3521,11 @@
           "type": "bool"
         },
         {
-          "name": "exit",
+          "name": "exitCode",
           "type": "Option\u003Cint\u003E"
         },
         {
-          "name": "duration",
+          "name": "elapsed",
           "type": "Duration"
         }
       ]
@@ -3610,7 +3608,7 @@
     },
     {
       "name": "Retry",
-      "summary": "retry\u0027s options: attempts (default 5), delay between attempts (default 1s) and timeout, an optional ceiling on the whole retry (default None). \u0060retry attempts=3 delay=10s\u0060 sets them; \u0060Retry.defaults\u0060 is the record.",
+      "summary": "retry\u0027s options: attempts (default 5), interval, the wait between attempts (default 1s), and timeout, an optional ceiling on the whole retry (default None). \u0060retry attempts=3 interval=10s\u0060 sets them; \u0060Retry.defaults\u0060 is the record.",
       "example": null,
       "pointer": null,
       "kind": "record",
@@ -3620,7 +3618,7 @@
           "type": "int"
         },
         {
-          "name": "delay",
+          "name": "interval",
           "type": "Duration"
         },
         {

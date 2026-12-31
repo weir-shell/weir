@@ -506,7 +506,7 @@ for e in '' '// c' '   '; do
     expect "-e '$e' names the problem" "nothing to evaluate" "$out"
 done
 
-out=$($BIN -e 'ls |> Seq.where (fun f -> f.bytes > 1MiB) |> Seq.take 5' 2>&1); rc=$?
+out=$($BIN -e 'ls |> Seq.where (fun f -> f.size > 1MiB) |> Seq.take 5' 2>&1); rc=$?
 [ $rc -eq 0 ] || fail "flagship pipeline must run measure-free: $out"
 echo "e2e ok: flagship pipeline, bare bytes"
 
@@ -749,7 +749,7 @@ WEOF
     echo "e2e ok: a bareword in is an argv word on a command line in every block position; a same-line let keeps its in"
 
     cat > "$blkdir/letloop.weir" <<'WEOF'
-let n = retry attempts=1 delay=0ms
+let n = retry attempts=1 interval=0ms
     echo first
     echo second
 until r
@@ -895,7 +895,7 @@ match r with
 | Ok _ -> print "ok?"
 | Error _ -> print "caught"
 sh -c "echo EXECLEAK=${EXECLEAK:-unset}"
-print (show (Env.get "EXECLEAK"))
+print (show (Env.tryGet "EXECLEAK"))
 WEOF
     out=$(cd "$execdir" && $BIN execleak.weir 2>&1)
     [ "$out" = "$(printf 'caught\nEXECLEAK=unset\nNone')" ] || fail "a failed exec must not leak its env prefix: $out"
@@ -1145,7 +1145,7 @@ WEOF
 out=$($BIN "$eitherdir/either.weir")
 expect "a declared 2-param generic union: cross-arm inference through the binary" "3" "$out"
 
-out=$($BIN -e 'ls |> Seq.sortBy _.bytes |> Seq.map _.name |> Seq.head' 2>/dev/null | head -1)
+out=$($BIN -e 'ls |> Seq.sortBy _.size |> Seq.map _.name |> Seq.head' 2>/dev/null | head -1)
 expect "qualified module pipeline" " : string" "$out"
 
 out=$($BIN -e '[] |> Seq.tryHead |> Option.defaultValue 9')
@@ -1321,7 +1321,7 @@ let rows =
 rows |> Seq.iter (fun f -> print (show f))
 WEOF
 out=$(cd "$scriptdir" && $BIN show.weir)
-echo "$out" | grep -qF "bytes = " || fail "show must render the builtin row: $out"
+echo "$out" | grep -qF "size = " || fail "show must render the builtin row: $out"
 echo "e2e ok: show renders typed rows on the AOT binary"
 
 # the same program with no sleep is the baseline (startup + spawns), so a
@@ -1726,7 +1726,7 @@ fi
 bigdir=$(mkweirtmp)
 truncate -s 3G "$bigdir/sparse.bin"
 touch "$bigdir/empty.txt"
-out=$(printf 'cd "%s"\nls |> Seq.where (fun f -> f.bytes > 2147483647B) |> Seq.map _.name\nls |> Seq.where (fun f -> f.bytes == 0B) |> Seq.map _.name\n#quit\n' "$bigdir" | $BIN) || true
+out=$(printf 'cd "%s"\nls |> Seq.where (fun f -> f.size > 2147483647B) |> Seq.map _.name\nls |> Seq.where (fun f -> f.size == 0B) |> Seq.map _.name\n#quit\n' "$bigdir" | $BIN) || true
 expect ">2GB file survives int64 end to end" "sparse.bin" "$out"
 expect "0-byte file filters exactly" "empty.txt" "$out"
 rm -rf "$bigdir"
@@ -3127,13 +3127,13 @@ echo "e2e ok: within env — overlay on spawns, nested collision pinned (inner w
 cat > "$widir/envread.weir" <<'WEOF'
 type C = { WA: Option<string> }
 within env WA=in
-    print $"get={Env.get "WA" |> Option.defaultValue "-"}"
+    print $"get={Env.tryGet "WA" |> Option.defaultValue "-"}"
     print $"load={(Env.load C).WA |> Option.defaultValue "-"}"
-print $"after={Env.get "WA" |> Option.defaultValue "-"}"
+print $"after={Env.tryGet "WA" |> Option.defaultValue "-"}"
 WEOF
 erout=$( cd "$widir" && env -u WA $BIN envread.weir 2>&1 )
-[ "$erout" = "$(printf 'get=in\nload=in\nafter=-')" ] || fail "Env.get/Env.load see the within env overlay: $erout"
-echo "e2e ok: Env.get/Env.load read the within env overlay, not after it"
+[ "$erout" = "$(printf 'get=in\nload=in\nafter=-')" ] || fail "Env.tryGet/Env.load see the within env overlay: $erout"
+echo "e2e ok: Env.tryGet/Env.load read the within env overlay, not after it"
 
 # a typed ~ is home in a command line [D:tilde]: the expected home is
 # weir's own Path.home — on POSIX a fake HOME moves it (pinned), on Windows
@@ -3252,7 +3252,7 @@ let e = [Env.pair "S" "sigil"; Env.pair "W" "sigil"]
 within env e
     W=prefix sh -c 'echo "$S $W"'
 sh -c 'echo "$0"' CC=gcc
-print (Env.get "EDITOR" |> Option.defaultValue "parent clean")
+print (Env.tryGet "EDITOR" |> Option.defaultValue "parent clean")
 WEOF
 out=$(cd "$epdir" && env -u EDITOR $BIN e.weir 2>&1) || fail "the env-prefix cell must run: $out"
 [ "$out" = "nano|two words|micro|[]
@@ -3607,7 +3607,7 @@ let x = "two"
 within env A=1 B=$x C="three four"
     D=4 sh -c "echo [$A][$B][$C][$D]"
     sh -c "echo after [$A][$D]"
-print (Env.get "A" |> Option.defaultValue "parent clean")
+print (Env.tryGet "A" |> Option.defaultValue "parent clean")
 WEOF
 out=$(cd "$wepdir" && $BIN ep.weir 2>&1) || fail "within env pairs must run: $out"
 [ "$out" = "[1][two][three four][4]
@@ -4098,7 +4098,7 @@ let h = fun req ->
 within
     within serve _s = { port = Some $svportC1; maxConcurrent = 2; handler = h }
         poll timeout=8s interval=50ms
-            Net.portOpen $svportC1
+            Net.portOpen "127.0.0.1" $svportC1
         within proc _c = curl -s -m 10 "http://127.0.0.1:$svportC1/x"
             Duration.sleep 300ms
         File.append log ["body done"]
@@ -5062,7 +5062,7 @@ fi
 # error naming the limit [D:pipe-threads]
 if [ "$(uname -s)" = Linux ]; then
 cat > "$r6dir/pt.weir" <<'WEOF'
-let n = Self.args |> Seq.head |> Str.toInt
+let n = Self.args |> Seq.head |> Int.parse
 let arm i =
     if i == 1 then
         let r = sh -c "echo w-err >&2; sleep 1.5; echo w-out" | complete
@@ -5092,7 +5092,7 @@ echo "e2e ok: a 64-arm pfirst over | complete takes one thread per arm (peak $pt
 # reach the same limit as a refused spawn first
 if [ "$(id -u)" != 0 ]; then
     cat > "$r6dir/pl.weir" <<'WEOF'
-let n = Self.args |> Seq.head |> Str.toInt
+let n = Self.args |> Seq.head |> Int.parse
 let lockPath = Self.args |> Seq.item 1
 let arm i =
     within lock lockPath timeout=30s
@@ -5479,7 +5479,7 @@ let prompt st =
     if st.ok then
         "SOK> "
     else
-        $"SX{st.exit |> Option.map show |> Option.defaultValue "B"}> "
+        $"SX{st.exitCode |> Option.map show |> Option.defaultValue "B"}> "
 
 #session {
     prompt = prompt
@@ -5495,7 +5495,7 @@ WEOF
     cat > "$spdir/cfg/weir/init.weir" <<'WEOF'
 #init
 let prompt st =
-    if st.duration > 400ms then "DSLOW> " else "DQ> "
+    if st.elapsed > 400ms then "DSLOW> " else "DQ> "
 
 #session {
     prompt = prompt
@@ -5516,7 +5516,7 @@ WEOF
 
     echo "e2e ok: #session prompt — an init provider paints at a tty (commands run when called), a raising one falls back with one note, only SGR passes, and a bool provider carries the status and the entry's duration"
 
-    # ---- Term.title [D:term-title] -------------------------------------------
+    # ---- Term.setTitle [D:term-title] -------------------------------------------
     # one OSC 0 per call, its text sanitized (ESC/BEL dropped, so the
     # smuggled `ESC ]0;evil BEL` cannot end the title early or start a
     # second sequence); stderr carries it when stdout is piped; nothing
@@ -5525,24 +5525,24 @@ WEOF
     cat > "$ttdir/t.weir" <<'WEOF'
 let esc = Str.fromUtf8 (Bytes.fromBase64 "Gw==")
 let bel = Str.fromUtf8 (Bytes.fromBase64 "Bw==")
-Term.title ("a" + esc + "]0;evil" + bel + "b")
+Term.setTitle ("a" + esc + "]0;evil" + bel + "b")
 print "TTDONE"
 WEOF
     ttout=$(printf 'SLEEP 400\n' | python3 "$ptyrun" 6 "$BIN" "$ttdir/t.weir")
-    [ "$(echo "$ttout" | grep -o '\\x1b]0;' | wc -l)" -eq 1 ] || fail "Term.title must emit exactly one OSC 0 at a tty: $ttout"
-    echo "$ttout" | grep -qF '\x1b]0;a]0;evilb\x07TTDONE' || fail "Term.title's text must be sanitized (ESC/BEL dropped): $ttout"
+    [ "$(echo "$ttout" | grep -o '\\x1b]0;' | wc -l)" -eq 1 ] || fail "Term.setTitle must emit exactly one OSC 0 at a tty: $ttout"
+    echo "$ttout" | grep -qF '\x1b]0;a]0;evilb\x07TTDONE' || fail "Term.setTitle's text must be sanitized (ESC/BEL dropped): $ttout"
     ttout=$(printf 'SLEEP 400\n' | python3 "$ptyrun" 6 sh -c "\"$BIN\" \"$ttdir/t.weir\" > \"$ttdir/o\"")
-    echo "$ttout" | grep -qF '\x1b]0;a]0;evilb\x07' || fail "Term.title must reach the terminal on stderr when stdout is piped: $ttout"
+    echo "$ttout" | grep -qF '\x1b]0;a]0;evilb\x07' || fail "Term.setTitle must reach the terminal on stderr when stdout is piped: $ttout"
     [ "$(cat "$ttdir/o")" = "TTDONE" ] || fail "the piped stdout must carry no title escape: $(od -c "$ttdir/o")"
-    "$BIN" "$ttdir/t.weir" > "$ttdir/o" 2> "$ttdir/e" || fail "Term.title with no terminal must not raise"
-    [ "$(cat "$ttdir/o")" = "TTDONE" ] && [ ! -s "$ttdir/e" ] || fail "Term.title with no terminal must write nothing: $(od -c "$ttdir/o" "$ttdir/e")"
+    "$BIN" "$ttdir/t.weir" > "$ttdir/o" 2> "$ttdir/e" || fail "Term.setTitle with no terminal must not raise"
+    [ "$(cat "$ttdir/o")" = "TTDONE" ] && [ ! -s "$ttdir/e" ] || fail "Term.setTitle with no terminal must write nothing: $(od -c "$ttdir/o" "$ttdir/e")"
     # from the init.weir prompt function: the OSC lands before each
     # prompt paint, never inside it — the prompt and its cursor column
     # (`tt> ` = 4) are unchanged
     cat > "$spdir/cfg/weir/init.weir" <<'WEOF'
 #init
 let sigil () =
-    Term.title $"TT:{pwd |> Path.fileName}"
+    Term.setTitle $"TT:{pwd |> Path.fileName}"
     "tt> "
 
 #session {
@@ -5555,10 +5555,10 @@ WEOF
         | XDG_CONFIG_HOME="$spdir/cfg" XDG_STATE_HOME="$spdir/state" python3 "$ptyabs" 10 "$BIN")
     # the chunk reprs joined into one stream (a write may split across reads)
     spjoin=$(echo "$spout" | sed -E "s/^[0-9]+ b'//; s/'\$//" | tr -d '\n')
-    [ "$(echo "$spjoin" | grep -o '\\x1b]0;TT:here\\x07' | wc -l)" -eq 2 ] || fail "the prompt function's Term.title must emit once per prompt: $spout"
+    [ "$(echo "$spjoin" | grep -o '\\x1b]0;TT:here\\x07' | wc -l)" -eq 2 ] || fail "the prompt function's Term.setTitle must emit once per prompt: $spout"
     [ "$(echo "$spjoin" | grep -oF '\x1b]0;TT:here\x07\r\x1b[Jtt> \r\x1b[4C' | wc -l)" -eq 2 ] || fail "the title escape must precede each prompt paint, cursor math unchanged: $spout"
     echo "$spjoin" | grep -qF "[Jtt> \\x1b]0;" && fail "the title escape must never sit inside the painted prompt: $spout" || true
-    echo "e2e ok: Term.title — one sanitized OSC 0 at a tty (stderr when stdout is piped), nothing with no terminal, and from the prompt function it lands before each prompt paint"
+    echo "e2e ok: Term.setTitle — one sanitized OSC 0 at a tty (stderr when stdout is piped), nothing with no terminal, and from the prompt function it lands before each prompt paint"
 else
     echo "e2e skip: streaming-echo pty pins (POSIX + python3)"
 fi
@@ -6201,7 +6201,7 @@ rp_case for "for.weir:3:5: error:" 'for i in [1] do
     print $"{i}"
     sh -c "exit 3"
 '
-rp_case retry "retry.weir:3:5: error:" 'retry attempts=1 delay=1ms
+rp_case retry "retry.weir:3:5: error:" 'retry attempts=1 interval=1ms
     print "r"
     sh -c "exit 3"
     true
@@ -6730,7 +6730,7 @@ let errors =
     |> Seq.where (Str.isMatch "^WARN")
     |> Seq.map (fun l ->
         match l with
-        | Regex @"(\d+)" code -> code |> Str.toInt
+        | Regex @"(\d+)" code -> code |> Int.parse
         | _ -> 0)
     |> Seq.sum
 
@@ -7283,7 +7283,7 @@ let vars = Env.fromFile "target.env"
 within env vars
     sh -c "true"
 
-print (Env.get "AZURE_SUBSCRIPTION_ID" |> Option.defaultValue "(clean)")
+print (Env.tryGet "AZURE_SUBSCRIPTION_ID" |> Option.defaultValue "(clean)")
 WEOF
 out=$(cd "$edir" && $BIN iso.weir)
 expect "child-env never leaks into the parent session" "(clean)" "$out"
@@ -11189,12 +11189,12 @@ File.write cli.out []
 
 let step () =
     let (offText, countText) = File.read cli.state |> Seq.exactlyOne |> Str.splitOnce " "
-    let chunk = File.readFrom (Size.bytes (Str.toInt offText)) cli.log
+    let chunk = File.readFrom (Size.bytes (Int.parse offText)) cli.log
     for l in chunk.lines do
         let r = [ l.line ] |> from json Line
         if Str.sha256 r.d <> r.h then fail $"torn line: w{r.w} q{r.q} k{r.k}"
     chunk.lines |> Seq.map _.line |> File.append cli.out
-    let count = Str.toInt countText + Seq.length chunk.lines
+    let count = Int.parse countText + Seq.length chunk.lines
     [ $"{Size.toBytes chunk.next} {count}" ] |> File.write cli.state
     count >= cli.total
 
@@ -11315,7 +11315,7 @@ if [ "$IS_WINDOWS" != "1" ]; then
     echo "$out" | grep -qF "this report is incomplete: 1 opaque site" || fail "a dynamic head counts as an opaque site: $out"
     strictrc=0
     $BIN check --can --strict "$dhdir/i.weir" >/dev/null 2>&1 || strictrc=$?
-    [ "$strictrc" = "2" ] || fail "--strict must exit 2 on a dynamic head (got $strictrc)"
+    [ "$strictrc" = "1" ] || fail "--strict must exit 1 on a dynamic head (got $strictrc)"
 
     # (j) the fatal spellings teach: splat head, interpolated head
     printf 'let xs = ["a"]\n^$@xs\n' > "$dhdir/j.weir"
@@ -12330,14 +12330,14 @@ xdir=$(mkweirtmp)
 python3 - "$xdir/big.weir" <<'PYX'
 import sys
 big = 'z' * 2000000
-open(sys.argv[1], 'w').write('let big = "' + big + '"\nprint (Str.toInt big)\n')
+open(sys.argv[1], 'w').write('let big = "' + big + '"\nprint (Int.parse big)\n')
 PYX
 out=$($BIN "$xdir/big.weir" 2>&1) && fail "an invalid toInt must raise" || true
 outlen=$(printf '%s' "$out" | wc -c)
 [ "$outlen" -lt 200 ] || fail "the excerpted error must be bounded (<200 bytes); got $outlen: ${out:0:120}"
 echo "$out" | grep -qF "(2000000 chars)" || fail "the true length is named: ${out:0:120}"
 # a short invalid input is still quoted whole
-out=$($BIN -e 'print (Str.toInt "notanum")' 2>&1) && fail "a short invalid toInt must raise" || true
+out=$($BIN -e 'print (Int.parse "notanum")' 2>&1) && fail "a short invalid toInt must raise" || true
 echo "$out" | grep -qF '"notanum"' || fail "a short input stays fully readable: $out"
 rm -rf "$xdir"
 echo "e2e ok: a multi-MB invalid parse input yields a bounded error; a short one is quoted whole (Fix 2)"
@@ -12668,7 +12668,7 @@ if [ "$IS_WINDOWS" = "0" ]; then
     mkdir -p "$ovdir/bin"
     printf '#!/bin/sh\necho fake-tool-ran\n' > "$ovdir/bin/weirportfaketool"
     chmod +x "$ovdir/bin/weirportfaketool"
-    printf 'let tool = "weirportfaketool"\nlet dir = Path.combine (Path.dir Self.scriptPath) "bin"\nlet p = Env.need "PATH"\nwithin env PATH=$"{dir}:{p}"\n    ^$tool\nPATH=$"{dir}:{p}" ^$tool\nPATH=$"bin:{p}" ^$tool\n' > "$ovdir/path.weir"
+    printf 'let tool = "weirportfaketool"\nlet dir = Path.combine (Path.dir Self.scriptPath) "bin"\nlet p = Env.get "PATH"\nwithin env PATH=$"{dir}:{p}"\n    ^$tool\nPATH=$"{dir}:{p}" ^$tool\nPATH=$"bin:{p}" ^$tool\n' > "$ovdir/path.weir"
     out=$(cd "$ovdir" && $BIN path.weir 2>&1) || fail "port: ^\$tool must resolve on the overlay PATH: $out"
     [ "$(echo "$out" | grep -c fake-tool-ran)" = 3 ] || fail "port: within env, a PATH= prefix and a relative entry all reach the tool: $out"
     printf 'within env PATH="/weir-no-such-dir"\n    sh -c "echo hi"\n' > "$ovdir/litpath.weir"
@@ -13051,7 +13051,7 @@ out=$($BIN "$indir/slice.weir") || fail "log-slice acceptance failed: $out"
 # the JSON refusal teaches both conversions
 printf 'type TR = { t: Instant }\nlet x = [""] |> from json TR\n' > "$indir/jr.weir"
 out=$($BIN "$indir/jr.weir" 2>&1) && fail "an Instant json field must refuse" || true
-echo "$out" | grep -qF "Instant.epochMs into an int field" || fail "the refusal names the conversions: $out"
+echo "$out" | grep -qF "Instant.toEpochMillis into an int field" || fail "the refusal names the conversions: $out"
 
 # [D:instant-plus-infer]: Instant + an unknown infers the unknown as a Duration
 printf 'let at d = Instant.now () + d\nlet f a b = a + b + Instant.now ()\nprint $"{at 5m > f 1s 2s}"\n' > "$indir/pu.weir"
@@ -13069,7 +13069,7 @@ cddir=$(mkweirtmp)
 cat > "$cddir/codecs.weir" <<'WEOF'
 type Ev = {
     [<Iso8601>] at: Instant
-    [<EpochSec; Wire "epoch">] sec: Instant
+    [<EpochSeconds; Wire "epoch">] sec: Instant
     [<Millis>] took: Duration
     [<ByteCount>] size: Size
 }
@@ -13081,9 +13081,9 @@ WEOF
 out=$(cd "$cddir" && $BIN codecs.weir 2>&1) || fail "the codec round trip must run: $out"
 [ "$out" = '{"at":"2026-08-14T12:00:00.250Z","epoch":1786708800,"took":1500,"size":1024}
 true true' ] || fail "codecs: wire shape + json/yaml round trips: $out"
-printf 'type L = { [<EpochSec>] t: Instant }\nlet _j = [{ t = Instant.parse "2026-01-01T00:00:00.5Z" }] |> to jsonl |> Seq.toList\nprint (Seq.head _j)\n' > "$cddir/lossy.weir"
+printf 'type L = { [<EpochSeconds>] t: Instant }\nlet _j = [{ t = Instant.parse "2026-01-01T00:00:00.5Z" }] |> to jsonl |> Seq.toList\nprint (Seq.head _j)\n' > "$cddir/lossy.weir"
 out=$(cd "$cddir" && $BIN lossy.weir 2>&1) && fail "a lossy codec write must raise: $out" || true
-echo "$out" | grep -qF "round it, or declare [<EpochMs>]" || fail "the lossy raise names the exact codec: $out"
+echo "$out" | grep -qF "round it, or declare [<EpochMillis>]" || fail "the lossy raise names the exact codec: $out"
 rm -rf "$cddir"
 echo "e2e ok: declared codecs — wire shape, json and yaml round trips, a lossy write raises"
 
@@ -13100,8 +13100,8 @@ File.write log []
 for i in [1..500] do
     [{ id = Uuid.v7 (); text = $"entry {i}" }] |> to jsonl |> File.append log
 let ids = File.read log |> from jsonl Entry |> Seq.map _.id |> Seq.toList
-print $"{Seq.length ids} {Seq.equal (ids |> Seq.sort) ids} {Seq.equal (ids |> Seq.map Uuid.toString |> Seq.sort) (ids |> Seq.map Uuid.toString)}"
-print (Uuid.v5 Uuid.ns.dns "www.example.com" |> Uuid.toString)
+print $"{Seq.length ids} {Seq.equal (ids |> Seq.sort) ids} {Seq.equal (ids |> Seq.map show |> Seq.sort) (ids |> Seq.map show)}"
+print (Uuid.v5 Uuid.ns.dns "www.example.com" |> show)
 print (Uuid.parse "017f22e2-79b0-7cc3-98c4-dc0c0c07398f" |> Uuid.toBytes |> Bytes.toBase64)
 let canon = Uuid.parse "urn:uuid:F81D4FAE-7DEC-11D0-A765-00A0C91E6BF6"
 echo $canon
@@ -13209,7 +13209,7 @@ within env ov
     sh -c "true"
 within env [Env.pair "TOKEN_A" "x"]
     sh -c "true"
-let dyn () = [Env.pair (Env.get "K" |> Option.defaultValue "D") "v"]
+let dyn () = [Env.pair (Env.tryGet "K" |> Option.defaultValue "D") "v"]
 within env (dyn ())
     sh -c "true"
 weir --version
@@ -13226,15 +13226,15 @@ echo "$nout" | grep -qF "takes a program as its argument" && fail "the opaque se
 echo "e2e ok: --can names literal env overlays, groups identical entries, sees through nothing weir-shaped"
 
 # env sugar [D:env-need-getor] [D:env-inline-type]: the one-var reads and the
-# inline Env.load name their literal variables like Env.get and Env.load T
+# inline Env.load name their literal variables like Env.tryGet and Env.load T
 cat > "$candir/envsugar.weir" <<'WEOF'
-let t = Env.need "SUGAR_TOKEN"
+let t = Env.get "SUGAR_TOKEN"
 let p = Env.getOr "SUGAR_PORT" "8080"
 let e = Env.load {| SUGAR_HOST: string; SUGAR_CI: Option<string> |}
 print $"{t} {p} {e.SUGAR_HOST} {e.SUGAR_CI}"
 WEOF
 sout=$($BIN check --can "$candir/envsugar.weir" 2>&1) || fail "envsugar --can errored: $sout"
-echo "$sout" | grep -qF "reads SUGAR_TOKEN (Env.need)" || fail "Env.need names its literal: $sout"
+echo "$sout" | grep -qF "reads SUGAR_TOKEN (Env.get)" || fail "Env.get names its literal: $sout"
 echo "$sout" | grep -qF "reads SUGAR_PORT (Env.getOr)" || fail "Env.getOr names its literal: $sout"
 echo "$sout" | grep -qF "reads SUGAR_HOST (Env.load" || fail "inline Env.load names its fields: $sout"
 echo "$sout" | grep -qF "reads SUGAR_CI (Env.load" || fail "inline Env.load names every field: $sout"
@@ -13242,9 +13242,9 @@ srun=$(SUGAR_TOKEN=tk SUGAR_HOST=h $BIN "$candir/envsugar.weir" 2>&1) || fail "e
 [ "$srun" = "tk 8080 h None" ] || fail "envsugar values: $srun"
 src=0
 sneed=$(SUGAR_HOST=h $BIN "$candir/envsugar.weir" 2>&1) || src=$?
-[ "$src" = "1" ] || fail "an unset Env.need must exit 1 (got $src): $sneed"
-echo "$sneed" | grep -qF "envsugar.weir:1:" || fail "Env.need fails AT its line: $sneed"
-echo "$sneed" | grep -qF "Env.need: SUGAR_TOKEN is not set" || fail "Env.need names the variable: $sneed"
+[ "$src" = "1" ] || fail "an unset Env.get must exit 1 (got $src): $sneed"
+echo "$sneed" | grep -qF "envsugar.weir:1:" || fail "Env.get fails AT its line: $sneed"
+echo "$sneed" | grep -qF "Env.get: SUGAR_TOKEN is not set" || fail "Env.get names the variable: $sneed"
 cat > "$candir/argsinline.weir" <<'WEOF'
 let cli = Args.load {| verbose: bool; out: Option<string> |}
 print $"{cli.verbose} {cli.out}"
@@ -13252,7 +13252,7 @@ WEOF
 aout=$($BIN "$candir/argsinline.weir" -v --out x 2>&1) || fail "inline Args.load run failed: $aout"
 [ "$aout" = "true Some \"x\"" ] || fail "inline Args.load values: $aout"
 $BIN "$candir/argsinline.weir" --help 2>&1 | grep -qF -- "--verbose" || fail "inline Args.load derives --help"
-echo "e2e ok: Env.need/getOr and inline Env.load/Args.load — values, located need failure, --can names, --help"
+echo "e2e ok: Env.get/getOr and inline Env.load/Args.load — values, located need failure, --can names, --help"
 printf 'let e = Env.load {| DUP_X: string; DUP_X: int |}\nprint e.DUP_X\n' > "$candir/envdup.weir"
 dout=$($BIN check "$candir/envdup.weir" 2>&1) && fail "a duplicate inline field must refuse at check: $dout" || true
 echo "$dout" | grep -qF "duplicate field 'DUP_X' in the anonymous record" || fail "the duplicate is named: $dout"
@@ -13261,7 +13261,7 @@ echo "e2e ok: inline Env.load refuses a duplicate field at check"
 # --strict: opaque sites become a distinct nonzero for CI's choosing
 strictrc=0
 $BIN check --can --strict "$candir/cap.weir" >/dev/null 2>&1 || strictrc=$?
-[ "$strictrc" = "2" ] || fail "--strict must exit 2 on opaque sites (got $strictrc)"
+[ "$strictrc" = "1" ] || fail "--strict must exit 1 on opaque sites (got $strictrc)"
 printf 'print "clean"\n' > "$candir/clean.weir"
 $BIN check --can --strict "$candir/clean.weir" >/dev/null 2>&1 || fail "--strict must pass a clean script"
 
@@ -13349,7 +13349,7 @@ out=$($BIN -e '1.0 / 0.0' 2>&1) && fail "float div by zero must raise" || true
 echo "$out" | grep -qF "float division by zero" || fail "div-zero named: $out"
 out=$($BIN -e 'Duration.toSeconds 2500ms')
 [ "$out" = "2.5 : float" ] || fail "toSeconds lossless: $out"
-out=$($BIN -e 'Float.near (Float.parse (show 1.5e-3)) 1.5e-3 0.0')
+out=$($BIN -e 'Float.near 0.0 (Float.parse (show 1.5e-3)) 1.5e-3')
 [ "$out" = "true : bool" ] || fail "show/parse round-trip: $out"
 echo "e2e ok: floats (finite-only raises, teachings name spellings, toSeconds lossless, round-trip)"
 
@@ -13454,20 +13454,20 @@ rm -rf "$tudir"
 # ---- retry / poll [D:retry-poll] -------------------------------------------
 rpdir=$(mkweirtmp)
 cat > "$rpdir/rp.weir" <<'WEOF'
-let out = retry attempts=5 delay=10ms
+let out = retry attempts=5 interval=10ms
     let r = weir -e "print 42" | complete
     r
 until r
     r.exitCode == 0
 print (out.stdout |> Seq.head)
-let fast = { Retry.defaults with attempts = 2; delay = 0ms }
+let fast = { Retry.defaults with attempts = 2; interval = 0ms }
 retry fast (1 == 1)
 print "computed-options-ok"
 WEOF
 out=$(PATH="$BINDIR:$PATH" $BIN "$rpdir/rp.weir")
 [ "$out" = '42
 computed-options-ok' ] || fail "retry on AOT: $out"
-out=$($BIN -e 'retry attempts=2 delay=0ms (1 == 2)' 2>&1) && fail "exhaustion must raise" || true
+out=$($BIN -e 'retry attempts=2 interval=0ms (1 == 2)' 2>&1) && fail "exhaustion must raise" || true
 echo "$out" | grep -qF "retry: exhausted 2 attempt(s) over" || fail "exhaustion names attempts+elapsed: $out"
 start_ms=$(now_ms)
 out=$($BIN -e 'poll timeout=80ms interval=10s (1 == 2)' 2>&1) && fail "poll timeout must raise" || true
@@ -13788,7 +13788,7 @@ let handler = fun req ->
     HttpServerResponse { status = 200; headers = []; body = Text "ok" }
 within serve _srv = { port = Some 8495; maxConcurrent = 4; handler = handler }
     poll timeout=8s interval=50ms
-        Net.portOpen 8495
+        Net.portOpen "127.0.0.1" 8495
     within proc _c = curl -s --noproxy "*" -m 20 "http://127.0.0.1:8495/x"
         Duration.sleep 500ms
 note "returned"
@@ -13941,7 +13941,7 @@ within proc srv = python3 -u -c "import socketserver,http.server as h; s=sockets
     Proc.tail srv |> Seq.iter (fun l -> print \$"diag tail: {l}")
     sh -c "lsof -nP -iTCP -sTCP:LISTEN 2>/dev/null | grep $spport || echo diag-no-listener-on-$spport"
     poll timeout=12s interval=100ms watch=srv
-        Net.portOpen $spport
+        Net.portOpen "127.0.0.1" $spport
     let n = Http.get "http://127.0.0.1:$spport/" |> Http.expect |> Seq.length
     print \$"got={n > 0}"
 print "closed"
@@ -13956,17 +13956,17 @@ out=$($BIN "$spdir/acc.weir" 2>&1) || {
 echo "$out" | grep -qF "got=true" || fail "acceptance fetch: $out"
 echo "$out" | grep -qF "closed" || fail "acceptance close: $out"
 sleep 0.5
-$BIN -e "Net.portOpen $spport" | grep -qF "false" || fail "the no-orphan half: port $spport still up after the scope"
+$BIN -e "Net.portOpen \"127.0.0.1\" $spport" | grep -qF "false" || fail "the no-orphan half: port $spport still up after the scope"
 
 # died-at-startup fails the poll immediately with the child's own words
-printf 'within proc p = sh -c "echo boom >&2; exit 3"\n    poll timeout=8s watch=p\n        Net.portOpen 1\n' > "$spdir/dead.weir"
+printf 'within proc p = sh -c "echo boom >&2; exit 3"\n    poll timeout=8s watch=p\n        Net.portOpen "127.0.0.1" 1\n' > "$spdir/dead.weir"
 out=$($BIN "$spdir/dead.weir" 2>&1) && fail "died-at-startup must raise" || true
 echo "$out" | grep -qF "watched process" || fail "watch names itself: $out"
 echo "$out" | grep -qF "exited with code 3" || fail "watch carries the code: $out"
 echo "$out" | grep -qF "boom" || fail "watch carries the child's words: $out"
 
 # a plain timeout stamps the watched state
-printf 'within proc p = sh -c "sleep 30"\n    poll timeout=400ms interval=100ms watch=p\n        Net.portOpen 1\n' > "$spdir/slow.weir"
+printf 'within proc p = sh -c "sleep 30"\n    poll timeout=400ms interval=100ms watch=p\n        Net.portOpen "127.0.0.1" 1\n' > "$spdir/slow.weir"
 out=$($BIN "$spdir/slow.weir" 2>&1) && fail "up-but-never-ready must time out" || true
 echo "$out" | grep -qF "still running" || fail "timeout stamps the watched state: $out"
 
@@ -15348,7 +15348,7 @@ print "plain says hello"
 if 1 + 1 <> 2 then fail "arithmetic"
 WEOF
 cat > "$wtdir/tests/cases.test.weir" <<'WEOF'
-let report = Env.need "WEIR_TEST_REPORT"
+let report = Env.get "WEIR_TEST_REPORT"
 print "noise from the cases file"
 ["{\"name\": \"adds\", \"ok\": true}"] |> File.append report
 ["{\"name\": \"bumps\", \"ok\": false, \"file\": \"tests/cases.test.weir\", \"line\": 4, \"col\": 1, \"message\": \"not equal:\\n- 1\\n+ 2\"}"] |> File.append report
@@ -15536,10 +15536,10 @@ let lg n = git log --oneline \$"-{n}"
 /// files over a size, newest first
 let big threshold =
     ls
-    |> Seq.where (fun f -> f.bytes > threshold)
+    |> Seq.where (fun f -> f.size > threshold)
     |> Seq.sortBy (fun f -> f.modified)
 WEOF
-iout=$(printf 'pwd\nprint (Env.get "EDITOR" |> Option.defaultValue "unset")\n#echo\n#help pu\nsh -c "echo child-sees-$PAGER"\n#quit\n' \
+iout=$(printf 'pwd\nprint (Env.tryGet "EDITOR" |> Option.defaultValue "unset")\n#echo\n#help pu\nsh -c "echo child-sees-$PAGER"\n#quit\n' \
     | XDG_CONFIG_HOME="$initcfg" XDG_STATE_HOME="$initcfg/state" "$BIN" 2>&1)
 # a successful load is silent [D:repl-init] — no report line; the
 # effects below (cwd, env, echoCap, #help doc) are the proof it loaded
@@ -15547,7 +15547,7 @@ echo "$iout" | grep -q "^init:" && fail "a successful init must be silent, not r
 # the fixture's unique dirname + /work, separator-agnostic: pwd echoes
 # the native (escape-doubled) spelling on Windows
 echo "$iout" | grep -q "$(basename "$initcfg").*work" || fail "init cwd not applied"
-echo "$iout" | grep -qxF "weir> hx" || fail "init env not visible to Env.get"
+echo "$iout" | grep -qxF "weir> hx" || fail "init env not visible to Env.tryGet"
 echo "$iout" | grep -qF "echo cap: 50" || fail "init echoCap not applied"
 echo "$iout" | grep -qF "push the current branch and set upstream" || fail "#help on an init name lost its /// doc"
 echo "$iout" | grep -qF "child-sees-less -R" || fail "init env not inherited by a child"
@@ -15641,7 +15641,7 @@ cat > "$INITHOME/weir/init.weir" <<WEOF
 }
 WEOF
 iout=$(printf 'print (pwd)
-print (show (Env.get "WEIR_E2E_LEAK"))
+print (show (Env.tryGet "WEIR_E2E_LEAK"))
 #quit
 ' \
     | XDG_CONFIG_HOME="$initcfg" XDG_STATE_HOME="$initcfg/state" "$BIN" 2>&1)
@@ -15657,7 +15657,7 @@ cat > "$INITHOME/weir/init.weir" <<WEOF
 let bad = File.read "/no/such/file/xyz" |> Seq.head
 WEOF
 iout=$(printf 'print (pwd)
-print (show (Env.get "WEIR_E2E_LEAK"))
+print (show (Env.tryGet "WEIR_E2E_LEAK"))
 #quit
 ' \
     | XDG_CONFIG_HOME="$initcfg" XDG_STATE_HOME="$initcfg/state" "$BIN" 2>&1)
@@ -17165,7 +17165,7 @@ let handler = fun req ->
 within serve srv = { port = Some $svport; maxConcurrent = 4; handler = handler }
     print \$"listening on {Server.port srv}"
     poll timeout=8s interval=100ms
-        Net.portOpen $svport
+        Net.portOpen "127.0.0.1" $svport
     let h = Http.get "http://127.0.0.1:$svport/health" |> Http.expect |> Seq.head
     print \$"health={h}"
     let hl = Http.get "http://localhost:$svport/health" |> Http.expect |> Seq.head
@@ -17222,15 +17222,15 @@ refusedLiteral() {
 }
 refusedLiteral 'let _r = { method = Get; path = "/"; query = ""; headers = []; body = "" }' 'an HttpServerRequest is built from its defaults: { Server.request with path = "/health" }' "a whole HttpServerRequest literal"
 refusedLiteral 'let _r = { method = Get; url = "https://e.com"; auth = NoAuth; headers = []; secretHeaders = []; body = NoBody; timeout = 30s; insecure = false; publicOnly = false }' 'an HttpRequest is built from its defaults: { Http.defaults with url = "https://example.com" } (or Http.get "https://example.com")' "a whole HttpRequest literal"
-refusedLiteral 'let _r = { attempts = 3; delay = 1s; timeout = None }' 'a Retry is built from its defaults: { Retry.defaults with attempts = 3 }' "a whole Retry literal"
-refusedLiteral 'let _r = { ok = true; exit = None; duration = 1s }' 'a PromptStatus is what the REPL passes to the prompt function in init.weir' "a PromptStatus literal"
+refusedLiteral 'let _r = { attempts = 3; interval = 1s; timeout = None }' 'a Retry is built from its defaults: { Retry.defaults with attempts = 3 }' "a whole Retry literal"
+refusedLiteral 'let _r = { ok = true; exitCode = None; elapsed = 1s }' 'a PromptStatus is what the REPL passes to the prompt function in init.weir' "a PromptStatus literal"
 printf '%s\n' 'type Ev = { id: string; data: string }' 'let e = { id = "1"; data = "x" }' 'print $"{e}"' > "$svdir/own.weir"
 out=$($BIN "$svdir/own.weir" 2>&1) || fail "a declared record with ServerEvent's fields is the literal's type [D:declared-record-wins]: $out"
 [ "$out" = '{ id = "1"; data = "x" }' ] || fail "the declared record wins: $out"
 echo "e2e ok: a handler is tested with Server.request; option and runtime records are not literals; a declared record wins over a built-in one"
 # clean shutdown: the port frees, a second bind on it succeeds
 sleep 0.5
-$BIN -e "Net.portOpen $svport" | grep -qF "false" || fail "serve no-orphan: port $svport still up after the scope"
+$BIN -e "Net.portOpen \"127.0.0.1\" $svport" | grep -qF "false" || fail "serve no-orphan: port $svport still up after the scope"
 echo "e2e ok: within serve — routing (health/echo) reachable over BOTH 127.0.0.1 and localhost + the port frees on exit"
 
 # (1b) bind [D:serve-bind]: the default refuses a foreign Host (404
@@ -17247,13 +17247,13 @@ let handler = fun req ->
 
 within serve srv handler=handler port=$svportb
     poll timeout=8s interval=100ms
-        Net.portOpen $svportb
+        Net.portOpen "127.0.0.1" $svportb
     let r = curl -s --max-time 4 -w " %{http_code}" -H "Host: svc.cluster.local:$svportb" http://127.0.0.1:$svportb/health | line
     print \$"loopback-foreign={r}"
 
 within serve srv handler=handler port=$svportb bind=Server.any
     poll timeout=8s interval=100ms
-        Net.portOpen $svportb
+        Net.portOpen "127.0.0.1" $svportb
     let r = curl -s --max-time 4 -H "Host: svc.cluster.local:$svportb" http://127.0.0.1:$svportb/health | line
     print \$"any-foreign={r}"
     let p = curl -s --max-time 4 -H "Host: 10.42.3.7:$svportb" http://127.0.0.1:$svportb/health | line
@@ -17307,7 +17307,7 @@ let app = fun req ->
 
 within serve srv port=$svportc maxConcurrent=1 handler=app
     poll timeout=8s interval=100ms
-        Net.portOpen $svportc
+        Net.portOpen "127.0.0.1" $svportc
     let q = sh -c "curl -sN --max-time 1 http://127.0.0.1:$svportc/quiet; true" | complete
     print \$"quiet-lines={q.stdout |> Seq.length}"
     Duration.sleep 300ms
@@ -17348,7 +17348,7 @@ let tick i =
 let app = fun req ->
     match req.path with
     | "/lines" -> Seq.initInfinite id |> Seq.map tick |> Reply.lines 200
-    | "/three" -> ["a"; "b"; "c"] |> Reply.lines 200 |> Reply.header "Content-Type" "application/x-ndjson"
+    | "/three" -> ["a"; "b"; "c"] |> Reply.lines 200 |> Reply.withHeader "Content-Type" "application/x-ndjson"
     | "/slow" -> Seq.initInfinite id |> Seq.map (fun i -> Duration.sleep 5s; $"{i}") |> Reply.lines 200
     | "/break" -> ["ok"; "two\nlines"] |> Reply.lines 200
     | "/bad" -> Reply.text 400 "not an offset: x"
@@ -17417,7 +17417,7 @@ let handler = fun req ->
 
 within serve srv = { port = Some $svport2; maxConcurrent = 4; handler = handler }
     poll timeout=8s interval=100ms
-        Net.portOpen $svport2
+        Net.portOpen "127.0.0.1" $svport2
     within proc client = sh "$svdir/capture.sh"
         Duration.sleep 3000ms
 print "streamed"
@@ -17450,7 +17450,7 @@ let handler = fun req ->
 
 within serve srv = { port = Some $svport3; maxConcurrent = 2; handler = handler }
     poll timeout=8s interval=100ms
-        Net.portOpen $svport3
+        Net.portOpen "127.0.0.1" $svport3
     within proc load = sh -c "for i in 1 2 3 4; do curl -s --max-time 8 http://127.0.0.1:$svport3/slow & done; wait"
         Duration.sleep 3000ms
 print "loaded"
@@ -17502,7 +17502,7 @@ PYEOF
 cat > "$svdir/method.weir" <<WEOF
 within serve srv = { port = Some $svport4; maxConcurrent = 2; handler = (fun req -> match req.method with | Get -> HttpServerResponse { status = 200; headers = []; body = Text "GET" } | Query -> HttpServerResponse { status = 200; headers = []; body = Text "QUERY" } | Other v -> HttpServerResponse { status = 405; headers = []; body = Text \$"OTHER:{v}" } | _ -> HttpServerResponse { status = 200; headers = []; body = Text "known" }) }
     poll timeout=8s interval=100ms
-        Net.portOpen $svport4
+        Net.portOpen "127.0.0.1" $svport4
     let out = sh -c "python3 '$svdir/methprobe.py' $svport4" | complete
     out.stdout |> Seq.iter print
 print "method-done"
@@ -17539,7 +17539,7 @@ let handler = fun req ->
 
 within serve srv = { port = Some $svport5; maxConcurrent = 2; handler = handler }
     poll timeout=8s interval=100ms
-        Net.portOpen $svport5
+        Net.portOpen "127.0.0.1" $svport5
     let out = sh -c "python3 '$svdir/streamprobe.py' $svport5" | complete
     out.stdout |> Seq.iter print
     let errs = Server.streamErrors srv
@@ -17598,7 +17598,7 @@ let handler = fun req ->
 
 within serve srv = { port = Some $svport5; maxConcurrent = 2; handler = handler }
     poll timeout=8s interval=100ms
-        Net.portOpen $svport5
+        Net.portOpen "127.0.0.1" $svport5
     let out = sh -c "python3 '$svdir/hdrprobe.py' $svport5" | complete
     out.stdout |> Seq.iter print
     Duration.sleep 150ms
@@ -17754,7 +17754,7 @@ PYEOF
 cat > "$svdir/timeout.weir" <<WEOF
 within serve srv = { port = Some $svport6; maxConcurrent = 2; bodyTimeout = 1s; handler = (fun req -> HttpServerResponse { status = 200; headers = []; body = Text "ok" }) }
     poll timeout=8s interval=100ms
-        Net.portOpen $svport6
+        Net.portOpen "127.0.0.1" $svport6
     let out = sh -c "python3 '$svdir/slowbody.py' $svport6" | complete
     out.stdout |> Seq.iter print
 print "timeout-done"
@@ -17782,7 +17782,7 @@ PYEOF
 cat > "$svdir/maxbody.weir" <<WEOF
 within serve srv = { port = Some $svport7; maxConcurrent = 2; maxBody = 16B; handler = (fun req -> HttpServerResponse { status = 200; headers = []; body = Text \$"len={Str.length req.body}" }) }
     poll timeout=8s interval=100ms
-        Net.portOpen $svport7
+        Net.portOpen "127.0.0.1" $svport7
     let fits = sh -c "python3 '$svdir/maxbody.py' $svport7 16" | complete
     fits.stdout |> Seq.iter print
     let over = sh -c "python3 '$svdir/maxbody.py' $svport7 17" | complete
@@ -17804,7 +17804,7 @@ let slow = fun req ->
 
 within serve srv port=$svport8 maxConcurrent=1 maxQueued=1 handler=slow
     poll timeout=8s interval=100ms
-        Net.portOpen $svport8
+        Net.portOpen "127.0.0.1" $svport8
     let r = sh -c "for i in 1 2 3 4; do (curl -s -o /dev/null -D - -w 'code=%{http_code}\\n' --max-time 10 http://127.0.0.1:$svport8/ | grep -i -E 'code=|retry-after' &) ; sleep 0.3; done; sleep 4" | complete
     r.stdout |> Seq.iter print
 WEOF
@@ -17842,7 +17842,7 @@ PYEOF
 cat > "$svdir/stall.weir" <<WEOF
 within serve srv port=$svport8b maxConcurrent=1 maxQueued=2 handler=(fun req -> Reply.text 200 "ok")
     poll timeout=8s interval=100ms
-        Net.portOpen $svport8b
+        Net.portOpen "127.0.0.1" $svport8b
     let r = sh -c "python3 '$svdir/stall.py' $svport8b" | complete
     r.stdout |> Seq.iter print
 WEOF
@@ -17871,7 +17871,7 @@ PYEOF
 cat > "$svdir/charset.weir" <<WEOF
 within serve srv = { port = Some $svport20; maxConcurrent = 2; handler = (fun req -> HttpServerResponse { status = 200; headers = []; body = Text \$"handled={req.body}" }) }
     poll timeout=8s interval=100ms
-        Net.portOpen $svport20
+        Net.portOpen "127.0.0.1" $svport20
     let unknown = sh -c "python3 '$svdir/charset.py' $svport20 x-weir-none e961" | complete
     unknown.stdout |> Seq.iter print
     let latin = sh -c "python3 '$svdir/charset.py' $svport20 iso-8859-1 e961" | complete
@@ -17946,7 +17946,7 @@ let handler = fun req ->
 
 within serve srv = { port = Some $svport8; maxConcurrent = 4; handler = handler }
     poll timeout=8s interval=100ms
-        Net.portOpen $svport8
+        Net.portOpen "127.0.0.1" $svport8
     let out = sh -c "python3 '$svdir/wire.py' $svport8" | complete
     out.stdout |> Seq.iter print
 WEOF
@@ -17969,7 +17969,7 @@ cat > "$svdir/f8curl.weir" <<WEOF
 let handler = fun req -> HttpServerResponse { status = 200; headers = []; body = Events (([1; 2] |> Seq.ofList |> Seq.map (fun i -> if i == 1 then "first" else fail "producer died")) |> Seq.map (fun d -> { id = ""; data = d })) }
 within serve srv = { port = Some $svport9; maxConcurrent = 2; handler = handler }
     poll timeout=8s interval=100ms
-        Net.portOpen $svport9
+        Net.portOpen "127.0.0.1" $svport9
     let r = curl -s --max-time 5 http://127.0.0.1:$svport9/ | complete
     print \$"curl-exit={r.exitCode}"
     let ok = curl -s --max-time 5 http://127.0.0.1:$svport9/ | complete
@@ -17986,7 +17986,7 @@ if python3 -c "import socket; s=socket.socket(socket.AF_INET6); s.bind(('::1', 0
     cat > "$svdir/v6.weir" <<WEOF
 within serve srv = { port = Some $svport10; maxConcurrent = 2; handler = (fun req -> HttpServerResponse { status = 200; headers = []; body = Text "weir-handler" }) }
     poll timeout=8s interval=100ms
-        Net.portOpen $svport10
+        Net.portOpen "127.0.0.1" $svport10
     let v6 = curl -s -g --noproxy "*" --max-time 5 -w " status=%{http_code}" "http://[::1]:$svport10/" | complete
     print \$"v6={v6.stdout |> Str.join " "}"
 WEOF
@@ -18021,7 +18021,7 @@ PYEOF
 cat > "$svdir/loris.weir" <<WEOF
 within serve srv = { port = Some $svport11; maxConcurrent = 1; bodyTimeout = 10s; handler = (fun req -> HttpServerResponse { status = 200; headers = []; body = Text "ok" }) }
     poll timeout=8s interval=100ms
-        Net.portOpen $svport11
+        Net.portOpen "127.0.0.1" $svport11
     let out = sh -c "python3 '$svdir/loris.py' $svport11" | complete
     out.stdout |> Seq.iter print
 WEOF
@@ -18044,7 +18044,7 @@ let handler = fun req ->
 
 within serve srv = { port = Some $svport12; maxConcurrent = 2; handler = handler }
     poll timeout=8s interval=100ms
-        Net.portOpen $svport12
+        Net.portOpen "127.0.0.1" $svport12
     let a = curl -s --max-time 5 -w " %{http_code}" http://127.0.0.1:$svport12/raise | complete
     let b = curl -s --max-time 5 -w " %{http_code}" http://127.0.0.1:$svport12/status0 | complete
     print \$"raise={a.stdout |> Str.join ""}"
@@ -18071,10 +18071,10 @@ let handler = fun req ->
 within
     within serve srv = { port = Some $svport13; maxConcurrent = 4; handler = handler }
         poll timeout=8s interval=50ms
-            Net.portOpen $svport13
+            Net.portOpen "127.0.0.1" $svport13
         within proc client = curl -s --max-time 10 http://127.0.0.1:$svport13/
             Duration.sleep 300ms
-    print \$"port-open-after-close={Net.portOpen $svport13}"
+    print \$"port-open-after-close={Net.portOpen "127.0.0.1" $svport13}"
     within serve again = { port = Some $svport13; maxConcurrent = 1; handler = handler }
         print "rebind ok"
     Duration.sleep 3s
@@ -18095,7 +18095,7 @@ let handler = fun req ->
 
 within serve srv = { port = Some $svport13; maxConcurrent = 8; handler = handler }
     poll timeout=8s interval=50ms
-        Net.portOpen $svport13
+        Net.portOpen "127.0.0.1" $svport13
     within proc client = sh -c "for i in 1 2 3 4 5 6 7 8; do curl -s --max-time 40 http://127.0.0.1:$svport13/ & done; wait"
         Duration.sleep 500ms
 print "closed"
@@ -18124,7 +18124,7 @@ let handler = fun req ->
 
 within serve srv = { port = Some $svport16; maxConcurrent = 2; handler = handler }
     poll timeout=8s interval=50ms
-        Net.portOpen $svport16
+        Net.portOpen "127.0.0.1" $svport16
     within proc client = curl -s --max-time 10 http://127.0.0.1:$svport16/
         poll timeout=8s interval=50ms
             File.exists log
@@ -18157,7 +18157,7 @@ let handler = fun req ->
 within lock "$svdir/clean.lock"
     within serve srv = { port = Some $svport17; maxConcurrent = 2; handler = handler }
         poll timeout=8s interval=50ms
-            Net.portOpen $svport17
+            Net.portOpen "127.0.0.1" $svport17
         within proc client = curl -s --max-time 15 http://127.0.0.1:$svport17/
             poll timeout=8s interval=50ms
                 File.exists log
@@ -18188,7 +18188,7 @@ let handler = fun req ->
 
 within serve srv = { port = Some $svport18; maxConcurrent = 2; handler = handler }
     poll timeout=8s interval=50ms
-        Net.portOpen $svport18
+        Net.portOpen "127.0.0.1" $svport18
     within proc client = curl -s --max-time 15 http://127.0.0.1:$svport18/
         poll timeout=8s interval=50ms
             File.exists log
@@ -18224,7 +18224,7 @@ within
 always
     within serve srv = { port = Some $svport19; maxConcurrent = 2; handler = handler }
         poll timeout=8s interval=50ms
-            Net.portOpen $svport19
+            Net.portOpen "127.0.0.1" $svport19
         within proc client = curl -s --max-time 10 http://127.0.0.1:$svport19/
             poll timeout=8s interval=50ms
                 File.exists log
@@ -18255,7 +18255,7 @@ let handler = fun req ->
 
 within serve srv = { port = Some $svport14; maxConcurrent = 2; handler = handler }
     poll timeout=8s interval=50ms
-        Net.portOpen $svport14
+        Net.portOpen "127.0.0.1" $svport14
     // two clients hold both slots; four more queue behind them and leave
     // long before the holders do, so they are gone when a slot frees
     let _gone = sh -c "for i in 1 2; do curl -s -o /dev/null --max-time 5 http://127.0.0.1:$svport14/ & done; sleep 0.3; for i in 1 2 3 4; do curl -s -o /dev/null --max-time 0.3 http://127.0.0.1:$svport14/ & done; wait" | complete
@@ -18304,7 +18304,7 @@ WEOF
         kill "$cpid" 2>/dev/null || true; wait "$cpid" 2>/dev/null || true
         [ "$code" = "$want" ] || { kill -9 "$wpid" 2>/dev/null || true; fail "shutdown: SIG$sig inside within serve must exit $want (got $code)"; }
         [ "$(cat "$M" 2>/dev/null)" = "cleaned-up" ] || fail "shutdown: SIG$sig must run the always cleanup"
-        $BIN -e "Net.portOpen $svport15" | grep -qF "false" || fail "shutdown: port $svport15 still up after SIG$sig"
+        $BIN -e "Net.portOpen \"127.0.0.1\" $svport15" | grep -qF "false" || fail "shutdown: port $svport15 still up after SIG$sig"
     done
     echo "e2e ok: within serve — SIGINT/SIGTERM with a request in flight: exit 130/143, always runs, port free"
 fi
@@ -18546,11 +18546,11 @@ echo "e2e ok: tty-diag check/run diagnostics (import path, source echo, regex, #
 # a runtime error escapes the data it quotes [D:error-data-escape] — always,
 # piped too: a parse input, a document excerpt, a path, an env var name
 ed="$svdir/errdata"; mkdir -p "$ed"
-printf 'let n = Float.parse (Env.need "X")\nprint $"{n}"\n' > "$ed/float.weir"
-printf 'type T = { a: int }\nlet t = [Env.need "X"] |> from json T\nprint $"{t.a}"\n' > "$ed/json.weir"
-printf 'print (File.read (Env.need "X") |> Seq.length)\n' > "$ed/path.weir"
-printf 'print (Env.need (Env.need "X"))\n' > "$ed/env.weir"
-printf 'let r = Http.send { (Http.get "http://127.0.0.1:9/") with headers = [(Env.need "X", "v")] }\nprint $"{r.status}"\n' > "$ed/hdr.weir"
+printf 'let n = Float.parse (Env.get "X")\nprint $"{n}"\n' > "$ed/float.weir"
+printf 'type T = { a: int }\nlet t = [Env.get "X"] |> from json T\nprint $"{t.a}"\n' > "$ed/json.weir"
+printf 'print (File.read (Env.get "X") |> Seq.length)\n' > "$ed/path.weir"
+printf 'print (Env.get (Env.get "X"))\n' > "$ed/env.weir"
+printf 'let r = Http.send { (Http.get "http://127.0.0.1:9/") with headers = [(Env.get "X", "v")] }\nprint $"{r.status}"\n' > "$ed/hdr.weir"
 printf 'type E = { x: int }\nlet e = Env.load E\nprint $"{e.x}"\n' > "$ed/envload.weir"
 for f in float json path env hdr; do
     eout=$(X="$(printf '/no\r\033[8mpe')" "$BIN" "$ed/$f.weir" 2>&1) && fail "error-data-escape: $f must fail: $eout"
@@ -18591,7 +18591,7 @@ echo "e2e ok: error-data-escape runtime errors render the quoted CR/ESC visibly 
 cat > "$ed/pv.weir" <<'WEOF'
 let p =
     plan
-        let _r = Http.send { Http.defaults with method = Post; url = Env.need "U"; body = Text "ping" }
+        let _r = Http.send { Http.defaults with method = Post; url = Env.get "U"; body = Text "ping" }
         ()
 p |> Plan.preview |> Seq.iter print
 WEOF
@@ -19272,7 +19272,7 @@ let handler = fun req ->
     HttpServerResponse { status = 200; headers = []; body = Text "late-ok" }
 within serve srv = { port = Some $rpport; maxConcurrent = 2; handler = handler }
     poll timeout=8s interval=50ms
-        Net.portOpen $rpport
+        Net.portOpen "127.0.0.1" $rpport
     File.append log ["live"]
 until stopped
 always
@@ -19323,7 +19323,7 @@ within serve s = { port = None; maxConcurrent = 2 }
     print $"legacy={r.status}"
 within serve s
     print $"floor={Server.defaults.maxConcurrent >= 8}"
-let lifted = retry attempts=2 delay=1ms timeout=2m
+let lifted = retry attempts=2 interval=1ms timeout=2m
     1 + 1
 until r
     r == 2
@@ -19542,9 +19542,9 @@ else
     echo "e2e ok: weir dap — breakpoints, step in/over/out, frames and their names, output as events, the exit code [D:step-debugger]"
 fi
 # ---- the debugging aids [D:command-trace] [D:debug-aids] ------------------
-# --trace: one stderr line per command, where it was written and the
+# --xtrace: one stderr line per command, where it was written and the
 # words the child receives — a spaced and an empty word quoted, a Secret
-# masked — and stdout untouched; WEIR_TRACE=1 is the same switch
+# masked — and stdout untouched; WEIR_XTRACE=1 is the same switch
 dbgdir=$(mkweirtmp)
 cat > "$dbgdir/t.weir" <<'WEOF'
 let who = "a b"
@@ -19552,21 +19552,21 @@ let tok = Secret.of "hunter2"
 let r = git rev-parse --sq-quote $who "" $tok | complete
 print $"ran {r.ok}"
 WEOF
-out=$(cd "$dbgdir" && "$BIN" --trace t.weir 2>"$dbgdir/err") || fail "--trace run failed: $out $(cat "$dbgdir/err")"
-[ "$out" = "ran true" ] || fail "--trace must leave stdout alone: $out"
+out=$(cd "$dbgdir" && "$BIN" --xtrace t.weir 2>"$dbgdir/err") || fail "--xtrace run failed: $out $(cat "$dbgdir/err")"
+[ "$out" = "ran true" ] || fail "--xtrace must leave stdout alone: $out"
 grep -qxF "+ t.weir:3: git rev-parse --sq-quote 'a b' '' ***" "$dbgdir/err" || fail "the trace line drifted: $(cat "$dbgdir/err")"
 grep -qF hunter2 "$dbgdir/err" && fail "the trace showed a Secret: $(cat "$dbgdir/err")"
-(cd "$dbgdir" && WEIR_TRACE=1 "$BIN" t.weir 2>"$dbgdir/err2" >/dev/null) || fail "WEIR_TRACE run failed"
-grep -qF "+ t.weir:3: git rev-parse" "$dbgdir/err2" || fail "WEIR_TRACE=1 must trace too: $(cat "$dbgdir/err2")"
+(cd "$dbgdir" && WEIR_XTRACE=1 "$BIN" t.weir 2>"$dbgdir/err2" >/dev/null) || fail "WEIR_XTRACE run failed"
+grep -qF "+ t.weir:3: git rev-parse" "$dbgdir/err2" || fail "WEIR_XTRACE=1 must trace too: $(cat "$dbgdir/err2")"
 (cd "$dbgdir" && "$BIN" t.weir 2>"$dbgdir/err3" >/dev/null) || fail "the untraced run failed"
 [ ! -s "$dbgdir/err3" ] || fail "an untraced run writes no trace: $(cat "$dbgdir/err3")"
-echo "e2e ok: command trace (file:line, words bounded, Secret masked, stdout untouched, WEIR_TRACE) [D:command-trace]"
-# --trace before another option names what --trace takes — never a
+echo "e2e ok: command trace (file:line, words bounded, Secret masked, stdout untouched, WEIR_XTRACE) [D:command-trace]"
+# --xtrace before another option names what --xtrace takes — never a
 # did-you-mean for the option that was typed [D:trace-takes-script]
-rc=0; out=$("$BIN" --trace -e 1 2>&1) || rc=$?
-[ "$rc" = "2" ] || fail "--trace -e exits 2, got $rc: $out"
-case "$out" in *"Did you mean"*) fail "--trace -e must not suggest --trace: $out" ;; esac
-expect "--trace -e says --trace runs a script" "weir --trace runs a script file, and '-e' is not one — usage: weir --trace <script> [args...]" "$out"
+rc=0; out=$("$BIN" --xtrace -e 1 2>&1) || rc=$?
+[ "$rc" = "2" ] || fail "--xtrace -e exits 2, got $rc: $out"
+case "$out" in *"Did you mean"*) fail "--xtrace -e must not suggest --xtrace: $out" ;; esac
+expect "--xtrace -e says --xtrace runs a script" "weir --xtrace runs a script file, and '-e' is not one — usage: weir --xtrace <script> [args...]" "$out"
 # Debug.peek hands its value on and shows it at its line; Debug.break
 # without a terminal is skipped with a note; check warns at both
 cat > "$dbgdir/p.weir" <<'WEOF'

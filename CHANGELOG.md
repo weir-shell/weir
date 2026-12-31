@@ -9,8 +9,56 @@
   `route { Server.request with path = "/health" }` calls a handler
   with no server running.
 
+### Removed
+
+- **Names settled before 0.1.0.** From 0.1.0 a rename costs a release
+  with a warning first, so the ones a review of the whole surface
+  found are made now. Each old name is an error that names the new
+  one.
+
+  | Before | Now |
+  |---|---|
+  | `Env.get` (an `Option`) | `Env.tryGet` |
+  | `Env.need` (raises when unset) | `Env.get` |
+  | `Str.toInt`, `Str.tryToInt` | `Int.parse`, `Int.tryParse` |
+  | `Str.rsplitOnce`, `Str.tryRsplitOnce` | `Str.splitOnceLast`, `Str.trySplitOnceLast` |
+  | `Dir.stat` | `Dir.entries` |
+  | `Map.count` | `Map.length` |
+  | `Reply.header` | `Reply.withHeader` |
+  | `Term.title` | `Term.setTitle` |
+  | `Instant.epochMs`, `Instant.ofEpochMs` | `Instant.toEpochMillis`, `Instant.ofEpochMillis` |
+  | `[<EpochMs>]`, `[<EpochSec>]` | `[<EpochMillis>]`, `[<EpochSeconds>]` |
+  | `Uuid.toString u` | `show u`, or `$"{u}"` |
+  | `retry … delay=1s`, `Retry.delay` | `retry … interval=1s`, `Retry.interval` |
+  | type `Auth` | `HttpAuth` |
+  | type `Op`; its cases `Copy`, `Move`, `MakeDir` | `PlanOp`; `CopyFile`, `MoveFile`, `CreateDir` |
+  | `FileRow.bytes` (the `bytes` column of `ls`) | `size` |
+  | `PromptStatus.exit`, `.duration` | `exitCode`, `elapsed` |
+  | `weir --trace`, `WEIR_TRACE=1` | `weir --xtrace`, `WEIR_XTRACE=1` |
+
+  `Env.get` is the one that changes meaning rather than name: it now
+  gives the string and raises when the variable is unset, as `Map.get`
+  does, and `Env.tryGet` gives the `Option`. Code that used the old
+  `Env.get` stops checking where it handles the `Option`.
+  `to json` of an `ls` row writes `"size"` where it wrote `"bytes"`.
+
 ### Changed
 
+- **`Float.near` takes the tolerance first**: `Float.near 1e-9 a b`,
+  so a value pipes in (`x |> Float.near 1e-9 y`). It was
+  `Float.near a b eps`.
+- **`Net.portOpen` takes the host**: `Net.portOpen "127.0.0.1" 8080`.
+  It checked 127.0.0.1 only. `"localhost"` tries 127.0.0.1 and ::1,
+  and a name that does not resolve gives `false`.
+- **`Args.flag` takes one spelling**, as `Args.value` does:
+  `Args.flag "--clean" || Args.flag "-c"`. It took the long and the
+  short form as two arguments.
+- **`weir check --can --strict` exits 1 on an opaque site**, not 2.
+  Exit 2 is a usage error everywhere, so CI can now tell a rejected
+  script from a bad invocation.
+- **The REPL config key `types` is `true` or `false`**, like the other
+  switches. `"on"` and `"off"` are refused with a message and the
+  default is used.
 - **An `HttpRequest`, `ServerConfig`, `Retry` or `Poll` can no longer
   be written as a whole record literal.** Build it from its defaults:
   `{ Http.defaults with url = u }` or `Http.get u`,

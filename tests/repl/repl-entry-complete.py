@@ -16,7 +16,7 @@ from ptysession import Repl, clean
 
 assert_fresh(WEIR, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
 
-FIELDS = ["name", "kind", "target", "bytes", "modified", "hidden", "path"]
+FIELDS = ["name", "kind", "target", "size", "modified", "hidden", "path"]
 d = tempfile.mkdtemp()
 os.mkdir(os.path.join(d, "zqdir"))
 open(os.path.join(d, "zqfile"), "w").close()

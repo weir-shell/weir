@@ -36,11 +36,11 @@ let seed =
     // normalized through int: %N pads with leading zeros, and the
     // harness echoes the seed it parsed — "027" vs "27" would trip the
     // receipt check on formatting, not config [D:observed-report]
-    | None -> $(date +%N | line) |> Str.toInt |> fun n -> $"{n}"
+    | None -> $(date +%N | line) |> Int.parse |> fun n -> $"{n}"
 
 let count = $"{cli.count}"
 
-let strict = Env.get "WEIR_FUZZ_STRICT_SPANS" |> Option.defaultValue "1"
+let strict = Env.tryGet "WEIR_FUZZ_STRICT_SPANS" |> Option.defaultValue "1"
 
 print $"deep fuzz requested: seed={seed} count={count} (WEIR_FUZZ_STRICT_SPANS={strict})"
 

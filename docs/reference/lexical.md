@@ -409,7 +409,7 @@ For data read and written with the adapters ([Adapters](adapters.md)):
 - `[<Wire "key">]` — the JSON/YAML key for a field, when that key is
   not a legal weir identifier
 - how a time, duration or size is encoded: `[<Iso8601>]`,
-  `[<EpochMs>]` or `[<EpochSec>]` on an `Instant`; `[<Millis>]` or
+  `[<EpochMillis>]` or `[<EpochSeconds>]` on an `Instant`; `[<Millis>]` or
   `[<Seconds>]` on a `Duration`; `[<ByteCount>]` on a `Size`
 - `[<Tag "field">]` on a union, naming the field that says which case
   it is, and `[<Other>]` on the case that takes any unknown value

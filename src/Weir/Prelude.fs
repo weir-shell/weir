@@ -21,7 +21,7 @@ let source = [
     // the bounded-loop option records [D:retry-poll] — the types are
     // the reference: keys, shapes, and (via Retry.defaults /
     // Poll.defaults) the resting values
-    "type Retry = { attempts: int; delay: Duration; timeout: Option<Duration> }"
+    "type Retry = { attempts: int; interval: Duration; timeout: Option<Duration> }"
     "type Poll = { timeout: Duration; interval: Duration }"
     // the stop-ended loop's options [D:repeat]: interval is required
     // (no public defaults), timeout mirrors retry's
@@ -36,13 +36,13 @@ let source = [
     // by handler choice) rather than misreporting it as Get. The client
     // never constructs Other — it is an inbound-only carrier.
     "type HttpMethod = Get | Post | Put | Delete | Patch | Head | Options | Query | Other of string"
-    "type Auth = NoAuth | Bearer of Secret | Basic of string * Secret"
+    "type HttpAuth = NoAuth | Bearer of Secret | Basic of string * Secret"
     // the #session prompt provider's argument [D:prompt-status-arg]:
     // ok is the red-prompt tint; exit carries a bare command's nonzero
     // code (None after a non-command error, and when ok); duration is
     // the last entry's wall time. Consumers read fields, so the record
     // grows without breaking a prompt.
-    "type PromptStatus = { ok: bool; exit: Option<int>; duration: Duration }"
+    "type PromptStatus = { ok: bool; exitCode: Option<int>; elapsed: Duration }"
     // File.readFrom's result [D:file-readfrom]: the complete lines and
     // the offset to pass next time, so a poll is one call
     // one line of a File.readFrom chunk and the offset just past it
@@ -62,7 +62,7 @@ let source = [
     // one server-sent event with its id [D:serve-event-id]
     "type ServerEvent = { id: string; data: string }"
     "type HttpBody = NoBody | RawJson of seq<string> | Text of string | Lines of seq<string> | Events of seq<ServerEvent> | Form of seq<string * string>"
-    "type HttpRequest = { method: HttpMethod; url: string; auth: Auth; headers: seq<string * string>; secretHeaders: seq<string * Secret>; body: HttpBody; timeout: Duration; insecure: bool; publicOnly: bool }"
+    "type HttpRequest = { method: HttpMethod; url: string; auth: HttpAuth; headers: seq<string * string>; secretHeaders: seq<string * Secret>; body: HttpBody; timeout: Duration; insecure: bool; publicOnly: bool }"
     "type HttpResponse = { status: int; headers: list<string * string>; body: list<string> }"
     // an open response [D:http-stream]: the body is read through Http.lines
     "type HttpStream = { status: int; headers: list<string * string>; id: int }"
@@ -95,7 +95,7 @@ let source = [
     // bind is where the listener binds [D:serve-bind]: loopback (the
     // default, with its Host allowlist), any, or an IP literal
     "type ServerConfig = { bind: ServerBind; port: Option<int>; maxConcurrent: int; maxQueued: int; bodyTimeout: Duration; maxBody: Size; handler: HttpServerRequest -> HttpServerResponse }"
-    // the plan/apply Op union [D:plan-apply] — the user-visible,
+    // the plan/apply PlanOp union [D:plan-apply] — the user-visible,
     // equatable+showable reification of an external mutation captured
     // inside a `plan` block. Each arm mirrors a mutation builtin's
     // effect, one arm per builtin: File.write -> WriteFile,
@@ -104,10 +104,10 @@ let source = [
     // DeleteTree, File.copy/move -> Copy/Move, Dir.copy/move ->
     // CopyDir/MoveDir, Dir.create -> MakeDir, Http.send{POST..} -> HttpSend. WriteFile
     // and HttpSend carry data that includes seqs / a Secret (auth);
-    // Op/Plan are Eq-admitted by an explicit carve-out in Check (the
+    // PlanOp/Plan are Eq-admitted by an explicit carve-out in Check (the
     // testing story), and Show masks the Secret via the recursive
     // renderer [D:secret].
-    "type Op = WriteFile of string * seq<string> | WriteFileAtomic of string * seq<string> | WriteText of string * string | DeleteFile of string | Copy of string * string | Move of string * string | CopyDir of string * string | MoveDir of string * string | MakeDir of string | DeleteDir of string | DeleteTree of string | HttpSend of HttpRequest"
+    "type PlanOp = WriteFile of string * seq<string> | WriteFileAtomic of string * seq<string> | WriteText of string * string | DeleteFile of string | CopyFile of string * string | MoveFile of string * string | CopyDir of string * string | MoveDir of string * string | CreateDir of string | DeleteDir of string | DeleteTree of string | HttpSend of HttpRequest"
 ]
 
 // the declarations, parsed once per process

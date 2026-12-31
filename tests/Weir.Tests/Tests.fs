@@ -243,6 +243,7 @@ let allTests =
         showTests
         receiptTests
         defaultsRecordTests
+        surfaceNameTests
         seqAccessTests
         sequencingTests
         siblingSentinelTests

@@ -14,7 +14,7 @@ let bumpLine line =
     match line with
     | Regex @"<VersionPrefix>(\d+)\.(\d+)\.(\d+)</VersionPrefix>" (maj, mnr, pat) ->
         let old = $"<VersionPrefix>{maj}.{mnr}.{pat}</VersionPrefix>"
-        let next = $"<VersionPrefix>{maj}.{Str.toInt mnr + 1}.0</VersionPrefix>"
+        let next = $"<VersionPrefix>{maj}.{Int.parse mnr + 1}.0</VersionPrefix>"
         line |> Str.replace old next
     | Regex @"<PackageReleaseNotes>(.*)</PackageReleaseNotes>" prev ->
         let old = $"<PackageReleaseNotes>{prev}</PackageReleaseNotes>"

@@ -31,7 +31,7 @@ import tempfile
 _cfg = tempfile.mkdtemp()
 os.makedirs(os.path.join(_cfg, "weir"))
 with open(os.path.join(_cfg, "weir", "config.json"), "w") as _f:
-    _f.write('{"types": "on"}')
+    _f.write('{"types": true}')
 os.environ["XDG_CONFIG_HOME"] = _cfg
 
 

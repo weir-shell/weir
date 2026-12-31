@@ -346,15 +346,15 @@ if "#types takes 'on' or 'off'" not in segs[8]:
 if "types: off" not in segs[9]:
     failures.append(f"a bad value must leave the setting alone: {segs[9][-200:]!r}")
 
-segs = pty_session(["#types", "2", "#types off", "2"], env=types_env('{"types": "on"}'))
+segs = pty_session(["#types", "2", "#types off", "2"], env=types_env('{"types": true}'))
 if "types: on" not in segs[0] or last_lines(segs[1], 1) != ["2 : int"]:
     failures.append(f"the config's types key must seed the session: {segs[0][-200:]!r} {segs[1][-200:]!r}")
 if last_lines(segs[3], 1) != ["2"]:
     failures.append(f"#types off must override the config: {segs[3][-200:]!r}")
 
-# a config value that is not "on"/"off" teaches and keeps the default
-p = subprocess.run([WEIR], input="#types\n#quit\n", capture_output=True, text=True, timeout=30, env=types_env('{"types": true}'))
-if 'types takes "on" or "off"; got true (using "off")' not in p.stderr or "types: off" not in p.stdout:
+# a config value that is not true/false teaches and keeps the default
+p = subprocess.run([WEIR], input="#types\n#quit\n", capture_output=True, text=True, timeout=30, env=types_env('{"types": "on"}'))
+if 'types takes true or false; got "on" (using false)' not in p.stderr or "types: off" not in p.stdout:
     failures.append(f"a bad config types value must teach and default: {p.stderr[-200:]!r} {p.stdout[-200:]!r}")
 
 # the piped surface keeps its types whatever the setting — its bytes are

@@ -615,6 +615,15 @@ let checkInit (mkR: TypeEnv -> Parser.Resolver) (file: string) (lines: string li
                             | TFun(TUnit, TStr) -> ()
                             | TFun(dom, TStr) when promptStatusDomain dom -> ()
                             | ty ->
+                                // the two fields named as Completed's are [D:surface-0-1]
+                                let renamed =
+                                    match ty with
+                                    | TFun(TRowVar(_, fields), _) when
+                                        fields |> List.exists (fun (f, _) -> f = "exit" || f = "duration")
+                                        ->
+                                        " — 'exit' is now 'exitCode' and 'duration' is 'elapsed', as on a Completed"
+                                    | _ -> ""
+
                                 diags.Add(
                                     initError
                                         file
@@ -622,7 +631,7 @@ let checkInit (mkR: TypeEnv -> Parser.Resolver) (file: string) (lines: string li
                                         (valCol ll.Head "prompt")
                                         None
                                         "session-type"
-                                        $"prompt expects a string, a unit -> string, or a PromptStatus -> string function (ok, a bare command's exit code, the entry's duration), got {formatTy ty}"
+                                        $"prompt expects a string, a unit -> string, or a PromptStatus -> string function (ok, exitCode for a bare command's exit code, elapsed for how long the entry took), got {formatTy ty}{renamed}"
                                 )
                         | _ -> keyValueOnly ll.Head)
 

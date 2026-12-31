@@ -28,7 +28,7 @@ let arm i =
     | "fed" -> ["OK"] | sh -c "sleep 1; tr A-Z a-z" |> Str.join ""
     | "retry" ->
         let tried = fun _ ->
-            retry attempts=3 delay=500ms
+            retry attempts=3 interval=500ms
                 Duration.sleep 1ms
                 i < 0
             "exhausted"

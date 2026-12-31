@@ -48,6 +48,7 @@ let rows: ModuleRow list = [
     row "Env" "environment variables: one, a typed record, a dotenv file" (Reads "reads the environment")
     row "File" "file operations: read, write, copy, hash, secrets" (Reads "reads the filesystem")
     row "Float" "finite floats: convert, round, near-compare, parse" (NoEffect)
+    row "Int" "ints from text: parse" (NoEffect)
     row "Frontier" "the bounded worklist fold Graph and Tree derive from" (NoEffect)
     row "Graph" "reachability over a neighbor function, cycle-safe" (NoEffect)
     row "Http" "HTTP requests: one record, one runner, typed auth" (Reads "talks to the network")

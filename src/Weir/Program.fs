@@ -888,7 +888,7 @@ let main argv =
     let usage =
         "usage: weir                                    the REPL\n"
         + "       weir <script> [args...]                 run a script\n"
-        + "       weir --trace <script> [args...]         run it, each command shown on stderr\n"
+        + "       weir --xtrace <script> [args...]        run it, each command shown on stderr\n"
         + "       weir -e <program>                       evaluate a program; the result is its last expression\n"
         + "       weir -r <program>                       the same, the result as print writes it: a string or a number bare, a seq of strings one per line\n"
         + "\n"
@@ -944,9 +944,9 @@ let main argv =
             + "       typechecks each script and resolves its commands; nothing runs.\n"
             + "       --json     the diagnostics as one JSON array (file, line, col, endLine, endCol, severity, code, message, fix, related)\n"
             + "       --can      what the script can do: the files, commands, network and environment it reaches (one script)\n"
-            + "       --strict   with --can: exit 2 when a site cannot be seen into (sh -c, a computed command)\n"
+            + "       --strict   with --can: exit 1 when a site cannot be seen into (sh -c, a computed command)\n"
             + "       diagnostics go to stdout. A command that is not on PATH is a warning here; a run refuses to start without it.\n"
-            + "       exit 0 no error (warnings allowed), 1 an error, 2 a usage error or an unreadable file (and --strict's opaque sites)"
+            + "       exit 0 no error (warnings allowed), 1 an error (and --strict's opaque sites), 2 a usage error or an unreadable file"
             "fmt",
             "usage: weir fmt [--check] <script>...\n"
             + "       rewrites each script in the canonical layout (4 spaces a block); a file with a type error still formats.\n"
@@ -1121,7 +1121,7 @@ let main argv =
 
             2
         // check's flags in any order [D:can-report]: --can
-        // implies the check; --strict (with --can) exits 2 on any opaque
+        // implies the check; --strict (with --can) exits 1 on any opaque
         // site (CI's choice, not a default); --json for either report
         // the test runner [D:weir-test]: a file named `test` still runs
         // as `weir ./test`
@@ -1559,17 +1559,23 @@ let main argv =
 
             2
         | path :: rest when not (path.StartsWith "-") -> runOnMain (fun () -> Script.run path rest)
-        | "--trace" :: path :: rest when not (path.StartsWith "-") ->
+        | "--xtrace" :: path :: rest when not (path.StartsWith "-") ->
             Script.traceCommands.Value <- true
             runOnMain (fun () -> Script.run path rest)
-        | [ "--trace" ] ->
+        | [ "--xtrace" ] ->
             Console.Error.WriteLine
-                "usage: weir --trace <script> [args...] — run a script, telling stderr each command it starts"
+                "usage: weir --xtrace <script> [args...] — run a script, telling stderr each command it starts"
 
             2
-        | "--trace" :: next :: _ ->
+        | "--xtrace" :: next :: _ ->
             Console.Error.WriteLine
-                $"weir --trace runs a script file, and '{quoteData next}' is not one — usage: weir --trace <script> [args...]"
+                $"weir --xtrace runs a script file, and '{quoteData next}' is not one — usage: weir --xtrace <script> [args...]"
+
+            2
+        // the switch's name before 0.1.0 [D:surface-0-1]: trace is a log level
+        | "--trace" :: _ ->
+            Console.Error.WriteLine
+                "weir --trace is now --xtrace (weir --xtrace <script>): it shows each command a script starts, where WEIR_LOG=trace is the log level"
 
             2
         // teaching arms, not dumps [D:windows-v1]: a mistyped option gets a
@@ -1592,7 +1598,7 @@ let main argv =
                 "-r"
                 "--help"
                 "--version"
-                "--trace"
+                "--xtrace"
                 "check"
                 "fmt"
                 "lsp"

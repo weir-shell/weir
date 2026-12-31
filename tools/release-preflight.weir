@@ -68,7 +68,7 @@ let ciRes =
 // moves grammar main and re-stales the zed pin)
 // a transient 5xx retries; a 4xx is a fact
 let targetResp =
-    retry attempts=3 delay=5s
+    retry attempts=3 interval=5s
         Http.send (Http.get "https://raw.githubusercontent.com/weir-shell/tree-sitter-weir/main/TARGET_WEIR_RELEASE")
     until r
         r.status < 500

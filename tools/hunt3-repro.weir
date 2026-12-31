@@ -102,7 +102,7 @@ let msOf f =
 let basePort = 20000 + (Self.pid % 40) * 300
 
 let portCandidates off =
-    [0..19] |> Seq.ofList |> Seq.map (fun i -> basePort + off * 20 + i) |> Seq.where (fun p -> not (Net.portOpen p))
+    [0..19] |> Seq.ofList |> Seq.map (fun i -> basePort + off * 20 + i) |> Seq.where (fun p -> not (Net.portOpen "127.0.0.1" p))
 
 let lostBind msg = (msg |> Str.contains "cannot listen") || (msg |> Str.contains "Address already in use")
 
@@ -289,7 +289,7 @@ let withPy dir args body =
         let v = body (reported |> Option.defaultValue "")
         v
 
-let portOf line = line |> Str.fields |> Seq.head |> Str.toInt
+let portOf line = line |> Str.fields |> Seq.head |> Int.parse
 
 let ptyRun dir secs args scenario =
     let py = put dir "ptydrive.py" ptyPy
@@ -759,7 +759,7 @@ let viaProxy d pp url noProxyList =
 let withPair d body =
     withPy d ["pair"] (fun line ->
         if line == "NOV6" then skip "no IPv6 loopback on this host" else ()
-        match line |> Str.fields |> Seq.map Str.toInt with
+        match line |> Str.fields |> Seq.map Int.parse with
         | [p6; pp; p4] -> body p6 pp p4
         | _ -> fail $"pair server said '{line}'")
 
@@ -870,7 +870,7 @@ let h3c4 d =
     let res = if File.exists $"{d}/c4.res" then File.read $"{d}/c4.res" |> Str.join "" else "missing"
     let grew =
         match res |> Str.fields with
-        | [a; b] -> Str.toInt b - Str.toInt a
+        | [a; b] -> Int.parse b - Int.parse a
         | _ -> 999999
     let mark = 3740000 + Self.pid % 10000
     Dir.create $"{d}/tb"
@@ -934,10 +934,10 @@ let cliff label small big =
     let base = if ts < 1 then 1 else ts
     failing [ ($"{label}: {tb}ms at 10x vs {ts}ms (exit {codeOf rb})", codeOf rb == 0 && tb <= 25 * base) ]
 
-let distinctScript = ["let n = Self.args |> Seq.head |> Str.toInt"; "[1..n] |> Seq.map (fun x -> $\"host-{x}\") |> Seq.distinct |> Seq.length |> show |> print"]
+let distinctScript = ["let n = Self.args |> Seq.head |> Int.parse"; "[1..n] |> Seq.map (fun x -> $\"host-{x}\") |> Seq.distinct |> Seq.length |> show |> print"]
 
 let ctlDistinctByFast d =
-    let p = put d "c.weir" ["let n = Self.args |> Seq.head |> Str.toInt"; "[1..n] |> Seq.map (fun x -> $\"host-{x}\") |> Seq.distinctBy id |> Seq.length |> show |> print"]
+    let p = put d "c.weir" ["let n = Self.args |> Seq.head |> Int.parse"; "[1..n] |> Seq.map (fun x -> $\"host-{x}\") |> Seq.distinctBy id |> Seq.length |> show |> print"]
     let (t, r) = msOf (fun () -> runIn d "60" [p; "25000"])
     codeOf r == 0 && outOf r == "25000" && t < 5000
 
@@ -981,7 +981,7 @@ let ctlServeV4 d =
 // H3-E5: one slow request body holds the only slot for bodyTimeout
 let h3e5 d =
     let r = serveRun d 2 (fun port -> [okHandler; $"within serve srv = {{ port = Some {port}; maxConcurrent = 1; bodyTimeout = 6s; handler = handler }}"; $"    python3 -I cli.py e5 {port}"])
-    let lat = r.stdout |> Seq.tryFind (Str.startsWith "LAT ") |> Option.map (fun l -> l |> Str.fields |> Seq.item 1 |> Str.toInt) |> Option.defaultValue 999999
+    let lat = r.stdout |> Seq.tryFind (Str.startsWith "LAT ") |> Option.map (fun l -> l |> Str.fields |> Seq.item 1 |> Int.parse) |> Option.defaultValue 999999
     failing [ ($"a GET waited {lat}ms behind one slow-body client (exit {codeOf r})", lat < 2000) ]
 
 // H3-E6: a listener 404/505 is followed by an unsolicited 200 on the connection
@@ -1009,7 +1009,7 @@ let e7Fixture port = [
 
 let h3e7 d =
     let r = serveRun d 4 e7Fixture
-    let count k = r.stdout |> Seq.tryFind (Str.startsWith k) |> Option.map (fun l -> l |> Str.fields |> Seq.item 1 |> Str.toInt) |> Option.defaultValue 0
+    let count k = r.stdout |> Seq.tryFind (Str.startsWith k) |> Option.map (fun l -> l |> Str.fields |> Seq.item 1 |> Int.parse) |> Option.defaultValue 0
     let raised = count "after-raise"
     let status = count "after-status"
     failing [
@@ -1032,7 +1032,7 @@ let c3Fixture port = [
     "within"
     $"    within serve srv = {{ port = Some {port}; maxConcurrent = 4; handler = handler }}"
     "        poll timeout=8s interval=50ms"
-    $"            Net.portOpen {port}"
+    $"            Net.portOpen \"127.0.0.1\" {port}"
     $"        within proc client = python3 -I cli.py hold {port}"
     "            Duration.sleep 300ms"
     "    print \"scope closed\""

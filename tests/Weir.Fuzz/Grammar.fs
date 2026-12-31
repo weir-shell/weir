@@ -499,7 +499,7 @@ let renderTagged (cfg: RenderCfg) (p: Program) : (string * bool) list =
                 (if isPoll then
                      "let " + v + " = poll timeout=1s interval=1ms"
                  else
-                     "let " + v + " = retry attempts=1 delay=0ms")
+                     "let " + v + " = retry attempts=1 interval=0ms")
 
             emit (ind + 4) $"{value}"
             emit ind "until r"

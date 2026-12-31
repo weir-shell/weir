@@ -14,7 +14,7 @@ let counts =
         // the suites sit in several files: one count a file, summed
         let count =
             git grep -c "test \"" $hash -- tests/Weir.Tests
-            |> Seq.map (fun perFile -> perFile |> Str.split ":" |> Seq.last |> Str.toInt)
+            |> Seq.map (fun perFile -> perFile |> Str.split ":" |> Seq.last |> Int.parse)
             |> Seq.sum
         { Label = line; Count = count })
     |> Seq.toList

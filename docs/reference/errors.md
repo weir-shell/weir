@@ -87,7 +87,7 @@ unchanged.
 ## Raising
 
 Operations raise on failure. `|> try` / `|> try result` (or
-a `tryX` twin such as `Str.tryToInt`) turn a failure into a value.
+a `tryX` twin such as `Int.tryParse`) turn a failure into a value.
 `|> orFail` turns an `Option`/`Result` back into a raise.
 
 A failing command raises when its output is read. Three reifiers make
@@ -178,7 +178,7 @@ let since offset =
     if offset > 3 then Error $"offset {offset} is past the end" else Ok [offset; offset + 1]
 
 let resumed headers =
-    let offset = Map.tryGet "last-event-id" headers |> orFail "no Last-Event-ID" |> Str.toInt
+    let offset = Map.tryGet "last-event-id" headers |> orFail "no Last-Event-ID" |> Int.parse
     let ids = since offset |> orFail
     ids |> Seq.map (fun id -> $"event {id}")
 
@@ -205,7 +205,7 @@ the decision. `Result.bind` does not force a sequence inside an `Ok`:
 let subscribe offset =
     if offset > 100 then Error "past the end" else Ok(Seq.initInfinite (fun i -> offset + i))
 
-let offsetOf text = Str.tryToInt text |> orFail $"not an offset: {text}"
+let offsetOf text = Int.tryParse text |> orFail $"not an offset: {text}"
 
 for text in ["5"; "x"; "500"] do
     match offsetOf text |> try result |> Result.bind subscribe with
@@ -222,7 +222,7 @@ all that is wrong, try each item, then split the outcomes:
 
 ```weir
 let portOf text =
-    let n = Str.tryToInt text |> orFail $"'{text}' is not a number"
+    let n = Int.tryParse text |> orFail $"'{text}' is not a number"
     if n < 1 || n > 65535 then fail $"{n} is not a port"
     n
 

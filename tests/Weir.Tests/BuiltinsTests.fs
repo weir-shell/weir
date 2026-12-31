@@ -21,7 +21,7 @@ let polymorphismTests =
         test "where instantiates from the piped seq" {
             Expect.equal (checkOk "ls |> where (fun f -> f.hidden)").Ty Weir.Builtins.seqFileRow ""
         }
-        test "map changes the element type" { Expect.equal (checkOk "ls |> map (fun f -> f.bytes)").Ty (TSeq TSize) "" }
+        test "map changes the element type" { Expect.equal (checkOk "ls |> map (fun f -> f.size)").Ty (TSeq TSize) "" }
         test "map over ints still works" {
             Expect.equal
                 (run "(Seq.initInfinite id) |> map (fun x -> x * x) |> take 3" |> forceSeq)
@@ -83,7 +83,7 @@ let pathParamCompletionTests =
             finally
                 System.IO.Directory.Delete(d, true)
         }
-        test "a literal offers no names, except an environment variable's to Env.get [D:env-name-complete]" {
+        test "a literal offers no names, except an environment variable's to Env.tryGet [D:env-name-complete]" {
             System.Environment.SetEnvironmentVariable("WEIR_ENVC_ALPHA_ZZ", "1")
             System.Environment.SetEnvironmentVariable("weir_envc_lower_zz", "1")
 
@@ -95,10 +95,10 @@ let pathParamCompletionTests =
             let ask (line: string) =
                 Weir.Complete.suggest envS line (Weir.Complete.wordStartAt line line.Length)
 
-            for head in [ "Env.get"; "Env.need"; "Env.getOr"; "let v = Env.need"; "print (Env.getOr" ] do
+            for head in [ "Env.tryGet"; "Env.get"; "Env.getOr"; "let v = Env.get"; "print (Env.getOr" ] do
                 Expect.contains (ask (head + " \"WEIR_ENVC_AL")) "WEIR_ENVC_ALPHA_ZZ" head
 
-            Expect.contains (ask "Env.get \"weir_envc_l") "weir_envc_lower_zz" "a lowercase-named variable too"
+            Expect.contains (ask "Env.tryGet \"weir_envc_l") "weir_envc_lower_zz" "a lowercase-named variable too"
             Expect.isEmpty (ask "Env.getOr \"X\" \"WEIR_ENVC_AL") "getOr's second literal is the default"
             Expect.isEmpty (ask "MyEnv.get \"WEIR_ENVC_AL") "another module's get is no slot"
 
@@ -239,7 +239,10 @@ let moduleTests =
             expectValue "Str.length \"abc\"" (VInt 3)
             expectValue "[1; 2; 3] |> Seq.length" (VInt 3)
 
-            Expect.stringContains (checkErr "length \"abc\"").Message "use Bytes.length or Seq.length or Str.length" ""
+            Expect.stringContains
+                (checkErr "length \"abc\"").Message
+                "use Bytes.length or Map.length or Seq.length or Str.length"
+                ""
         }
         test "three-way precedence: the shadow case is grammar-dead (casing law, 2026-07-21)" {
             // was: value shadow wins over module (`let Seq = {...}`).
@@ -558,8 +561,6 @@ let bareRuleTests =
                     "split"
                     "join"
                     "replace"
-                    "toInt"
-                    "tryToInt"
                 ]
 
             Expect.isTrue (Set.isSubset before Weir.Builtins.bareAliases) "a live contains-shaped accident"

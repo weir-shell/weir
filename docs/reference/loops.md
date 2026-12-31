@@ -27,7 +27,7 @@ that value and tests it. If the block's value is a `bool`, that is the
 success condition, and the form returns unit:
 
 ```weir
-retry attempts=3 delay=100ms
+retry attempts=3 interval=100ms
     weir -e "print 1" | succeeds
 ```
 
@@ -35,7 +35,7 @@ To keep the successful attempt's output, yield a value and bind it
 in `until`:
 
 ```weir
-let out = retry attempts=3 delay=100ms
+let out = retry attempts=3 interval=100ms
     let r = weir -e "print 42" | complete
     r
 until r

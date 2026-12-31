@@ -153,7 +153,7 @@ let reap mark =
 let basePort = 28800 + (Self.pid % 13) * 300
 
 let portCandidates off =
-    [0..19] |> Seq.ofList |> Seq.map (fun i -> basePort + off * 20 + i) |> Seq.where (fun p -> not (Net.portOpen p))
+    [0..19] |> Seq.ofList |> Seq.map (fun i -> basePort + off * 20 + i) |> Seq.where (fun p -> not (Net.portOpen "127.0.0.1" p))
 
 let lostBind msg = (msg |> Str.contains "cannot listen") || (msg |> Str.contains "Address already in use")
 
@@ -352,11 +352,11 @@ let ptyRun d secs args steps =
         let r = steps | timeout 120 python3 -I $py $secs env $@noProxy $"TMPDIR={d}" $@args | complete
         if codeOf r <> 0 then fail $"the pty driver failed (exit {codeOf r}): {errOf r}"
         let ls = r.stdout
-        let ints s = s |> Str.fields |> Seq.map Str.toInt
+        let ints s = s |> Str.fields |> Seq.map Int.parse
         {
             text = outOf r
             code = fieldOf ls "EXIT" |> Option.defaultValue "none"
-            exitMs = fieldOf ls "EXITMS" |> Option.map Str.toInt |> Option.defaultValue -1
+            exitMs = fieldOf ls "EXITMS" |> Option.map Int.parse |> Option.defaultValue -1
             sent = fieldOf ls "SENT" |> Option.map ints |> Option.defaultValue []
             statuses = ls |> Seq.choose (fun l -> if l |> Str.startsWith "STATUS " then Some (Str.sub 7 (Str.length l - 7) l) else None)
         }
@@ -385,7 +385,7 @@ let sigRun d sig whenKind whenArg tmo mark args =
         let line = outOf r |> Str.trim
         let err = linesOf $"{d}/err" |> Str.join "\n"
         match line with
-        | Regex @"rc=(\S+) ms=(\d+) left=(\d+) sig=(\w+)" (rc, ms, left, s) -> { rc = rc; ms = Str.toInt ms; left = Str.toInt left; err = err; summary = $"SIG{s}, rc={rc}, {ms}ms, {left} left" }
+        | Regex @"rc=(\S+) ms=(\d+) left=(\d+) sig=(\w+)" (rc, ms, left, s) -> { rc = rc; ms = Int.parse ms; left = Int.parse left; err = err; summary = $"SIG{s}, rc={rc}, {ms}ms, {left} left" }
         | _ -> fail $"the signal driver said '{line}' ({errOf r |> oneLine})"
 
 // pure computation with no boundary inside: about 0.5s per million on an

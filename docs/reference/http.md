@@ -38,7 +38,7 @@ field's default.
 |---|---|---|
 | `method` | `HttpMethod` | `Get` |
 | `url` | `string` | `""` |
-| `auth` | `Auth`: `NoAuth`, `Bearer secret`, `Basic (user, secret)` | `NoAuth` |
+| `auth` | `HttpAuth`: `NoAuth`, `Bearer secret`, `Basic (user, secret)` | `NoAuth` |
 | `headers` | `seq<string * string>` | `[]` |
 | `secretHeaders` | `seq<string * Secret>` | `[]` |
 | `body` | `HttpBody` | `NoBody` |

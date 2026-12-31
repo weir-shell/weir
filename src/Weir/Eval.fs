@@ -848,7 +848,7 @@ module Monitor =
         // Eq-admitted by design, seq inside and all [D:plan-apply]
         | VRecord("Plan", _) -> None
         | VUnion(c, _) when
-            MonitorDefs.find "Op"
+            MonitorDefs.find "PlanOp"
             |> List.exists (function
                 | Union u -> u.Cases |> List.exists (fun (n, _) -> n = c)
                 | _ -> false)
@@ -1147,15 +1147,15 @@ let formatValue (v: Value) : string =
 let inspectValue (v: Value) : string = formatWith inspectLimits 0 v
 
 // ---- plan/apply capture [D:plan-apply] ------------------------------
-// A `plan` block runs its body but captures external mutations as Op
+// A `plan` block runs its body but captures external mutations as PlanOp
 // values instead of performing them. The interpreter holds the running
 // Value at each mutation builtin, so the interception is a thread-local
 // capture stack the mutation builtins consult: when active, append an
-// Op and return VUnit; ambient reads (fs.read/env/clock/query-net)
+// PlanOp and return VUnit; ambient reads (fs.read/env/clock/query-net)
 // ignore it and run. Nested plans compose — each pushes its own frame
 // and the top frame captures. The stack is per-thread so pmap arms
-// cannot cross-contaminate captures. Op is a `VUnion(case, payload)`
-// value (the prelude `Op` type), so equality/show/masking ride the
+// cannot cross-contaminate captures. PlanOp is a `VUnion(case, payload)`
+// value (the prelude `PlanOp` type), so equality/show/masking ride the
 // existing Value machinery [D:secret].
 // one node of the guard's component tries [D:plan-guard-linear]: the
 // target index keys a path's components (Target: a target here; Below:
@@ -2122,24 +2122,24 @@ module PlanMode =
         | VUnion(("WriteFile" | "WriteFileAtomic" | "WriteText"), Some(VTuple [ VStr p; _ ])) ->
             setLeaf top (through p) 1
         | VUnion(("DeleteFile" | "DeleteDir" | "DeleteTree"), Some(VStr p)) -> setLeaf top (entry p) 3
-        | VUnion("MakeDir", Some(VStr p)) ->
+        | VUnion("CreateDir", Some(VStr p)) ->
             let p = through p
             becomeDir (ensure top p)
             markParents top p
-        | VUnion("Copy", Some(VTuple [ VStr _; VStr d ])) -> setLeaf top (entry d) 1
-        | VUnion((("Move" | "MoveDir") as case), Some(VTuple [ VStr s; VStr d ])) ->
+        | VUnion("CopyFile", Some(VTuple [ VStr _; VStr d ])) -> setLeaf top (entry d) 1
+        | VUnion((("MoveFile" | "MoveDir") as case), Some(VTuple [ VStr s; VStr d ])) ->
             let s, d = entry s, entry d
             let link = linkIn frames s
 
             if not (isNull link) then setLink frames d link
-            elif case = "Move" then setLeaf top d 1
+            elif case = "MoveFile" then setLeaf top d 1
             else copyTree frames (through s) d
 
             setLeaf top s 3
         | VUnion("CopyDir", Some(VTuple [ VStr s; VStr d ])) -> copyTree frames (through s) (entry d)
         | _ -> ()
 
-    // the filesystem paths an Op names (HttpSend names none)
+    // the filesystem paths an PlanOp names (HttpSend names none)
     let private opPaths (op: Value) : string list =
         match op with
         | VUnion(("WriteFile" | "WriteFileAtomic" | "WriteText"), Some(VTuple [ VStr p; _ ])) -> [ p ]
@@ -2147,9 +2147,9 @@ module PlanMode =
         | VUnion(_, Some(VTuple [ VStr a; VStr b ])) -> [ a; b ]
         | _ -> []
 
-    /// append a captured Op to the top frame; record its target paths so
+    /// append a captured PlanOp to the top frame; record its target paths so
     /// a later read at or under one is refused (known-after-apply). An
-    /// Op naming a path under a `within tmp` dir this plan opened is
+    /// PlanOp naming a path under a `within tmp` dir this plan opened is
     /// refused [D:plan-within-tmp]: apply would meet a deleted dir
     /// midway, after earlier ops ran.
     let capture (op: Value) (targets: string list) =
@@ -2158,7 +2158,7 @@ module PlanMode =
             let case =
                 match op with
                 | VUnion(c, _) -> c
-                | _ -> "Op"
+                | _ -> "PlanOp"
 
             for p in opPaths op do
                 match frame.TmpRoots |> Seq.tryFind (fun root -> within root (norm p)) with
@@ -2204,7 +2204,7 @@ module PlanMode =
                 $"targets '{target}'"
 
         failwith
-            $"{op}: known-after-apply — this reads '{resolvedPath}', but an earlier captured mutation in {where} {what}; the read would see stale state (the mutation is a pending Op, not yet applied). Restructure so the read does not depend on a captured write, or move it out of the plan"
+            $"{op}: known-after-apply — this reads '{resolvedPath}', but an earlier captured mutation in {where} {what}; the read would see stale state (the mutation is a pending PlanOp, not yet applied). Restructure so the read does not depend on a captured write, or move it out of the plan"
 
     // one walk of a key's components in one frame [D:plan-guard-linear]:
     // the target the key equals, else the shallowest one above it, else
@@ -2271,7 +2271,7 @@ module PlanMode =
     /// a read builtin's known-after-apply gate [D:plan-apply]
     /// [D:plan-stale-reads]: inside a plan, reading a path an earlier
     /// captured mutation changed would see stale state (the mutation is
-    /// still a pending Op). A point read (one path's content, existence
+    /// still a pending PlanOp). A point read (one path's content, existence
     /// or metadata) conflicts with a target it equals or lies under (a
     /// captured Dir.deleteAll/move covers the tree), and with a target
     /// below a path that does not exist yet (a captured write would
@@ -3223,8 +3223,8 @@ let rec private encodeCoded (where: string) (c: Codec) (v: Value) : Value =
     | _, VUnion("Some", Some inner) -> VUnion("Some", Some(encodeCoded where c inner))
     | _, VSeq items -> VSeq(items |> Seq.map (encodeCoded where c))
     | Iso8601, VInstant ms -> VStr(formatInstant ms)
-    | EpochMs, VInstant ms -> VInt ms
-    | EpochSec, VInstant ms -> VInt(whole ms "instant" EpochMs)
+    | EpochMillis, VInstant ms -> VInt ms
+    | EpochSeconds, VInstant ms -> VInt(whole ms "instant" EpochMillis)
     | Millis, VDur ms -> VInt ms
     | Seconds, VDur ms -> VInt(whole ms "duration" Millis)
     | ByteCount, VSize b -> VInt b
@@ -3351,8 +3351,8 @@ let private decodeCoded (where: string) (c: Codec) (text: string option) (num: i
             | Ok ms -> VInstant ms
             | Error e -> failwith $"{where}: {e}"
         | None -> failwith $"{where}: [<Iso8601>] reads an ISO 8601 string, got a number"
-    | EpochMs -> VInstant(checkInstant where (needInt "epoch milliseconds"))
-    | EpochSec -> VInstant(checkInstant where (seconds (needInt "epoch seconds")))
+    | EpochMillis -> VInstant(checkInstant where (needInt "epoch milliseconds"))
+    | EpochSeconds -> VInstant(checkInstant where (seconds (needInt "epoch seconds")))
     | Millis -> VDur(needInt "milliseconds")
     | Seconds -> VDur(seconds (needInt "seconds"))
     | ByteCount -> VSize(needInt "a byte count")
@@ -10151,7 +10151,7 @@ and private retryCtl
             (match recGet "attempts" fields with
              | VInt n -> toIntArg head Amount n
              | v -> unreachable $"the checker rejects attempts of {formatValue v}"),
-            dur "delay",
+            dur "interval",
             (match recGet "timeout" fields with
              | VUnion("Some", Some(VDur t)) -> Some t
              | _ -> None)
@@ -10160,12 +10160,11 @@ and private retryCtl
         failwith $"{head}: attempts must be at least 1, got {attempts}"
 
     if delayMs < 0L then
-        let key = if isPoll then "interval" else "delay"
-        failwith $"{head}: a negative {key} ({formatDuration delayMs})"
+        failwith $"{head}: a negative interval ({formatDuration delayMs})"
 
     // poll is bounded by time alone, so a zero interval re-runs the
     // body in a busy loop until the timeout — refused like timeout=0s
-    // [D:retry-poll]; retry's attempts bound it, so delay=0ms stays
+    // [D:retry-poll]; retry's attempts bound it, so interval=0ms stays
     if isPoll && delayMs = 0L then
         failwith "poll: interval must be positive, got 0ms — a zero interval re-runs the body in a busy loop"
 

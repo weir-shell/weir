@@ -212,7 +212,9 @@ These are not breaking, and can land in a patch release:
 
 - **A new warning.** A new check *error*, a warning that becomes an
   error and a new reserved word are breaking.
-- **A new member, attribute, adapter, subcommand or flag.**
+- **A new member, attribute, adapter, subcommand or flag.** A new
+  subcommand takes its word from a script of that name in the current
+  directory: `weir ./name` always runs the file.
 - **A new field on a built-in record**, apart from `ServerEvent`,
   `HttpServerResponse`, `Repeat` and `RaisedAt`. Every other one is filled in by
   weir or built from a default (`Http.defaults`, `Server.defaults`,
@@ -228,6 +230,13 @@ These are not breaking, and can land in a patch release:
   `weir test --json`, `--can --json`, `weir doc --json`, the lock file
   and the `WEIR_TEST_REPORT` lines may gain keys. Removing, renaming
   or retyping a key is breaking.
+
+A new built-in type or module is breaking, since a script cannot use
+a built-in type's name for its own type or a built-in module's name
+for an import: it lands in a minor release. New members of a module
+that exists are not.
+
+Only the `WEIR_*` variables the documentation names are covered.
 
 One exception: **a security fix may refuse, in a patch release, what
 the release before it did**, with no warning release first. The

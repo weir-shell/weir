@@ -368,7 +368,7 @@ Every XML leaf is text, so a field is `string`, `Option<string>`
 string or record. Nothing else.
 
 - Numbers and booleans are declared `string` and converted
-  (`Str.toInt`). The checker says so; XML defines no convention to
+  (`Int.parse`). The checker says so; XML defines no convention to
   guess.
 - `[<Attr>]` fits only `string`/`Option<string>`; `[<Elem>]` only a
   `seq`.
@@ -643,7 +643,7 @@ weir won't guess which the other side expects. So you pick a codec:
 
 | type | codecs | written as |
 |---|---|---|
-| `Instant` | `[<Iso8601>]`, `[<EpochMs>]`, `[<EpochSec>]` | ISO 8601 string; epoch ms; epoch seconds |
+| `Instant` | `[<Iso8601>]`, `[<EpochMillis>]`, `[<EpochSeconds>]` | ISO 8601 string; epoch ms; epoch seconds |
 | `Duration` | `[<Millis>]`, `[<Seconds>]` | integer ms; integer seconds |
 | `Size` | `[<ByteCount>]` | integer bytes |
 
@@ -666,7 +666,7 @@ print $"{back.took}"
 - `[<Iso8601>]` keeps whole milliseconds: fraction digits past the
   third are dropped on read, not rounded (`.123999Z` reads as `.123Z`
   and is written back that way).
-- `[<EpochSec>]` and `[<Seconds>]` raise on sub-second precision rather
+- `[<EpochSeconds>]` and `[<Seconds>]` raise on sub-second precision rather
   than drop it.
 - Codecs affect only `to`/`from` `json`, `jsonl` and `yaml`; `show` and
   `==` ignore them.

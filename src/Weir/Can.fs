@@ -135,7 +135,7 @@ let private httpCtorMembers =
     ]
 
 // the one-var reads name a literal variable [D:env-need-getor]
-let private envOneVar = Set [ "Env.get"; "Env.need"; "Env.getOr" ]
+let private envOneVar = Set [ "Env.tryGet"; "Env.get"; "Env.getOr" ]
 
 let private procMembers = Set [ "Proc.stop"; "Proc.wait" ]
 
@@ -831,7 +831,7 @@ let ofChecked (pairs: (LogicalLine * CheckedStatement) list) : (LogicalLine * Ch
 /// `weir check --can` — implies the check (decision 4): reporting on a
 /// script that does not typecheck would report on something that cannot
 /// run, so errors print (the same rendering `check` uses) and suppress
-/// the report. `--strict` exits 2 on any opaque site — CI's "treat
+/// the report. `--strict` exits 1 on any opaque site — CI's "treat
 /// unanalysable as failure" as a flag, not a default.
 let run (json: bool) (strict: bool) (path: string) : int =
     match readEntryScript path with
@@ -867,7 +867,7 @@ let run (json: bool) (strict: bool) (path: string) : int =
 
             System.Console.WriteLine(report |> Eval.sanitizeIfTty System.Console.IsOutputRedirected)
 
-            if strict && opaqueCount caps > 0 then 2 else 0
+            if strict && opaqueCount caps > 0 then 1 else 0
 
 // ---- purity [D:pure] ------------------------------------------------------
 // The classifier lives in Purity.fs (between Builtins and Script, so

@@ -918,7 +918,7 @@ let b35Cases =
       ("Size overflow", ["print $\"{1KiB * 9223372036854775807}\""])
       ("Duration.sleep past 24.8 days", ["Duration.sleep (Duration.ms 2147483648)"])
       ("Instant + Duration past range", ["print $\"{Instant.now () + Duration.h 900000000}\""])
-      ("Instant.ofEpochMs", ["print $\"{Instant.ofEpochMs 999999999999999999}\""])
+      ("Instant.ofEpochMillis", ["print $\"{Instant.ofEpochMillis 999999999999999999}\""])
       ("Str.replace \"\"", ["""print (Str.replace "" "x" "abc")"""])
       ("Str.replicate 1000000000", ["""print (Str.replicate 1000000000 "abc")"""]) ]
 

@@ -214,7 +214,7 @@ echoes nothing after its output.
   a `: seq<string>` line under a seq's lines. A unit value still echoes
   nothing.
 - `#types off` drops them; `#types` alone shows the setting.
-- `"types": "on"` in the [config](tooling.md#the-repl-config) turns
+- `"types": true` in the [config](tooling.md#the-repl-config) turns
   them on at startup; the directive overrides it.
 - Piped output always shows types.
 
@@ -779,9 +779,9 @@ stays applied, whichever part failed.
 - `ok` is `true` when it succeeded. A bare command's nonzero exit
   counts as a failure; an exit you asked for as a value, with
   `| exitCode` or `| complete`, is not an error and counts as success.
-- `exit` is that bare command's exit code (`Option<int>`; `None` in
-  every other case).
-- `duration` is how long the last entry took to run (a `Duration`,
+- `exitCode` is that bare command's exit code (`Option<int>`; `None`
+  in every other case).
+- `elapsed` is how long the last entry took to run (a `Duration`,
   from pressing Enter until it finished; `0ms` before the first entry).
   A blank or comment-only line leaves it as it was.
 
@@ -792,19 +792,19 @@ two seconds:
 
 ```text
 let prompt st =
-    let took = if st.duration > 2s then $"took {st.duration} " else ""
+    let took = if st.elapsed > 2s then $"took {st.elapsed} " else ""
     $"{took}weir> "
 ```
 
 Write the parameter without a type and read its fields (`st.ok`,
-`st.exit`, `st.duration`). The init file has no signatures, so the
+`st.exitCode`, `st.elapsed`). The init file has no signatures, so the
 function's type is inferred from the fields it uses, and it's accepted
 as long as `PromptStatus` has every field it reads.
 
-One catch: `match st.exit with` doesn't check here, because the type
-of `st.exit` isn't known yet and matching on `Some`/`None` needs it.
+One catch: `match st.exitCode with` doesn't check here, because the type
+of `st.exitCode` isn't known yet and matching on `Some`/`None` needs it.
 Use the `Option` functions instead
-(`st.exit |> Option.map show |> Option.defaultValue ""`).
+(`st.exitCode |> Option.map show |> Option.defaultValue ""`).
 
 The function may run commands. It is called once each time the REPL
 reads an entry (never on every keystroke), after the previous entry
@@ -849,14 +849,14 @@ If the function raises, the REPL falls back to the default `weir> `
 and says so once on stderr; later failures in the same session are
 silent.
 
-To put something in the terminal's window title, call `Term.title`
+To put something in the terminal's window title, call `Term.setTitle`
 from the function. It writes the title straight to the terminal as a
 side effect, before the prompt is drawn, so it is not part of the
 returned prompt and doesn't affect its width:
 
 ```text
 let sigil () =
-    Term.title $"weir: {pwd}"
+    Term.setTitle $"weir: {pwd}"
     $"≋ {pwd |> Path.fileName}> "
 
 #session {
@@ -867,7 +867,7 @@ let sigil () =
 The title then follows `cd` on every prompt. Control characters and
 escape sequences in the title are dropped (so a directory name can't
 smuggle in another escape), and it's cut to 256 characters. With no
-terminal, `Term.title` does nothing; on Windows it sets the console
+terminal, `Term.setTitle` does nothing; on Windows it sets the console
 title.
 
 Two limits:
@@ -979,7 +979,7 @@ a session binding already holds. An alias over a builtin command
 
 `ls` and `pwd` are weir values at the prompt, so `ls -la` is an error
 that points at `^ls -la`. To make them the programs for good, alias
-each to itself: `#alias ls = ls`, `#alias pwd = pwd`. `Dir.stat "."`
+each to itself: `#alias ls = ls`, `#alias pwd = pwd`. `Dir.entries "."`
 still gives the typed rows.
 
 Aliases are looked up **before PATH**, and a `^` prefix skips them:

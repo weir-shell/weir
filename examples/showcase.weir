@@ -202,7 +202,7 @@ print $"between the two tags: {later - cut} (from {cut})"
 
 // retry: the bounded condition loop (a bool body IS the predicate,
 // yields unit; poll is the time-bounded twin — timeout=/interval=)
-retry attempts=2 delay=10ms
+retry attempts=2 interval=10ms
     weir -e "print 7" | succeeds
 
 // poll, the wall-clock twin, with the `until` segment: a value body

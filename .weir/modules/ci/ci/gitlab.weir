@@ -1,4 +1,4 @@
-#weir 0.0.117
+#weir 0.0.121
 /// GitLab CI's log sections and dotenv lines, as text
 module CiGitlab
 
@@ -10,7 +10,7 @@ let pure oneLine text =
 /// `-`, and a suffix that keeps two sections of one title apart.
 pub let sectionName (title: string) : string =
     let stem = title |> Str.rreplace @"[^A-Za-z0-9_.-]+" "_"
-    let id = Uuid.v4 () |> Uuid.toString |> Str.sub 0 8
+    let id = Uuid.v4 () |> show |> Str.sub 0 8
     $"{stem}_{id}"
 
 /// The line that opens a collapsible section at `seconds` since the epoch.

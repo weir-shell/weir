@@ -512,7 +512,7 @@ let private envAtom: Parser<Expr, unit> =
                 (spanned (pchar '$' >>. rawWord) .>> ws |>> fun (n, sp) -> envRead n sp) stream
             else
                 fatal
-                    $"`${name}` splices a binding into a command's words; in an expression the binding is just `{name}`. (An environment variable is `$NAME` when its name starts uppercase, `Env.need \"{name}\"` otherwise.)"
+                    $"`${name}` splices a binding into a command's words; in an expression the binding is just `{name}`. (An environment variable is `$NAME` when its name starts uppercase, `Env.get \"{name}\"` otherwise.)"
 
 // the two-pipe cliff [D:pipe-hint]: a bare `|` after a completed
 // expression is not an operator — name the spelling instead of
@@ -3394,8 +3394,8 @@ let private withinExprBody =
 
         kindedAlways <|> bareForm
 
-// retry/poll [D:retry-poll]: `retry attempts=5 delay=30s` desugars at
-// parse to `retry { Retry.defaults with attempts = 5; delay = 30s }` —
+// retry/poll [D:retry-poll]: `retry attempts=5 interval=30s` desugars at
+// parse to `retry { Retry.defaults with attempts = 5; interval = 30s }` —
 // the same nodes the manual spelling builds, so the equivalence is by
 // construction. Keys are atoms (parenthesize compounds — the within-cd
 // argument rule); with no keys, one atom is the options value

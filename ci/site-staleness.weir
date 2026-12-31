@@ -36,7 +36,7 @@ if Seq.isEmpty tags then
 let req = Http.get $"https://api.github.com/repos/{repo}/releases/latest"
 
 let rel =
-    match Env.get "GITHUB_TOKEN" with
+    match Env.tryGet "GITHUB_TOKEN" with
     | Some t -> Http.send { req with auth = Bearer (Secret.of t) }
     | None -> Http.send req
 
