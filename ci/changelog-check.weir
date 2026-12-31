@@ -41,4 +41,15 @@ let section =
 if Seq.isEmpty section then
     fail $"CHANGELOG.md '{heading}' section is EMPTY — a release with no notes is the tag-with-empty-notes state this gate exists to catch"
 
+// a patch release from 0.1.0 on carries no breaking change [D:breaking-defined]
+let patchRelease =
+    match cli.tag with
+    | Regex @"^v(\d+)\.(\d+)\.(\d+)$" (major: int, minor: int, patch: int) -> (major > 0 || minor > 0) && patch > 0
+    | _ -> false
+
+let breaking = section |> Seq.where (fun l -> l == "### Breaking" || l == "### Removed")
+
+if patchRelease && not (Seq.isEmpty breaking) then
+    fail $"CHANGELOG.md '{heading}' has a '{Seq.head breaking}' section, and {cli.tag} is a patch release — a breaking change lands only in a minor release (docs/INSTALL.md#versioning); cut the next minor, or take the change out. A security refusal goes under '### Security'"
+
 print $"changelog ok: '{heading}' carries {section |> Seq.length} non-blank line(s)"
