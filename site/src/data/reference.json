@@ -3249,7 +3249,7 @@
     },
     {
       "name": "HttpRequest",
-      "summary": "What \u0060Http.send\u0060 sends: method, url, auth, headers (pairs), secretHeaders (credential headers, masked in output), body, timeout (default 30s) and insecure (skip TLS verification for this request). Build one with \u0060Http.get u\u0060, \u0060Http.post u\u0060 and friends, or \u0060{ Http.defaults with \u2026 }\u0060.",
+      "summary": "What \u0060Http.send\u0060 sends: method, url, auth, headers (pairs), secretHeaders (credential headers, masked in output), body, timeout (default 30s), insecure (skip TLS verification for this request) and publicOnly (connect to public addresses only, at every redirect too). Build one with \u0060Http.get u\u0060, \u0060Http.post u\u0060 and friends, or \u0060{ Http.defaults with \u2026 }\u0060.",
       "example": null,
       "pointer": null,
       "kind": "record",
@@ -3284,6 +3284,10 @@
         },
         {
           "name": "insecure",
+          "type": "bool"
+        },
+        {
+          "name": "publicOnly",
           "type": "bool"
         }
       ]

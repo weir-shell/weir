@@ -3643,8 +3643,23 @@ let operatorValueTests =
 
             Expect.equal
                 (hop 0 302 "http://a.example/z")
-                (Weir.Http.Follow("http://a.example/z", [ "Accept", "x" ]))
-                "a downgrade to http is another origin"
+                (Weir.Http.Downgrade "http://a.example/z")
+                "from https to http is not a hop [D:redirect-downgrade]"
+
+            Expect.equal
+                (hop 0 307 "http://b.example:8080/z?q=1")
+                (Weir.Http.Downgrade "http://b.example:8080/z?q=1")
+                "whatever the status and the origin"
+
+            Expect.equal
+                (Weir.Http.nextHop 3 secret 0 "http://a.example/x" headers 302 (Some(System.Uri "https://a.example/z")))
+                (Weir.Http.Follow("https://a.example/z", [ "Accept", "x" ]))
+                "from http up to https is followed, as another origin"
+
+            Expect.equal
+                (Weir.Http.nextHop 3 secret 0 "http://a.example/x" headers 302 (Some(System.Uri "http://a.example/z")))
+                (Weir.Http.Follow("http://a.example/z", headers))
+                "and http to http as before"
 
             Expect.equal (hop 3 302 "https://a.example/z") Weir.Http.Exhausted "the hops are spent"
             Expect.equal (hop 0 200 "https://a.example/z") Weir.Http.Final "not a redirect status"

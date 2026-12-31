@@ -6932,6 +6932,7 @@ let private httpDefaults: Value =
             "body", VUnion("NoBody", None)
             "timeout", VDur 30000L
             "insecure", VBool false
+            "publicOnly", VBool false
         ]
     )
 
@@ -7002,6 +7003,11 @@ let private prepareRequest (reqV: Value) : Http.Req * string =
                 (match get "insecure" with
                  | VBool b -> b
                  | v -> unreachable $"insecure {formatValue v}")
+            Guard =
+                (match get "publicOnly" with
+                 | VBool true -> Some Http.nonPublic
+                 | VBool false -> None
+                 | v -> unreachable $"publicOnly {formatValue v}")
         }
 
         // refuse a header name or value carrying CR/LF/NUL at the send
@@ -7044,6 +7050,8 @@ let private sentResponse (sent: Result<Http.Resp, string * Http.TransportError>)
     | Ok resp -> resp
     // the TLS case names its per-request repair [D:http-s2]
     | Error(msg, Http.TlsUntrusted) -> failwith $"{msg} (a self-signed endpoint can opt out: insecure = true)"
+    // the guard's refusals name the field that set it [D:http-public-only]
+    | Error(msg, (Http.AddressRefused _ | Http.GuardedViaProxy _)) -> failwith $"{msg} (publicOnly = true)"
     | Error(msg, _) -> failwith msg
 
 let private runRequest (reqV: Value) : Http.Resp =
@@ -7244,6 +7252,8 @@ let private newStreamId (s: Http.LineStream) : int64 =
 let private streamHandle (f: (string * Value) list) (opened: Result<Http.Opened, string * Http.TransportError>) =
     match opened with
     | Error(msg, Http.TlsUntrusted) -> failwith $"{msg} (a self-signed endpoint can opt out: insecure = true)"
+    // the guard's refusals name the field that set it [D:http-public-only]
+    | Error(msg, (Http.AddressRefused _ | Http.GuardedViaProxy _)) -> failwith $"{msg} (publicOnly = true)"
     | Error(msg, _) -> failwith msg
     | Ok o when isNull o.Stream ->
         expectedBody f {
@@ -11066,7 +11076,7 @@ let builtinDocs: Lazy<Map<string, BuiltinDoc>> =
                 None
             "HttpRequest",
             bd
-                "What `Http.send` sends: method, url, auth, headers (pairs), secretHeaders (credential headers, masked in output), body, timeout (default 30s) and insecure (skip TLS verification for this request). Build one with `Http.get u`, `Http.post u` and friends, or `{ Http.defaults with … }`."
+                "What `Http.send` sends: method, url, auth, headers (pairs), secretHeaders (credential headers, masked in output), body, timeout (default 30s), insecure (skip TLS verification for this request) and publicOnly (connect to public addresses only, at every redirect too). Build one with `Http.get u`, `Http.post u` and friends, or `{ Http.defaults with … }`."
                 None
                 None
             "HttpResponse",
