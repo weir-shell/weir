@@ -148,6 +148,22 @@
 
 ### Fixed
 
+- **A block pasted at an indented REPL prompt stays in its block.**
+  After `if c then` and Enter, a two-line paste put its second line at
+  column 0: the screen showed both lines under the `if`, and the second
+  ran whatever the condition. Each pasted line now takes the indent of
+  the line it lands on.
+
+- **A type mismatch no longer reads `list<int>, but the value is
+  list<int>`.** A list that had become a seq on the way (one branch of
+  an `if` a list, the other a seq) was printed as a list; the value is
+  now shown as the `seq<int>` it is.
+
+- **`install.sh --help` prints the usage instead of installing.** The
+  script ignored its arguments, so asking it for help downloaded and
+  installed weir. An unknown argument now stops it with exit 2, and the
+  note about a directory missing from `PATH` gives the line to paste.
+
 - **A lock entry is held to the path of its kind.** `weir lock
   restore`, `weir lock verify`, `weir schema remove` and `weir schema
   types` accepted any `path` under `.weir/`, and missed a symbolic

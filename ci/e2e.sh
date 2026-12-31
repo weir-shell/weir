@@ -6171,6 +6171,22 @@ rc=0; out=$($BIN check "$ckdir/warn.weir") || rc=$?
 echo "$out" | grep -qF "warning" || fail "warning severity missing: $out"
 echo "e2e ok: warnings appear with severity warning and exit 0 (decided)"
 
+# the installer reads its arguments before it fetches anything
+# [D:install-args]: --help prints the usage and installs nothing
+if [ "$IS_WINDOWS" != "1" ]; then
+    instdir=$(mkweirtmp)
+    instsh="$(cd "$(dirname "$0")/.." && pwd)/install.sh"
+    out=$(WEIR_INSTALL_DIR="$instdir/bin" sh "$instsh" --help 2>&1) || fail "install-args: --help exits 0: $out"
+    echo "$out" | grep -qF "usage: curl -fsSL https://weir.sh/install.sh | sh" || fail "install-args: --help prints the usage: $out"
+    [ ! -e "$instdir/bin" ] || fail "install-args: --help must install nothing"
+    rc=0; out=$(WEIR_INSTALL_DIR="$instdir/bin" sh "$instsh" --bogus 2>&1) || rc=$?
+    [ "$rc" -eq 2 ] || fail "install-args: an unknown argument exits 2 (got $rc): $out"
+    echo "$out" | grep -qF "install.sh: unknown argument: --bogus (try --help)" || fail "install-args: the argument is named: $out"
+    [ ! -e "$instdir/bin" ] || fail "install-args: an unknown argument must install nothing"
+    rm -rf "$instdir"
+    echo "e2e ok: install.sh --help prints usage and installs nothing; an unknown argument exits 2 [D:install-args]"
+fi
+
 rc=0; $BIN check "$ckdir/multi.weir" >/dev/null 2>&1 || rc=$?
 [ $rc -eq 1 ] || fail "error exit must be 1 (got $rc)"
 echo "e2e ok: check exits 1 on errors"

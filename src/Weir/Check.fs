@@ -8800,7 +8800,9 @@ and private annotated
                     err
                         Codes.typeMismatch
                         at
-                        $"the type written here is {formatTy annotated}, but the value is {formatTy actual} — change one of them"
+                        // every part read through, so a list that became a
+                        // seq on the way is shown as the seq it is
+                        $"the type written here is {formatTy (finalTy ctx annotated)}, but the value is {formatTy (finalTy ctx actual)} — change one of them"
     }
 
 and private inferPlanBody (ctx: Ctx) (env: TypeEnv) (body: Expr) : Result<TypedExpr, TypeError> =

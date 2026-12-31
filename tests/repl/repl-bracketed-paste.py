@@ -108,6 +108,14 @@ check("\na = 1\n" not in plain(out), "Enter in a composed draft adds a line afte
 out = session(["let h = 0\r", "let a = 1", "\x1b\r", "let b = 2", "\x1b[A", "\x1b[A", "\x1b[B", "\x1b\r"])
 check("\na = 1\nb = 2\n" in plain(out), "and Alt+Enter still runs it")
 
+# pasted at an indented prompt, every line takes the indent
+# [D:repl-paste-indent]: the second line must not land outside the `if`
+TWO = '\x1b[200~print "IN_ONE"\rprint "IN_TWO"\x1b[201~'
+out = session(["if 1 == 2 then\r", TWO, "\x1b\r"])
+check("\nIN_ONE\n" not in plain(out) and "\nIN_TWO\n" not in plain(out), "both pasted lines are inside the if whose test is false")
+out = session(["if 1 == 1 then\r", TWO, "\x1b\r"])
+check("\nIN_ONE\nIN_TWO\n" in plain(out), "and both run when it is true")
+
 # into the middle of a line
 out = session(['print ""', "\x1b[D", "\x1b[200~hi\x1b[201~", "\r"])
 check("\nhi\n" in plain(out), "a paste lands at the cursor")

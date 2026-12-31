@@ -17,6 +17,21 @@
 set -eu
 
 main() {
+    # arguments come first, before anything is fetched [D:install-args]:
+    # the script takes none, and a `--help` asked of it must not install
+    for arg in "$@"; do
+        case "$arg" in
+            -h|--help)
+                echo "usage: curl -fsSL https://weir.sh/install.sh | sh"
+                echo "       sh install.sh"
+                echo
+                echo "Installs one pinned weir release into \$WEIR_INSTALL_DIR (default"
+                echo "~/.local/bin) after checking its SHA-256. It takes no arguments."
+                exit 0 ;;
+            *) echo "install.sh: unknown argument: $arg (try --help)" >&2; exit 2 ;;
+        esac
+    done
+
     REPO="weir-shell/weir"
     DEST="${WEIR_INSTALL_DIR:-$HOME/.local/bin}"
     TAG="@WEIR_TAG@"
@@ -99,7 +114,9 @@ WEIR_SUMS
     echo "installed: $DEST/weir ($("$DEST/weir" --version))"
     case ":$PATH:" in
         *":$DEST:"*) ;;
-        *) echo "note: $DEST is not on your PATH" ;;
+        *) echo "note: $DEST is not on your PATH"
+           echo "  for this shell:  export PATH=\"$DEST:\$PATH\""
+           echo "  to keep it, add that line to ~/.bashrc or ~/.zshrc" ;;
     esac
 }
 

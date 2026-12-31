@@ -89,7 +89,9 @@ try {
     $onPath = ($userPath -split ';') -contains $dest
     if (-not $onPath) {
         Write-Host "note: $dest is not on your PATH — add it once:"
-        Write-Host "  [Environment]::SetEnvironmentVariable('Path', `"$userPath;$dest`", 'User')"
+        # an empty user Path takes the directory alone, with no leading ';'
+        $newPath = if ([string]::IsNullOrEmpty($userPath)) { $dest } else { "$userPath;$dest" }
+        Write-Host "  [Environment]::SetEnvironmentVariable('Path', `"$newPath`", 'User')"
     }
 }
 finally {
