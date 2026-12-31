@@ -14985,6 +14985,53 @@ HANGEOF
     echo "$out" | grep -qF "127.0.0.1 is a loopback address" || fail "a host NO_PROXY sends direct is judged by its address: $out"
     echo "e2e ok: Http publicOnly (loopback literal, resolved name, metadata, stream path, env proxy; refused before any connection)"
 
+    # the log [D:http-log]: nothing at the default level; at debug one
+    # line per send with its hops; at trace the request and response
+    # heads too, every credential masked; stdout the same at every level
+    lport=$((23400 + RANDOM % 200))
+    cat > "$hdir/logsrv.py" <<'LEOF'
+import http.server, sys
+class H(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        if self.path == '/a':
+            self.send_response(302); self.send_header('Location', '/b'); self.send_header('Content-Length', '0'); self.end_headers(); return
+        self.send_response(200); self.send_header('Set-Cookie', 'sid=cookie-secret'); self.send_header('Content-Length', '3'); self.end_headers(); self.wfile.write(b'ok\n')
+    def log_message(self, *a): pass
+http.server.HTTPServer(('127.0.0.1', int(sys.argv[1])), H).serve_forever()
+LEOF
+    python3 "$hdir/logsrv.py" "$lport" 2>/dev/null &
+    lsrv=$!
+    awaitTcp "$lport" || { kill $lsrv 2>/dev/null || true; fail "the log cell's server never came up on $lport"; }
+    cat > "$hdir/log.weir" <<WEOF
+let r = Http.send { Http.get "http://user:pw-secret@127.0.0.1:$lport/a" with auth = Bearer (Secret.of "tok-secret"); secretHeaders = [("X-Api-Key", Secret.of "key-secret")]; headers = [("Accept", "text/plain")] }
+print \$"status={r.status}"
+WEOF
+    out=$($BIN "$hdir/log.weir" 2>&1 >/dev/null) || { kill $lsrv 2>/dev/null || true; fail "the log cell's request failed: $out"; }
+    [ -z "$out" ] || { kill $lsrv 2>/dev/null || true; fail "a send logs nothing at the default level: $out"; }
+    out=$(WEIR_LOG=debug $BIN "$hdir/log.weir" 2>&1 >/dev/null) || { kill $lsrv 2>/dev/null || true; fail "the debug run failed: $out"; }
+    echo "$out" | grep -qE "^debug Http: GET http://\*\*\*@127\.0\.0\.1:$lport/a -> 302 http://\*\*\*@127\.0\.0\.1:$lport/b -> 200 in [0-9]+ms\$" || { kill $lsrv 2>/dev/null || true; fail "debug logs one line with each hop, the status and the time: $out"; }
+    [ "$(echo "$out" | grep -c .)" -eq 1 ] || { kill $lsrv 2>/dev/null || true; fail "debug logs exactly one line per send: $out"; }
+    [ "$(WEIR_LOG=trace $BIN "$hdir/log.weir" 2>/dev/null)" = "status=200" ] || { kill $lsrv 2>/dev/null || true; fail "stdout is the same at every log level"; }
+    out=$(WEIR_LOG=trace $BIN "$hdir/log.weir" 2>&1 >/dev/null) || { kill $lsrv 2>/dev/null || true; fail "the trace run failed: $out"; }
+    for want in "trace Http: > GET http://***@127.0.0.1:$lport/a" "trace Http: > Authorization: ***" "trace Http: > X-Api-Key: ***" "trace Http: > Accept: text/plain" "trace Http: > User-Agent: weir/" "trace Http: < 302" "trace Http: > GET http://***@127.0.0.1:$lport/b" "trace Http: < 200" "debug Http: GET http://***@127.0.0.1:$lport/a -> 302"; do
+        echo "$out" | grep -qF "$want" || { kill $lsrv 2>/dev/null || true; fail "trace must log '$want': $out"; }
+    done
+    echo "$out" | grep -qiF "trace Http: < Location: /b" || { kill $lsrv 2>/dev/null || true; fail "trace logs the response headers: $out"; }
+    echo "$out" | grep -qiF "trace Http: < Set-Cookie: ***" || { kill $lsrv 2>/dev/null || true; fail "trace masks Set-Cookie: $out"; }
+    for leak in pw-secret tok-secret key-secret cookie-secret; do
+        echo "$out" | grep -qF "$leak" && { kill $lsrv 2>/dev/null || true; fail "the log must never print a credential ($leak): $out"; } || true
+    done
+    cat > "$hdir/loglevel.weir" <<WEOF
+Log.setLevel Debug
+Http.get "http://127.0.0.1:$lport/b" |> Http.stream |> Http.lines |> Seq.iter print
+WEOF
+    out=$($BIN "$hdir/loglevel.weir" 2>&1 >/dev/null) || { kill $lsrv 2>/dev/null || true; fail "the stream run failed: $out"; }
+    echo "$out" | grep -qE "^debug Http: GET http://127\.0\.0\.1:$lport/b -> 200 in [0-9]+ms\$" || { kill $lsrv 2>/dev/null || true; fail "Log.setLevel and the stream path log the send: $out"; }
+    kill $lsrv 2>/dev/null || true
+    out=$(WEIR_LOG=debug $BIN -e 'Http.send (Http.get "http://127.0.0.1:1/never")' 2>&1) && fail "a refused connection must still raise at debug" || true
+    echo "$out" | grep -qF "debug Http: GET http://127.0.0.1:1/never -> 127.0.0.1:1 refused the connection" || fail "debug logs a failed send in the failure's words: $out"
+    echo "e2e ok: Http log (silent by default; debug: one line with hops, status, time, or the failure; trace: heads with credentials masked; stream and Log.setLevel)"
+
     # insecure: TLS verification is on by default and off per-request when
     # asked [D:http-s2] — a self-signed server the default rejects and
     # insecure = true accepts (openssl-guarded)

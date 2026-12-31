@@ -8,6 +8,16 @@ module Weir.Http
 open System
 open System.Net.Http
 
+/// what a send tells whoever listens, as it goes [D:http-log]: each hop
+/// about to be sent (method, URL, the headers on the wire), each
+/// response's status and headers, and how the send ended. A header list
+/// is built only when asked for
+type Listener = {
+    Sending: string -> string -> (unit -> (string * string) list) -> unit
+    Received: int -> (unit -> (string * string) list) -> unit
+    Ended: Result<int, string> -> unit
+}
+
 // the request as flat primitives: auth and secret headers are already
 // resolved to plain header pairs by the caller (Builtins), so this
 // module never sees a Secret — the reveal happened at the boundary,
@@ -36,6 +46,8 @@ type Req = {
     // redirect hop's — Some names the kind of address and refuses it.
     // None for a request without a guard
     Guard: (Net.IPAddress -> string option) option
+    // who hears the send as it goes [D:http-log]; None when nobody does
+    Listen: Listener option
 }
 
 type Resp = {
@@ -946,6 +958,36 @@ let private checkGuardProxy (req: Req) (url: string) : unit =
 ///
 /// `cancel` cuts the request (a lost pfirst race, a REPL ^C); the caller
 /// names why — the transport error then reads as a timeout.
+// one pair per header line, the value verbatim
+let private headerLines (hs: Net.Http.Headers.HttpHeaders) : (string * string) list = [
+    for h in hs.NonValidated do
+        for v in h.Value -> h.Key, v
+]
+
+// a message's or a response's header lines, its content's included
+let private wireHeaders (hs: Net.Http.Headers.HttpHeaders) (content: HttpContent) : (string * string) list =
+    headerLines hs
+    @ (match content with
+       | null -> []
+       | c -> headerLines c.Headers)
+
+// tell the listener how the send ended [D:http-log], and hand the
+// result on
+let private ended
+    (req: Req)
+    (status: 'a -> int)
+    (result: Result<'a, string * TransportError>)
+    : Result<'a, string * TransportError> =
+    req.Listen
+    |> Option.iter (fun l ->
+        l.Ended(
+            match result with
+            | Ok r -> Ok(status r)
+            | Error(why, _) -> Error why
+        ))
+
+    result
+
 // build one request message for a hop: `method`/`url`, the current
 // header set (already credential-filtered by the caller loop), the
 // body when the method still carries one, and the UA default.
@@ -1011,7 +1053,7 @@ let rec send (cancel: Threading.CancellationToken) (req: Req) : Result<Resp, str
     // a URL the transport could not even address is refused here, in
     // weir's words, before a connection is attempted [D:http-url-refused]
     match urlUnsendable req.Url with
-    | Some why -> Error(why, BadUrl why)
+    | Some why -> Error(why, BadUrl why) |> ended req (fun (r: Resp) -> r.Status)
     | None -> (sendCheckedAsync cancel req).GetAwaiter().GetResult()
 
 and private sendCheckedAsync
@@ -1064,12 +1106,19 @@ and private sendCheckedAsync
                 checkEnvProxy curUrl
                 checkGuardProxy req curUrl
                 let msg = buildMessage curMethod curUrl curHeaders curBody
+
+                req.Listen
+                |> Option.iter (fun l -> l.Sending curMethod curUrl (fun () -> wireHeaders msg.Headers msg.Content))
+
                 certChecked.Value <- false
 
                 let resp =
                     Runtime.CompilerServices.AsyncHelpers.Await(client.SendAsync(msg, deadline.Token))
 
                 let code = int resp.StatusCode
+
+                req.Listen
+                |> Option.iter (fun l -> l.Received code (fun () -> wireHeaders resp.Headers resp.Content))
 
                 let location = Option.ofObj resp.Headers.Location
 
@@ -1147,25 +1196,27 @@ and private sendCheckedAsync
                 Headers = headers
                 Body = body
             }
+            |> ended req (fun r -> r.Status)
         with ex ->
             // a loop is the request's own failure (its last hop is in the
             // message); anything else names the hop that failed
-            match ex with
-            | CharsetUnknown(cs, status) ->
-                let err = UnknownCharset(cs, status)
-                Error(transportMessage (failingHost curUrl) err, err)
-            | TooManyRedirects(hops, last) ->
-                let err = RedirectLoop(hops, last)
-                Error(transportMessage (failingHost req.Url) err, err)
-            | _ ->
-                match transportFailure req.TimeoutMs curUrl ex with
-                // with verification off, or before any certificate was
-                // checked, nothing was distrusted: the handshake itself
-                // failed [D:tls-handshake-vs-trust]
-                | _, TlsUntrusted when req.Insecure || not certChecked.Value ->
-                    transportMessage (failingHost curUrl) TlsHandshake, TlsHandshake
-                | failure -> failure
-                |> Error
+            (match ex with
+             | CharsetUnknown(cs, status) ->
+                 let err = UnknownCharset(cs, status)
+                 Error(transportMessage (failingHost curUrl) err, err)
+             | TooManyRedirects(hops, last) ->
+                 let err = RedirectLoop(hops, last)
+                 Error(transportMessage (failingHost req.Url) err, err)
+             | _ ->
+                 match transportFailure req.TimeoutMs curUrl ex with
+                 // with verification off, or before any certificate was
+                 // checked, nothing was distrusted: the handshake itself
+                 // failed [D:tls-handshake-vs-trust]
+                 | _, TlsUntrusted when req.Insecure || not certChecked.Value ->
+                     transportMessage (failingHost curUrl) TlsHandshake, TlsHandshake
+                 | failure -> failure
+                 |> Error)
+            |> ended req (fun r -> r.Status)
     )
 
 let sendAsync
@@ -1173,7 +1224,7 @@ let sendAsync
     (req: Req)
     : Threading.Tasks.Task<Result<Resp, string * TransportError>> =
     match urlUnsendable req.Url with
-    | Some why -> Threading.Tasks.Task.FromResult(Error(why, BadUrl why))
+    | Some why -> Threading.Tasks.Task.FromResult(Error(why, BadUrl why) |> ended req (fun (r: Resp) -> r.Status))
     | None -> sendCheckedAsync cancel req
 
 /// an open response's text, read a line at a time [D:http-stream]. Each
@@ -1304,6 +1355,10 @@ let private openStreamCheckedAsync
                 checkEnvProxy curUrl
                 checkGuardProxy req curUrl
                 let msg = buildMessage curMethod curUrl curHeaders curBody
+
+                req.Listen
+                |> Option.iter (fun l -> l.Sending curMethod curUrl (fun () -> wireHeaders msg.Headers msg.Content))
+
                 certChecked.Value <- false
 
                 let resp =
@@ -1312,6 +1367,10 @@ let private openStreamCheckedAsync
                     )
 
                 let code = int resp.StatusCode
+
+                req.Listen
+                |> Option.iter (fun l -> l.Received code (fun () -> wireHeaders resp.Headers resp.Content))
+
                 let location = Option.ofObj resp.Headers.Location
 
                 match nextHop maxRedirects req.SensitiveHeaders hops curUrl curHeaders code location with
@@ -1391,6 +1450,7 @@ let private openStreamCheckedAsync
                     Refused = String(buf, 0, n)
                     Stream = null
                 }
+                |> ended req (fun o -> o.Status)
             else
                 cts.CancelAfter Threading.Timeout.InfiniteTimeSpan
 
@@ -1400,22 +1460,24 @@ let private openStreamCheckedAsync
                     Refused = ""
                     Stream = LineStream(reader, cts, idleMs, req.TimeoutMs, failingHost curUrl, release)
                 }
+                |> ended req (fun o -> o.Status)
         with ex ->
             release ()
 
-            match ex with
-            | CharsetUnknown(cs, status) ->
-                let err = UnknownCharset(cs, status)
-                Error(transportMessage (failingHost curUrl) err, err)
-            | TooManyRedirects(hops, last) ->
-                let err = RedirectLoop(hops, last)
-                Error(transportMessage (failingHost req.Url) err, err)
-            | _ ->
-                match transportFailure req.TimeoutMs curUrl ex with
-                | _, TlsUntrusted when req.Insecure || not certChecked.Value ->
-                    transportMessage (failingHost curUrl) TlsHandshake, TlsHandshake
-                | failure -> failure
-                |> Error
+            (match ex with
+             | CharsetUnknown(cs, status) ->
+                 let err = UnknownCharset(cs, status)
+                 Error(transportMessage (failingHost curUrl) err, err)
+             | TooManyRedirects(hops, last) ->
+                 let err = RedirectLoop(hops, last)
+                 Error(transportMessage (failingHost req.Url) err, err)
+             | _ ->
+                 match transportFailure req.TimeoutMs curUrl ex with
+                 | _, TlsUntrusted when req.Insecure || not certChecked.Value ->
+                     transportMessage (failingHost curUrl) TlsHandshake, TlsHandshake
+                 | failure -> failure
+                 |> Error)
+            |> ended req (fun o -> o.Status)
     )
 
 let openStreamAsync
@@ -1423,7 +1485,7 @@ let openStreamAsync
     (req: Req)
     : Threading.Tasks.Task<Result<Opened, string * TransportError>> =
     match urlUnsendable req.Url with
-    | Some why -> Threading.Tasks.Task.FromResult(Error(why, BadUrl why))
+    | Some why -> Threading.Tasks.Task.FromResult(Error(why, BadUrl why) |> ended req (fun (o: Opened) -> o.Status))
     | None -> openStreamCheckedAsync cancel req
 
 /// the blocking form, for an evaluation that is not a flow — `send`'s shape

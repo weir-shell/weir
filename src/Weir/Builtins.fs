@@ -6944,6 +6944,71 @@ let private requestUrl (f: (string * Value) list) : string =
     | VStr s -> s
     | v -> unreachable $"url {formatValue v}"
 
+// a send in the log [D:http-log]: at trace each hop's request line and
+// headers and each response's status and headers, as they happen; at
+// debug one line when it ends — every hop, the last status and the
+// time, or the failure. A credential's value never prints: the request's
+// sensitive header names and Set-Cookie show `***`, a URL's userinfo is
+// redacted [D:url-redact]. None above debug, so a send then pays nothing
+let private httpListener (sensitive: Set<string>) (method: string) (url: string) : Http.Listener option =
+    if logThreshold > 1 then
+        None
+    else
+        let clock = System.Diagnostics.Stopwatch()
+        let line = System.Text.StringBuilder()
+        let lastStatus = ref 0
+        let lastMethod = ref method
+        let masked = sensitive.Add "set-cookie"
+
+        let header (k: string, v: string) =
+            if masked.Contains(k.ToLowerInvariant()) then
+                $"{k}: ***"
+            else
+                $"{k}: {v}"
+
+        let trace (text: string) = logAt 0 "90" "trace" $"Http: {text}"
+
+        Some {
+            Sending =
+                fun m u headers ->
+                    let shown = Http.redactUrl u
+
+                    if line.Length = 0 then
+                        clock.Start()
+                        line.Append(m).Append(' ').Append(shown) |> ignore
+                    else
+                        line.Append(" -> ").Append(lastStatus.Value).Append(' ') |> ignore
+
+                        if m <> lastMethod.Value then
+                            line.Append(m).Append(' ') |> ignore
+
+                        line.Append shown |> ignore
+
+                    lastMethod.Value <- m
+
+                    if logThreshold <= 0 then
+                        trace $"> {m} {shown}"
+                        headers () |> List.iter (fun h -> trace $"> {header h}")
+            Received =
+                fun status headers ->
+                    lastStatus.Value <- status
+
+                    if logThreshold <= 0 then
+                        trace $"< {status}"
+                        headers () |> List.iter (fun h -> trace $"< {header h}")
+            Ended =
+                fun result ->
+                    let hops =
+                        if line.Length = 0 then
+                            $"{method} {Http.redactUrl url}"
+                        else
+                            line.ToString()
+
+                    match result with
+                    | Ok status -> logAt 1 "36" "debug" $"Http: {hops} -> {status} in {clock.ElapsedMilliseconds}ms"
+                    | Error why -> logAt 1 "36" "debug" $"Http: {hops} -> {why}"
+        }
+
 // translate the request record to Http.Req, send, raise on transport
 // failure (status is data — the caller decides) [D:http]
 let private prepareRequest (reqV: Value) : Http.Req * string =
@@ -6987,8 +7052,10 @@ let private prepareRequest (reqV: Value) : Http.Req * string =
             else
                 Http.userinfoAuth url |> Option.toList
 
+        let method = httpMethodName (get "method")
+
         let req: Http.Req = {
-            Method = httpMethodName (get "method")
+            Method = method
             Url = url
             Headers = urlAuth @ auth @ plain @ secret
             SensitiveHeaders = sensitive
@@ -7008,6 +7075,7 @@ let private prepareRequest (reqV: Value) : Http.Req * string =
                  | VBool true -> Some Http.nonPublic
                  | VBool false -> None
                  | v -> unreachable $"publicOnly {formatValue v}")
+            Listen = httpListener sensitive method url
         }
 
         // refuse a header name or value carrying CR/LF/NUL at the send

@@ -18,6 +18,18 @@
   whole record literal, rather than `{ Http.defaults with … }` or
   `Http.get url`, now needs it.
 
+- **`Http` sends are logged at `debug` and `trace`.** With
+  `WEIR_LOG=debug`, or after `Log.setLevel Debug`, every `Http.send`,
+  `Http.expect` and `Http.stream` writes one line to stderr when it
+  ends: `debug Http: GET https://api.example.com/items -> 200 in
+  143ms`. Redirects it followed are in the line, and a failed send
+  ends the line with its error. At `trace`, each request line and
+  header and each response status and header is written as well.
+  `auth`, `secretHeaders`, `Authorization`, `Cookie` and `Set-Cookie`
+  values print as `***`, a URL's `user:pass@` is redacted, and bodies
+  are never logged. Nothing changes at the default level, and stdout
+  is the same at every level.
+
 ### Changed
 
 - **A redirect from `https` to `http` is no longer followed.** The

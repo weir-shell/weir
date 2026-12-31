@@ -253,6 +253,11 @@ It does not cover:
 - **A `Secret` in a header is sent in the clear,** as it must be. A
   credential written into a URL as a plain string is not a `Secret`.
   Error messages redact `user:pass@`, but not a token in a query string.
+- **At log level `debug` or `trace`, requests are logged to stderr.**
+  Credential headers print as `***` and a URL's `user:pass@` is
+  redacted, but a token in a query string or in a path is logged as
+  written, and so is a redirect's signed URL. Bodies are never logged.
+  Nothing is logged at the default level.
 - **Every request identifies weir.** The default header is
   `User-Agent: weir/<version>`. Set your own to override it.
 - **No request runs during check or in the language server.**

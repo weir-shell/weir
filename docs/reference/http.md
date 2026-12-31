@@ -59,6 +59,13 @@ let fetched = Http.send { Http.get "http://169.254.169.254/latest/" with publicO
 print $"{fetched}"
 ```
 
+At log level `debug` (`WEIR_LOG=debug`, or `Log.setLevel Debug`)
+every send writes one line to stderr when it ends: the method, the
+URL, each redirect, the status and the time, or the failure. At
+`trace` the request and response headers are written too. A
+credential never prints ([the guide](../GUIDE.md#http-on-the-wire)
+lists what is masked).
+
 What is sent and what is refused before sending (default headers,
 redirects, proxies, credentials across origins, the addresses
 `publicOnly` refuses) is listed in the guide under
