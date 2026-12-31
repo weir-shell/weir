@@ -1976,6 +1976,13 @@
           "pointer": "\u0060within serve srv port=8080 handler=route\u0060 binds the handle; see #help within"
         },
         {
+          "name": "request",
+          "signature": "Server.request : HttpServerRequest",
+          "summary": "A request to build on in a test of a handler: a GET of \u0060/\u0060 with no query, headers or body. A handler gets its requests from the server; a test writes \u0060{ Server.request with path = \u0022/health\u0022 }\u0060 and calls the handler with it.",
+          "example": "let route req = Reply.text 200 req.path\n(route { Server.request with path = \u0022/health\u0022 }).status",
+          "pointer": null
+        },
+        {
           "name": "running",
           "signature": "Server.running (srv: Server) : bool",
           "summary": "True while the listener is still open (the scope has not exited).",
@@ -3315,7 +3322,7 @@
     },
     {
       "name": "HttpServerRequest",
-      "summary": "What a \u0060within serve\u0060 handler receives: method, path, query (the raw string without the leading ?), headers (pairs in arrival order; compare names case-insensitively) and body (the request text).",
+      "summary": "What a \u0060within serve\u0060 handler receives: method, path, query (the raw string without the leading ?), headers (pairs in arrival order; compare names case-insensitively) and body (the request text). The server makes them; a test builds one from \u0060Server.request\u0060.",
       "example": null,
       "pointer": null,
       "kind": "record",

@@ -7908,8 +7908,23 @@ let private serverDefaults: Value =
         ]
     )
 
+// the request a handler test starts from [D:runtime-records]: a GET of
+// "/" with nothing else, the base `{ Server.request with … }` updates
+let private serverRequest: Value =
+    VRecord(
+        "HttpServerRequest",
+        [
+            "method", VUnion("Get", None)
+            "path", VStr "/"
+            "query", VStr ""
+            "headers", VSeq []
+            "body", VStr ""
+        ]
+    )
+
 let private serverMembers: (string * Ty * Value) list = [
     "defaults", TNamed("ServerConfig", []), serverDefaults
+    "request", TNamed("HttpServerRequest", []), serverRequest
     // the two words of a bind as values [D:serve-bind-type]: no string to
     // mistype; an address is `ServerBind.create "10.0.0.5"`
     "loopback", TNamed("ServerBind", []), Eval.serverBind (VStr "loopback")
@@ -9290,6 +9305,12 @@ let builtinDocs: Lazy<Map<string, BuiltinDoc>> =
                 "The default server settings: bind = Server.loopback, port = None (a free port), maxConcurrent = the number of processors, at least 8, maxQueued = 16 times that, bodyTimeout = 30s, maxBody = 16MiB, and a handler that answers `GET /` with a page saying no handler is set. `within serve srv port=8080 handler=route` is short for `within serve srv = { Server.defaults with port = Some 8080; handler = route }`."
                 (Some "Server.defaults.maxConcurrent >= 8")
                 (Some "The listener accepts connections from this machine only (loopback).")
+            "Server.request",
+            bd
+                "A request to build on in a test of a handler: a GET of `/` with no query, headers or body. A handler gets its requests from the server; a test writes `{ Server.request with path = \"/health\" }` and calls the handler with it."
+                (Some
+                    "let route req = Reply.text 200 req.path\n(route { Server.request with path = \"/health\" }).status")
+                None
             "Server.loopback",
             bd
                 "Listen on this machine only: 127.0.0.1 and ::1. A request whose Host is not a loopback name gets 404. The default bind."
@@ -11159,7 +11180,7 @@ let builtinDocs: Lazy<Map<string, BuiltinDoc>> =
                 None
             "HttpServerRequest",
             bd
-                "What a `within serve` handler receives: method, path, query (the raw string without the leading ?), headers (pairs in arrival order; compare names case-insensitively) and body (the request text)."
+                "What a `within serve` handler receives: method, path, query (the raw string without the leading ?), headers (pairs in arrival order; compare names case-insensitively) and body (the request text). The server makes them; a test builds one from `Server.request`."
                 None
                 None
             "HttpServerResponse",

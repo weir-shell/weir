@@ -297,9 +297,15 @@ with the output captured, in whole milliseconds on a monotonic clock.
 
 Only `| complete` makes a `Completed`. A record literal or `{ r with …
 }` of one is a check error naming where the value comes from. Same for
-`FileRow` (from `ls`, `Dir.stat`, `File.stat`) and `HttpResponse`
-(from `Http.send`). Functions over their fields are row-typed, so a
-test passes an anonymous record with just the fields read:
+every record only weir fills in: `FileRow` (from `ls`, `Dir.stat`,
+`File.stat`), `HttpResponse` (from `Http.send`), `HttpStream` (from
+`Http.stream`), `Raised` (from `|> try located`), `FileChunk` and
+`FileLine` (from `File.readFrom`) and `PromptStatus` (the REPL's
+prompt function). A `RaisedAt`, the place inside a `Raised`, is an
+ordinary record you can also write: `{ file = "a.weir"; line = 3;
+col = 7 }`. Functions over their fields are
+row-typed, so a test passes an anonymous record with just the fields
+read:
 
 ```weir
 let codeOf { exitCode = c } = c
