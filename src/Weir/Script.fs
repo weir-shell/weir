@@ -186,6 +186,7 @@ let run (path: string) (scriptArgs: string list) : int =
             // unresolved (the bash-$0 behavior)
             let absScriptPath = IO.Path.GetFullPath path
 
+            Session.EntryArg <- path
             let typeEnv0, valueEnv0 = baseEnvs scriptArgs absScriptPath
 
             Extern.refresh ()

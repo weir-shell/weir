@@ -4627,6 +4627,25 @@ let argsHelpTests =
                 ])
                 "one shape for every field type"
         }
+        test
+            "usage error: the script's path is one word of its shell, and a Windows path keeps its backslashes [D:usage-as-invoked]" {
+            Expect.equal (Weir.Eval.usageWord false "scripts/tool.weir") "scripts/tool.weir" "plain"
+
+            Expect.equal
+                (Weir.Eval.usageWord false "my scripts/a$b.weir")
+                "\"my scripts/a\\$b.weir\""
+                "quoted for a POSIX shell"
+
+            Expect.equal
+                (Weir.Eval.usageWord true @"C:\Users\x\AppData\Local\Temp\v.weir")
+                @"C:\Users\x\AppData\Local\Temp\v.weir"
+                "a Windows path is plain"
+
+            Expect.equal
+                (Weir.Eval.usageWord true @"C:\My Files\v.weir")
+                "\"C:\\My Files\\v.weir\""
+                "and quoted whole, its separators as they are"
+        }
         test "usage error: a run exits 2 with no weir location; try still captures it [D:args-usage-error]" {
             let script = [
                 "type Mode ="

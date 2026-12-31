@@ -8856,7 +8856,7 @@ want=$(printf '%s\n' \
     "rec.weir: missing required flag '--target'" \
     "  -r, --retries <int>         required" \
     "  -t, --target <string>       required" \
-    "run 'rec.weir --help' for usage")
+    "run 'weir $odir/rec.weir --help' for usage")
 [ "$got" = "$want" ] || fail "record-twin order oracle: $got"
 echo "e2e ok: record twin: scan order then declaration-order fills (exact)"
 
@@ -8866,8 +8866,23 @@ let cli = Args.load Cli
 print cli.name
 WEOF
 got=$($BIN "$odir/pol.weir" --color --no-color --name n 2>&1 || true)
-[ "$got" = "$(printf '%s\n' "pol.weir: '--color' and '--no-color' are both given" "run 'pol.weir --help' for usage")" ] || fail "polarity oracle: $got"
+[ "$got" = "$(printf '%s\n' "pol.weir: '--color' and '--no-color' are both given" "run 'weir $odir/pol.weir --help' for usage")" ] || fail "polarity oracle: $got"
 echo "e2e ok: polarity conflict names both spellings (exact)"
+# the last line is the command as the script was invoked [D:usage-as-invoked]:
+# behind `weir` with the path as given, or the path alone for a script
+# that runs by its own #! line
+if [ "$IS_WINDOWS" != "1" ]; then
+    printf '#!/usr/bin/env weir\ntype Cli = { name: string }\nlet cli = Args.load Cli\nprint cli.name\n' > "$odir/own.weir"
+    chmod +x "$odir/own.weir"
+    got=$( cd "$odir" && $BIN own.weir --nope 2>&1 | tail -1 || true )
+    [ "$got" = "run './own.weir --help' for usage" ] || fail "usage-as-invoked: a #! script names itself: $got"
+    got=$( cd "$odir" && $BIN ./own.weir --nope 2>&1 | tail -1 || true )
+    [ "$got" = "run './own.weir --help' for usage" ] || fail "usage-as-invoked: the path as given: $got"
+    mkdir -p "$odir/a b" && cp "$odir/pol.weir" "$odir/a b/pol.weir"
+    got=$($BIN "$odir/a b/pol.weir" --color --no-color --name n 2>&1 | tail -1 || true)
+    [ "$got" = "run 'weir \"$odir/a b/pol.weir\" --help' for usage" ] || fail "usage-as-invoked: a path with a blank is quoted: $got"
+    echo "e2e ok: a usage error's last line is the command as invoked [D:usage-as-invoked]"
+fi
 
 cat > "$odir/sh.weir" <<'WEOF'
 type PushCfg = { remote: string; depth: int }
@@ -8884,7 +8899,7 @@ want=$(printf '%s\n' \
     "  -l, --level <int>           required" \
     "  -r, --remote <string>       required" \
     "  -d, --depth <int>           required" \
-    "run 'sh.weir push --help' for usage")
+    "run 'weir $odir/sh.weir push --help' for usage")
 [ "$got" = "$want" ] || fail "shared-twin two-tier order oracle: $got"
 got=$($BIN "$odir/sh.weir" push 2>&1 || true)
 want=$(printf '%s\n' \
@@ -8894,7 +8909,7 @@ want=$(printf '%s\n' \
     "  -l, --level <int>           required" \
     "  -r, --remote <string>       required" \
     "  -d, --depth <int>           required" \
-    "run 'sh.weir push --help' for usage")
+    "run 'weir $odir/sh.weir push --help' for usage")
 [ "$got" = "$want" ] || fail "shared-twin fill order oracle: $got"
 echo "e2e ok: shared twin: token-order scan crosses tiers; fills shared-then-payload (exact)"
 # `--name=value` is the flag and its value, both twins; a presence flag
@@ -8914,7 +8929,7 @@ want=$(printf '%s\n' \
     "eq.weir: unknown flag '-vz' — no flag is '-z'" \
     "eq.weir: unknown flag '-pv' — '-p' (--port) takes a value, so it goes last" \
     "eq.weir: unexpected argument after '-p…'" \
-    "run 'eq.weir --help' for usage")
+    "run 'weir $odir/eq.weir --help' for usage")
 [ "$got" = "$want" ] || fail "the attached spellings that do not hold: $got"
 expect "--name=value (shared twin)" "ok" "$($BIN "$odir/sh.weir" --level=1 push --remote=o --depth 2)"
 expect "a bundle after the command" "ok" "$($BIN "$odir/sh.weir" -l 1 push -r o -d 2)"
@@ -8928,7 +8943,7 @@ WEOF
 got=$($BIN "$odir/sec.weir" --token=e2e-hunter2 --tokn=e2e-hunter3 --port 1 2>&1 || true)
 want=$(printf '%s\n' \
     "sec.weir: unknown flag '--tokn=…'. Did you mean '--token'?" \
-    "run 'sec.weir --help' for usage")
+    "run 'weir $odir/sec.weir --help' for usage")
 [ "$got" = "$want" ] || fail "--secret=value must not echo the value: $got"
 echo "e2e ok: --name=value and a short bundle are read as their flags; a presence flag takes true or false; a Secret's or unknown flag's value is never echoed"
 # the value after an unknown flag (a misspelled Secret) is reported but
@@ -8943,7 +8958,7 @@ want=$(printf '%s\n' \
     "sec.weir: unexpected argument after '-x'" \
     "sec.weir: missing required flag '--token'" \
     "  -t, --token <secret>        required" \
-    "run 'sec.weir --help' for usage")
+    "run 'weir $odir/sec.weir --help' for usage")
 [ "$got" = "$want" ] || fail "unknown-flag value withheld: $got"
 echo "e2e ok: the value after an unknown flag is reported, never echoed"
 # every unknown-flag spelling withholds the token after it, and a bare
@@ -8978,7 +8993,7 @@ WEOF
 got=$($BIN "$odir/sw.weir" --verbos deploy --tok x -n 5 2>&1 || true)
 want=$(printf '%s\n' \
     "sw.weir: unknown flag '--verbos'. Did you mean '--verbose'?" \
-    "run 'sw.weir deploy --help' for usage")
+    "run 'weir $odir/sw.weir deploy --help' for usage")
 [ "$got" = "$want" ] || fail "a misspelled flag swallowed the command word: $got"
 echo "e2e ok: no unknown-flag spelling echoes the token after it; a command word anchors"
 # --help layout [D:args-help-column] [D:args-help-default]: a flag longer
@@ -9071,7 +9086,7 @@ expect "bare-word case" "status" "$out"
 errout=$($BIN "$tadir/sub.weir" clne 2>&1) && fail "unknown subcommand must reject"
 echo "$errout" | grep -qF "sub.weir: unknown command 'clne'. Did you mean 'clone'?" || fail "subcommand did-you-mean: $errout"
 errout=$($BIN "$tadir/sub.weir" 2>&1) && fail "missing subcommand must reject"
-want=$(printf '%s\n' "sub.weir: missing command — one of:" "  clone" "  status" "run 'sub.weir --help' for usage")
+want=$(printf '%s\n' "sub.weir: missing command — one of:" "  clone" "  status" "run 'weir $tadir/sub.weir --help' for usage")
 [ "$errout" = "$want" ] || fail "missing subcommand lists cases: $errout"
 echo "e2e ok: the union front door dispatches, hints, and lists"
 
@@ -9610,10 +9625,10 @@ want=$(printf '%s\n' \
     "j3.weir: missing command — one of:" \
     "  pub   publishes a single message from prompt" \
     "  sub   subcribes with a handler" \
-    "run 'j3.weir --help' for usage")
+    "run 'weir j3.weir --help' for usage")
 [ "$errout" = "$want" ] || fail "j3 usage error (and the run's warning): $errout"
 errout=$(cd "$jdir" && XDG_STATE_HOME="$jdir/state" $BIN j3.weir pbu 2>&1 >/dev/null | tail -2 || true)
-[ "$errout" = "$(printf '%s\n' "j3.weir: unknown command 'pbu'. Did you mean 'pub'?" "run 'j3.weir --help' for usage")" ] || fail "j3 did-you-mean: $errout"
+[ "$errout" = "$(printf '%s\n' "j3.weir: unknown command 'pbu'. Did you mean 'pub'?" "run 'weir j3.weir --help' for usage")" ] || fail "j3 did-you-mean: $errout"
 out=$(cd "$jdir" && $BIN check j3.weir 2>&1)
 [ "$out" = "j3.weir:15:1: warning [effect-before-args]: 'Dir.create' runs before 'Args.load Cli' (line 18) — on --help or a bad argument it still runs; load the arguments first" ] \
     || fail "j3 check warns at the effect: $out"
@@ -10692,7 +10707,7 @@ rc=0; out=$($BIN "$mdir/vt-args.weir" --recipient nope 2>&1) || rc=$?
 want=$(printf '%s\n' \
     "vt-args.weir: --recipient: not an email: nope" \
     "  -r, --recipient <Email>     required" \
-    "run 'vt-args.weir --help' for usage")
+    "run 'weir $mdir/vt-args.weir --help' for usage")
 [ "$out" = "$want" ] || fail "a validated flag's refusal is a usage error naming the flag (exact): $out"
 echo "e2e ok: a validated flag refuses a bad value as a usage error, naming the flag (exact)"
 [ "$rc" = 2 ] || fail "a validated flag's refusal exits as the Args usage error does (2), got $rc"

@@ -72,15 +72,19 @@ flag may be a misspelled secret. That holds for every spelling (`-tok`,
 that takes no arguments. A known subcommand name after an unknown flag
 is still read as the subcommand.
 
-`deploy.weir --trget prod` gives:
+`weir deploy.weir --trget prod` gives:
 
 ```text
 deploy.weir: unknown flag '--trget'. Did you mean '--target'?
 deploy.weir: unexpected argument after '--trget'
 deploy.weir: missing required flag '--target'
   -t, --target <string>       required — the environment to deploy to
-run 'deploy.weir --help' for usage
+run 'weir deploy.weir --help' for usage
 ```
+
+The last line is the command as you ran it, so it pastes: the path as
+given behind `weir`, or the path alone (`./deploy.weir --help`) when
+the file is executable and starts with a `#!` line.
 
 `try` still captures it, with this text as the message.
 

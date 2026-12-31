@@ -6865,6 +6865,63 @@ let private usageName () : string =
     | "" -> "weir"
     | p -> p.TrimEnd()
 
+/// a script's path as one word of a command line [D:usage-as-invoked]:
+/// bare when plain, double-quoted otherwise. On Windows a backslash is the
+/// path's separator and no shell's escape, so it is plain and stays single
+let usageWord (windows: bool) (given: string) : string =
+    if
+        given
+        |> Seq.forall (fun c ->
+            System.Char.IsLetterOrDigit c
+            || "_./-+@%:=,~".Contains c
+            || (windows && c = '\\'))
+    then
+        given
+    elif windows then
+        "\"" + given + "\""
+    else
+        "\""
+        + given.Replace("\\", "\\\\").Replace("\"", "\\\"").Replace("$", "\\$").Replace("`", "\\`")
+        + "\""
+
+// The command that reaches this script's help, as the script was invoked
+// [D:usage-as-invoked]: the path as it was given — alone when the file
+// runs by its own `#!` line, behind `weir` otherwise — so the usage
+// error's last line pastes. A path the working directory no longer
+// resolves, and a run with no script, name the program as `--help` does
+let private usageInvocation () : string =
+    let given = Session.EntryArg
+
+    let stillThere =
+        given <> ""
+        && (try
+                System.IO.Path.GetFullPath given = Session.EntryPath
+            with _ ->
+                false)
+
+    if not stillThere then
+        usageName ()
+    else
+        let word = usageWord (System.OperatingSystem.IsWindows()) given
+
+        let runsItself =
+            not (System.OperatingSystem.IsWindows())
+            && (try
+                    let exec =
+                        System.IO.UnixFileMode.UserExecute
+                        ||| System.IO.UnixFileMode.GroupExecute
+                        ||| System.IO.UnixFileMode.OtherExecute
+
+                    (System.IO.File.GetUnixFileMode Session.EntryPath &&& exec) <> enum 0
+                    && (use f = System.IO.File.OpenRead Session.EntryPath
+                        f.ReadByte() = int '#' && f.ReadByte() = int '!')
+                with _ ->
+                    false)
+
+        if not runsItself then "weir " + word
+        elif given.Contains '/' then word
+        else "./" + word
+
 // one line per problem, each led by the program name; a command problem
 // carries the commands list, the flag lines of the flags the problems
 // name follow (declaration order), then the way to the full help
@@ -6890,7 +6947,7 @@ let private argvUsageFail
                 "\n"
                 (lines
                  @ flagLines problems.Flags
-                 @ [ $"run '{prog} {helpScope}--help' for usage" ])
+                 @ [ $"run '{usageInvocation ()} {helpScope}--help' for usage" ])
         )
     )
 
