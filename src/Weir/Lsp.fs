@@ -4180,9 +4180,17 @@ let inlayHintsFor
 
         rest.StartsWith ":" && not (rest.StartsWith "::") && (kind <> 2 || opened)
 
-    // after the word at the logical column, when it is verbatim there
+    // after the word at the logical column, when it is verbatim there.
+    // A binder the checker made (the copy `{| r with … |}` reads its
+    // source through) is no word of the source: the text at its span is
+    // something else, and it gets no hint
     let afterWord (ll: Assemble.LogicalLine) (jcol: int) (word: string) (ty: Ty) (kind: int) =
-        if word <> "()" && word <> "_" && not (annotatedAt ll jcol word kind) then
+        let written =
+            jcol >= 1
+            && jcol - 1 + word.Length <= ll.Text.Length
+            && System.String.CompareOrdinal(ll.Text, jcol - 1, word, 0, word.Length) = 0
+
+        if word <> "()" && word <> "_" && written && not (annotatedAt ll jcol word kind) then
             verbatimAt raw ll jcol word.Length
             |> Option.iter (fun (l, c) -> place l (c + word.Length) ty kind false false)
 
