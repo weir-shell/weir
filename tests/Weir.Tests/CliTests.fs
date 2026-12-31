@@ -336,6 +336,66 @@ let lockfileConfinementTests =
                     Expect.stringContains g.Text "b: Option<string>" "a short way to the same end still resolves"
                 | Error e -> failtest e
         }
+        test
+            "modules load in dependency order from a ready set: a chain, a diamond and a wide star [D:module-ready-queue]" {
+            withTempDir "weir-mod-sched" (fun d ->
+                let write (name: string) (lines: string list) =
+                    System.IO.File.WriteAllLines(System.IO.Path.Combine(d, name), lines)
+
+                // a chain c0 <- c1 <- … : each waits on the one before
+                let chain = 120
+                write "c0.weir" [ "module C0"; ""; "pub let v : int = 1" ]
+
+                for i in 1 .. chain - 1 do
+                    write $"c{i}.weir" [
+                        $"module C{i}"
+                        ""
+                        $"import \"./c{i - 1}.weir\" as P"
+                        ""
+                        "pub let v : int = P.v + 1"
+                    ]
+
+                // a diamond on the chain's end, its two sides sharing one dependency
+                write "left.weir" [
+                    "module Left"
+                    ""
+                    $"import \"./c{chain - 1}.weir\" as C"
+                    ""
+                    "pub let v : int = C.v * 2"
+                ]
+
+                write "right.weir" [
+                    "module Right"
+                    ""
+                    $"import \"./c{chain - 1}.weir\" as C"
+                    ""
+                    "pub let v : int = C.v * 3"
+                ]
+
+                // a star of leaves
+                let star = 400
+
+                for i in 0 .. star - 1 do
+                    write $"s{i}.weir" [ $"module S{i}"; ""; $"pub let v : int = {i}" ]
+
+                let entry = System.IO.Path.Combine(d, "main.weir")
+
+                let lines =
+                    [ "import \"./left.weir\" as L"; "import \"./right.weir\" as R" ]
+                    @ [ for i in 0 .. star - 1 -> $"import \"./s{i}.weir\" as S{i}" ]
+                    @ [
+                        $"if L.v + R.v + S0.v + S{star - 1}.v == {chain * 2 + chain * 3 + star - 1} then exit 0 else exit 4"
+                    ]
+
+                System.IO.File.WriteAllLines(entry, lines)
+                let diags, _, _, _, _ = Weir.Analyze.analyzeLines entry lines
+
+                Expect.isEmpty
+                    (diags |> List.filter (fun x -> x.Severity = "error") |> List.map _.Message)
+                    "every module loads"
+
+                Expect.equal (Weir.Script.run entry []) 0 "each value came through its dependencies")
+        }
         test "a module re-fetch carries the WEIR_TOKEN_<host> credential add sent (H13)" {
             let var = Weir.Contracts.hostTokenVar "modules.example.test"
             let gl = Weir.Contracts.hostTokenVar "gitlab.com"
