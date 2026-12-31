@@ -2548,6 +2548,23 @@ let lspPolishTests =
                 [ (1, 11, ": unit", 1); (2, 11, ": seq<FileRow>", 1); (3, 26, ": FileRow", 2) ]
                 ""
         }
+        test "inlay hints: the copy an anonymous update reads through is no binder of the source [D:inlay-hints]" {
+            let lines = [
+                "type Row = { workspace: string }"
+                "let rows = [{ workspace = \"w\" }]"
+                "let picked = rows |> Seq.map (fun x -> {| x with host = \"h\" |})"
+                "print $\"{picked}\""
+            ]
+
+            Expect.equal
+                (hints lines |> List.map brief)
+                [
+                    (2, 9, ": list<Row>", 1)
+                    (3, 11, ": list<{| host: string; workspace: string…", 1)
+                    (3, 36, ": Row", 2)
+                ]
+                "one hint on the parameter, none inside the update"
+        }
         test
             "inlay hints: an annotation takes the hint's place — an exported member gets none at all [D:type-annotations]" {
             Expect.equal

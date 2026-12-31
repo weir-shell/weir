@@ -1,5 +1,15 @@
 # Changelog
 
+## v0.0.121
+
+### Fixed
+
+- **An inlay hint no longer lands inside `{| x with field = v |}`.**
+  The editor showed the type of `x` a second time, in the middle of
+  the first field's name: `{| x with hos: {| workspace: string |}t =
+  h |}`. The hint belonged to a binding weir makes internally to read
+  `x` once, and it is no longer shown.
+
 ## v0.0.120
 
 ### Added
