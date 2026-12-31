@@ -172,6 +172,7 @@ replPtyProbes() {
         replProbe repl-b cooked-trap.py "cooked trap / echo-once" "e2e ok: repl cooked-trap (one child run per echo, Enter survives a slow child)"
         replProbe repl-b repl-it-streamed.py "it FSI-parity / function echo" "e2e ok: it FSI-parity — streamed binds (), misuse teaches the capture, functions echo mini-help, a failed command quiets to an exit-code status [D:repl-it] [D:repl-fn-echo] [D:repl-cmd-fail]"
         replProbe repl-b repl-f1.py "repl F1 key bindings" "e2e ok: repl F1 prints the bindings mid-buffer and keeps it, raw F1 sequences, one-time hint [D:repl-f1-keys]"
+        replProbe repl-b check-tty.py "check at a terminal" "e2e ok: check at a terminal shows the line, the mark in cells, the related site and the fix; piped it is the one line [D:check-rich]"
         replProbe repl-b debug-break.py "Debug.break prompt" "e2e ok: Debug.break stops at a prompt over its scope; an empty line goes on, #quit ends the script [D:debug-aids]"
         replProbe repl-b repl-paste.py "repl paste repaint" "e2e ok: repl a pasted line paints once — output grows with its length, not its square [D:repl-paste-repaint]"
         replProbe repl-b repl-echo-interrupt.py "repl echo interrupt" "e2e ok: repl a ^C during a large echo stops it between lines — lines, table and literal — and keeps the binding [D:echo-interrupt]"

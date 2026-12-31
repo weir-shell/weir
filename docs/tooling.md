@@ -90,6 +90,22 @@ you can work on scripts for tools you haven't installed. Give it
 several scripts and it checks each: the exit code is 1 if any has an
 error, and `--json` prints one array for all of them.
 
+Each diagnostic is one line, `file:line:col: error [code]: message`,
+and that line is all a pipe or a file gets. At a terminal the line is
+followed by what a person reads next: the source line with the span
+marked, each related site, and the repair your editor would apply.
+
+```text
+deploy.weir:1:5: error [unused-binding]: 'x' is bound but never used before being rebound at line 2 — read it, or name it '_x' to keep it deliberately
+    let x = 1
+        ^
+  related: deploy.weir:2:5: 'x' is rebound here
+  fix: Rename to '_x'
+```
+
+A source line wider than the terminal is left out, and so is one in
+another file than the script being checked.
+
 `--json` prints the same diagnostics as JSON, for other tools and AI
 agents:
 

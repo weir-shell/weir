@@ -1157,7 +1157,63 @@ let diagnosticsObject (script: string) (diags: Diagnostic list) : string =
         }
     )
 
-let printDiags (json: bool) (parsedAny: bool) (diags: Diagnostic list) : unit =
+/// what a reader at a terminal gets under a diagnostic's own line
+/// [D:check-rich]: the source line with the span marked, each related
+/// site, and the repair an editor would apply. `source` is the checked
+/// file and its lines: a diagnostic in another file shows no line, and
+/// neither does a line too wide for the terminal, where a wrapped line
+/// would put the mark under the wrong text
+let richLines (color: bool) (width: int) (source: (string * string[]) option) (d: Diagnostic) : string list =
+    // a tab is four cells here, so the mark's column does not depend on
+    // the terminal's stops; the text is data [D:tty-diag-sanitize]
+    let shown (s: string) =
+        Eval.sanitizeIfTty false (s.Replace("\t", "    "))
+
+    let tint =
+        if d.Severity = "error" then
+            Color.red color
+        else
+            Color.yellow color
+
+    let snippet =
+        match source with
+        | Some(file, lines) when d.File = file && d.Line >= 1 && d.Line <= lines.Length ->
+            let raw = lines[d.Line - 1]
+            let at = min raw.Length (max 0 (d.Col - 1))
+
+            let stop =
+                match d.EndLine, d.EndCol with
+                | Some el, Some ec when el = d.Line -> min raw.Length (max (at + 1) (ec - 1))
+                | Some el, _ when el > d.Line -> raw.Length
+                | _ -> min raw.Length (at + 1)
+
+            let before = shown (raw.Substring(0, at))
+            let under = shown (raw.Substring(at, stop - at))
+            let line = before + under + shown (raw.Substring stop)
+
+            if String.IsNullOrWhiteSpace raw || CellWidth.ofString line + 4 > width then
+                []
+            else
+                [
+                    "    " + line
+                    "    "
+                    + String(' ', CellWidth.ofString before)
+                    + tint (String('^', max 1 (CellWidth.ofString under)))
+                ]
+        | _ -> []
+
+    snippet
+    @ [
+        for file, line, col, msg in d.Related ->
+            Eval.sanitizeIfTty false $"  related: {quoteData file}:{line}:{col}: {msg}"
+    ]
+    @ [
+        match d.Fix with
+        | Some f -> Eval.sanitizeIfTty false $"  fix: {f.Title}"
+        | None -> ()
+    ]
+
+let printDiags (json: bool) (parsedAny: bool) (source: (string * string[]) option) (diags: Diagnostic list) : unit =
     if json then
         // the encoder is unchanged; a tty sink gets the safe rendering
         // [D:tty-bidi-sanitize]
@@ -1220,6 +1276,18 @@ let printDiags (json: bool) (parsedAny: bool) (diags: Diagnostic list) : unit =
                 |> Eval.sanitizeIfTty Console.IsOutputRedirected
             )
 
+            // a pipe gets the one line a tool reads; a terminal gets what a
+            // person needs next [D:check-rich]
+            if not Console.IsOutputRedirected then
+                let width =
+                    try
+                        if Console.WindowWidth > 0 then Console.WindowWidth else 80
+                    with _ ->
+                        80
+
+                for l in richLines c width source d do
+                    Console.WriteLine l
+
 let directiveMisuse (rawLines: string list) : (int * string) option =
     directiveMisuses rawLines |> List.tryHead
 
@@ -1243,7 +1311,11 @@ let checkOnly (json: bool) (paths: string list) : int =
                 let anyDirective = diags |> List.exists (fun d -> d.Code = "directive")
 
                 if not json then
-                    printDiags false (not (List.isEmpty stmts) || anyDirective) diags
+                    printDiags
+                        false
+                        (not (List.isEmpty stmts) || anyDirective)
+                        (Some(path, Array.ofList rawLines))
+                        diags
 
                 (if diags |> List.exists (fun d -> d.Severity = "error") then
                      1
@@ -1253,6 +1325,6 @@ let checkOnly (json: bool) (paths: string list) : int =
 
     // one array for every script read
     if json && results |> List.exists (snd >> Option.isSome) then
-        printDiags true true (results |> List.collect (snd >> Option.defaultValue []))
+        printDiags true true None (results |> List.collect (snd >> Option.defaultValue []))
 
     results |> List.map fst |> List.max

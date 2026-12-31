@@ -1770,6 +1770,43 @@ let casingTests =
                 ] do
                 Expect.isEmpty (dollars lines) why
         }
+        test "check at a terminal shows the line, the span, the related site and the fix [D:check-rich]" {
+            let rebound = [ "let x = 1"; "let x = 2"; "print (show x)" ]
+
+            let rich (width: int) (file: string) (src: string list) =
+                diagsIn "rich.weir" src
+                |> List.collect (Weir.Analyze.richLines false width (Some(file, Array.ofList src)))
+
+            Expect.equal
+                (rich 80 "rich.weir" rebound)
+                [
+                    "    let x = 1"
+                    "        ^"
+                    "  related: rich.weir:2:5: 'x' is rebound here"
+                    "  fix: Rename to '_x'"
+                ]
+                "an unread binder rebound: the line, the mark, the other site, the repair"
+
+            Expect.equal
+                (rich 80 "rich.weir" [ "let s = \"日本\" + nope"; "print s" ] |> List.truncate 2)
+                [ "    let s = \"日本\" + nope"; "    " + String.replicate 17 " " + "^^^^" ]
+                "the mark is placed in cells: two wide characters are four"
+
+            Expect.equal
+                (rich 80 "rich.weir" [ "let n = 1 +\tnope"; "print (show n)" ] |> List.truncate 2)
+                [ "    let n = 1 +    nope"; "    " + String.replicate 15 " " + "^^^^" ]
+                "a tab is four cells in the line and under it"
+
+            Expect.equal
+                (rich 12 "rich.weir" rebound)
+                [ "  related: rich.weir:2:5: 'x' is rebound here"; "  fix: Rename to '_x'" ]
+                "a line the terminal would wrap is left out"
+
+            Expect.equal
+                (rich 80 "other.weir" rebound)
+                [ "  related: rich.weir:2:5: 'x' is rebound here"; "  fix: Rename to '_x'" ]
+                "and so is the line of another file than the one checked"
+        }
         test "an unused binder a plain string names says so [D:string-literal-dollar]" {
             let ds = diagsIn "dollar.weir" [ "let name = \"ada\""; "print \"hello $name\"" ]
 

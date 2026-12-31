@@ -850,7 +850,7 @@ let run (json: bool) (strict: bool) (path: string) : int =
                     |> Eval.sanitizeIfTty System.Console.IsOutputRedirected
                 )
             else
-                printDiags json (not (List.isEmpty pairs)) diags
+                printDiags json (not (List.isEmpty pairs)) (Some(path, Array.ofList rawLines)) diags
 
             1
         else
