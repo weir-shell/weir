@@ -47,7 +47,10 @@ let escapeEnd (s: string) (i: int) : int =
 /// a `type`/`and` line, a `let` header before its `=`, a `|`
 /// union case's `of` payload, a `fun` parameter before its `->`, or a record
 /// field line (`{`, `[<…>]`, `name:`). A command line's quoted word
-/// (`echo key: 'it // works'`) is never a tick.
+/// (`echo key: 'it // works'`) is never a tick, whatever the words
+/// before it are [D:tyvar-tick-shape]: after a variable's name comes
+/// what follows a type, never another word, and no quote later in the
+/// line's code is one that can only close a string.
 /// Without it an odd tick count in a type (`type Box<'a> = {` then
 /// `v: 'a` on the next line) opened a phantom string that hid the brace.
 let isTyvarTick (s: string) (i: int) : bool =
@@ -94,6 +97,62 @@ let isTyvarTick (s: string) (i: int) : bool =
         || afterFun ()
         || fieldHead ()
 
+    // what follows a type variable: the line's end, a closer, a
+    // separator, an arrow or a comment
+    let followsType (j: int) =
+        let mutable k = j
+
+        while k < s.Length && (s[k] = ' ' || s[k] = '\t') do
+            k <- k + 1
+
+        k >= s.Length
+        || s[k] = '\n'
+        || s[k] = '\r'
+        || ",>)*|;}]=".Contains s[k]
+        || (s[k] = '-' && k + 1 < s.Length && s[k + 1] = '>')
+        || (s[k] = '/' && k + 1 < s.Length && s[k + 1] = '/')
+
+    // a quote no name follows can only close a string (`'a, b'`): with
+    // one ahead in the line's code — double-quoted text skipped, a
+    // comment not entered — the quote at `i` opened it. The look ahead
+    // is as long as a quoted word gets, so a line of many ticks costs
+    // its length
+    let closesLater () =
+        let mutable j = i + 1
+        let last = min s.Length (i + 1 + 4096)
+        let mutable found = false
+        let mutable stop = false
+
+        while not stop && not found && j < last do
+            let c = s[j]
+
+            if c = '\n' then
+                stop <- true
+            elif c = '"' then
+                j <- j + 1
+
+                while j < s.Length && s[j] <> '"' && s[j] <> '\n' do
+                    if s[j] = '\\' then
+                        j <- j + 1
+
+                    j <- j + 1
+            elif
+                c = '/'
+                && j + 1 < s.Length
+                && s[j + 1] = '/'
+                && (s[j - 1] = ' ' || s[j - 1] = '\t')
+            then
+                stop <- true
+            elif
+                c = '\''
+                && not (j + 1 < s.Length && (System.Char.IsLetter s[j + 1] || s[j + 1] = '_'))
+            then
+                found <- true
+
+            j <- j + 1
+
+        found
+
     s[i] = '\''
     && i + 1 < s.Length
     && (System.Char.IsLetter s[i + 1] || s[i + 1] = '_')
@@ -102,7 +161,7 @@ let isTyvarTick (s: string) (i: int) : bool =
         while j < s.Length && isIdent s[j] do
             j <- j + 1
 
-        not (j < s.Length && s[j] = '\''))
+        not (j < s.Length && s[j] = '\'') && followsType j)
     && (let mutable k = i - 1
 
         while k >= 0 && s[k] = ' ' do
@@ -112,6 +171,7 @@ let isTyvarTick (s: string) (i: int) : bool =
         && ("<,:(*>|".Contains s[k]
             || (k >= 1 && s[k] = 'f' && s[k - 1] = 'o' && (k = 1 || not (isIdent s[k - 2])))))
     && typeLine ()
+    && not (closesLater ())
 
 let private tripleAt (s: string) (j: int) =
     j + 2 < s.Length && s[j] = '"' && s[j + 1] = '"' && s[j + 2] = '"'

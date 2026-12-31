@@ -808,6 +808,50 @@ let bracketContinuationTests =
                 ])
                 "the quoted words stay argv"
         }
+        test "a quoted word is a quote on any line, whatever stands before it [D:tyvar-tick-shape]" {
+            for line in
+                [
+                    "| sh -c 'printf x' of 'a b' // hidden words"
+                    "| Echo of 'a, b' // hidden"
+                    "| Tool of 'a> b' // hidden"
+                    "| echo of 'a.b' // hidden"
+                    "| echo of '_a b' // hidden"
+                    "echo fun : 'a b' // hidden"
+                    "echo \"fun \" of 'a b' // hidden"
+                    "let _x = echo fun : 'a-b' // hidden"
+                ] do
+                Expect.equal
+                    ((Weir.Assemble.stripComment line).TrimEnd())
+                    (line.Substring(0, line.IndexOf " //"))
+                    $"the comment is cut: {line}"
+
+            match
+                [ "echo x"; "| sh -c 'printf x' of 'a b' // hidden $(cat secret | line)" ]
+                |> List.mapi (fun i l -> i + 1, l)
+                |> Weir.Assemble.assemble
+            with
+            | Ok lls ->
+                for ll in lls do
+                    Expect.isFalse (ll.Text.Contains "hidden") ll.Text
+            | Error e -> failtest e
+
+            // a type's variables still read, a quote in a comment or a string beside them
+            for line, i in
+                [
+                    "| Left of 'a | Right of 'e", 10
+                    "type Either<'a, 'e> = Left of 'a | Right of 'e", 12
+                    "    v: 'a // users' data", 7
+                    "type T<'a> = { [<Default \"x' y\">] v: 'a }", 7
+                    "let f (x: 'a) : 'a =", 10
+                    "    f: 'a -> 'b", 7
+                ] do
+                Expect.isTrue (Weir.Scan.isTyvarTick line i) line
+
+            Expect.equal
+                (joined [ "type Box<'a> = {"; "    v: 'a // the box's value"; "    w: 'a"; "}" ])
+                "type Box<'a> = { v: 'a ; w: 'a }"
+                "an apostrophe in a field's comment hides no brace"
+        }
         test "same-line attributes ride a type field line" {
             Expect.equal
                 (joined [ "type Cli ="; "    { [<Short \"c\">] count: int"; "      verbose: bool }" ])

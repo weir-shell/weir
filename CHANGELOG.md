@@ -105,6 +105,12 @@
 
 ### Fixed
 
+- **A comment after a single-quoted word is always a comment.** On a
+  `|` continuation line that held the word `of`, and on a line that
+  held `fun `, a quoted word such as `'a b'` was read as a type
+  variable, so the `//` comment after it was passed to the command as
+  arguments. `weir check` reported nothing.
+
 - **`weir fmt` no longer changes what a script does.** Six cases where
   the formatted file ran differently from the one written, each now
   left as written:
