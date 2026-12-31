@@ -2489,6 +2489,166 @@ let boundaryTests =
             | other -> failtest $"'...' as a value stays data: {other}"
         }
 
+        test "a quote opens a quoted scalar only where a scalar starts [D:yaml-plain-quote]" {
+            let value lines' =
+                match yamlDoc lines' with
+                | Weir.Yaml.NMap([ (_, Weir.Yaml.NScalar(v, _, _)) ], _) -> v
+                | other -> failtest $"one scalar entry, got {other}"
+
+            Expect.equal (value [ "a: it's # comment" ]) "it's" "an apostrophe in a plain value"
+            Expect.equal (value [ "a: foo\" # comment" ]) "foo\"" "a double quote in a plain value"
+            Expect.equal (value [ "a: foo\"bar # x\" y" ]) "foo\"bar" "a quoted-looking tail is a comment"
+            Expect.equal (value [ "a: \"x # y\" # c" ]) "x # y" "a quoted value keeps its hash"
+            Expect.equal (value [ "a: 'x # y' # c" ]) "x # y" "single-quoted too"
+            Expect.equal (value [ "a: 'it''s # in' # c" ]) "it's # in" "'' is the quote, not the close"
+            Expect.equal (value [ "\"k # k\": v # c" ]) "v" "a quoted key, then a comment"
+            Expect.equal (value [ "a: http://x/#frag # c" ]) "http://x/#frag" "a glued hash is data"
+
+            match yamlDoc [ "o'brien: delete # deny" ] with
+            | Weir.Yaml.NMap([ ("o'brien", Weir.Yaml.NScalar("delete", false, _)) ], _) -> ()
+            | other -> failtest $"an apostrophe in a plain key: {other}"
+
+            match yamlDoc [ "- 'a # b' # c"; "- it's # c" ] with
+            | Weir.Yaml.NSeq([ Weir.Yaml.NScalar("a # b", true, _); Weir.Yaml.NScalar("it's", false, _) ], _) -> ()
+            | other -> failtest $"after a dash: {other}"
+
+            // the closing line of a quoted value that spans lines may end in a comment
+            Expect.equal (value [ "a: \"line1"; "  line2\" # comment" ]) "line1 line2" "a comment after the close"
+
+            match Weir.Yaml.parseDocs (Weir.Yaml.numberLines [ "a: \"line1"; "  line2\" x" ]) with
+            | Error e -> Expect.stringContains e "content after the closing" e
+            | Ok d -> failtest $"text after the close is still an error: {d}"
+        }
+
+        test "a tab after a key's colon separates as a space does [D:yaml-ws]" {
+            match yamlDoc [ "key:\tvalue" ] with
+            | Weir.Yaml.NMap([ ("key", Weir.Yaml.NScalar("value", false, _)) ], _) -> ()
+            | other -> failtest $"{other}"
+
+            match yamlDoc [ "a: 1"; "b:\t2" ] with
+            | Weir.Yaml.NMap([ ("a", _); ("b", Weir.Yaml.NScalar("2", false, _)) ], _) -> ()
+            | other -> failtest $"{other}"
+
+            match yamlDoc [ "a:"; "  b:\tc" ] with
+            | Weir.Yaml.NMap([ ("a", Weir.Yaml.NMap([ ("b", Weir.Yaml.NScalar("c", false, _)) ], _)) ], _) -> ()
+            | other -> failtest $"{other}"
+
+            match yamlDoc [ "- key:\tvalue" ] with
+            | Weir.Yaml.NSeq([ Weir.Yaml.NMap([ ("key", Weir.Yaml.NScalar("value", false, _)) ], _) ], _) -> ()
+            | other -> failtest $"{other}"
+
+            match yamlDoc [ "\"k\":\tv" ] with
+            | Weir.Yaml.NMap([ ("k", Weir.Yaml.NScalar("v", false, _)) ], _) -> ()
+            | other -> failtest $"{other}"
+        }
+
+        test "a scalar on the line below its key is that key's value [D:yaml-scalar-below]" {
+            let blockText d =
+                match d with
+                | Weir.Yaml.NMap([ (_, Weir.Yaml.NBlock(t, _)) ], _) -> t
+                | other -> failtest $"expected one block entry, got {other}"
+
+            Expect.equal (blockText (yamlDoc [ "a:"; "  |"; "  x" ])) "x\n" "content level with the header"
+            Expect.equal (blockText (yamlDoc [ "a:"; "  |"; "    x" ])) "x\n" "content deeper than the header"
+            Expect.equal (blockText (yamlDoc [ "a:"; "  |2"; "    x" ])) "  x\n" "an indicator counts from the key"
+            Expect.equal (blockText (yamlDoc [ "a:"; "  |"; "  x"; "  y" ])) "x\ny\n" "two lines"
+
+            match yamlDoc [ "a:"; "  |"; "  x"; "b: 2" ] with
+            | Weir.Yaml.NMap([ ("a", Weir.Yaml.NBlock("x\n", _)); ("b", _) ], _) -> ()
+            | other -> failtest $"a sibling key ends it: {other}"
+
+            match yamlDoc [ "-"; "  |2"; "    x" ] with
+            | Weir.Yaml.NSeq([ Weir.Yaml.NBlock("  x\n", _) ], _) -> ()
+            | other -> failtest $"under a dash: {other}"
+
+            match yamlDoc [ "a:"; "  b:"; "    |"; "    x" ] with
+            | Weir.Yaml.NMap([ ("a", Weir.Yaml.NMap([ ("b", Weir.Yaml.NBlock("x\n", _)) ], _)) ], _) -> ()
+            | other -> failtest $"nested: {other}"
+
+            match yamlDoc [ "a:"; "  \"line1"; "  line2\"" ] with
+            | Weir.Yaml.NMap([ ("a", Weir.Yaml.NScalar("line1 line2", true, _)) ], _) -> ()
+            | other -> failtest $"a quoted value below its key: {other}"
+
+            match yamlDoc [ "-"; "  \"line1"; "  line2\"" ] with
+            | Weir.Yaml.NSeq([ Weir.Yaml.NScalar("line1 line2", true, _) ], _) -> ()
+            | other -> failtest $"a quoted value below its dash: {other}"
+        }
+
+        test "a merge key, and content on a marker's line, are refused; a byte order mark is skipped" {
+            let refused (lines': string list) (want: string) =
+                match Weir.Yaml.parseDocs (Weir.Yaml.numberLines lines') with
+                | Error e -> Expect.stringContains e want e
+                | Ok d -> failtest $"{lines'} must refuse, got {d}"
+
+            // [D:yaml-merge-key]
+            refused [ "<<:"; "  a: 1" ] "line 1: a merge key (<<) is outside the yaml subset"
+            refused [ "k:"; "  <<: x" ] "line 2: a merge key (<<)"
+
+            match yamlDoc [ "\"<<\": 1" ] with
+            | Weir.Yaml.NMap([ ("<<", _) ], _) -> ()
+            | other -> failtest $"a quoted << is a key: {other}"
+
+            Expect.equal (Weir.Yaml.renderKey "<<") "\"<<\"" "written quoted"
+            Expect.equal (Weir.Yaml.renderKey "=") "\"=\"" "the value key too"
+
+            // [D:yaml-marker-line]
+            refused [ "a: 1"; "--- {b: 2}" ] "line 2: content after the document marker '---'"
+            refused [ "--- text" ] "line 1: content after the document marker '---'"
+            refused [ "a: 1"; "... b" ] "line 2: content after the document marker '...'"
+
+            match Weir.Yaml.parseDocs (Weir.Yaml.numberLines [ "a: 1"; "--- # a comment"; "b: 2" ]) with
+            | Ok [ _; _ ] -> ()
+            | other -> failtest $"a comment after a marker is a comment: {other}"
+
+            match yamlDoc [ "a: ---x" ] with
+            | Weir.Yaml.NMap([ ("a", Weir.Yaml.NScalar("---x", false, _)) ], _) -> ()
+            | other -> failtest $"dashes in a value are data: {other}"
+
+            // [D:yaml-bom]
+            match yamlDoc [ "\uFEFFa: 1" ] with
+            | Weir.Yaml.NMap([ ("a", _) ], _) -> ()
+            | other -> failtest $"a leading mark is no part of the key: {other}"
+
+            match Weir.Yaml.parseDocs (Weir.Yaml.numberLines [ "\uFEFF---"; "\uFEFFa: 1"; "---"; "\uFEFFb: 2" ]) with
+            | Ok [ Weir.Yaml.NMap([ ("a", _) ], _); Weir.Yaml.NMap([ ("b", _) ], _) ] -> ()
+            | other -> failtest $"a mark before a marker and at each document's start: {other}"
+
+            match yamlDoc [ "a: \"\uFEFFx\"" ] with
+            | Weir.Yaml.NMap([ ("a", Weir.Yaml.NScalar("\uFEFFx", true, _)) ], _) -> ()
+            | other -> failtest $"inside a quoted value it is content: {other}"
+
+            // [D:yaml-empty-docs]
+            match
+                Weir.Yaml.parseDocs (
+                    Weir.Yaml.numberLines [ "---"; "a: 1"; "---"; "---"; "# only a comment"; "---"; "b: 2"; "---" ]
+                )
+            with
+            | Ok [ _; _ ] -> ()
+            | other -> failtest $"a document with no content is skipped: {other}"
+        }
+
+        test "a document of many block or multi-line quoted scalars reads in linear time [D:yaml-scalar-start]" {
+            let timed (lines': string list) =
+                let sw = System.Diagnostics.Stopwatch.StartNew()
+
+                match Weir.Yaml.parseDocs (Weir.Yaml.numberLines lines') with
+                | Ok _ -> sw.Elapsed.TotalSeconds
+                | Error e -> failtest e
+
+            let blocks n =
+                List.replicate n [ "- |"; " a" ] |> List.concat
+
+            let quoted n = [
+                for i in 0 .. n - 1 do
+                    yield $"k{i}: \"a"
+                    yield "  b\""
+            ]
+
+            timed (blocks 2000) |> ignore
+            Expect.isLessThan (timed (blocks 60000)) 5.0 "60,000 block scalars"
+            Expect.isLessThan (timed (quoted 40000)) 5.0 "40,000 quoted values that span lines"
+        }
+
         test "quoted yaml keys unescape like values; every key to yaml writes reads back (B25)" {
             let keysOf d =
                 match d with

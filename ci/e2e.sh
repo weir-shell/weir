@@ -11740,6 +11740,19 @@ out=$($BIN "$mhdir/mh.weir")
 echo "$out" | grep -qxF "image: nginx:latest" || fail "the pasted-manifest comment must cut, value unquoted: $out"
 echo "$out" | grep -qxF 'quoted: "a # b"' || fail "a quoted # stays data: $out"
 echo "e2e ok: district mid-line # agrees with from yaml — unquoted value out"
+# a tab after the colon, a quote inside a plain scalar and a scalar on the
+# line below its key read as other readers take them [D:yaml-plain-quote]
+# [D:yaml-scalar-below]; a merge key and content on a marker line refuse
+# [D:yaml-merge-key] [D:yaml-marker-line]
+printf 'a:\tb\nc: it'"'"'s # note\nd:\n  |\n  text\n' > "$mhdir/t.yaml"
+expect "yaml tab, inner quote and a scalar below its key" '{"a":"b","c":"it'"'"'s","d":"text\n"}' "$($BIN -e "File.read \"$mhdir/t.yaml\" |> Yaml.parse |> to json |> Seq.iter print")"
+printf 'base:\n  x: 1\n<<:\n  y: 2\n' > "$mhdir/m.yaml"
+out=$($BIN -e "File.read \"$mhdir/m.yaml\" |> Yaml.parse |> to json |> Seq.iter print" 2>&1) && fail "yaml-merge-key: a plain << must refuse: $out" || true
+echo "$out" | grep -qF "line 3: a merge key (<<) is outside the yaml subset" || fail "yaml-merge-key: the refusal names the line: $out"
+printf 'a: 1\n--- b: 2\n' > "$mhdir/k.yaml"
+out=$($BIN -e "File.read \"$mhdir/k.yaml\" |> Yaml.parse |> to json |> Seq.iter print" 2>&1) && fail "yaml-marker-line: content on a marker line must refuse: $out" || true
+echo "$out" | grep -qF "line 2: content after the document marker '---' is outside the yaml subset" || fail "yaml-marker-line: the refusal names the line: $out"
+echo "e2e ok: the yaml reader takes a tab, an inner quote and a scalar below its key; a merge key and a marker line with content refuse"
 rm -rf "$mhdir"
 
 # ---- the hostile-byte fixture [D:content-bytes] ----------------------------
