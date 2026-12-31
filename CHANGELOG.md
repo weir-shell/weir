@@ -168,6 +168,16 @@
 
 ### Fixed
 
+- **A script that imports thousands of modules checks in time that
+  grows with their number.** The loader looked through every planned
+  module each time one finished; 16,000 small modules took 26 seconds
+  and now take under 4.
+
+- **A declaration with thousands of type variables on one line no
+  longer stalls `weir check`, `weir fmt`, the REPL and the language
+  server.** Each `'a` on the line was classified by re-reading the line
+  up to it.
+
 - **A schema whose definitions refer to each other in a loop or a very
   long chain no longer hangs or ends weir.** `weir check` on a `yaml
   schema=` block did not return for a `$ref` that reached itself

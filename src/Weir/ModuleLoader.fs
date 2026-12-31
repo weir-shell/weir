@@ -460,13 +460,18 @@ type ModuleLoads() =
         | true, LDone _ -> true
         | _ -> false
 
-    let pickable () =
-        plan
-        |> Seq.filter (fun (key, _, deps, _) ->
-            (match states.TryGetValue key with
-             | true, LPending -> true
-             | _ -> false)
-            && deps |> List.forall isDone)
+    // A module is looked at when it is planned and when its last
+    // dependency finishes, never by a walk of the plan
+    // [D:module-ready-queue]: its place in the plan, how many of its
+    // dependencies are not yet done, who waits on whom, and `ready` —
+    // the places of the pending modules whose dependencies are all done,
+    // in plan order
+    let placeOf = Collections.Generic.Dictionary<string, int>()
+    let waiting = Collections.Generic.Dictionary<string, int>()
+
+    let dependents = Collections.Generic.Dictionary<string, ResizeArray<string>>()
+
+    let ready = Collections.Generic.SortedSet<int>()
 
     let me () =
         Threading.Thread.CurrentThread.ManagedThreadId
@@ -476,6 +481,22 @@ type ModuleLoads() =
         match states.TryGetValue key with
         | true, LRunning(ev, _) ->
             states[key] <- LDone(result, absPath)
+
+            // whoever waited on this one alone is ready now
+            match dependents.TryGetValue key with
+            | true, waiters ->
+                dependents.Remove key |> ignore
+
+                for w in waiters do
+                    let left = waiting[w] - 1
+                    waiting[w] <- left
+
+                    if left = 0 then
+                        match states.TryGetValue w with
+                        | true, LPending -> ready.Add placeOf[w] |> ignore
+                        | _ -> ()
+            | _ -> ()
+
             ev.Set()
         | _ -> ()
 
@@ -503,11 +524,13 @@ type ModuleLoads() =
             while go do
                 let next =
                     lock gate (fun () ->
-                        match pickable () |> Seq.tryHead with
-                        | Some(key, absPath, _, run) ->
+                        if ready.Count > 0 then
+                            let place = ready.Min
+                            ready.Remove place |> ignore
+                            let key, absPath, _, run = plan[place]
                             states[key] <- LRunning(new Threading.ManualResetEventSlim(false), me ())
                             Some(key, absPath, run)
-                        | None ->
+                        else
                             active <- active - 1
                             None)
 
@@ -526,10 +549,9 @@ type ModuleLoads() =
     // outnumber them. The reserved stack is the main thread's
     // [D:block-width]; a refused thread leaves the rest to the askers
     member private this.Pump() =
-        let ready = pickable () |> Seq.length
         let mutable spawning = true
 
-        while spawning && active < min importWorkerBound ready do
+        while spawning && active < min importWorkerBound ready.Count do
             let t = Threading.Thread((fun () -> this.Worker()), 256 * 1024 * 1024)
             t.IsBackground <- true
 
@@ -564,10 +586,29 @@ type ModuleLoads() =
 
     member this.Schedule(nodes: (string * string * string list * (unit -> Result<LoadedModule, ImportError>)) list) =
         lock gate (fun () ->
-            for (key, _, _, _) as node in nodes do
+            for (key, _, deps, _) as node in nodes do
                 if not (states.ContainsKey key) then
                     states[key] <- LPending
+                    placeOf[key] <- plan.Count
                     plan.Add node
+
+                    let mutable left = 0
+
+                    for d in deps do
+                        if not (isDone d) then
+                            left <- left + 1
+
+                            match dependents.TryGetValue d with
+                            | true, waiters -> waiters.Add key
+                            | _ ->
+                                let waiters = ResizeArray<string>()
+                                waiters.Add key
+                                dependents[d] <- waiters
+
+                    waiting[key] <- left
+
+                    if left = 0 then
+                        ready.Add placeOf[key] |> ignore
 
             this.Pump())
 
@@ -593,6 +634,12 @@ type ModuleLoads() =
                 | _ ->
                     let ev = new Threading.ManualResetEventSlim(false)
                     states[key] <- LRunning(ev, me ())
+
+                    // taken by its asker: no worker picks it
+                    match placeOf.TryGetValue key with
+                    | true, place -> ready.Remove place |> ignore
+                    | _ -> ()
+
                     Choice3Of3 ev)
 
         match claim with

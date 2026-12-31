@@ -852,6 +852,192 @@ let bracketContinuationTests =
                 "type Box<'a> = { v: 'a ; w: 'a }"
                 "an apostrophe in a field's comment hides no brace"
         }
+        test "the line test a tick asks is the same answer, found once per line [D:tick-line-once]" {
+            // the direct form: the text before the tick, copied and scanned
+            let direct (s: string) (i: int) : bool =
+                let isIdent c =
+                    System.Char.IsLetterOrDigit c || c = '_'
+
+                let ls = (if i = 0 then -1 else s.LastIndexOf('\n', i - 1)) + 1
+                let pre = s.Substring(ls, i - ls)
+                let head = pre.TrimStart()
+
+                let word (w: string) =
+                    head.StartsWith(w + " ") || head.StartsWith(w + "\t")
+
+                let beforeEq () = not (pre.Contains '=')
+
+                let afterFun () =
+                    let f = pre.LastIndexOf "fun "
+
+                    f >= 0
+                    && (f = 0 || not (isIdent pre[f - 1]))
+                    && not (pre.Substring(f).Contains "->")
+
+                let fieldHead () =
+                    let mutable h = head
+
+                    while h.StartsWith "[<" && h.Contains ">]" do
+                        h <- h.Substring(h.IndexOf ">]" + 2).TrimStart()
+
+                    let mutable j = 0
+
+                    while j < h.Length && isIdent h[j] do
+                        j <- j + 1
+
+                    let rest = h.Substring(j).TrimStart()
+                    j > 0 && rest.StartsWith ":" && not (rest.StartsWith "::")
+
+                word "type"
+                || (word "pub" && head.Substring(4).TrimStart().StartsWith "type ")
+                || word "and"
+                || (word "let" && beforeEq ())
+                || (head.StartsWith "|" && pre.Contains " of " && not (pre.Contains "->"))
+                || (head.StartsWith "{" && beforeEq ())
+                || afterFun ()
+                || fieldHead ()
+
+            let pieces = [|
+                "type "
+                "pub "
+                "and "
+                "let "
+                "| "
+                "{ "
+                "fun "
+                "->"
+                " of "
+                "="
+                ":"
+                "::"
+                "[<A>] "
+                "[<"
+                ">]"
+                "x"
+                "ab"
+                " "
+                "\t"
+                "'a"
+                "'"
+                "\n"
+                "<"
+                ","
+                "("
+                "*"
+                ">"
+                "|"
+                "_"
+                "1"
+                "funx "
+                "typex "
+                "of"
+                "pub type "
+                "\r"
+                "\u00A0"
+            |]
+
+            let rng = System.Random 7
+
+            for _ in 1..20000 do
+                let line =
+                    String.concat "" [ for _ in 1 .. rng.Next(0, 13) -> pieces[rng.Next pieces.Length] ]
+
+                for i in 0 .. line.Length - 1 do
+                    if Weir.Scan.tickLineBefore line i <> direct line i then
+                        failtest $"differs at {i} in {line.Replace('\n', '~')}"
+
+            // the look for a closing quote, direct: from the tick to the end of the line's code
+            let closesIn (s: string) (i: int) : bool =
+                let mutable j = i + 1
+                let mutable found = false
+                let mutable stop = false
+
+                while not stop && not found && j < s.Length do
+                    let c = s[j]
+
+                    if c = '\n' then
+                        stop <- true
+                    elif c = '"' then
+                        j <- j + 1
+
+                        while j < s.Length && s[j] <> '"' && s[j] <> '\n' do
+                            if s[j] = '\\' then
+                                j <- j + 1
+
+                            j <- j + 1
+
+                        // a run the line's end cuts short ends the look with the line
+                        if j < s.Length && s[j] = '\n' then
+                            stop <- true
+                    elif
+                        c = '/'
+                        && j + 1 < s.Length
+                        && s[j + 1] = '/'
+                        && (s[j - 1] = ' ' || s[j - 1] = '\t')
+                    then
+                        stop <- true
+                    elif
+                        c = '\''
+                        && not (j + 1 < s.Length && (System.Char.IsLetter s[j + 1] || s[j + 1] = '_'))
+                    then
+                        found <- true
+
+                    j <- j + 1
+
+                found
+
+            // the line's own text: an escape or an open run at its end reaches no further
+            let closes (s: string) (i: int) : bool =
+                match s.IndexOf('\n', i) with
+                | -1 -> closesIn s i
+                | e -> closesIn (s.Substring(0, e)) i
+
+            let quoted = [|
+                "'a"
+                "'"
+                "\""
+                "\\"
+                " //"
+                "//"
+                "x"
+                " "
+                ","
+                "\n"
+                "'b c'"
+                "\"q'\""
+                "_"
+            |]
+
+            for round in 1..20000 do
+                let line =
+                    String.concat "" [ for _ in 1 .. rng.Next(0, 14) -> quoted[rng.Next quoted.Length] ]
+
+                // in order, as the scanner asks, and out of order
+                let order =
+                    if round % 2 = 0 then
+                        [ 0 .. line.Length - 1 ]
+                    else
+                        [ for _ in 1 .. line.Length -> rng.Next(0, max 1 line.Length) ]
+
+                for i in order do
+                    if
+                        i < line.Length
+                        && line[i] <> '\n'
+                        && Weir.Scan.tickClosesLater line i <> closes line i
+                    then
+                        failtest $"the closing-quote look differs at {i} in {line.Replace('\n', '~')}"
+
+            // a line of very many ticks is read once
+            let many = "type T<" + String.replicate 100000 "'a, " + "'a> = { v: 'a }"
+            let sw = System.Diagnostics.Stopwatch.StartNew()
+
+            Expect.equal
+                (Weir.Scan.commentAt (many + " // note"))
+                (many.Length + 1)
+                "the comment is found past every tick"
+
+            Expect.isLessThan sw.Elapsed.TotalSeconds 10.0 "in time that grows with the line"
+        }
         test "same-line attributes ride a type field line" {
             Expect.equal
                 (joined [ "type Cli ="; "    { [<Short \"c\">] count: int"; "      verbose: bool }" ])
