@@ -17198,6 +17198,36 @@ echo "$out" | grep -qF "closed" || fail "serve scope must exit: $out"
 # the bash-side dual-host referee: both names returned the handler body
 grep -qF "v4=ok" "$svdir/dualhost.txt" || fail "serve 127.0.0.1 Host must return the handler body: $(cat "$svdir/dualhost.txt" 2>/dev/null)"
 grep -qF "name=ok" "$svdir/dualhost.txt" || fail "serve localhost Host must return the handler body (not .NET's 404): $(cat "$svdir/dualhost.txt" 2>/dev/null)"
+
+# a handler runs against Server.request with no server [D:runtime-records];
+# a request, an option record and a record only weir fills are not literals
+# [D:defaults-records]
+cat > "$svdir/unit.weir" <<'WEOF'
+let handler = fun req ->
+    match req.method, req.path with
+    | Get, "/health" -> Reply.text 200 "ok"
+    | _ -> Reply.text 404 "not found"
+
+let ok = handler { Server.request with path = "/health" }
+let miss = handler { Server.request with method = Post; path = "/health" }
+print $"{ok.status} {miss.status} {Server.request.path}"
+WEOF
+out=$($BIN "$svdir/unit.weir" 2>&1) || fail "a handler called with Server.request: $out"
+[ "$out" = "200 404 /" ] || fail "Server.request is a GET of /: $out"
+refusedLiteral() {
+    printf '%s\n' "$1" 'print "unreached"' > "$svdir/whole.weir"
+    rc=0; out=$($BIN check "$svdir/whole.weir" 2>&1) || rc=$?
+    [ "$rc" = 1 ] || fail "$3 must not check (rc=$rc): $out"
+    echo "$out" | grep -qF "$2" || fail "$3: the refusal says how to get one: $out"
+}
+refusedLiteral 'let _r = { method = Get; path = "/"; query = ""; headers = []; body = "" }' 'an HttpServerRequest is built from its defaults: { Server.request with path = "/health" }' "a whole HttpServerRequest literal"
+refusedLiteral 'let _r = { method = Get; url = "https://e.com"; auth = NoAuth; headers = []; secretHeaders = []; body = NoBody; timeout = 30s; insecure = false; publicOnly = false }' 'an HttpRequest is built from its defaults: { Http.defaults with url = "https://example.com" } (or Http.get "https://example.com")' "a whole HttpRequest literal"
+refusedLiteral 'let _r = { attempts = 3; delay = 1s; timeout = None }' 'a Retry is built from its defaults: { Retry.defaults with attempts = 3 }' "a whole Retry literal"
+refusedLiteral 'let _r = { ok = true; exit = None; duration = 1s }' 'a PromptStatus is what the REPL passes to the prompt function in init.weir' "a PromptStatus literal"
+printf '%s\n' 'type Ev = { id: string; data: string }' 'let e = { id = "1"; data = "x" }' 'print $"{e}"' > "$svdir/own.weir"
+out=$($BIN "$svdir/own.weir" 2>&1) || fail "a declared record with ServerEvent's fields is the literal's type [D:declared-record-wins]: $out"
+[ "$out" = '{ id = "1"; data = "x" }' ] || fail "the declared record wins: $out"
+echo "e2e ok: a handler is tested with Server.request; option and runtime records are not literals; a declared record wins over a built-in one"
 # clean shutdown: the port frees, a second bind on it succeeds
 sleep 0.5
 $BIN -e "Net.portOpen $svport" | grep -qF "false" || fail "serve no-orphan: port $svport still up after the scope"

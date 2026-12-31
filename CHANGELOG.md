@@ -2,6 +2,13 @@
 
 ## v0.0.121
 
+### Added
+
+- **`Server.request` is a request to build on in a handler test.** A
+  GET of `/` with no query, headers or body:
+  `route { Server.request with path = "/health" }` calls a handler
+  with no server running.
+
 ### Changed
 
 - **An `HttpRequest`, `ServerConfig`, `Retry` or `Poll` can no longer
@@ -15,6 +22,15 @@
   request takes the new field's default. The error names the spelling
   to use. `within serve s = { port = …; maxConcurrent = … }` in a
   scope head still works, since it already rests on the defaults.
+- **The records only weir fills in are read-only.** `HttpStream`,
+  `Raised`, `FileChunk`, `FileLine` and `PromptStatus` can
+  no longer be written as a literal or changed with `{ r with … }`, as
+  `Completed`, `FileRow` and `HttpResponse` already could not. A
+  function that reads their fields takes any record with those fields,
+  so a test passes `{| message = "boom" |}`. An `HttpServerRequest`
+  cannot be written whole either; build it from `Server.request`.
+  With this, weir can add a field to any of these records without
+  breaking a script.
 
 ### Fixed
 

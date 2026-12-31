@@ -1136,7 +1136,8 @@ within tmp d
   test -f $p | succeeds then` (`then` ends the argv only there). A
   weir value goes to a file with `|> File.write` (lines),
   `File.writeText` (exact string) or `File.writeBytes`. Receipts are
-  read-only: `Completed`, `FileRow` and `HttpResponse` are minted by
+  read-only: `Completed`, `FileRow`, `HttpResponse` and the other
+  records only weir fills in are minted by
   the runtime — a literal or `{ r with … }` is a check error; a
   function over their fields is row-typed, so a test passes an
   anonymous record (`{| exitCode = 3 |}`). `print ()` is silent. See
@@ -1836,7 +1837,7 @@ are `weir doc Module.member`.
 - `Poll`: `defaults`
 - `Plan`: `apply` `isEmpty` `ops` `preview`
 - `Proc`: `pid` `running` `stop` `tail` `wait`
-- `Server`: `defaults` `loopback` `any` `port` `running` `streamErrors` — `defaults` is the default `ServerConfig`; `loopback` and `any` are the `ServerBind` values
+- `Server`: `defaults` `request` `loopback` `any` `port` `running` `streamErrors` — `defaults` is the default `ServerConfig`; `loopback` and `any` are the `ServerBind` values
 - `Retry`: `defaults`
 - `Secret`: `map` `of` `reveal`
 - `Color`: `red` `green` `yellow` `blue` `magenta` `cyan` `gray` `bold` `dim` `underline` `sgr` — each `string -> string`; the escape is emitted only at a terminal with colour on, so piped output stays plain. Nest to combine (`Color.bold (Color.red "!")`)
