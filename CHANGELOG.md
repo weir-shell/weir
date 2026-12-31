@@ -2,6 +2,20 @@
 
 ## v0.0.121
 
+### Changed
+
+- **An `HttpRequest`, `ServerConfig`, `Retry` or `Poll` can no longer
+  be written as a whole record literal.** Build it from its defaults:
+  `{ Http.defaults with url = u }` or `Http.get u`,
+  `{ Server.defaults with port = Some 8080 }`,
+  `{ Retry.defaults with attempts = 3 }`,
+  `{ Poll.defaults with timeout = 5m }`. A literal names every field
+  the record has, so it stopped checking whenever weir added one, as
+  `publicOnly` did in v0.0.120. Built from the defaults, a
+  request takes the new field's default. The error names the spelling
+  to use. `within serve s = { port = …; maxConcurrent = … }` in a
+  scope head still works, since it already rests on the defaults.
+
 ### Fixed
 
 - **An inlay hint no longer lands inside `{| x with field = v |}`.**
@@ -14,6 +28,13 @@
   expected. The error now says a lambda argument is written in
   parentheses, `xs |> Seq.map (fun x -> …)`, and that a body running
   over several lines stays inside them.
+- **A record you declare is no longer ambiguous with a built-in one.**
+  With `type Ev = { id: string; data: string }` declared, the literal
+  `{ id = "1"; data = "x" }` was refused as "ambiguous record literal;
+  it matches: Ev, ServerEvent", and the same for any record sharing
+  its field names with `RaisedAt`, `HttpServerResponse` or another
+  built-in record. Your record now wins, as a union case you declare
+  already did.
 
 ## v0.0.120
 

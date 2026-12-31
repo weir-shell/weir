@@ -7116,14 +7116,15 @@ let serveTests =
                 "HttpServerRequest -> HttpServerResponse"
                 "a handler field of the wrong type names the function type"
 
-            clean
+            mustSay
                 [
                     okHandler
                     "let cfg = { bind = Server.loopback; port = None; maxConcurrent = 1; maxQueued = 8; bodyTimeout = 1s; maxBody = 1MiB; handler = h }"
                     "within serve srv = { cfg with handler = h }"
                     "    print \"ok\""
                 ]
-                "the full record is an ordinary literal"
+                "a ServerConfig is built from its defaults: { Server.defaults with port = Some 8080 }"
+                "the full record is not a literal [D:defaults-records]"
         }
         test "key=value options are an update of the defaults, by construction [D:serve-defaults]" {
             Expect.equal
@@ -13430,6 +13431,125 @@ let receiptTests =
                     id
 
             Expect.equal raised.Message completedUpdate "the receipt refuses"
+        }
+    ]
+
+// records built from a `defaults` value [D:defaults-records], and a
+// declared record against a built-in one of its fields [D:declared-record-wins]
+let defaultsRecordTests =
+    let refuses (lines: string list) (expected: string) (label: string) =
+        Expect.equal (firstErrorIn "opts.weir" lines).Message expected label
+
+    let why =
+        " — the type can gain a field in any release, and a literal that names every field would stop checking then"
+
+    let request =
+        "an HttpRequest is built from its defaults: { Http.defaults with url = \"https://example.com\" } (or Http.get \"https://example.com\")"
+
+    testList "records built from defaults" [
+        test "every such record is a prelude record whose module has defaults" {
+            let strict, _ =
+                Weir.Prelude.extend Weir.Builtins.typeEnvStrict Weir.Builtins.valueEnv.Value
+
+            for KeyValue(name, (_, example)) in Weir.Types.fromDefaults do
+                match Map.tryFind name strict.Types with
+                | Some(Weir.Types.Record _) -> ()
+                | other -> failtest $"{name}: expected a prelude record, got {other}"
+
+                let update = example.Substring(0, example.IndexOf '}' + 1)
+                cleanIn "opts.weir" [ $"let _v = {update}" ] $"{name}: the spelling the refusal shows checks"
+        }
+        test "a literal naming every field is refused, naming the defaults [D:defaults-records]" {
+            refuses
+                [
+                    "let r = { method = Get; url = \"https://e.com\"; auth = NoAuth; headers = []; secretHeaders = []; body = NoBody; timeout = 30s; insecure = false; publicOnly = false }"
+                    "print r.url"
+                ]
+                (request + why)
+                "HttpRequest"
+
+            refuses
+                [
+                    "let o = { attempts = 3; delay = 1s; timeout = None }"
+                    "print $\"{o.attempts}\""
+                ]
+                ("a Retry is built from its defaults: { Retry.defaults with attempts = 3 }" + why)
+                "Retry"
+
+            refuses
+                [ "let r = HttpRequest { url = \"https://e.com\" }"; "print r.url" ]
+                (request + why)
+                "the named form, whatever fields it names"
+        }
+        test "a literal naming most of the fields gets the spelling beside the ordinary error" {
+            refuses
+                [
+                    "let r = { method = Get; url = \"https://e.com\"; auth = NoAuth; headers = []; secretHeaders = []; body = NoBody; timeout = 30s; insecure = false }"
+                    "print r.url"
+                ]
+                ("no declared record has exactly the fields: auth, body, headers, insecure, method, secretHeaders, timeout, url — "
+                 + request)
+                "a literal written before the newest field"
+
+            refuses
+                [ "let o = { timeout = 1m }"; "print $\"{o.timeout}\"" ]
+                "no declared record has exactly the fields: timeout"
+                "one field of several is no hint"
+        }
+        test "an update of the defaults, and of a value built from them, checks" {
+            cleanIn
+                "opts.weir"
+                [
+                    "let r = { Http.defaults with url = \"https://e.com\"; publicOnly = true }"
+                    "let s = { r with timeout = 5s }"
+                    "let fast = { Retry.defaults with attempts = 2 }"
+                    "let slow = { Poll.defaults with timeout = 5m }"
+                    "print $\"{s.url} {fast.attempts} {slow.timeout}\""
+                ]
+                "updates"
+        }
+        test "a declared record with a defaults record's fields is the literal's type" {
+            cleanIn
+                "opts.weir"
+                [
+                    "type Backoff = { attempts: int; delay: Duration; timeout: Option<Duration> }"
+                    "let b = { attempts = 3; delay = 1s; timeout = None }"
+                    "let f (x: Backoff) = x.attempts"
+                    "print $\"{f b}\""
+                ]
+                "the declared record"
+        }
+        test "a declared record wins over a built-in one of the same fields [D:declared-record-wins]" {
+            cleanIn
+                "opts.weir"
+                [
+                    "type Ev = { id: string; data: string }"
+                    "type Loc = { file: string; line: int; col: int }"
+                    "let e = { id = \"1\"; data = \"x\" }"
+                    "let l = { file = \"a\"; line = 1; col = 2 }"
+                    "let f (x: Ev) (y: Loc) = $\"{x.id} {y.line}\""
+                    "print (f e l)"
+                ]
+                "ServerEvent and RaisedAt have these fields too"
+
+            cleanIn
+                "opts.weir"
+                [
+                    "let e = { id = \"1\"; data = \"x\" }"
+                    "let f (x: ServerEvent) = x.id"
+                    "print (f e)"
+                ]
+                "with no declared record the built-in one is the type"
+
+            refuses
+                [
+                    "type A = { x: int }"
+                    "type B = { x: int }"
+                    "let v = { x = 1 }"
+                    "print $\"{v.x}\""
+                ]
+                "ambiguous record literal; it matches: A, B"
+                "two declared records are still ambiguous"
         }
     ]
 

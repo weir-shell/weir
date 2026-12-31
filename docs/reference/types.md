@@ -265,7 +265,11 @@ let q = { p with Extra = 2 } // record update cannot add fields; {| p with Extra
 print $"{q}"
 ```
 
-Two declared records with the same fields are different types.
+Two declared records with the same fields are different types, and a
+literal that fits both is refused as ambiguous. A record you declare
+wins over a built-in one with the same fields: with
+`type Ev = { id: string; data: string }` declared,
+`{ id = "1"; data = "x" }` is an `Ev`, not a `ServerEvent`.
 Anonymous records like `{| ip: string |}` are the exception: same
 fields, same type, whatever the order. Use them to read an external
 shape once (`from json {| ip: string |}`); declare a record for your
