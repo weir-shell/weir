@@ -90,7 +90,8 @@ ones that stay manual:
 1. **CHANGELOG first**: the release's `## <tag>` section is merged
    to main before the tag is cut (the gate checks out the tag's
    commit and refuses without it; the release body IS that section
-   [D:changelog]).
+   [D:changelog]). From 0.1.0 the same gate refuses `### Breaking` or
+   `### Removed` in a patch release's section [D:breaking-defined].
 2. CI green on all three platforms at the tag commit — manual; the
    preflight does not ask CI.
 3. **Preflight** (`tools/release-preflight.weir`, the driver's first
