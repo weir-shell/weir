@@ -168,6 +168,12 @@
 
 ### Fixed
 
+- **One test file can no longer take the whole `weir test` run with
+  it.** A file's output is kept up to 8 MiB, a single line up to
+  64 KiB; the rest is read, counted and said. Its report is read as a
+  file: a pipe at that path fails the file at once, where the run
+  used to wait on it past the timeout.
+
 - **A block pasted at an indented REPL prompt stays in its block.**
   After `if c then` and Enter, a two-line paste put its second line at
   column 0: the screen showed both lines under the `if`, and the second

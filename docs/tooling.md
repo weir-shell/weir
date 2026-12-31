@@ -538,6 +538,12 @@ as they came), `stdout` and `stderr`; a file that stopped (a check
 error, a nonzero exit) says why in `message`: `exited 1: ` and the
 first block of its stderr.
 
+**What a file can cost the run** is bounded: its output is kept up to
+8 MiB (a single line up to 64 KiB), the rest is read and counted, and
+the count is said at the end of what was kept. Its report is read as a
+file: a pipe put at that path, or a report over 64 MiB, fails the file
+and is not read.
+
 **Exit code.** 0 when everything passed, 1 when something failed or
 `--only` selected no case, 2 for a usage error, 3 when there were no
 test files.
