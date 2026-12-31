@@ -1641,6 +1641,50 @@ let casingTests =
                 (firstErrorIn "codes.weir" [ "let n: int = \"s\""; "print (show n)" ]).Parse
                 "a checker error is not the parser's"
         }
+        test "a deprecated name still works, and warns with its replacement and its last release [D:deprecations]" {
+            let table =
+                Map [
+                    "Str.trim",
+                    {
+                        Weir.Check.Instead = "use 'Str.strip'"
+                        Weir.Check.Goes = "0.2.0"
+                    }
+                    "FileRow.name",
+                    {
+                        Weir.Check.Instead = "read 'path'"
+                        Weir.Check.Goes = "0.2.0"
+                    }
+                ]
+
+            Weir.Check.deprecationsOverride.Value <- Some table
+
+            try
+                let ds = diagsIn "dep.weir" [ "let s = Str.trim \" a \""; "print s" ]
+
+                Expect.equal
+                    (ds |> List.map (fun d -> d.Severity, d.Code, d.Line, d.Message))
+                    [
+                        "warning", "deprecated", 1, "'Str.trim' is deprecated: use 'Str.strip' — it goes in 0.2.0"
+                    ]
+                    "a member: one warning, no error"
+
+                let fs = diagsIn "dep.weir" [ "let n = (ls |> Seq.head).name"; "print n" ]
+
+                Expect.equal
+                    (fs |> List.map (fun d -> d.Severity, d.Code, d.Message))
+                    [
+                        "warning", "deprecated", "'FileRow.name' is deprecated: read 'path' — it goes in 0.2.0"
+                    ]
+                    "a built-in record's field"
+
+                Expect.equal (Weir.Lsp.diagnosticTags ds.Head) [ 2 ] "an editor strikes it through"
+
+                cleanIn "dep.weir" [ "let s = Str.trimEnd \" a \""; "print s" ] "its neighbours are untouched"
+            finally
+                Weir.Check.deprecationsOverride.Value <- None
+
+            cleanIn "dep.weir" [ "let s = Str.trim \" a \""; "print s" ] "nothing is deprecated in the shipped table"
+        }
         test "the registry is the whole vocabulary [D:diagnostic-codes]" {
             let codes = Weir.Types.Codes.all |> List.map fst
 

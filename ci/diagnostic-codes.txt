@@ -8,6 +8,7 @@ cmd-not-found
 command-argument
 continued-command
 debug-aid
+deprecated
 directive
 discard
 doc-align
