@@ -263,6 +263,12 @@ in CI.
 
 Over several scripts the exit code is the highest any one gave.
 
+- The file is replaced in one step: the formatted text is written
+  beside it and renamed over it, so a write that fails leaves the
+  script as it was. The script's directory must be writable.
+- White space that is data is not layout: the end of a line that ends
+  inside a string, and every line of a text block or a yaml block
+  scalar, stay as written.
 - A shebang line is left exactly as written, and a formatted file ends
   in one newline. A file of only blank lines becomes that one newline;
   an empty file stays empty.
