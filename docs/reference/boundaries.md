@@ -84,6 +84,19 @@ run 'deploy.weir --help' for usage
 
 `try` still captures it, with this text as the message.
 
+When the type being loaded holds a `Secret` anywhere (with
+subcommands: in the shared flags or the chosen command's own record;
+every command's, until one is chosen), a value in the wrong place may
+be that secret, so no value is shown: a stray argument,
+an unknown command and a value that does not read as its flag's type
+print `<excerpt withheld: the type holds a Secret>` where the value
+would be, and a refusal keeps only its head (`--port: not an int:
+<excerpt withheld: …>`). An unknown flag is shown only when it is
+within two edits of a flag's name, the case a did-you-mean answers;
+otherwise it prints as `'--…'`, or as the flag's name it starts with
+(`'--token***'` for `--token<value>`, the space left out). `Env.load`
+follows the same rule for a variable's value.
+
 Load the arguments first. A top-level statement above the first
 top-level `Args.load` or `Env.load` that writes files, runs a command
 or uses the network would still run on `--help` or a bad argument, so

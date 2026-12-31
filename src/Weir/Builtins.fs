@@ -4268,7 +4268,7 @@ let private readLinesFrom (op: string) (r: string) (off: int64) : string[] * int
             let lines = readAllLines sr
 
             if lines.Length <> ends.Length then
-                failwith $"unreachable: {op} split {lines.Length} line(s) and found {ends.Length} end(s)"
+                unreachable $"{op} split {lines.Length} line(s) and found {ends.Length} end(s)"
 
             lines, ends, next)
 
@@ -6803,7 +6803,7 @@ let private secretMembers: (string * Ty * Value) list =
                         with
                         | ExitRequest _ -> reraise ()
                         | :? System.OperationCanceledException -> reraise ()
-                        | Failure m when m.StartsWith "unreachable:" -> reraise ()
+                        | ex when isInternal ex -> reraise ()
                         | :? Proc.CommandFailure as cf ->
                             raise (Proc.CommandFailure(cf.Code, cf.SignalNote, "<withheld inside Secret.map>"))
                         | ex -> failwith (secretMapWithheld ex.Message)
@@ -7716,15 +7716,27 @@ let private diffValues (expected: Value) (actual: Value) : string list =
             if not (a.Equals b) then
                 line "-" path (formatValue a)
                 line "+" path (formatValue b)
-        | VRecord(_, fa), VRecord(_, fb) ->
+        | VRecord(name, fa), VRecord(_, fb) ->
+            // a request's url is shown as `show` shows it [D:url-redact-show]:
+            // the walk reaches the field as a bare string, past the record
+            // that says what it is
+            let shown (k: string) (v: Value) =
+                match name, k, v with
+                | "HttpRequest", "url", VStr s -> VStr(Http.redactUrl s)
+                | _ -> v
+
             for k, va in fa do
                 match fb |> List.tryFind (fun (kb, _) -> kb = k) with
+                | Some(_, vb) when name = "HttpRequest" && k = "url" ->
+                    if not (va.Equals vb) then
+                        line "-" $"{path}.{k}" (formatValue (shown k va))
+                        line "+" $"{path}.{k}" (formatValue (shown k vb))
                 | Some(_, vb) -> go (depth + 1) $"{path}.{k}" va vb
-                | None -> line "-" $"{path}.{k}" (formatValue va)
+                | None -> line "-" $"{path}.{k}" (formatValue (shown k va))
 
             for k, vb in fb do
                 if not (fa |> List.exists (fun (ka, _) -> ka = k)) then
-                    line "+" $"{path}.{k}" (formatValue vb)
+                    line "+" $"{path}.{k}" (formatValue (shown k vb))
         | VUnion(ca, Some pa), VUnion(cb, Some pb) when ca = cb -> go (depth + 1) path pa pb
         | VTuple xs, VTuple ys when xs.Length = ys.Length ->
             List.iteri2 (fun i x y -> go (depth + 1) $"{path}.{i}" x y) xs ys

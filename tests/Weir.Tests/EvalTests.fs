@@ -7350,6 +7350,22 @@ let tryTests =
 
             Expect.equal (lines "Diff.of (Some 1) None") "- Some 1|+ None" "a case that changed is one difference"
 
+            // a request's url reads as `show` gives it [D:url-redact-show]
+            Expect.equal
+                (lines "Diff.of (Http.get \"http://u:S3CR3T@h.example/a\") (Http.get \"http://u:S3CR3T@h.example/b\")")
+                "- .url: \"http://***@h.example/a\"|+ .url: \"http://***@h.example/b\""
+                "the userinfo is masked on both sides"
+
+            Expect.equal
+                (lines "Diff.of (Http.get \"http://u:one@h.example/a\") (Http.get \"http://u:two@h.example/a\")")
+                "- .url: \"http://***@h.example/a\"|+ .url: \"http://***@h.example/a\""
+                "a credential that changed is a difference, shown masked"
+
+            Expect.equal
+                (lines "Diff.of (Http.get \"http://u:one@h.example/a\") (Http.get \"http://u:one@h.example/a\")")
+                ""
+                "equal requests give no lines"
+
             Expect.equal (lines "Diff.of (1, \"x\") (1, \"y\")") "- .1: \"x\"|+ .1: \"y\"" "a tuple by position"
 
             Expect.equal
@@ -7801,6 +7817,131 @@ let argsSecretEchoTests =
             ]
 
             Expect.equal (runArgs plain [ "-n=8" ]) 0 "a plain field still teaches with its value"
+        }
+        test "Args.load shows no misplaced value under a type that holds a Secret [D:boundary-secret-wide]" {
+            let probe (want: string) = [
+                "type Cli = { token: Secret; port: int }"
+                "match Args.load Cli |> try result with"
+                "| Error m when Str.contains \"hunter\" m -> exit 3"
+                $"| Error m when Str.contains \"{want}\" m -> exit 0"
+                "| Error m -> fail m"
+                "| Ok _ -> exit 4"
+            ]
+
+            let withheld = "<excerpt withheld: the type holds a Secret>"
+
+            Expect.equal
+                (runArgs (probe "'--token***'") [ "--tokenh3-hunter2"; "--port"; "1" ])
+                0
+                "the separator left out"
+
+            Expect.equal
+                (runArgs (probe "'--token***'") [ "--tokenh3-hunter2=="; "--port"; "1" ])
+                0
+                "an = inside the glued value"
+
+            Expect.equal
+                (runArgs (probe $"--port: not an int: {withheld}") [ "--token"; "t"; "--port"; "h3-hunter2" ])
+                0
+                "a value under the wrong flag"
+
+            Expect.equal
+                (runArgs (probe $"unexpected argument {withheld}") [ "--token"; "t"; "--port"; "1"; "h3-hunter2" ])
+                0
+                "a stray value"
+
+            Expect.equal
+                (runArgs (probe "unknown flag '--…'") [ "--h3-hunter2"; "--token"; "t"; "--port"; "1" ])
+                0
+                "a word no flag is near"
+
+            Expect.equal
+                (runArgs (probe "unknown flag '--tokn'. Did you mean '--token'?") [
+                    "--tokn"
+                    "--token"
+                    "t"
+                    "--port"
+                    "1"
+                ])
+                0
+                "a slip of a flag's name still reads"
+
+            let commands = [
+                "type GoArgs = { tok: Secret }"
+                "type Sub = Go of GoArgs | Stop"
+                "type Cli = { verbose: bool; cmd: Sub }"
+                "match Args.load Cli |> try result with"
+                "| Error m when Str.contains \"hunter\" m -> exit 3"
+                $"| Error m when Str.contains \"unknown command {withheld}\" m -> exit 0"
+                "| Error m -> fail m"
+                "| Ok _ -> exit 4"
+            ]
+
+            Expect.equal (runArgs commands [ "h3-hunter2" ]) 0 "a value where the command goes"
+
+            // a command once chosen, only its own record and the shared one count
+            let siblings (want: string) = [
+                "type GoArgs = { tok: Secret }"
+                "type RunArgs = { n: int }"
+                "type Sub = Go of GoArgs | Run of RunArgs"
+                "type Cli = { verbose: bool; cmd: Sub }"
+                "match Args.load Cli |> try result with"
+                "| Error m when Str.contains \"hunter\" m -> exit 3"
+                $"| Error m when Str.contains \"{want}\" m -> exit 0"
+                "| Error m -> fail m"
+                "| Ok _ -> exit 4"
+            ]
+
+            Expect.equal
+                (runArgs (siblings "--n: not an int: 'abc'") [ "run"; "--n"; "abc" ])
+                0
+                "the command with no Secret shows its value"
+
+            Expect.equal
+                (runArgs (siblings $"unexpected argument {withheld}") [ "go"; "--tok"; "t"; "h3-hunter2" ])
+                0
+                "the command that holds one does not"
+
+            let plain (want: string) = [
+                "type Cli = { port: int }"
+                "match Args.load Cli |> try result with"
+                $"| Error m when Str.contains \"{want}\" m -> exit 0"
+                "| Error m -> fail m"
+                "| Ok _ -> exit 4"
+            ]
+
+            Expect.equal
+                (runArgs (plain "--port: not an int: 'abc'") [ "--port"; "abc" ])
+                0
+                "a type with no Secret still shows the value"
+
+            Expect.equal
+                (runArgs (plain "unexpected argument 'stray'") [ "--port"; "1"; "stray" ])
+                0
+                "and the stray argument"
+        }
+        test "Env.load shows no value under a type that holds a Secret [D:boundary-secret-wide]" {
+            let script = [
+                "type Name = Name of string"
+                "    validate s = if Str.contains \"h3\" s then fail $\"refused: {s}\""
+                "type Cfg = { WT_SW_NAME: Name; WT_SW_PORT: int; WT_SW_TOKEN: Secret }"
+                "match Env.load Cfg |> try result with"
+                "| Error m when Str.contains \"hunter\" m -> exit 3"
+                "| Error m when Str.contains \"WT_SW_PORT: not an int: <excerpt withheld: the type holds a Secret>\" m && Str.contains \"WT_SW_NAME: the value is refused by its type\" m -> exit 0"
+                "| Error m -> fail m"
+                "| Ok _ -> exit 4"
+            ]
+
+            let vars = [ "WT_SW_NAME", "h3-hunter2"; "WT_SW_PORT", "h3-hunter3"; "WT_SW_TOKEN", "t" ]
+
+            for n, v in vars do
+                System.Environment.SetEnvironmentVariable(n, v)
+
+            try
+                Expect.equal (runArgs script []) 0 "a value in the wrong variable is not shown"
+            finally
+                for n, _ in vars do
+                    System.Environment.SetEnvironmentVariable(n, null)
         }
     ]
 

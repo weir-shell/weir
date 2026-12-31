@@ -4036,6 +4036,14 @@ let secretTests =
             Expect.stringStarts own "Secret.map: the function raised" own
             Expect.isFalse (own.Contains "S3CRET") own
 
+            // weir's own errors are told by a mark, never by what a message says [D:internal-mark]
+            let posed =
+                errOf "Secret.map (fun t -> fail $\"unreachable: {t}\") (Secret.of \"S3CRET\")"
+
+            Expect.stringStarts posed "Secret.map: the function raised" posed
+            Expect.isFalse (posed.Contains "S3CRET") posed
+            Expect.equal (errOf "fail \"unreachable: said by a script\"") "unreachable: said by a script" "try takes it"
+
             // the kind survives: still an ordinary failure
             try
                 run "Secret.map Str.fromBase64 (Secret.of \"S3CRET!\")" |> ignore
@@ -13307,6 +13315,49 @@ let hunt3r7SafetyTests =
                 "the last @ of the authority"
 
             Expect.equal (Weir.Http.stripUserinfo "https://h/users/@me") "https://h/users/@me" "a path @ is data"
+        }
+        test
+            "a URL spelled with backslashes hides its userinfo as the usual spelling does [D:url-redact] [D:lock-userinfo-client]" {
+            for u, shown in
+                [
+                    @"http:\\user:S3CR3T@intranet/", @"http:\\***@intranet/"
+                    @"http:\/user:S3CR3T@intranet/", @"http:\/***@intranet/"
+                    @"http://us\er:S3CR3T@intranet/", "http://***@intranet/"
+                    "http:///user:S3CR3T@intranet/", "http:///***@intranet/"
+                    "file:///user:S3CR3T@intranet/", "file:///***@intranet/"
+                    "http:/user:S3CR3T@intranet/", "***@intranet/"
+                    "user:/S3CR3T@h:3128", "***@h:3128"
+                ] do
+                Expect.equal (Weir.Http.redactUrl u) shown u
+
+            for u in [ "http://intranet/a/b"; @"http:\\intranet\a"; "https://h.example/x?to=a@b" ] do
+                Expect.equal (Weir.Http.redactUrl u) u u
+
+            for u in
+                [
+                    @"http:\\user:S3CR3T@127.0.0.1:8080/s.json"
+                    @"http:\/user:S3CR3T@127.0.0.1:8080/s.json"
+                    @"http:/\user:S3CR3T@127.0.0.1:8080/s.json"
+                    " http://user:S3CR3T@127.0.0.1:8080/s.json"
+                ] do
+                let stripped = Weir.Http.stripUserinfo u
+                Expect.isFalse (stripped.Contains "S3CR3T") $"{u} -> {stripped}"
+                Expect.stringContains stripped "127.0.0.1:8080/s.json" "the rest of the URL is kept"
+
+                match System.Uri.TryCreate(stripped, System.UriKind.Absolute) with
+                | true, parsed -> Expect.equal parsed.UserInfo "" $"the client reads no userinfo out of {stripped}"
+                | _ -> ()
+
+            Expect.isTrue (Weir.Http.schemed @"http:\\h/x") "a backslash spelling is a URL"
+            Expect.isFalse (Weir.Http.schemed "host/org/repo//file@v1") "a shorthand is not"
+        }
+        test "redactUrl reads a URL of many @ in one pass [D:url-redact-linear]" {
+            let plain = "http://h.example/" + String.replicate 300000 "@"
+            let ported = "http://h.example:80/" + String.replicate 300000 "@x"
+            let sw = System.Diagnostics.Stopwatch.StartNew()
+            Expect.equal (Weir.Http.redactUrl plain) plain "no host follows any @"
+            Expect.equal (Weir.Http.redactUrl ported) "http://***@x" "in doubt, the span runs through the last @"
+            Expect.isLessThan sw.Elapsed.TotalSeconds 5.0 "a long URL costs its length"
         }
         test "schema types drops a \"\" property key with a note, as #infer does [D:infer-wire-escape]" {
             let t =

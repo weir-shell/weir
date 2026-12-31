@@ -6,7 +6,15 @@ open Weir.Argv
 open Weir.Check
 open System.Xml.Linq
 
-let unreachable (why: string) : 'a = failwith $"unreachable: {why}"
+/// an error of weir's own making [D:internal-mark]: it is marked on the
+/// exception, never told by its text — a script's `fail` can say anything,
+/// and a guard that lets weir's own errors through must not let those
+let unreachable (why: string) : 'a =
+    let e = Failure $"unreachable: {why}"
+    e.Data["weir.internal"] <- true
+    raise e
+
+let isInternal (ex: exn) : bool = ex.Data.Contains "weir.internal"
 
 /// what an int argument means to the builtin narrowing it: a position
 /// (an index, a start) or an amount (a count, a size, a width)
@@ -1000,7 +1008,7 @@ let recTryGet (name: string) (fields: (string * Value) list) : Value option =
 let recGet (name: string) (fields: (string * Value) list) : Value =
     match recTryGet name fields with
     | Some v -> v
-    | None -> failwith $"unreachable: record field '{name}' missing"
+    | None -> unreachable $"record field '{name}' missing"
 
 let recSet (name: string) (value: Value) (fields: (string * Value) list) : (string * Value) list =
     fields |> List.map (fun (k, v) -> if k = name then (k, value) else (k, v))
@@ -3785,7 +3793,7 @@ let runCreate (id: string) (payload: Value) : Result<Value, string> =
         with
         | ExitRequest _ -> reraise ()
         | :? System.OperationCanceledException -> reraise ()
-        | Failure m when m.StartsWith "unreachable:" -> reraise ()
+        | ex when isInternal ex -> reraise ()
         | ex -> Error ex.Message
     | _ -> unreachable $"validated type {id} is used before its declaration ran"
 
@@ -6395,6 +6403,7 @@ let private wrapOpt (ty: Ty) (v: Value) : Value =
 /// An `Option<T>` field validates inside Some; None is the absent field,
 /// never an absent payload (the checker refuses an optional payload).
 let private validateFlat
+    (secret: bool)
     (report: string -> string -> unit)
     (label: string -> string)
     (def: RecordDef)
@@ -6406,6 +6415,11 @@ let private validateFlat
         |> List.fold (fun acc id -> acc |> Result.bind (runCreate id)) (Ok v)
         |> function
             | Ok built -> built
+            // a validator's message may quote what it was given
+            // [D:boundary-secret-wide]
+            | Error _ when secret ->
+                report f $"{label f}: the value is refused by its type, {secretExcerpt}"
+                VUnit
             | Error msg ->
                 report f $"{label f}: {msg}"
                 VUnit
@@ -6593,25 +6607,70 @@ let private scopeDef (sharedDef: RecordDef) (payloadDef: RecordDef option) : Rec
 // a token with no leading dash is a value, never a flag or a command
 let private argvIsValue (t: string) : bool = not (t.StartsWith "-")
 
+// a Secret anywhere in the record a boundary fills [D:boundary-secret-wide]
+let private fieldsHoldSecret (def: RecordDef) : bool =
+    def.Fields
+    |> List.exists (fun (_, ty) ->
+        match ty with
+        | TSecret
+        | TNamed("Option", [ TSecret ])
+        | TSeq TSecret -> true
+        | _ -> false)
+
+// is the Args.load under way filling a type that holds a Secret
+// [D:boundary-secret-wide]: an argument given in the wrong place may be
+// the secret, so no value-shaped token of that command line is shown.
+// Set for the one parse, on the thread that runs it
+let private argvSecret = new System.Threading.ThreadLocal<bool>()
+
+// a value-shaped token, as a message names it
+let private argvValueShown (raw: string) : string =
+    if argvSecret.Value then
+        secretExcerpt
+    else
+        $"'{quoteData raw}'"
+
 // one rule for every unknown flag-shaped spelling (`--x`, `--x=v`, `-x`,
 // `-xv`, `-long`, `-42`): the value-shaped token after it is taken off
 // the line and reported, never echoed [D:args-unknown-flag-no-echo] —
 // any of them may be a misspelled Secret. `--` is no flag.
 let private argvIsFlagShaped (t: string) : bool = t.StartsWith "-" && t <> "--"
 
+// a known flag's name with more glued on (`--token<value>`, the space or
+// the `=` left out): what follows the name may be the value
+let private argvGluedOn (known: string list) (word: string) : string option =
+    known
+    |> List.filter (fun k -> word.StartsWith k && word.Length > k.Length)
+    |> List.sortByDescending String.length
+    |> List.tryHead
+
+// how an unknown `--word` is named under a type that holds a Secret
+// [D:boundary-secret-wide]: within two edits of a flag's name it is a
+// slip of the hand and shown; past that only the flag's name it starts
+// with is — the rest may be the value
+let private argvLongShown (known: string list) (word: string) : string =
+    if not argvSecret.Value || didYouMean word known <> "" then
+        word
+    else
+        match argvGluedOn known word with
+        | Some k -> k + "…"
+        | None -> "--…"
+
 // how a follow-on message names an unknown flag: never its attached text
-let private argvFlagShown (t: string) : string =
+let private argvFlagShown (known: string list) (t: string) : string =
     if t.StartsWith "--" then
         match t.IndexOf '=' with
-        | i when i > 2 -> t.Substring(0, i) + "=…"
-        | _ -> t
+        | i when i > 2 ->
+            let shown = argvLongShown known (t.Substring(0, i))
+            if shown.EndsWith "…" then shown else shown + "=…"
+        | _ -> argvLongShown known t
     elif t.Length > 2 then
         t.Substring(0, 2) + "…"
     else
         t
 
-let private argvAfterUnknown (t: string) : string =
-    $"unexpected argument after '{quoteData (argvFlagShown t)}'"
+let private argvAfterUnknown (known: string list) (t: string) : string =
+    $"unexpected argument after '{quoteData (argvFlagShown known t)}'"
 
 // pass 1 of the shared-flags scan: shared flags float, and the first
 // non-flag token anchors as the case selector. An unknown flag takes
@@ -7035,6 +7094,27 @@ let private boundaryScalar (ty: Ty) (raw: string) : Result<Value, string> =
 
     wrapped |> Result.map (wrapOpt ty)
 
+// the conversion at a boundary whose type holds a Secret
+// [D:boundary-secret-wide]: the failure names the type the value did
+// not read as, and never the value
+let private boundaryScalarIn (secret: bool) (ty: Ty) (raw: string) : Result<Value, string> =
+    boundaryScalar ty raw
+    |> Result.mapError (fun e ->
+        if secret then
+            // the refusal keeps its head (`not a <type>`); the value, and a
+            // tail that may quote part of it, give way to the note
+            match e.IndexOf ": '" with
+            | -1 ->
+                let inner =
+                    match ty with
+                    | TNamed("Option", [ t ]) -> t
+                    | t -> t
+
+                $"the value does not read as {formatTy inner}, {secretExcerpt}"
+            | i -> $"{e.Substring(0, i)}: {secretExcerpt}"
+        else
+            e)
+
 regexGroupReader.Value <-
     fun r raw ->
         let scalar =
@@ -7049,7 +7129,7 @@ regexGroupReader.Value <-
             with
             | ExitRequest _ -> reraise ()
             | :? System.OperationCanceledException -> reraise ()
-            | Failure m when m.StartsWith "unreachable:" -> reraise ()
+            | ex when isInternal ex -> reraise ()
             | ex -> Error ex.Message
         | res, _ -> res
 
@@ -7061,7 +7141,7 @@ let private argvParseValue
     (flagTok: string)
     (raw: string)
     =
-    match boundaryScalar ty raw with
+    match boundaryScalarIn argvSecret.Value ty raw with
     | Ok v -> values[f] <- v
     | Error e -> problems.AddFor(f, $"{flagTok}: {e}")
 
@@ -7072,6 +7152,24 @@ let private argvParseValue
 // a Secret field's shows as ***, an unknown flag's not at all (it may be
 // a misspelled Secret).
 let private unknownFlagMessage (t: string) (known: string list) (tyOf: string -> Ty option) : string =
+    let secretFlag (k: string) =
+        match tyOf k with
+        | Some TSecret
+        | Some(TNamed("Option", [ TSecret ])) -> true
+        | _ -> false
+
+    // a word within two edits of a flag's name is a slip, shown with the
+    // name it meant; a longer tail on a flag's name may be its value, a
+    // Secret's among them [D:args-secret-echo] [D:boundary-secret-wide]
+    let unknownWord (word: string) (tail: string) =
+        match didYouMean word known, argvGluedOn known word with
+        | hint, _ when hint <> "" -> $"unknown flag '{quoteData word}{tail}'{hint}"
+        | _, Some k when secretFlag k ->
+            $"unknown flag '{quoteData k}***' — a flag's value is the next argument: write '{quoteData k} <value>'"
+        | _, Some k when argvSecret.Value -> $"unknown flag '{quoteData k}…'. Did you mean '{quoteData k}'?"
+        | _, None when argvSecret.Value -> "unknown flag '--…'"
+        | _ -> $"unknown flag '{quoteData word}{tail}'"
+
     match t.IndexOf '=' with
     // the end-of-options marker is no misspelled flag [D:args-unknown-flag-no-echo]
     | _ when t = "--" ->
@@ -7080,15 +7178,17 @@ let private unknownFlagMessage (t: string) (known: string list) (tyOf: string ->
         let name, value = t.Substring(0, i), t.Substring(i + 1)
 
         match tyOf name with
+        | Some TBool when argvSecret.Value ->
+            $"unknown flag '{quoteData name}=…' — '{name}' is a presence flag and takes no value"
         | Some TBool -> $"unknown flag '{quoteData t}' — '{name}' is a presence flag and takes no value"
         | Some TSecret
         | Some(TNamed("Option", [ TSecret ])) ->
             $"unknown flag '{quoteData name}=***' — a flag's value is the next argument: write '{quoteData name} <value>'"
+        | _ when argvSecret.Value ->
+            $"unknown flag '{quoteData name}=…' — a flag's value is the next argument: write '{quoteData name} <value>'"
         | _ -> $"unknown flag '{quoteData t}' — a flag's value is the next argument: write '{name} {quoteData value}'"
-    | i when i > 2 ->
-        let name = t.Substring(0, i)
-        $"unknown flag '{quoteData name}=…'{didYouMean name known}"
-    | _ -> $"unknown flag '{quoteData t}'{didYouMean t known}"
+    | i when i > 2 -> unknownWord (t.Substring(0, i)) "=…"
+    | _ -> unknownWord t ""
 
 // a single-dash token with something attached (`-t=x`, `-tx`): the
 // short flag's value is the next argument. Echoed only when every
@@ -7114,7 +7214,7 @@ let private attachedShortMessage (t: string) (shorts: Map<string, ShortOwner>) (
         )
         |> fst
         ->
-        $"unexpected argument '{quoteData t}'"
+        $"unexpected argument {argvValueShown t}"
     | Some(ShortOf flag) when isSecret (tyOf flag) ->
         $"unknown flag '{quoteData short}***' — a flag's value is the next argument: write '{quoteData short} <value>'"
     // a bundle that did not hold [D:args-attached]: the letter that broke it
@@ -7141,7 +7241,12 @@ let private attachedShortMessage (t: string) (shorts: Map<string, ShortOwner>) (
                 | Some(ShortOf f) -> isSecret (tyOf f)
                 | _ -> false)
 
-        let shown = if secretIn then quoteData short + "…" else quoteData t
+        let shown =
+            if secretIn || argvSecret.Value then
+                quoteData short + "…"
+            else
+                quoteData t
+
         $"unknown flag '{shown}' — {broke}"
     // every letter a flag: a bundle with its value flag first [D:args-attached]
     | Some(ShortOf flag) when
@@ -7153,6 +7258,8 @@ let private attachedShortMessage (t: string) (shorts: Map<string, ShortOwner>) (
                | _ -> false)
         ->
         $"unknown flag '{quoteData t}' — '{quoteData short}' ({flag}) takes a value, so it goes last"
+    | Some(ShortOf _) when argvSecret.Value ->
+        $"unknown flag '{quoteData short}…' — a flag's value is the next argument: write '{quoteData short} <value>'"
     | Some(ShortOf _) ->
         $"unknown flag '{quoteData t}' — a flag's value is the next argument: write '{quoteData short} {quoteData value}'"
     | Some(AmbiguousShort _)
@@ -7247,6 +7354,7 @@ let private argvFields
     : (string * Value) list =
     argvFill problems def values
     |> validateFlat
+        argvSecret.Value
         (fun f m -> problems.AddFor(f, m))
         (fun f ->
             if Argv.positionalOf def |> Option.exists (fun (p, _) -> p = f) then
@@ -7286,22 +7394,23 @@ type private ArgvOperand
 
     member _.Take(raw: string) : unit =
         match slot with
-        | None -> problems.Add $"unexpected argument '{quoteData raw}'"
+        | None -> problems.Add $"unexpected argument {argvValueShown raw}"
         | Some(f, TSeq elem) ->
-            match boundaryScalar elem raw with
+            match boundaryScalarIn argvSecret.Value elem raw with
             | Ok v -> many.Add v
             | Error e -> problems.AddFor(f, $"{Argv.operandName f}: {e}")
         | Some(f, ty) ->
             match first with
             // a Secret operand is never echoed [D:args-unknown-flag-no-echo]
-            | Some _ when secret -> problems.Add $"unexpected argument — {Argv.operandName f} takes one value"
+            | Some _ when secret || argvSecret.Value ->
+                problems.Add $"unexpected argument — {Argv.operandName f} takes one value"
             | Some taken ->
                 problems.Add
                     $"unexpected argument '{quoteData raw}' — {Argv.operandName f} is already '{quoteData taken}'"
             | None ->
                 first <- Some raw
 
-                match boundaryScalar ty raw with
+                match boundaryScalarIn argvSecret.Value ty raw with
                 | Ok v -> values[f] <- v
                 | Error e -> problems.AddFor(f, $"{Argv.operandName f}: {e}")
 
@@ -7324,6 +7433,7 @@ type private ArgvOperand
 
 let private argvUnknownCommand (problems: ArgvProblems) (tok: string) (words: string list) : unit =
     match didYouMean tok words with
+    | _ when argvSecret.Value -> problems.AddCommands $"unknown command {secretExcerpt} — one of:"
     | "" -> problems.AddCommands $"unknown command '{quoteData tok}' — one of:"
     | hint -> problems.Add $"unknown command '{quoteData tok}'{hint}"
 
@@ -7372,13 +7482,13 @@ let private argvParseRecord (helpScope: string) (def: RecordDef) (tokens: string
                 problems.Add $"""'{quoteData t}' is ambiguous: {String.concat ", " candidates}"""
                 unknownValue t rest
             | None when operand.Declared && argvIsNumber t ->
-                operand.Withheld $"unexpected argument '{quoteData t}'{dashHint}"
+                operand.Withheld $"unexpected argument {argvValueShown t}{dashHint}"
                 go rest
             | None ->
                 problems.Add $"unknown flag '{quoteData t}'{dashHint}"
                 unknownValue t rest
         | t :: rest when operand.Declared && argvIsNumber t ->
-            operand.Withheld $"unexpected argument '{quoteData t}'{dashHint}"
+            operand.Withheld $"unexpected argument {argvValueShown t}{dashHint}"
             go rest
         | t :: rest when t.StartsWith "-" && t.Length > 2 ->
             problems.Add(attachedShortMessage t shortIndex tyOf + dashHint)
@@ -7392,7 +7502,7 @@ let private argvParseRecord (helpScope: string) (def: RecordDef) (tokens: string
     and unknownValue t rest =
         match rest with
         | v :: rest' when argvIsFlagShaped t && argvIsValue v ->
-            operand.Withheld(argvAfterUnknown t)
+            operand.Withheld(argvAfterUnknown (flagged |> List.map fst) t)
             go rest'
         | _ -> go rest
 
@@ -7451,6 +7561,12 @@ let private argvLoadShared
     let payloadDef =
         selected
         |> Option.bind (fun (c, p) -> if p.IsSome then Map.tryFind c payloads else None)
+
+    // a command once chosen, the load fills the shared record and that
+    // command's own: a Secret in another command's is no reason to
+    // withhold [D:boundary-secret-wide]
+    if selected.IsSome then
+        argvSecret.Value <- fieldsHoldSecret outer || (payloadDef |> Option.exists fieldsHoldSecret)
 
     let payloadLong =
         payloadDef
@@ -7532,7 +7648,7 @@ let private argvLoadShared
                     operand.Take t
                     Choice3Of3()
                 else
-                    problems.Add $"unexpected argument '{quoteData t}'"
+                    problems.Add $"unexpected argument {argvValueShown t}"
                     Choice3Of3()
 
             match resolved with
@@ -7578,9 +7694,9 @@ let private argvLoadShared
                     match rest with
                     | v :: rest' when i + 1 <> caseIdx && argvIsFlagShaped t && argvIsValue v ->
                         if i > caseIdx then
-                            operand.Withheld(argvAfterUnknown t)
+                            operand.Withheld(argvAfterUnknown cands t)
                         else
-                            problems.Add(argvAfterUnknown t)
+                            problems.Add(argvAfterUnknown cands t)
 
                         go (i + 2) rest'
                     | _ -> go (i + 1) rest
@@ -7626,7 +7742,7 @@ let private argvLoadShared
 
 // the argv boundary over a given argv [D:typed-argv] (Args.load reads
 // Session.ScriptArgs through it)
-let argvLoadWith (target: ArgsTarget) (argv: string list) : Value =
+let rec argvLoadWith (target: ArgsTarget) (argv: string list) : Value =
     // after `--` a `--help` is operand text [D:args-positional]
     let flagged = argv |> List.takeWhile (fun t -> t <> "--")
 
@@ -7635,6 +7751,20 @@ let argvLoadWith (target: ArgsTarget) (argv: string list) : Value =
         printfn "%s" (argvUsage target argv |> sanitizeIfTty System.Console.IsOutputRedirected)
         raise (ExitRequest 0)
 
+    let defs =
+        match target with
+        | ArgsRecord def -> [ def ]
+        | ArgsShared(outer, _, _, payloads) -> outer :: (payloads |> Map.toList |> List.map snd)
+        | ArgsUnion(_, payloads) -> payloads |> Map.toList |> List.map snd
+
+    argvSecret.Value <- defs |> List.exists fieldsHoldSecret
+
+    try
+        argvLoadIn target argv
+    finally
+        argvSecret.Value <- false
+
+and private argvLoadIn (target: ArgsTarget) (argv: string list) : Value =
     match target with
     | ArgsRecord def -> argvParseRecord "" def argv
     | ArgsShared(outer, uf, udef, payloads) -> argvLoadShared outer uf udef payloads argv
@@ -7652,7 +7782,9 @@ let argvLoadWith (target: ArgsTarget) (argv: string list) : Value =
         // a flag where the command goes is never echoed whole, nor the
         // token after it [D:args-unknown-flag-no-echo]
         | tok :: _ when argvIsFlagShaped tok ->
-            problems.AddCommands $"unexpected flag '{quoteData (argvFlagShown tok)}' — the command comes first, one of:"
+            problems.AddCommands
+                $"unexpected flag '{quoteData (argvFlagShown [] tok)}' — the command comes first, one of:"
+
             fail ""
         | tok :: rest ->
             match table |> List.tryFind (fun (w, _) -> w = tok) with
@@ -7660,19 +7792,26 @@ let argvLoadWith (target: ArgsTarget) (argv: string list) : Value =
                 match rest with
                 | [] -> VUnion(c, None)
                 | extra ->
+                    // the chosen command holds nothing, a Secret included
+                    // [D:boundary-secret-wide]
+                    argvSecret.Value <- false
+
                     // the no-echo rule holds here too [D:args-unknown-flag-no-echo]
                     let rec strays (ts: string list) =
                         match ts with
                         | [] -> ()
                         | t :: rest ->
-                            let shown = if argvIsFlagShaped t then argvFlagShown t else t
+                            let shown =
+                                if argvIsFlagShaped t then
+                                    $"'{quoteData (argvFlagShown [] t)}'"
+                                else
+                                    argvValueShown t
 
-                            problems.Add
-                                $"unexpected argument '{quoteData shown}' — '{quoteData tok}' takes nothing after it"
+                            problems.Add $"unexpected argument {shown} — '{quoteData tok}' takes nothing after it"
 
                             match rest with
                             | v :: rest' when argvIsFlagShaped t && argvIsValue v ->
-                                problems.Add(argvAfterUnknown t)
+                                problems.Add(argvAfterUnknown [] t)
                                 strays rest'
                             | _ -> strays rest
 
@@ -7680,6 +7819,9 @@ let argvLoadWith (target: ArgsTarget) (argv: string list) : Value =
 
                     fail (tok + " ")
             | Some(_, (c, Some _)) ->
+                // the chosen command's record alone is being filled
+                // [D:boundary-secret-wide]
+                argvSecret.Value <- fieldsHoldSecret (Map.find c payloads)
                 let payload = argvParseRecord (tok + " ") (Map.find c payloads) rest
                 VUnion(c, Some payload)
             | None ->
@@ -8494,7 +8636,7 @@ let inline private armTry
     with
     | ExitRequest _ -> reraise ()
     | :? System.OperationCanceledException -> reraise ()
-    | Failure m when m.StartsWith "unreachable:" -> reraise ()
+    | ex when isInternal ex -> reraise ()
     | ex ->
         match mode with
         | TryOption -> VUnion("None", None)
@@ -8935,7 +9077,7 @@ and private evalNode (env: Scope) (te: TypedExpr) : Value =
     | TEBool b -> VBool b
     | TEUnit -> VUnit
     // recovery is tooling-only [D:block-recovery]: no hole reaches eval
-    | TEHole _ -> failwith "unreachable: a recovered tree is never evaluated"
+    | TEHole _ -> unreachable "a recovered tree is never evaluated"
     | TEVar name ->
         let found = lookupOrNull name env
 
@@ -9246,6 +9388,9 @@ and private evalNode (env: Scope) (te: TypedExpr) : Value =
     | TEEnvLoad(def, enums) ->
         // snapshot at force time; collect every problem, raise once
         let problems = ResizeArray<string>()
+        // a variable holding the wrong thing may hold the secret
+        // [D:boundary-secret-wide]
+        let secret = fieldsHoldSecret def
 
         let fields =
             def.Fields
@@ -9281,7 +9426,7 @@ and private evalNode (env: Scope) (te: TypedExpr) : Value =
                     // env is the secret channel [D:secret]: a Secret wraps there
                     | (TStr | TInt | TBool | TDur | TInstant | TSize | TFloat | TSecret), v
                     | TNamed("Option", [ (TStr | TInt | TBool | TDur | TInstant | TSize | TFloat | TSecret) ]), v ->
-                        match boundaryScalar ty v with
+                        match boundaryScalarIn secret ty v with
                         | Ok value -> value
                         | Error e ->
                             problems.Add $"{name}: {e}"
@@ -9296,6 +9441,10 @@ and private evalNode (env: Scope) (te: TypedExpr) : Value =
 
                         match enumScalar un cases v with
                         | Ok case -> wrapOpt ty case
+                        | Error _ when secret ->
+                            let listed = String.concat ", " cases
+                            problems.Add $"{name}: not a {un}: {secretExcerpt} — expected one of: {listed}"
+                            VUnit
                         | Error e ->
                             problems.Add $"{name}: {e}"
                             VUnit
@@ -9304,7 +9453,7 @@ and private evalNode (env: Scope) (te: TypedExpr) : Value =
                 field, value) // the RECORD field keeps its weir name
             // validated fields run `create`, naming the variable
             // [D:validated-types]
-            |> validateFlat (fun _ m -> problems.Add m) (Types.wireName def) def
+            |> validateFlat secret (fun _ m -> problems.Add m) (Types.wireName def) def
 
         if problems.Count > 0 then
             failwith ($"Env.load {def.Name}: " + String.concat "; " problems)

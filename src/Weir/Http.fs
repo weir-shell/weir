@@ -156,10 +156,29 @@ let private fmtMs (ms: int64) : string =
 let private hostPortRx =
     Text.RegularExpressions.Regex(@"^(\[[^\]@]*\]|[^:@\[\]\s]*)(:\d*)?$")
 
+// a scheme and what the client takes as its `//`: any run of `/` and `\`
+// (`http:\\host` and `http:/host` reach the same host as `http://host`)
+let private schemeSlashes =
+    Text.RegularExpressions.Regex(@"^[A-Za-z][A-Za-z0-9+.\-]*:[/\\]+")
+
+/// is this text written as a URL — a scheme and its slashes, in any
+/// spelling the client takes
+let schemed (s: string) : bool = schemeSlashes.IsMatch s
+
+// how many of them follow the scheme: 0 when the text has no scheme
+let private slashesAfterScheme (s: string) : int =
+    let m = schemeSlashes.Match s
+    if m.Success then m.Length - s.IndexOf ':' - 1 else 0
+
+// one `/` after a colon is as much `user:/pass@host` as a scheme, so the
+// authority is taken to start there only after two
 let private authorityStart (s: string) : int =
-    match s.IndexOf "://" with
-    | -1 -> if s.StartsWith "//" then 2 else 0
-    | i -> i + 3
+    if slashesAfterScheme s >= 2 then
+        (schemeSlashes.Match s).Length
+    elif s.StartsWith "//" then
+        2
+    else
+        0
 
 /// redact a URL's userinfo for a diagnostic [D:url-redact]: a credential
 /// in `scheme://user:pass@host/...` would otherwise print verbatim
@@ -167,15 +186,18 @@ let private authorityStart (s: string) : int =
 /// keeping scheme and everything from the host on — a credential-free
 /// URL is returned unchanged, so the target is still named in full.
 /// Purely textual, so it works on a URL `Uri` could not parse (exactly
-/// the transport fallback's case). The authority starts after `://`, a
-/// leading `//`, or at the start of a scheme-less `user:pass@host`. A
+/// the transport fallback's case). The authority starts after a scheme
+/// and its two or more `/` or `\`, a leading `//`, or at the start of a
+/// scheme-less `user:pass@host`. A
 /// password may hold a raw `/ ? # @`, so the span runs through the LAST
 /// `@` of the authority (which ends at the first `/ ? # \`), and further
 /// when in doubt: through a later `@` when the authority before the first
-/// delimiter is not a `host` or carries an explicit port (a raw `/` cut a
-/// password — `user:2024/pw` reads as `host:port`), or when that `@` is
-/// followed by a dotted, ported, bracketed or localhost host.
-/// An `@` in a path or query otherwise stays.
+/// delimiter is not a `host`, carries an explicit port (a raw `/` cut a
+/// password — `user:2024/pw` reads as `host:port`) or ended at a `\`, or
+/// when that `@` is followed by a dotted, ported, bracketed or localhost
+/// host. An `@` in a path or query otherwise stays.
+/// One pass from the end, and a candidate host is looked at only up to a
+/// host's length, so a URL of many `@` costs its own length [D:url-redact-linear]
 let private userinfoSpan (url: string) : (int * int) option =
     let authStart = authorityStart url
 
@@ -201,33 +223,57 @@ let private userinfoSpan (url: string) : (int * int) option =
             || h.Equals("localhost", StringComparison.OrdinalIgnoreCase))
 
     let authority = hostPortRx.Match(url.Substring(authStart, authEnd - authStart))
-    let authorityCut = not authority.Success
+
+    // a `\` where the authority ends, or a scheme with one slash, is no
+    // ordinary URL: what follows may still be the password
+    let authorityCut =
+        not authority.Success
+        || (authEnd < url.Length && url[authEnd] = '\\')
+        || slashesAfterScheme url = 1
 
     // `host:port` is also how `user:<digits>` reads once a raw delimiter
     // cut the password, so an explicit port is ambiguous too
     let authorityPorted = authority.Success && authority.Groups[2].Length > 1
+    let doubt = authorityCut || authorityPorted
 
-    let rec pick (from: int) =
-        match if from < authStart then -1 else url.LastIndexOf('@', from) with
-        | at when at < authStart -> None
-        | at when at < authEnd -> Some at
-        | at ->
-            let host = url.Substring(at + 1, delimFrom (at + 1) - at - 1)
+    // the longest text that can be a host name
+    let hostMax = 253
+    let mutable nextDelim = url.Length
+    let mutable nextAt = url.Length
+    let mutable found = -1
+    let mutable i = url.Length - 1
 
-            if
-                ((authorityCut || authorityPorted)
-                 && host.Length > 0
-                 && not (host |> Seq.exists Char.IsWhiteSpace))
-                || hostish host
-            then
-                Some at
-            else
-                pick (at - 1)
+    while found < 0 && i >= authStart do
+        let c = url[i]
 
-    if url.Length = 0 then
-        None
-    else
-        pick (url.Length - 1) |> Option.map (fun at -> authStart, at)
+        if isDelim c then
+            nextDelim <- i
+        elif c = '@' then
+            let len = nextDelim - i - 1
+
+            let blank () =
+                let mutable j = i + 1
+                let stop = min nextDelim (i + 1 + hostMax)
+                let mutable hit = false
+
+                while not hit && j < stop do
+                    hit <- Char.IsWhiteSpace url[j]
+                    j <- j + 1
+
+                hit
+
+            if i < authEnd then
+                found <- i
+            elif doubt && len > 0 && not (blank ()) then
+                found <- i
+            elif len <= hostMax && nextAt >= nextDelim && hostish (url.Substring(i + 1, len)) then
+                found <- i
+
+            nextAt <- i
+
+        i <- i - 1
+
+    if found < 0 then None else Some(authStart, found)
 
 let redactUrl (url: string) : string =
     match userinfoSpan url with
@@ -236,22 +282,33 @@ let redactUrl (url: string) : string =
 
 /// a URL with its userinfo dropped, for what weir writes to a committed
 /// file [D:lock-no-userinfo]; a credential-free URL is returned
-/// unchanged. The client's own parse: the authority ends at the first
-/// `/ ? #`, its userinfo at the last `@` before that
+/// unchanged. The client's own parse: the authority starts after the
+/// scheme's run of `/` and `\`, ends at the first `/ ? # \`, and its
+/// userinfo ends at the last `@` before that. The client has the last
+/// word [D:lock-userinfo-client]: a spelling it still reads a userinfo
+/// out of is rebuilt from its parse
 let stripUserinfo (url: string) : string =
-    match url.IndexOf "://" with
-    | -1 -> url
-    | schemeEnd ->
-        let authStart = schemeEnd + 3
+    let textual =
+        let m = schemeSlashes.Match url
 
-        let authEnd =
-            match url.IndexOfAny([| '/'; '?'; '#' |], authStart) with
-            | -1 -> url.Length
-            | i -> i
+        if not m.Success then
+            url
+        else
+            let authStart = m.Length
 
-        match url.LastIndexOf('@', authEnd - 1, authEnd - authStart) with
-        | -1 -> url
-        | at -> url.Substring(0, authStart) + url.Substring(at + 1)
+            let authEnd =
+                match url.IndexOfAny([| '/'; '?'; '#'; '\\' |], authStart) with
+                | -1 -> url.Length
+                | i -> i
+
+            match url.LastIndexOf('@', authEnd - 1, authEnd - authStart) with
+            | -1 -> url
+            | at -> url.Substring(0, authStart) + url.Substring(at + 1)
+
+    match Uri.TryCreate(textual, UriKind.Absolute) with
+    | true, u when u.UserInfo <> "" ->
+        u.GetComponents(UriComponents.AbsoluteUri &&& ~~~UriComponents.UserInfo, UriFormat.UriEscaped)
+    | _ -> textual
 
 /// a proxy variable's value with its userinfo masked [D:proxy-env-malformed]:
 /// the runtime takes the userinfo through the value's last `@`, wherever

@@ -8928,6 +8928,29 @@ want=$(printf '%s\n' \
     "  -t, --token <secret>        required" \
     "run 'sec.weir --help' for usage")
 [ "$got" = "$want" ] || fail "unknown-flag value withheld: $got"
+# under a type that holds a Secret no misplaced value is shown, whichever
+# place it took [D:boundary-secret-wide]
+got=$($BIN "$odir/sec.weir" --tokene2e-hunter6 --port e2e-hunter7 e2e-hunter8 2>&1) && rc=0 || rc=$?
+[ "$rc" -eq 2 ] || fail "boundary-secret-wide: a usage error exits 2 (got $rc)"
+echo "$got" | grep -qF "hunter" && fail "boundary-secret-wide: a misplaced value must never be echoed: $got"
+want=$(printf '%s\n' \
+    "sec.weir: unknown flag '--token***' — a flag's value is the next argument: write '--token <value>'" \
+    "sec.weir: --port: not an int: <excerpt withheld: the type holds a Secret>" \
+    "sec.weir: unexpected argument <excerpt withheld: the type holds a Secret>" \
+    "sec.weir: missing required flag '--token'" \
+    "  -t, --token <secret>        required" \
+    "  -p, --port <int>            required" \
+    "run 'sec.weir --help' for usage")
+[ "$got" = "$want" ] || fail "boundary-secret-wide: the usage error: $got"
+cat > "$odir/envsec.weir" <<'WEOF'
+type Cfg = { E2E_TOKEN: Secret; E2E_PORT: int }
+let cfg = Env.load Cfg
+print (show cfg)
+WEOF
+got=$(E2E_TOKEN=t E2E_PORT=e2e-hunter9 $BIN "$odir/envsec.weir" 2>&1) && fail "boundary-secret-wide: a bad variable must refuse: $got" || true
+echo "$got" | grep -qF "hunter" && fail "boundary-secret-wide: a variable's value must never be echoed: $got"
+echo "$got" | grep -qF "E2E_PORT: not an int: <excerpt withheld: the type holds a Secret>" || fail "boundary-secret-wide: the refusal keeps its head: $got"
+echo "e2e ok: Args.load and Env.load show no misplaced value under a type that holds a Secret [D:boundary-secret-wide]"
 echo "e2e ok: the value after an unknown flag is reported, never echoed"
 # every unknown-flag spelling withholds the token after it, and a bare
 # subcommand's trailing flag does too [D:args-unknown-flag-no-echo]
@@ -11917,7 +11940,14 @@ out=$( cd "$ctdir/ui" && $BIN schema add "http://bob:S3cr3t@127.0.0.1:$ctport/co
 echo "$out" | grep -qF "credentials are not written" || fail "lock-no-userinfo: add must say the credentials were dropped: $out"
 grep -qF "\"http://127.0.0.1:$ctport/configmap-v1.json\"" "$ctdir/ui/.weir/lock.json" || fail "lock-no-userinfo: the lock must name the URL sans userinfo: $(cat "$ctdir/ui/.weir/lock.json")"
 grep -qE "bob|S3cr3t" "$ctdir/ui/.weir/lock.json" && fail "lock-no-userinfo: the credentials LEAKED into the lock: $(cat "$ctdir/ui/.weir/lock.json")" || true
-echo "e2e ok: schema add keeps a URL's userinfo out of .weir/lock.json"
+# a backslash spelling of the same URL is the same URL to the client
+# [D:lock-userinfo-client]
+mkdir -p "$ctdir/uib" && ( cd "$ctdir/uib" && git init -q . )
+out=$( cd "$ctdir/uib" && $BIN schema add 'http:\\bob:S3cr3t@127.0.0.1:'"$ctport/configmap-v1.json" --as uib 2>&1 ) || fail "lock-userinfo-client: schema add of a backslash URL must succeed: $out"
+echo "$out" | grep -qF "credentials are not written" || fail "lock-userinfo-client: add must say the credentials were dropped: $out"
+echo "$out" | grep -qE "bob|S3cr3t" && fail "lock-userinfo-client: add printed the credentials: $out" || true
+grep -qE "bob|S3cr3t" "$ctdir/uib/.weir/lock.json" && fail "lock-userinfo-client: the credentials LEAKED into the lock: $(cat "$ctdir/uib/.weir/lock.json")" || true
+echo "e2e ok: schema add keeps a URL's userinfo out of .weir/lock.json, a backslash spelling included"
 
 # F1: a hostile lock (an entry pointing outside .weir/) refuses per entry
 # with a located diagnostic, restores the benign sibling, and writes
