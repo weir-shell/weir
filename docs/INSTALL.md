@@ -199,6 +199,39 @@ From `0.1.0` on, three rules hold:
 removed, under these rules. `1.0` will come when the language stops
 changing under its users, not on a set date.
 
+### What counts as breaking
+
+A change is breaking when a script that checked and ran on the release
+before it now:
+
+- fails `weir check`, or
+- computes a different value, sends a different request, writes
+  different data or exits with a different code.
+
+These are not breaking, and can land in a patch release:
+
+- **A new warning.** A new check *error*, a warning that becomes an
+  error and a new reserved word are breaking.
+- **A new member, attribute, adapter, subcommand or flag.**
+- **A different spelling of the same data.** `to json`, `to yaml`,
+  `to toml` and `to csv` may change how they write a value, such as
+  which strings they quote, as long as every reader gets the same
+  value back.
+- **Text meant for people.** What `show` and the REPL print, and the
+  wording of every message, can change in any release.
+- **A new key in machine output.** `weir check --json`,
+  `weir test --json`, `--can --json`, `weir doc --json`, the lock file
+  and the `WEIR_TEST_REPORT` lines may gain keys. Removing, renaming
+  or retyping a key is breaking.
+
+One exception: **a security fix may refuse, in a patch release, what
+the release before it did**, with no warning release first. The
+release notes name it under `### Security`.
+
+In the release notes a breaking change sits under `### Breaking` with
+the line that replaces the old form, and a form on its way out under
+`### Deprecated`.
+
 ## Building from source
 
 See the Developing section of the README. In short: run
