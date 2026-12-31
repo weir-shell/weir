@@ -68,6 +68,19 @@ jobs:
           WEIR_MONITOR_OUT="$RUNNER_TEMP/monitor/e2e" ./ci/e2e.sh || rc=$?
           ~/.local/bin/weir ci/monitor-report.weir "$RUNNER_TEMP/monitor/e2e" || rc=1
           exit "$rc"
+      # what ran on the last release, on this build [D:compat-replay]: a
+      # break is listed the night it lands, not found after the release
+      - name: compatibility replay against the last release
+        if: ${{ !cancelled() && steps.publish.outcome == 'success' }}
+        run: |
+          git clone --quiet --depth 1 https://github.com/weir-shell/lib "$RUNNER_TEMP/lib"
+          git clone --quiet --depth 1 https://github.com/weir-shell/ports "$RUNNER_TEMP/ports"
+          mkdir -p "$RUNNER_TEMP/monitor"
+          ~/.local/bin/weir ci/compat-replay.weir --bin ~/.local/bin/weir \
+            --lib "$RUNNER_TEMP/lib" --ports "$RUNNER_TEMP/ports" | tee "$RUNNER_TEMP/monitor/compat-replay.txt"
+          if grep -q '^BROKE' "$RUNNER_TEMP/monitor/compat-replay.txt"; then
+            echo "::warning::$(grep -c '^BROKE' "$RUNNER_TEMP/monitor/compat-replay.txt") script(s) that ran on the last release do not run on main"
+          fi
       - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() }}
         with:

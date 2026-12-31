@@ -98,7 +98,10 @@ ones that stay manual:
    step — refuses before anything mutates): clean working tree, on
    main, local == origin/main, the tag free, the changelog's top
    section names this tag (plus the content gate,
-   `ci/changelog-check.weir`), grammar currency, zed pin == grammar
+   `ci/changelog-check.weir`), the compatibility replay
+   (`ci/compat-replay.weir` [D:compat-replay]: a patch release is
+   refused on any break, any other tag gets the list; pass `--lib` and
+   `--ports` checkouts to replay those too), grammar currency, zed pin == grammar
    main, and tree-sitter-weir's TARGET_WEIR_RELEASE still naming the
    PREVIOUS release — its bump belongs after the publish; pushed
    early it moves grammar main and re-stales the pin.
