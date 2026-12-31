@@ -168,6 +168,34 @@
 
 ### Fixed
 
+- **`Args.load` and `Env.load` show no misplaced value when the type
+  holds a `Secret`.** A value under the wrong flag or in the wrong
+  variable, a stray argument, an unknown command and a validated type's
+  own message were printed in the usage error, and `try result` handed
+  the same text to the script. With a `Secret` field anywhere in the
+  type they now read `<excerpt withheld: the type holds a Secret>`, and
+  a refusal keeps only its head (`--port: not an int: <excerpt
+  withheld: …>`). `--token<value>`, the space left out, reads
+  `'--token***'`; an unknown flag is shown only when it is within two
+  edits of a flag's name. A type with no `Secret` reads as before.
+
+- **A raise inside `Secret.map` is withheld whatever its message
+  says.** A message starting `unreachable:` passed through unmasked,
+  and `try` did not catch a `fail` that said so.
+
+- **`Diff.of` masks the userinfo of a request's URL**, as `show` does,
+  wherever the request sits in the values compared.
+
+- **A URL spelled with backslashes (`http:\\user:pass@host`) is treated
+  as the URL it is.** Its userinfo is masked in messages, logs and
+  `show`, and `weir schema add` and `weir module add` no longer write it
+  to `.weir/lock.json`. A URL with a single slash after the scheme or a
+  `\` inside the authority is masked too.
+
+- **A request to a URL with very many `@` no longer stalls.** Preparing
+  the masked form of the URL took time that grew with the square of
+  its length.
+
 - **One test file can no longer take the whole `weir test` run with
   it.** A file's output is kept up to 8 MiB, a single line up to
   64 KiB; the rest is read, counted and said. Its report is read as a

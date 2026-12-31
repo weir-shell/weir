@@ -160,8 +160,8 @@ stop it. That is deliberate.
 `Secret` marks a value so that weir's own renderers refuse to print it:
 `show` gives `***`, interpolation and the json/yaml writers refuse, the
 REPL echo is safe, and errors raised while reading into a type that
-holds a `Secret`, or inside `Secret.map`, withhold their detail. That is
-all it does. It is not a secrets manager and not memory protection.
+holds a `Secret` (a document, the command line, the environment), or
+inside `Secret.map`, withhold their detail. That is all it does. It is not a secrets manager and not memory protection.
 
 It does not cover:
 
