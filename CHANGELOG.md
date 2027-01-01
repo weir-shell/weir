@@ -168,6 +168,19 @@
 
 ### Fixed
 
+- **`Json.inferShape`, `Yaml.inferShape` and `#infer` draft a large
+  sample in time that grows with it.** An array of 16,000 objects
+  with keys of their own took over a minute: every element was
+  merged into a fresh copy of everything before it. The draft and its
+  notes are the same.
+
+- **Two reader errors no longer cost the document squared.** `from
+  xml` named every prefix of an attribute spelled under many
+  namespaces, looking each up through all the declarations; it names
+  four and counts the rest. `from table` looked for the text crossing
+  a column's start at every column a long run passed; it looks once,
+  at the column a field reads, and shows the first 80 characters.
+
 - **`Yaml.merge` of a long patch takes time that grows with the
   patch.** Every item of a patch was searched for through everything
   merged so far: a patch built with `for` over 20,000 names took 26
