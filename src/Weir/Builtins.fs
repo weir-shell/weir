@@ -8582,6 +8582,48 @@ let rec private stripDrops (v: Value) : Value option =
         |> fun xs -> Some(VUnion("DSeq", Some(VSeq(List.toSeq xs))))
     | v -> Some v
 
+// a node's shape as text: the same text for any two nodes `yamlEq` calls
+// equal, and for some it does not — it finds the candidates `yamlEq` then
+// judges, so a lookup replaces a scan without deciding anything itself
+// [D:data-walk-bounded]
+let rec private yamlShape (sb: System.Text.StringBuilder) (v: Value) : unit =
+    match v with
+    | VUnion("DMap", Some(VSeq pairs)) ->
+        sb.Append "M{" |> ignore
+
+        for k, pv in ymapPairs pairs |> List.sortBy fst do
+            sb.Append(k.Length).Append(':').Append(k) |> ignore
+            yamlShape sb pv
+
+        sb.Append '}' |> ignore
+    | VUnion("DSeq", Some(VSeq items)) ->
+        sb.Append "S[" |> ignore
+
+        for i in items do
+            yamlShape sb i
+
+        sb.Append ']' |> ignore
+    | VUnion(name, payload) ->
+        sb.Append('U').Append(name).Append(':') |> ignore
+
+        (match payload with
+         | Some(VStr t) -> sb.Append('s').Append(t.Length).Append(':').Append(t)
+         | Some(VInt n) -> sb.Append('i').Append(n).Append(';')
+         | Some(VBool b) -> sb.Append(if b then "t;" else "f;")
+         // the two zeros are one value to `=`
+         | Some(VFloat f) when f = 0.0 -> sb.Append "d0;"
+         | Some(VFloat f) ->
+             sb.Append('d').Append(f.ToString("R", System.Globalization.CultureInfo.InvariantCulture)).Append(';')
+         | Some _ -> sb.Append "?;"
+         | None -> sb.Append "-;")
+        |> ignore
+    | _ -> sb.Append "?;" |> ignore
+
+let private yamlShapeOf (v: Value) : string =
+    let sb = System.Text.StringBuilder()
+    yamlShape sb v
+    sb.ToString()
+
 /// the merge key's value under a mapping item, when present
 let private keyValOf (by: string) (v: Value) : Value option =
     match v with
@@ -8592,6 +8634,36 @@ let private keyValOf (by: string) (v: Value) : Value option =
             | VTuple [ VStr k; pv ] when k = by -> Some pv
             | _ -> None)
     | _ -> None
+
+// the depth the YAML reader stops at [D:data-walk-bounded]
+let private yamlMergeDepth = 500
+
+/// does the node nest deeper than `limit`? Found without recursion — the
+/// question is asked of values no reader bounded
+let private yamlDeeperThan (limit: int) (root: Value) : bool =
+    let pending = System.Collections.Generic.Stack<struct (Value * int)>()
+    pending.Push(struct (root, 1))
+    let mutable deeper = false
+
+    while not deeper && pending.Count > 0 do
+        let struct (v, depth) = pending.Pop()
+
+        if depth > limit then
+            deeper <- true
+        else
+            match v with
+            | VUnion("DMap", Some(VSeq pairs)) ->
+                for p in pairs do
+                    match p with
+                    | VTuple [ _; pv ] -> pending.Push(struct (pv, depth + 1))
+                    | _ -> ()
+            | VUnion("DSeq", Some(VSeq items)) ->
+                for i in items do
+                    pending.Push(struct (i, depth + 1))
+            | VUnion(("|ydrop" | "|ydropitem"), Some inner) -> pending.Push(struct (inner, depth))
+            | _ -> ()
+
+    deeper
 
 // the merge laws [D:yaml-nodes]: maps upsert recursively; seqs
 // append-if-absent (under `by=`, a seq-of-mappings upserts/removes by
@@ -8609,64 +8681,148 @@ let rec private yamlMerge (by: string) (patch: Value) (target: Value) : Value =
 
     match patch, target with
     | VUnion("DMap", Some(VSeq ppairs)), VUnion("DMap", Some(VSeq tpairs)) ->
+        // the target's pairs in their places, found by key: a key is looked
+        // up, never searched for [D:data-walk-bounded]
+        let slots = ResizeArray<(string * Value) voption>()
+        let places = System.Collections.Generic.Dictionary<string, ResizeArray<int>>()
+
+        let put (k: string) (v: Value) =
+            match places.TryGetValue k with
+            | true, at -> at.Add slots.Count
+            | _ -> places[k] <- ResizeArray [ slots.Count ]
+
+            slots.Add(ValueSome(k, v))
+
+        for k, v in ymapPairs tpairs do
+            put k v
+
+        for k, pv in ymapPairs ppairs do
+            match pv, places.TryGetValue k with
+            | VUnion("|ydrop", _), (true, at) ->
+                for i in at do
+                    slots[i] <- ValueNone
+
+                places.Remove k |> ignore
+            | VUnion("|ydrop", _), _ -> ()
+            | _, (true, at) ->
+                for i in at do
+                    match slots[i] with
+                    | ValueSome(ek, ev) -> slots[i] <- ValueSome(ek, yamlMerge by pv ev)
+                    | ValueNone -> ()
+            | _ ->
+                match fresh pv with
+                | Some sv -> put k sv
+                | None -> ()
+
         let merged =
-            ymapPairs ppairs
-            |> List.fold
-                (fun (acc: (string * Value) list) (k, pv) ->
-                    match pv with
-                    | VUnion("|ydrop", _) -> acc |> List.filter (fun (ek, _) -> ek <> k)
-                    | _ ->
-                        if acc |> List.exists (fun (ek, _) -> ek = k) then
-                            acc
-                            |> List.map (fun (ek, ev) -> if ek = k then (ek, yamlMerge by pv ev) else (ek, ev))
-                        else
-                            match fresh pv with
-                            | Some sv -> acc @ [ (k, sv) ]
-                            | None -> acc)
-                (ymapPairs tpairs)
+            slots
+            |> Seq.choose (fun slot ->
+                match slot with
+                | ValueSome(k, v) -> Some(VTuple [ VStr k; v ])
+                | ValueNone -> None)
+            |> List.ofSeq
 
         // the merged node stands where its target stood [D:yaml-layout]
-        VUnion("DMap", Some(VSeq(merged |> List.map (fun (k, v) -> VTuple [ VStr k; v ]) |> List.toSeq)))
-        |> yamlKeepLayout target
+        VUnion("DMap", Some(VSeq(List.toSeq merged))) |> yamlKeepLayout target
     | VUnion("DSeq", Some(VSeq pitems)), VUnion("DSeq", Some(VSeq titems)) ->
-        let merged =
-            pitems
-            |> Seq.fold
-                (fun (acc: Value list) pi ->
-                    match pi with
-                    | VUnion("|ydropitem", Some content) ->
-                        // remove by the merge key when both sides carry
-                        // it, else by structural equality
-                        let matches (t: Value) =
-                            match (if by = "" then None else keyValOf by content), keyValOf by t with
-                            | Some pk, Some tk -> yamlEq pk tk
-                            | _ -> stripDrops content |> Option.exists (fun sc -> yamlEq sc t)
+        // the target's items in their places, found two ways: by the shape
+        // of their merge key and by their own. A shape only names the
+        // candidates; `yamlEq` judges each, as it judged every item before
+        // [D:data-walk-bounded]
+        let slots = ResizeArray<Value voption>()
+        let byKey = System.Collections.Generic.Dictionary<string, ResizeArray<int>>()
+        let byShape = System.Collections.Generic.Dictionary<string, ResizeArray<int>>()
 
-                        // every match goes: a patch applied twice is applied once
-                        acc |> List.filter (fun t -> not (matches t))
-                    | _ ->
-                        // a tombstoned key is no key: the item merges structurally
-                        let keyed =
-                            match (if by = "" then None else keyValOf by pi) with
-                            | Some(VUnion("|ydrop", _)) -> None
-                            | k -> k
+        let note (index: System.Collections.Generic.Dictionary<string, ResizeArray<int>>) (shape: string) (i: int) =
+            match index.TryGetValue shape with
+            | true, at -> at.Add i
+            | _ -> index[shape] <- ResizeArray [ i ]
 
-                        match keyed with
-                        | Some pkv ->
-                            let hit =
-                                acc |> List.tryFindIndex (fun t -> keyValOf by t |> Option.exists (yamlEq pkv))
+        // an item at its place, under both shapes (a place holds the shapes
+        // of what stood there before too: `yamlEq` passes over those)
+        let learn (i: int) (t: Value) =
+            if by <> "" then
+                keyValOf by t |> Option.iter (fun k -> note byKey (yamlShapeOf k) i)
 
-                            match hit with
-                            | Some i -> acc |> List.mapi (fun j t -> if j = i then yamlMerge by pi t else t)
-                            | None ->
-                                match fresh pi with
-                                | Some sv -> acc @ [ sv ]
-                                | None -> acc
-                        | None ->
-                            match fresh pi with
-                            | Some sv -> (if acc |> List.exists (yamlEq sv) then acc else acc @ [ sv ])
-                            | None -> acc)
-                (List.ofSeq titems)
+            note byShape (yamlShapeOf t) i
+
+        let put (t: Value) =
+            slots.Add(ValueSome t)
+            learn (slots.Count - 1) t
+
+        for t in titems do
+            put t
+
+        let live
+            (index: System.Collections.Generic.Dictionary<string, ResizeArray<int>>)
+            (shape: string)
+            : (int * Value) seq =
+            match index.TryGetValue shape with
+            | true, at ->
+                at
+                |> Seq.choose (fun i ->
+                    match slots[i] with
+                    | ValueSome t -> Some(i, t)
+                    | ValueNone -> None)
+            | _ -> Seq.empty
+
+        for pi in pitems do
+            match pi with
+            | VUnion("|ydropitem", Some content) ->
+                // remove by the merge key when both sides carry
+                // it, else by structural equality
+                let contentKey = if by = "" then None else keyValOf by content
+                let stripped = stripDrops content
+
+                let matches (t: Value) =
+                    match contentKey, keyValOf by t with
+                    | Some pk, Some tk -> yamlEq pk tk
+                    | _ -> stripped |> Option.exists (fun sc -> yamlEq sc t)
+
+                // every match goes: a patch applied twice is applied once
+                let candidates =
+                    Seq.append
+                        (match contentKey with
+                         | Some pk -> live byKey (yamlShapeOf pk)
+                         | None -> Seq.empty)
+                        (match stripped with
+                         | Some sc -> live byShape (yamlShapeOf sc)
+                         | None -> Seq.empty)
+                    |> List.ofSeq
+
+                for i, t in candidates do
+                    if matches t then
+                        slots[i] <- ValueNone
+            | _ ->
+                // a tombstoned key is no key: the item merges structurally
+                let keyed =
+                    match (if by = "" then None else keyValOf by pi) with
+                    | Some(VUnion("|ydrop", _)) -> None
+                    | k -> k
+
+                match keyed with
+                | Some pkv ->
+                    let hit =
+                        live byKey (yamlShapeOf pkv)
+                        |> Seq.tryFind (fun (_, t) -> keyValOf by t |> Option.exists (yamlEq pkv))
+
+                    match hit with
+                    | Some(i, t) ->
+                        let merged = yamlMerge by pi t
+                        slots[i] <- ValueSome merged
+                        learn i merged
+                    | None ->
+                        match fresh pi with
+                        | Some sv -> put sv
+                        | None -> ()
+                | None ->
+                    match fresh pi with
+                    | Some sv ->
+                        if not (live byShape (yamlShapeOf sv) |> Seq.exists (fun (_, t) -> yamlEq sv t)) then
+                            put sv
+                    | None -> ()
+
+        let merged = slots |> Seq.choose ValueOption.toOption |> List.ofSeq
 
         VUnion("DSeq", Some(VSeq(List.toSeq merged))) |> yamlKeepLayout target
     // a structured patch over a different target shape replaces it
@@ -8698,7 +8854,16 @@ let private yamlMergeImpl: Value =
     VBuiltin(fun patch ->
         VBuiltin(fun doc ->
             match patch with
-            | VUnion("|ypatch", Some(VTuple [ VStr by; tree ])) -> yamlMerge by tree doc
+            | VUnion("|ypatch", Some(VTuple [ VStr by; tree ])) ->
+                // the merge walks both trees by recursion: deeper than a
+                // YAML document can be read is refused before the stack
+                // is [D:data-walk-bounded]
+                for what, node in [ "patch", tree; "document", doc ] do
+                    if yamlDeeperThan yamlMergeDepth node then
+                        failwith
+                            $"Yaml.merge: the {what} nests deeper than {yamlMergeDepth} levels — no YAML document is read that deep, so a value built to it has no file to merge into"
+
+                yamlMerge by tree doc
             | v -> unreachable $"the checker admits only a yaml patch district here: {formatValue v}"))
 
 // #infer's composable core as a builtin [D:repl-infer]: a sample's

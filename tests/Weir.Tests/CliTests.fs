@@ -2400,6 +2400,56 @@ let hunt4Tests =
                 0
                 "a tombstone takes every match; a patch's own items meet the merge laws where the target had none"
         }
+        test
+            "Yaml.merge looks an item up where it scanned for it, and refuses a tree no document holds [D:data-walk-bounded]" {
+            // append-if-absent over scalars, and upsert by key: the same
+            // answers, and a second application still changes nothing
+            let merge (n: int) () =
+                Expect.equal
+                    (runFile [
+                        $"let names = [1..{n}] |> Seq.map (fun i -> $\"n{{i}}\")"
+                        "let p = yaml patch"
+                        "    xs:"
+                        "        for n in names"
+                        "            - $n"
+                        "let doc = [\"xs:\"; \"  - n1\"; \"  - other\"] |> Yaml.parse"
+                        "let once = doc |> Yaml.merge p"
+                        "let j1 = once |> to json |> Str.join \"\""
+                        "if not (Str.startsWith \"{\\\"xs\\\":[\\\"n1\\\",\\\"other\\\",\\\"n2\\\",\\\"n3\\\"\" j1) then exit 3"
+                        "if (once |> Yaml.merge p |> to json |> Str.join \"\") <> j1 then exit 4"
+                        "let keyed = yaml patch by=name"
+                        "    xs:"
+                        "        for n in names"
+                        "            - name: $n"
+                        "let k1 = [\"xs:\"; \"  - name: n2\"; \"    tag: kept\"] |> Yaml.parse |> Yaml.merge keyed"
+                        "let jk = k1 |> to json |> Str.join \"\""
+                        "if not (Str.startsWith \"{\\\"xs\\\":[{\\\"name\\\":\\\"n2\\\",\\\"tag\\\":\\\"kept\\\"},{\\\"name\\\":\\\"n1\\\"}\" jk) then exit 5"
+                        "if (k1 |> Yaml.merge keyed |> to json |> Str.join \"\") <> jk then exit 6"
+                    ])
+                    0
+                    $"{n} names"
+
+            merge 5 ()
+            growsLinearly "a patch of many items" (merge 1500) (merge 15000)
+
+            Expect.equal
+                (runFile [
+                    "type T = { a: int }"
+                    "let deep = [1..600] |> Seq.fold (fun acc _ -> DSeq [acc]) (DInt 1)"
+                    "let p = yaml patch"
+                    "    a: 1"
+                    "let merged = deep |> Yaml.merge p |> try result"
+                    "let read = deep |> from node T |> try result"
+                    "let says r what ="
+                    "    match r with"
+                    "    | Error m -> Str.contains what m"
+                    "    | Ok _ -> false"
+                    "if not (says merged \"Yaml.merge: the document nests deeper than 500 levels\") then exit 3"
+                    "if not (says read \"from node: the node nests deeper than 500 levels\") then exit 4"
+                ])
+                0
+                "a tree deeper than the reader reads is an error to catch, in the merge and in from node"
+        }
         test "a bound name glued to a dash is subtraction in check and run [D:dash-binding]" {
             // PATH never decides: `count-1` with `count` bound is the same
             // expression to both, whatever is installed

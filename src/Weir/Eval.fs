@@ -3437,16 +3437,33 @@ let yamlPlainFloatNode (raw: string) (f: float) : Value =
     else
         node
 
-/// a YAML 1.2 core `0x…`/`0o…` int's value at any size
+/// a YAML 1.2 core `0x…`/`0o…` int's value at any size. Both radices are
+/// powers of two, so the digits are the number's own bits: read in one
+/// pass, where a digit-at-a-time fold multiplied the whole number for each
+/// [D:data-walk-bounded]. The leading 0 keeps the top bit from reading as a
+/// sign
 let private yamlRadixBig (raw: string) : System.Numerics.BigInteger =
-    let radix = if raw.StartsWith "0x" then 16 else 8
+    let digits = raw.Substring 2
 
-    raw.Substring 2
-    |> Seq.fold
-        (fun (acc: System.Numerics.BigInteger) c ->
-            acc * System.Numerics.BigInteger radix
-            + System.Numerics.BigInteger(System.Uri.FromHex c))
-        System.Numerics.BigInteger.Zero
+    if raw.StartsWith "0x" then
+        System.Numerics.BigInteger.Parse(
+            "0" + digits,
+            System.Globalization.NumberStyles.AllowHexSpecifier,
+            System.Globalization.CultureInfo.InvariantCulture
+        )
+    else
+        let bits = System.Text.StringBuilder(digits.Length * 3 + 1)
+        bits.Append '0' |> ignore
+
+        for c in digits do
+            bits.Append(System.Convert.ToString(int c - int '0', 2).PadLeft(3, '0'))
+            |> ignore
+
+        System.Numerics.BigInteger.Parse(
+            bits.ToString(),
+            System.Globalization.NumberStyles.AllowBinarySpecifier,
+            System.Globalization.CultureInfo.InvariantCulture
+        )
 
 /// the decimal digits of an integer past int64 a DFloat node was read
 /// from (decimal with any leading zeros, 0x, 0o) [D:yaml-node-bigint] —
@@ -5302,7 +5319,17 @@ and private yamlFromRaw (shape: Yaml.Shape) (stream: bool) : Value =
 // the public node union back into the binder's tree [D:from-node]: a
 // DStr is a string as a quoted scalar is, a number keeps the text it was
 // read from; no node has a line
-let rec private nodeOfValue (v: Value) : Yaml.Node =
+// as deep as the YAML reader reads [D:data-walk-bounded]: a node built past
+// it is refused here, where the walk down it would otherwise end the process
+let private nodeDepthLimit = 500
+
+let rec private nodeOfValueAt (depth: int) (v: Value) : Yaml.Node =
+    if depth > nodeDepthLimit then
+        failwith
+            $"from node: the node nests deeper than {nodeDepthLimit} levels — no YAML document is read that deep; a value built to it is not a document's shape"
+
+    let nodeOfValue = nodeOfValueAt (depth + 1)
+
     let text (fallback: string) =
         match yamlPlainText v with
         | Some t -> t
@@ -5351,7 +5378,7 @@ and private nodeFromRaw (shape: Yaml.Shape) : Value =
 
         try
             // a DStr is the node's own word for what yaml calls quoted
-            yamlConvertWith { yamlDialect with Quoted = "a DStr" } shape (nodeOfValue v)
+            yamlConvertWith { yamlDialect with Quoted = "a DStr" } shape (nodeOfValueAt 1 v)
         with
         | YamlInvalid(_, place, _, _, _, _) when secret -> withheld place
         | Failure _ when secret -> withheld ""

@@ -168,6 +168,21 @@
 
 ### Fixed
 
+- **`Yaml.merge` of a long patch takes time that grows with the
+  patch.** Every item of a patch was searched for through everything
+  merged so far: a patch built with `for` over 20,000 names took 26
+  seconds. Items are now looked up. The answers are the same.
+
+- **A tree nested deeper than any YAML document is an error, not a
+  crash.** `Yaml.merge` and `from node` walked a value built 10,000
+  levels deep until the process ran out of stack. Past 500 levels,
+  the depth the YAML reader stops at, both raise an error a script
+  can catch. A TOML document could pass that same limit by putting
+  long dotted keys inside nested inline tables; it is refused now.
+
+- **A very long `0x` or `0o` number in YAML is read in one pass.** A
+  256,000-digit hexadecimal scalar took 20 seconds to type.
+
 - **A long run of `let` lines in one block checks in time that grows
   with its length.** Each `let` of a block is nested in the one
   before, and the parser carried every level's expectations up

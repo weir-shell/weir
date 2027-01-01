@@ -527,7 +527,9 @@ and private keyval (s: State) (t: Tab) (depth: int) =
 
     s.Pos <- s.Pos + 1
     skipWs s
-    let v = value s depth
+    // the value sits under every segment of its key: an inline table there
+    // starts that much deeper [D:data-walk-bounded]
+    let v = value s (depth + keys.Length - 1)
 
     let rec put (t: Tab) keys =
         match keys with

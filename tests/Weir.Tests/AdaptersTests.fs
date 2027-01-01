@@ -11228,6 +11228,24 @@ let tomlTests =
             Expect.isGreaterThan (suiteFiles().Length) 600 "the suite is present"
             Expect.isEmpty failures "conformance"
         }
+        test "a radix scalar of any length is typed in one pass [D:data-walk-bounded]" {
+            let typed (raw: string) = Weir.Eval.yamlScalarValue raw false
+
+            Expect.equal (typed "0xff") (VUnion("DInt", Some(VInt 255L))) "a hex int"
+            Expect.equal (typed "0o17") (VUnion("DInt", Some(VInt 15L))) "an octal int"
+
+            // 2^64, past int64: the nearest float, its digits kept exact
+            for raw in [ "0x1" + String.replicate 16 "0"; "0o2" + String.replicate 21 "0" ] do
+                let node = typed raw
+                Expect.equal node (VUnion("DFloat", Some(VFloat 18446744073709551616.0))) raw
+                Expect.equal (Weir.Eval.yamlBigIntText node) (Some "18446744073709551616") $"{raw}: every digit"
+
+            for digit, prefix in [ "f", "0x"; "7", "0o" ] do
+                let long (n: int) () =
+                    typed (prefix + String.replicate n digit) |> ignore
+
+                growsLinearly $"a {prefix} scalar of many digits" (long 20000) (long 200000)
+        }
         test "deep dotted keys, header paths and inline nesting are refused, never a stack overflow" {
             let seg n = String.replicate n "a." + "a"
 
@@ -11240,6 +11258,13 @@ let tomlTests =
                     + String.replicate 300 ("{ " + seg 300 + " = ")
                     + "1"
                     + String.replicate 300 " }"
+                    // each level within the limit by its own count: the keys'
+                    // segments are levels of the value under them too
+                    // [D:data-walk-bounded]
+                    "x = "
+                    + String.replicate 100 ("{ " + seg 300 + " = ")
+                    + "1"
+                    + String.replicate 100 " }"
                 ] do
                 match Weir.Toml.parse doc with
                 | Error e -> Expect.stringContains e "nesting is too deep" "refused with the limit"
@@ -11249,6 +11274,10 @@ let tomlTests =
             match Weir.Toml.parse ("[" + seg 499 + "]\n" + seg 499 + " = 1") with
             | Ok _ -> ()
             | Error e -> failtest $"within the limit: {e}"
+
+            match Weir.Toml.parse ("x = { a.b = { c.d.e = { f = 1 } } }\ny = { " + seg 400 + " = { z = 1 } }") with
+            | Ok _ -> ()
+            | Error e -> failtest $"dotted keys inside inline tables, within the limit: {e}"
         }
         test "a truncated document is a result or an error, never a crash" {
             for rel in suiteFiles () |> Array.filter (fun r -> r.StartsWith "valid/") do
