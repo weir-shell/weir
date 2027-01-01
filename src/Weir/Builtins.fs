@@ -1167,11 +1167,12 @@ let private rmatchAllImpl: Value =
 
                 VSeq(
                     seq {
-                        let mutable m = Check.regexGuarded pat s (fun () -> re.Match s)
+                        let budget = Check.RegexBudget(pat, s)
+                        let mutable m = budget.Run(fun () -> re.Match s)
 
                         while m.Success do
                             yield VSeq [ for i in 1 .. m.Groups.Count - 1 -> VStr m.Groups[i].Value ]
-                            m <- Check.regexGuarded pat s m.NextMatch
+                            m <- budget.Run m.NextMatch
                     }
                 )
             | _ -> unreachable "the checker rejects 'rmatchAll' on these arguments"))
@@ -1190,13 +1191,14 @@ let private rsplitImpl: Value =
 
                 VSeq(
                     seq {
+                        let budget = Check.RegexBudget(pat, s)
                         let mutable pos = 0
-                        let mutable m = Check.regexGuarded pat s (fun () -> re.Match s)
+                        let mutable m = budget.Run(fun () -> re.Match s)
 
                         while m.Success do
                             yield VStr(s.Substring(pos, m.Index - pos))
                             pos <- m.Index + m.Length
-                            m <- Check.regexGuarded pat s m.NextMatch
+                            m <- budget.Run m.NextMatch
 
                         yield VStr(s.Substring pos)
                     }
@@ -1295,8 +1297,9 @@ let private rreplaceImpl: Value =
                     let re = compiledOrRaise pat
                     let parts = parseReplacement (re.GetGroupNumbers().Length - 1) rep
                     let sb = System.Text.StringBuilder()
+                    let budget = Check.RegexBudget(pat, s)
                     let mutable pos = 0
-                    let mutable m = Check.regexGuarded pat s (fun () -> re.Match s)
+                    let mutable m = budget.Run(fun () -> re.Match s)
 
                     VStr(
                         guardStrBuild "Str.rreplace" (fun () ->
@@ -1309,7 +1312,7 @@ let private rreplaceImpl: Value =
                                     | RGroup g -> sb.Append m.Groups[g].Value |> ignore
 
                                 pos <- m.Index + m.Length
-                                m <- Check.regexGuarded pat s m.NextMatch
+                                m <- budget.Run m.NextMatch
 
                             sb.Append(s, pos, s.Length - pos) |> ignore
                             sb.ToString())
@@ -2988,12 +2991,12 @@ let private tryItemImpl: Value =
                     VUnion("Some", Some l[toIntArg "tryItem" Position i])
                 else
                     VUnion("None", None)
-            | VInt i, VSeq items ->
-                items
-                |> Seq.indexed
-                |> Seq.tryFind (fun (j, _) -> int64 j = i)
-                |> Option.map snd
-                |> vOpt
+            // no element stands at an index below zero or past what a seq is
+            // counted in: said at once, where a count that could never reach
+            // the index walked the seq to its end — which a seq need not have
+            // [D:seq-str-bounded]
+            | VInt i, VSeq _ when i < 0L || i > int64 System.Int32.MaxValue -> VUnion("None", None)
+            | VInt i, VSeq items -> items |> Seq.tryItem (toIntArg "tryItem" Position i) |> vOpt
             | _ -> unreachable "the checker rejects 'tryItem' on these arguments"))
 
 let private skipImpl: Value =

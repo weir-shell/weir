@@ -168,6 +168,26 @@
 
 ### Fixed
 
+- **`Seq.distinct`, `distinctBy`, `except`, `groupBy` and `countBy`
+  over byte values or lists grow with their input.** Every `Bytes` of
+  one length, and every list, shared a hash, so each new element was
+  compared with all before it: 32,000 digests took 22 seconds.
+
+- **`Str.rmatchAll`, `Str.rsplit` and `Str.rreplace` time out as a
+  whole.** The 5-second regex timeout was per match; a pattern such
+  as `a+b|a` over a long run stayed under it at every match while the
+  total grew with the input squared. All the matches of one call now
+  share a budget (5 s, and 5 s more per mebibyte of input), and
+  running past it is the same `regex timeout` error.
+
+- **`Seq.tryItem` answers `None` at once for an index below zero or
+  past 2,147,483,647**, where it used to walk the whole seq, and an
+  endless one forever.
+
+- **A script that builds regex patterns from data no longer keeps
+  every one of them.** The cache of compiled patterns starts over
+  past 1,024.
+
 - **`Json.inferShape`, `Yaml.inferShape` and `#infer` draft a large
   sample in time that grows with it.** An array of 16,000 objects
   with keys of their own took over a minute: every element was
