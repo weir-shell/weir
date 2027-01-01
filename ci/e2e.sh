@@ -1701,6 +1701,24 @@ out=$( cd "$scriptdir" && $BIN check dollar-quiet.weir 2>&1 ) || fail "string-li
 [ -z "$out" ] || fail "string-literal-dollar: an env read, a single-quoted word and an interpolated string are quiet: $out"
 echo "e2e ok: a \$name of a binding in a plain string warns, and the unused binder names the string [D:string-literal-dollar]"
 
+# a working directory that is gone does not end weir before it begins
+# [D:cwd-gone]: it answers, and a read there fails as a read
+if [ "$IS_WINDOWS" = "0" ]; then
+    gone="$scriptdir/gone-cwd"
+    mkdir -p "$gone"
+    rc=0; out=$( cd "$gone" && rmdir "$gone" && $BIN --version 2>&1 ) || rc=$?
+    [ "$rc" -eq 0 ] || fail "cwd-gone: --version from a deleted directory (rc=$rc; 134 is the abort): $out"
+    mkdir -p "$gone"
+    rc=0; out=$( cd "$gone" && rmdir "$gone" && $BIN -e 'print "still here"' 2>&1 ) || rc=$?
+    [ "$rc" -eq 0 ] || fail "cwd-gone: a script that touches no file runs (rc=$rc): $out"
+    expect "a script runs from a directory that is gone" "still here" "$out"
+    mkdir -p "$gone"
+    rc=0; out=$( cd "$gone" && rmdir "$gone" && $BIN -e 'File.read "x.txt" |> Seq.iter print' 2>&1 ) || rc=$?
+    [ "$rc" -eq 1 ] || fail "cwd-gone: a read there is an ordinary failure (rc=$rc): $out"
+    echo "$out" | grep -qF "internal error" && fail "cwd-gone: no internal error: $out"
+    echo "e2e ok: weir starts from a working directory that no longer exists [D:cwd-gone]"
+fi
+
 # unreachable arms are hard errors, coverage's dual (2026-07-21: the
 # casing-law footgun — a typo'd constructor becomes a catch-all binder)
 cat > "$scriptdir/dead.weir" <<'WEOF'

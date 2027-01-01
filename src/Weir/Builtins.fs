@@ -5896,6 +5896,8 @@ let private fileMembers: (string * Ty * Value) list = [
     TFun(TStr, TBool),
     VBuiltin(fun v ->
         match v with
+        // nothing is at an empty path [D:empty-path]
+        | VStr "" -> VBool false
         | VStr path ->
             let r = Session.resolveFs path
             PlanMode.checkRead "File.exists" r
@@ -6271,12 +6273,18 @@ let private fsMoreFileMembers: (string * Ty * Value) list = [
             PlanMode.checkRead "File.size" r
             readGuard "File.size" r
 
-            // the size of what a read sees — a link's target, not the link
-            let fi = System.IO.FileInfo r
+            // the size of what a read sees — a link's target, not the link.
+            // A file that goes between the guard and the read is the guard's
+            // own refusal, not the platform's exception [D:stat-race]
+            try
+                let fi = System.IO.FileInfo r
 
-            match fi.LinkTarget with
-            | null -> VSize fi.Length
-            | _ -> VSize (fi.ResolveLinkTarget(true) :?> System.IO.FileInfo).Length
+                match fi.LinkTarget with
+                | null -> VSize fi.Length
+                | _ -> VSize (fi.ResolveLinkTarget(true) :?> System.IO.FileInfo).Length
+            with
+            | :? System.IO.FileNotFoundException
+            | :? System.IO.DirectoryNotFoundException -> failwith $"File.size: no such file: {quoteData r}"
         | v -> unreachable $"the checker rejects 'File.size' on {formatValue v}")
     "stat",
     // the bridge from paths to rows [D:file-stat]: ls's own
@@ -6295,15 +6303,21 @@ let private fsMoreFileMembers: (string * Ty * Value) list = [
             // the DirectoryInfo shape, as the enumeration does
             let fi = FileInfo r
 
-            if fi.Exists then
-                lsRow fi
-            else
-                let di = DirectoryInfo r
-
-                if di.Exists then
-                    lsRow di
+            // a path that goes while its row is being read is a path that
+            // is not there [D:stat-race]
+            try
+                if fi.Exists then
+                    lsRow fi
                 else
-                    failwith $"File.stat: no such path: {quoteData r}"
+                    let di = DirectoryInfo r
+
+                    if di.Exists then
+                        lsRow di
+                    else
+                        failwith $"File.stat: no such path: {quoteData r}"
+            with
+            | :? System.IO.FileNotFoundException
+            | :? System.IO.DirectoryNotFoundException -> failwith $"File.stat: no such path: {quoteData r}"
         | v -> unreachable $"the checker rejects 'File.stat' on {formatValue v}")
 ]
 
@@ -6313,6 +6327,8 @@ let private dirMembers: (string * Ty * Value) list = [
     TFun(TStr, TBool),
     VBuiltin(fun v ->
         match v with
+        // nothing is at an empty path [D:empty-path]
+        | VStr "" -> VBool false
         | VStr p ->
             let r = Session.resolveFs p
             PlanMode.checkRead "Dir.exists" r
