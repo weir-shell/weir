@@ -168,6 +168,17 @@
 
 ### Fixed
 
+- **A program started with `| exec` stops quietly at a closed pipe**
+  when the exec is the first thing the script runs, as it already did
+  after any other command: `weir -e 'yes | exec' | head -1` printed
+  `Broken pipe`.
+
+- **`File.read` of a FIFO whose writer has already finished ends.**
+  On Linux the read took the writer's bytes and then waited forever
+  for an end the kernel only reports to a reader that was there when
+  the writer left. `File.readBytes`, `File.readSecret`, `File.sha256`
+  and `File.copy` from a FIFO waited the same way.
+
 - **An error shows the start of the input it refuses, not all of
   it.** Several messages still echoed a value whole, so one bad
   megabyte of input was a megabyte of error: an unknown `Size.parse`

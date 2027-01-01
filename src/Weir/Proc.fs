@@ -958,6 +958,11 @@ let exec (s: Spec) : unit =
         with _ ->
             ()
 
+    // the replacement starts at the default SIGPIPE like every spawned
+    // child [D:pipe-early-exit]: a first spawn that is an exec had skipped
+    // the step a spawn takes, and the image inherited the runtime's ignore
+    Session.sigpipeForChildren.Force()
+
     try
         for k, v in pairs do
             System.Environment.SetEnvironmentVariable(k, v)
