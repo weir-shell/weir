@@ -4763,12 +4763,14 @@ let documentLinksFor (path: string) (lines: string list) : (int * int * int * st
 
 /// LSP DiagnosticTag values for a diagnostic: Unnecessary (1) on an
 /// unread binder — never the bare `_` discard, which is misnamed, not
-/// unnecessary — and on an unreachable arm. Nothing is Deprecated: the
-/// retired-name teachings are hard errors, not deprecations.
+/// unnecessary — and on an unreachable arm; Deprecated (2) on a name on
+/// its way out [D:deprecations]. A retired name is a hard error, and
+/// carries no tag.
 let diagnosticTags (d: Diagnostics.Diagnostic) : int list =
     match d.Code with
     | "unused-binding" when d.Message <> Statements.bareDiscardMessage -> [ 1 ]
     | "unreachable-arm" -> [ 1 ]
+    | "deprecated" -> [ 2 ]
     | _ -> []
 // a code action [D:structured-fixes]: the editor's rendering of a
 // Diagnostics.Fix — Diagnostics carries the ones it resolves, Edits the

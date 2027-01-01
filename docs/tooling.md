@@ -147,6 +147,7 @@ that does not parse is `parse`.
 | `reserved-name` | a declaration that takes a built-in's name |
 | `duplicate` | a name, field, case, key or attribute given twice |
 | `retired` | a name weir used to have; the message names its replacement |
+| `deprecated` | a name on its way out: it still works, and the message names its replacement and the release where it goes (a warning) |
 | `private` | a module's member or type that is not exported |
 | `shadowed-command` | a command head that a binding of the same name hides |
 | `foreign-form` | another language's spelling of something weir writes differently |

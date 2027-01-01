@@ -3838,6 +3838,10 @@
       "marks": "a name weir used to have; the message names its replacement"
     },
     {
+      "code": "deprecated",
+      "marks": "a name on its way out: it still works, and the message names its replacement and the release where it goes (a warning)"
+    },
+    {
       "code": "private",
       "marks": "a module\u0027s member or type that is not exported"
     },

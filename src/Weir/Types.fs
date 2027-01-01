@@ -40,6 +40,7 @@ module Codes =
     let reservedName = "reserved-name"
     let duplicate = "duplicate"
     let retired = "retired"
+    let deprecated = "deprecated"
     let privateName = "private"
     let shadowedCommand = "shadowed-command"
     let foreignForm = "foreign-form"
@@ -133,6 +134,8 @@ module Codes =
         reservedName, "a declaration that takes a built-in's name"
         duplicate, "a name, field, case, key or attribute given twice"
         retired, "a name weir used to have; the message names its replacement"
+        deprecated,
+        "a name on its way out: it still works, and the message names its replacement and the release where it goes (a warning)"
         privateName, "a module's member or type that is not exported"
         shadowedCommand, "a command head that a binding of the same name hides"
         foreignForm, "another language's spelling of something weir writes differently"

@@ -122,6 +122,27 @@ let private retiredBare (name: string) : string option =
     | "Stream" -> Some "the body case is 'Lines' for plain lines, or 'Events' for server-sent events"
     | _ -> None
 
+// Names on their way out [D:deprecations]. A removal is announced one
+// release ahead [D:stability-0-1]: for that release the name is listed
+// here, still works, and warns with its replacement and the release
+// where it goes; then it moves to the retired tables above. The key is
+// a member as written (`Str.trim`), a bare builtin, or a built-in
+// record's field (`FileRow.name`). Empty: nothing is deprecated.
+type Deprecation = { Instead: string; Goes: string }
+
+let private deprecations: Map<string, Deprecation> = Map.empty
+
+/// a test's table in place of the built-in one
+let deprecationsOverride: System.Threading.ThreadLocal<Map<string, Deprecation> option> =
+    new System.Threading.ThreadLocal<_>(fun () -> None)
+
+/// what a deprecated name's warning says, for `weir check` and `weir doc`
+let deprecatedTeach (name: string) : string option =
+    deprecationsOverride.Value
+    |> Option.defaultValue deprecations
+    |> Map.tryFind name
+    |> Option.map (fun d -> $"'{name}' is deprecated: {d.Instead} — it goes in {d.Goes}")
+
 /// what a retired name teaches [D:seq-force], for the lookups outside the
 /// checker: `weir doc` answers a retired name as `weir check` does
 let retiredTeach (name: string) : string option =
@@ -12178,6 +12199,19 @@ let warnings (te: TypedExpr) : Warning list =
 
     let rec walk (te: TypedExpr) =
         (match te.Kind with
+         // a name on its way out still works, and says so [D:deprecations]
+         | TEVar name when (deprecatedTeach name).IsSome ->
+             acc.Add {
+                 Span = te.Span
+                 Code = Codes.deprecated
+                 Message = (deprecatedTeach name).Value
+             }
+         | TEField({ Ty = TNamed(record, _) }, field) when (deprecatedTeach $"{record}.{field}").IsSome ->
+             acc.Add {
+                 Span = te.Span
+                 Code = Codes.deprecated
+                 Message = (deprecatedTeach $"{record}.{field}").Value
+             }
          // a debugging aid is not meant to stay [D:debug-aids]
          | TEVar("Debug.peek" | "Debug.break" as aid) ->
              acc.Add {

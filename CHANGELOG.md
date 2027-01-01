@@ -4,6 +4,11 @@
 
 ### Added
 
+- **A name on its way out warns before it goes.** From 0.1.0 a
+  removal is announced one release ahead: for that release the old
+  name still works, and `weir check` and a run both warn with the
+  code `deprecated`, the replacement and the release where the name
+  goes. Editors strike it through. Nothing is deprecated yet.
 - **`Server.request` is a request to build on in a handler test.** A
   GET of `/` with no query, headers or body:
   `route { Server.request with path = "/health" }` calls a handler
