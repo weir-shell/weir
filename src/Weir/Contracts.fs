@@ -3215,7 +3215,7 @@ type VersionProbe =
 /// shorthand (`test@v0.2.0`, `host/org/repo//file@ref`) has none — its
 /// `@` names a ref
 let shownSource (source: string) : string =
-    if source.Contains "://" then
+    if Http.schemed source then
         Http.redactUrl source
     else
         source

@@ -75,8 +75,10 @@ add`'s output show them visibly.
 
 When the type being read holds a `Secret` anywhere, a read error shows
 `<excerpt withheld: the type holds a Secret>` in place of the
-document. A raise inside `Secret.map` keeps its kind and the builtin's
-name, and withholds the message.
+document, and `Args.load` and `Env.load` show it in place of a value
+that is misplaced or does not read as its type. A raise inside
+`Secret.map` keeps its kind and the builtin's name, and withholds the
+message, whatever the message says.
 
 At a terminal `print`, `printerr`, `Log.*`, the `Self.prompt` message,
 `Args.load`'s `--help` and weir's own diagnostics neutralize escape

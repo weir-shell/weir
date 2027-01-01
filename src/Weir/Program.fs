@@ -662,7 +662,7 @@ let private moduleUpdate (asked: string list) : int =
     // the recorded spec with its ref replaced: `…//file@old` and a library
     // name take one; a raw URL names its commit in its path and takes none
     let repinned (spec: string) (ref: string) : string option =
-        if spec.Contains "://" then
+        if Http.schemed spec then
             None
         else
             match spec.LastIndexOf '@' with

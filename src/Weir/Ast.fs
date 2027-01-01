@@ -1248,13 +1248,13 @@ let rec sexpr (e: Expr) : string =
         $"(interp {body})"
     | ESplat e -> $"(splat {sexpr e})"
     | EDynProg(d, e) -> $"(dynprog {d} {sexpr e})"
-    | ECmd(h, [], None) -> $"(cmd {headDisplay h})"
+    | ECmd(h, [], None) -> $"(cmd {sexprHead h})"
     | ECmd(h, args, None) ->
         let body = args |> List.map sexpr |> String.concat " "
-        $"(cmd {headDisplay h} {body})"
+        $"(cmd {sexprHead h} {body})"
     | ECmd(h, args, Some envE) ->
         let body = args |> List.map sexpr |> String.concat " "
-        $"(cmdenv {sexpr envE} {headDisplay h} {body})"
+        $"(cmdenv {sexpr envE} {sexprHead h} {body})"
     | EYaml(tpl, schema, patchBy) ->
         let s =
             match schema with
@@ -1268,6 +1268,13 @@ let rec sexpr (e: Expr) : string =
             | Some(Some k) -> $" patch by={k}"
 
         $"(yaml{pb}{s} {sexprYamlTpl tpl})"
+
+// a captured head prints its capture [D:fmt-argv-readings]: the display
+// is one text for every `^$(…)`, and the command inside is argv too
+and sexprHead (h: CmdHead) : string =
+    match h with
+    | HeadDyn(_, ({ Kind = ECapture _ } as e)) -> "^" + sexpr e
+    | h -> headDisplay h
 
 and sexprYamlTpl (tpl: YamlTpl) : string =
     let space = " "

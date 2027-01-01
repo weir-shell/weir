@@ -2317,7 +2317,9 @@ let envLoadTests =
                 let e2 =
                     env
                     |> declare
-                        "type WtAll = { WT_PI: int; WT_PF: float; WT_PN: float; WT_PB: bool; WT_PD: Duration; WT_PS: Instant; WT_PZ: Size; WT_PK: Secret }"
+                        "type WtAll = { WT_PI: int; WT_PF: float; WT_PN: float; WT_PB: bool; WT_PD: Duration; WT_PS: Instant; WT_PZ: Size; WT_PK: string }"
+                    |> declare
+                        "type WtHeld = { WT_PI: int; WT_PF: float; WT_PN: float; WT_PB: bool; WT_PD: Duration; WT_PS: Instant; WT_PZ: Size; WT_PK: Secret }"
 
                 match Weir.Check.typecheck e2 (parse "Env.load WtAll") with
                 | Ok te ->
@@ -2336,6 +2338,27 @@ let envLoadTests =
                             "WT_PK is missing"
                         ])
                         "one shape, every field's problem in one error"
+                | Error terr -> failtest (formatError terr)
+
+                // under a type that holds a Secret the head stays, the value does not [D:boundary-secret-wide]
+                match Weir.Check.typecheck e2 (parse "Env.load WtHeld") with
+                | Ok te ->
+                    let ex = Expect.throwsC (fun () -> eval valueEnv te |> ignore) id
+                    let held = "<excerpt withheld: the type holds a Secret>"
+
+                    Expect.equal
+                        ex.Message
+                        (String.concat "; " [
+                            $"Env.load WtHeld: WT_PI: not an int: {held}"
+                            $"WT_PF: not a float: {held}"
+                            $"WT_PN: not a finite float: {held}"
+                            $"WT_PB: not a bool: {held}"
+                            $"WT_PD: not a duration: {held}"
+                            $"WT_PS: not an ISO 8601 instant: {held}"
+                            $"WT_PZ: not a size: {held}"
+                            "WT_PK is missing"
+                        ])
+                        "the same heads, no value and no tail"
                 | Error terr -> failtest (formatError terr)
             finally
                 for n, _ in vars do
@@ -4645,7 +4668,7 @@ let argsHelpTests =
                     "j3.weir: unknown flag '-x'"
                     "j3.weir: unexpected argument after '-x'"
                     "j3.weir: unexpected '--' — weir's argv takes no end-of-options marker: every argument is a flag or its value"
-                    "j3.weir: unexpected argument 'stray'"
+                    "j3.weir: unexpected argument <excerpt withheld: the type holds a Secret>"
                     "run 'j3.weir --help' for usage"
                 ])
                 "record twin"
@@ -4674,6 +4697,26 @@ let argsHelpTests =
                     "run 'j3.weir go --help' for usage"
                 ])
                 "shared twin: the withheld value never anchors as the command"
+        }
+        test
+            "usage error: a value attached to a short flag is withheld under a Secret, spelled in flags' letters or not [D:boundary-secret-wide]" {
+            let def = record "Cli" [ "tok", TSecret; "port", TInt ] []
+            let said = usageErr (Weir.Check.ArgsRecord def) [ "-ptptppt"; "--tok"; "s" ]
+
+            Expect.isFalse (said.Contains "tptppt") $"the attached value is not shown: {said}"
+
+            Expect.stringContains
+                said
+                "unknown flag '-p…' — a flag's value is the next argument: write '-p <value>'"
+                "the flag is named and the repair given"
+
+            // a type with no Secret keeps the bundle's own reading
+            let plain = record "Cli" [ "tag", TStr; "port", TInt ] []
+
+            Expect.stringContains
+                (usageErr (Weir.Check.ArgsRecord plain) [ "-ptp" ])
+                "unknown flag '-ptp' — '-p' (--port) takes a value, so it goes last"
+                "where nothing is secret the bundle is named whole"
         }
         test "usage error: every unknown flag spelling withholds the token after it [D:args-unknown-flag-no-echo]" {
             let def = record "Cli" [ "tok", TSecret; "n", TInt ] []

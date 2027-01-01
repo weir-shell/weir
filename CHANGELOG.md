@@ -168,6 +168,64 @@
 
 ### Fixed
 
+- **A comment after a single-quoted word is always a comment.** On a
+  `|` continuation line that held the word `of`, and on a line that
+  held `fun `, a quoted word such as `'a b'` was read as a type
+  variable, so the `//` comment after it was passed to the command as
+  arguments. `weir check` reported nothing.
+
+- **`weir fmt` no longer changes what a script does.** Six cases where
+  the formatted file ran differently from the one written, each now
+  left as written:
+  - `sort a+b`, `head a+b` and the other programs that share a name
+    with a `Seq` or `Str` member were respaced into `sort a + b`, three
+    arguments;
+  - `cd a+b` was respaced the same way, into a line that no longer
+    checks;
+  - the command inside a `^$(…)` head was respaced;
+  - trailing spaces on a line that ends inside a string, which are
+    part of the string, were removed;
+  - a text block or yaml block scalar holding a line of non-ASCII
+    white space (a no-break space, say) had the lines after it
+    re-indented;
+  - in an init file, a `#session` field indented past column 4 was
+    moved without all of its continuation lines, which could merge two
+    `match` levels. A field now moves with every line that continues
+    it, or stays where it is.
+
+- **`weir fmt` writes the formatted file in one step.** A write that
+  failed part-way (a full disk, a quota) could leave the script
+  truncated or missing; it now leaves it as it was. The script's
+  directory must be writable.
+
+- **`Args.load` and `Env.load` show no misplaced value when the type
+  holds a `Secret`.** A value under the wrong flag or in the wrong
+  variable, a stray argument, an unknown command and a validated type's
+  own message were printed in the usage error, and `try result` handed
+  the same text to the script. With a `Secret` field anywhere in the
+  type they now read `<excerpt withheld: the type holds a Secret>`, and
+  a refusal keeps only its head (`--port: not an int: <excerpt
+  withheld: …>`). `--token<value>`, the space left out, reads
+  `'--token***'`; an unknown flag is shown only when it is within two
+  edits of a flag's name. A type with no `Secret` reads as before.
+
+- **A raise inside `Secret.map` is withheld whatever its message
+  says.** A message starting `unreachable:` passed through unmasked,
+  and `try` did not catch a `fail` that said so.
+
+- **`Diff.of` masks the userinfo of a request's URL**, as `show` does,
+  wherever the request sits in the values compared.
+
+- **A URL spelled with backslashes (`http:\\user:pass@host`) is treated
+  as the URL it is.** Its userinfo is masked in messages, logs and
+  `show`, and `weir schema add` and `weir module add` no longer write it
+  to `.weir/lock.json`. A URL with a single slash after the scheme or a
+  `\` inside the authority is masked too.
+
+- **A request to a URL with very many `@` no longer stalls.** Preparing
+  the masked form of the URL took time that grew with the square of
+  its length.
+
 - **One test file can no longer take the whole `weir test` run with
   it.** A file's output is kept up to 8 MiB, a single line up to
   64 KiB; the rest is read, counted and said. Its report is read as a
