@@ -659,6 +659,56 @@ let cliGroupTests =
                     ("acme/tools//lib/m.weir@main", "ci@v0.1.0")
                     "a shorthand's @ names a ref, and is shown")
         }
+        test
+            "the regenerate hint for a legacy-named signature is one shell word, whatever the lock calls it [D:lock-print-sanitize]" {
+            if not (System.OperatingSystem.IsWindows()) then
+                let dir =
+                    System.IO.Path.Combine(System.IO.Path.GetTempPath(), $"weir-sighint-{System.Guid.NewGuid():N}")
+
+                let sigs = System.IO.Path.Combine(dir, ".weir", "sigs")
+                System.IO.Directory.CreateDirectory sigs |> ignore
+
+                try
+                    System.IO.File.WriteAllText(
+                        System.IO.Path.Combine(sigs, "git.weir"),
+                        "module Git\nlet version = \"git 1\"\ntype Cmd = {\n    v: bool\n}\n"
+                    )
+
+                    // the lock's author names the entry; the name ends a quoted word and goes on
+                    let marker = System.IO.Path.Combine(dir, "ran")
+                    let name = $"x'; touch {marker}; '"
+                    let sha = String.replicate 64 "a"
+
+                    System.IO.File.WriteAllText(
+                        System.IO.Path.Combine(dir, ".weir", "lock.json"),
+                        $"{{ \"artifacts\": [ {{ \"kind\": \"sig\", \"name\": \"{name}\", \"url\": \"generated\", \"sha256\": \"{sha}\", \"path\": \"sigs/git.weir\" }} ] }}"
+                    )
+
+                    let said =
+                        diagsIn (System.IO.Path.Combine(dir, "s.weir")) [ "#sig git"; "print \"x\"" ]
+                        |> List.map (fun d -> d.Message)
+                        |> List.tryFind (fun m -> m.Contains "weir sig add ")
+
+                    match said with
+                    | None -> failtest "the refusal that names the owner and the command to regenerate it"
+                    | Some m ->
+                        let word = m.Substring(m.IndexOf "weir sig add " + "weir sig add ".Length)
+                        Expect.equal word (Weir.Contracts.shellWord name) "the name goes through the one quoting helper"
+
+                        // pasted, the command gets the name as its one argument
+                        let psi = System.Diagnostics.ProcessStartInfo("/bin/sh")
+                        psi.ArgumentList.Add "-c"
+                        psi.ArgumentList.Add("printf '%s|' " + word)
+                        psi.RedirectStandardOutput <- true
+                        use p = System.Diagnostics.Process.Start psi
+                        let echoed = p.StandardOutput.ReadToEnd()
+                        p.WaitForExit()
+
+                        Expect.equal echoed (name + "|") "one argument, every character of it"
+                        Expect.isFalse (System.IO.File.Exists marker) "and nothing in the name ran"
+                finally
+                    System.IO.Directory.Delete(dir, true)
+        }
         test "a lock field in a suggested command is one shell word [D:lock-print-sanitize]" {
             Expect.equal (Weir.Contracts.shellWord "semver") "semver" "a plain name stays bare"
 

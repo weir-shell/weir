@@ -435,7 +435,7 @@ let resolveSigFile (scriptDir: string) (decl: SigDecl) : Result<string, string> 
                 match (if IO.File.Exists current then ownedByOther () else None) with
                 | Some other ->
                     Error
-                        $"#sig {decl.Tool}: sigs/{sigFileName decl.Tool} is the signature of '{Eval.sanitizeTtyEcho other}' (the lock records it under its legacy name) — regenerate that one, which moves it to its own name: weir sig add '{Eval.sanitizeTtyEcho other}'"
+                        $"#sig {decl.Tool}: sigs/{sigFileName decl.Tool} is the signature of '{Eval.sanitizeTtyEcho other}' (the lock records it under its legacy name) — regenerate that one, which moves it to its own name: weir sig add {Contracts.shellWord other}"
                 | None when IO.File.Exists current -> Ok current
                 | None ->
                     // a path the script names from its own directory is
