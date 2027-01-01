@@ -4954,6 +4954,56 @@ let depthGuardTests =
             | Some(a, b) -> failtestf "block width counted as depth: %A / %A" (Result.isOk a) b
             | None -> failtest "the parse thread produced no result"
         }
+        test "a chain of lets parses in time that grows with its length [D:let-chain-linear]" {
+            // on a thread with the CLI's room: the chain is as deep as it is long.
+            // Ten times the lets allocate ten times as much — the copied lists
+            // allocated 100x — and the time is held looser, since every
+            // collection walks a stack that deep
+            let onDeepThread (work: unit -> unit) =
+                let t = System.Threading.Thread(work, 256 * 1024 * 1024)
+                t.Start()
+                t.Join()
+
+            let allocates (text: string) : float =
+                let mutable bytes = 0L
+
+                onDeepThread (fun () ->
+                    let before = System.GC.GetAllocatedBytesForCurrentThread()
+                    Weir.Parser.parseExpr text |> ignore
+                    bytes <- System.GC.GetAllocatedBytesForCurrentThread() - before)
+
+                float bytes
+
+            let parses (text: string) () =
+                let ok = ref false
+
+                let t =
+                    System.Threading.Thread(
+                        (fun () -> ok.Value <- Result.isOk (Weir.Parser.parseExpr text)),
+                        256 * 1024 * 1024
+                    )
+
+                t.Start()
+                t.Join()
+
+                if not ok.Value then
+                    failtest $"the chain must parse: {text.Substring(0, 60)}…"
+
+            let chain (binder: string) (n: int) =
+                (List.init n (fun i -> $"let {binder} = {i} in") |> String.concat " ") + " 1"
+
+            for binder in [ "x"; "(a, b)" ] do
+                for label, wrap in [ "", id; " in parentheses", (fun (text: string) -> "(" + text + ")") ] do
+                    let small, big = wrap (chain binder 500), wrap (chain binder 5000)
+                    allocates small |> ignore
+
+                    Expect.isLessThan
+                        (allocates big)
+                        (20.0 * allocates small)
+                        $"a chain of `let {binder}`{label} allocates in proportion to its length"
+
+                    growsWithin 80.0 $"a chain of `let {binder}`{label}" (parses small) (parses big)
+        }
         test "over-ceiling parens diagnose, located, no crash" {
             match Weir.Parser.parseExpr (nestDeep "(" ")" 600) with
             | Error m -> Expect.stringContains m "nested too deeply" "located depth diagnostic"

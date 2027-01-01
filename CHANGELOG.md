@@ -168,6 +168,14 @@
 
 ### Fixed
 
+- **A long run of `let` lines in one block checks in time that grows
+  with its length.** Each `let` of a block is nested in the one
+  before, and the parser carried every level's expectations up
+  through all the others: 4,000 lets in a function body took five
+  seconds to check and 44 to format, and twice as many took eight
+  times as long. They now check in about half a second and format in
+  six.
+
 - **A large command signature no longer slows every line it checks.**
   Checking a command against its `#sig` did work in proportion to the
   whole signature for each word: the Globals were merged again per
