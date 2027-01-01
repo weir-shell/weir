@@ -374,7 +374,20 @@ type Value =
             | VInstant n -> hash ("instant", n)
             | VUuid g -> hash ("uuid", g)
             | VSize b -> hash ("size", b)
-            | VBytes b -> hash ("bytes", b.Length)
+            // by content, as Equals compares them: the length alone put
+            // every digest of a size in one bucket. The two ends speak for a
+            // long value
+            | VBytes b ->
+                let mutable h = hash ("bytes", b.Length)
+                let head = min b.Length 128
+
+                for i in 0 .. head - 1 do
+                    h <- mix h (int b[i])
+
+                for i in max head (b.Length - 128) .. b.Length - 1 do
+                    h <- mix h (int b[i])
+
+                h
             | VStr s -> hash s
             | VSecret s -> hash ("secret", s)
             | VBool b -> hash b
@@ -384,7 +397,10 @@ type Value =
             | VRecord(n, fields) -> fields |> List.fold (fun h (k, x) -> h + mix (hash k) (child x)) (hash n)
             | VUnion(c, Some x) -> mix (hash c) (child x)
             | VUnion(c, None) -> hash c
-            | VSeq _ -> 0
+            // its first elements speak for a seq, as its first levels speak
+            // for a deep value: a constant put every list in one bucket. A
+            // seq not yet read is read that far, as Equals would read it
+            | VSeq items -> items |> Seq.truncate 8 |> Seq.fold (fun h x -> mix h (child x)) 7919
             | VMap m -> m |> Map.fold (fun h k x -> h + mix (hash k) (child x)) (hash ("map", m.Count))
             | VTuple items -> items |> List.fold (fun h x -> mix h (child x)) (List.length items)
             | VClosure(p, _, _) -> hash p
@@ -1456,6 +1472,11 @@ module PlanMode =
             // one path, not one per component
             let mutable baseR = node.Resolved
             let mutable from = 0
+            // nothing under a path that is not there is a link: once a
+            // component is missing the rest stand as written, unasked —
+            // asking built the whole path again for each of them
+            // [D:plan-guard-linear]
+            let mutable gone = false
 
             let upTo (i: int) =
                 if i <= from then
@@ -1469,16 +1490,23 @@ module PlanMode =
                 if i < comps.Length - 1 || followLast then
                     match node.Find part with
                     | null ->
-                        let parent = upTo i
-
                         let resolved =
-                            match linkOf (System.IO.Path.Combine(parent, part)) with
-                            | Some target when hops.Value < 40 ->
-                                hops.Value <- hops.Value + 1
-                                let full = System.IO.Path.GetFullPath(System.IO.Path.Combine(parent, target))
-                                let r = System.IO.Path.GetPathRoot full
-                                walk r (split (full.Substring r.Length)) true
-                            | _ -> null
+                            if gone then
+                                null
+                            else
+                                let parent = upTo i
+                                let here = System.IO.Path.Combine(parent, part)
+
+                                match linkOf here with
+                                | Some target when hops.Value < 40 ->
+                                    hops.Value <- hops.Value + 1
+                                    let full = System.IO.Path.GetFullPath(System.IO.Path.Combine(parent, target))
+                                    let r = System.IO.Path.GetPathRoot full
+                                    walk r (split (full.Substring r.Length)) true
+                                | Some _ -> null
+                                | None ->
+                                    gone <- not (System.IO.File.Exists here || System.IO.Directory.Exists here)
+                                    null
 
                         let n = GuardNode(System.StringComparer.Ordinal, Resolved = resolved)
                         node.Add(part, n)
@@ -3437,16 +3465,33 @@ let yamlPlainFloatNode (raw: string) (f: float) : Value =
     else
         node
 
-/// a YAML 1.2 core `0x…`/`0o…` int's value at any size
+/// a YAML 1.2 core `0x…`/`0o…` int's value at any size. Both radices are
+/// powers of two, so the digits are the number's own bits: read in one
+/// pass, where a digit-at-a-time fold multiplied the whole number for each
+/// [D:data-walk-bounded]. The leading 0 keeps the top bit from reading as a
+/// sign
 let private yamlRadixBig (raw: string) : System.Numerics.BigInteger =
-    let radix = if raw.StartsWith "0x" then 16 else 8
+    let digits = raw.Substring 2
 
-    raw.Substring 2
-    |> Seq.fold
-        (fun (acc: System.Numerics.BigInteger) c ->
-            acc * System.Numerics.BigInteger radix
-            + System.Numerics.BigInteger(System.Uri.FromHex c))
-        System.Numerics.BigInteger.Zero
+    if raw.StartsWith "0x" then
+        System.Numerics.BigInteger.Parse(
+            "0" + digits,
+            System.Globalization.NumberStyles.AllowHexSpecifier,
+            System.Globalization.CultureInfo.InvariantCulture
+        )
+    else
+        let bits = System.Text.StringBuilder(digits.Length * 3 + 1)
+        bits.Append '0' |> ignore
+
+        for c in digits do
+            bits.Append(System.Convert.ToString(int c - int '0', 2).PadLeft(3, '0'))
+            |> ignore
+
+        System.Numerics.BigInteger.Parse(
+            bits.ToString(),
+            System.Globalization.NumberStyles.AllowBinarySpecifier,
+            System.Globalization.CultureInfo.InvariantCulture
+        )
 
 /// the decimal digits of an integer past int64 a DFloat node was read
 /// from (decimal with any leading zeros, 0x, 0o) [D:yaml-node-bigint] —
@@ -4127,13 +4172,21 @@ let private xmlDoc
             | [] -> None
             | [ a ] -> Some a.Value
             | _ ->
+                // the first few say it: a prefix is looked up through every
+                // declaration in scope, and a message is read by a person
+                // [D:reader-scans-bounded]
                 let spelled =
-                    named
-                    |> List.map (fun a ->
-                        match el.GetPrefixOfNamespace a.Name.Namespace with
-                        | null -> name
-                        | p -> $"{p}:{name}")
-                    |> String.concat ", "
+                    (named
+                     |> List.truncate 4
+                     |> List.map (fun a ->
+                         match el.GetPrefixOfNamespace a.Name.Namespace with
+                         | null -> name
+                         | p -> $"{p}:{name}")
+                     |> String.concat ", ")
+                    + (if named.Length > 4 then
+                           $" and {named.Length - 4} more"
+                       else
+                           "")
 
                 failwith
                     $"{who}: attribute '{name}' on <{el.Name.LocalName}> for field '{shownName}' is spelled under more than one namespace prefix ({spelled}) and none is unprefixed — an attribute field reads one: {shown}"
@@ -4263,7 +4316,7 @@ let private tableRows (who: string) (def: RecordDef) (lines: string list) : Valu
                 | Some i -> fname, fty, i
                 | None ->
                     let want = if hasWire then $"'{wire}'" else $"'{fname}'"
-                    failwith $"{who}: missing column {want} for field '{fname}' — headers seen: {quoteData headers}")
+                    failwith $"{who}: missing column {want} for field '{fname}' — headers seen: {excerpt headers}")
 
         let cellValue (line: int) (col: Table.Column) (ty: Ty) (raw: string) : Value =
             let at = $"{who}: line {line}, col {col.Start + 1}: column '{col.Header}'"
@@ -4274,16 +4327,16 @@ let private tableRows (who: string) (def: RecordDef) (lines: string list) : Valu
                 | TInt ->
                     match System.Int64.TryParse s with
                     | true, n -> VInt n
-                    | _ -> failwith $"{at}: expected int, got '{quoteData s}'"
+                    | _ -> failwith $"{at}: expected int, got '{excerpt s}'"
                 | TFloat ->
                     match parseFloat s with
                     | Ok f -> VFloat f
-                    | Error _ -> failwith $"{at}: expected float, got '{quoteData s}'"
+                    | Error _ -> failwith $"{at}: expected float, got '{excerpt s}'"
                 | TBool ->
                     match s with
                     | "true" -> VBool true
                     | "false" -> VBool false
-                    | _ -> failwith $"{at}: expected bool (exactly true/false), got '{quoteData s}'"
+                    | _ -> failwith $"{at}: expected bool (exactly true/false), got '{excerpt s}'"
                 | t -> unreachable $"the checker restricts table cells to scalars: {formatTy t}"
 
             match ty with
@@ -4305,9 +4358,11 @@ let private tableRows (who: string) (def: RecordDef) (lines: string list) : Valu
         let readCols = fieldCols |> List.map (fun (_, _, i) -> i) |> Set.ofList
 
         let refuseStraddle (n: int) =
-            Table.straddles cols lineArr[n - 1]
-            |> List.tryFind (fun (i, _) -> readCols.Contains i || readCols.Contains(i - 1))
+            Table.firstStraddle (fun i -> readCols.Contains i || readCols.Contains(i - 1)) cols lineArr[n - 1]
             |> Option.iter (fun (i, run) ->
+                // a run is shown up to a length a reader takes in
+                let run = if run.Length > 80 then run.Substring(0, 80) + "…" else run
+
                 failwith
                     $"{who}: line {n}, col {colArr[i].Start + 1}: '{quoteData run}' runs across the start of column '{colArr[i].Header}' — columns are cut at the header's offsets, so it would be split between '{colArr[i - 1].Header}' and '{colArr[i].Header}'; this row is not aligned under its header (right-aligned or overflowing text)")
 
@@ -4407,7 +4462,7 @@ let private csvRows
                     let want = if hasWire then $"'{wire}'" else $"'{fname}'"
 
                     failwith
-                        $"{who}: missing column {want} for field '{fname}' — the header has: {quoteData seen} (declare the field Option to read a file without it)"
+                        $"{who}: missing column {want} for field '{fname}' — the header has: {excerpt seen} (declare the field Option to read a file without it)"
                 | Some i, _ -> fname, fty, i)
 
         // a validated type's cell is its payload's [D:csv-hunt5]
@@ -4843,7 +4898,7 @@ let private yamlLeadingZeroRefusal (line: int) (raw: string) (asInt: bool) : Val
 
     yamlRefuse
         line
-        $"'{quoteData raw}' has a leading zero — YAML 1.2 (weir) reads decimal {n}, YAML 1.1 readers (PyYAML, kubectl) read it as {theirs}; write {octal}{n} for decimal, or quote it for a string"
+        $"'{excerpt raw}' has a leading zero — YAML 1.2 (weir) reads decimal {n}, YAML 1.1 readers (PyYAML, kubectl) read it as {theirs}; write {octal}{n} for decimal, or quote it for a string"
 
 let private yamlUnderAs (seg: string) (shown: string) (f: unit -> Value) : Value =
     let joined (seg: string) (path: string) =
@@ -4919,7 +4974,7 @@ let rec private jsonNodeValue (node: Yaml.Node) : Value =
         | _ ->
             match parseFloat raw with
             | Ok f -> yamlFloatNode raw f
-            | Error _ -> yamlRefuse line $"number {quoteData raw} is out of float range"
+            | Error _ -> yamlRefuse line $"number {excerpt raw} is out of float range"
     | Yaml.NNull _ -> VUnion("DNull", None)
     | Yaml.NBlock _ -> unreachable "a JSON document holds no block scalar"
 
@@ -4960,14 +5015,14 @@ let rec private yamlConvertWith (d: Dialect) (shape: Yaml.Shape) (node: Yaml.Nod
                 | Some None ->
                     yamlRefuse
                         line
-                        $"'{quoteData raw}' is out of int range (int64) — declare the field DNode to keep its text"
+                        $"'{excerpt raw}' is out of int range (int64) — declare the field DNode to keep its text"
                 | None when integerShaped raw ->
                     yamlRefuse
                         line
-                        $"'{quoteData raw}' is out of int range (int64) — declare the field DNode to keep its digits (a float would round them)"
+                        $"'{excerpt raw}' is out of int range (int64) — declare the field DNode to keep its digits (a float would round them)"
                 | None when (parseFloat raw).IsOk ->
-                    yamlRefuse line $"expected int, got '{quoteData raw}' — declare the field float to read a decimal"
-                | None -> yamlRefuse line $"expected int, got '{quoteData raw}'"
+                    yamlRefuse line $"expected int, got '{excerpt raw}' — declare the field float to read a decimal"
+                | None -> yamlRefuse line $"expected int, got '{excerpt raw}'"
     | Yaml.SBool, Yaml.NScalar(raw, quoted, line) ->
         // exactly true/false (Env.load's rule: `yes`/`on`/`1` are
         // data, not booleans — the Norway problem cannot fire)
@@ -4978,7 +5033,7 @@ let rec private yamlConvertWith (d: Dialect) (shape: Yaml.Shape) (node: Yaml.Nod
         elif raw = "false" then
             VBool false
         else
-            yamlRefuse line $"expected bool (exactly true/false), got '{quoteData raw}'"
+            yamlRefuse line $"expected bool (exactly true/false), got '{excerpt raw}'"
     | Yaml.SFloat, Yaml.NScalar(raw, quoted, line) ->
         if quoted then
             yamlRefuseBare line $"{d.Quoted} is a string; this field expects float"
@@ -4997,14 +5052,14 @@ let rec private yamlConvertWith (d: Dialect) (shape: Yaml.Shape) (node: Yaml.Nod
             | "-nan" ->
                 yamlRefuse
                     line
-                    $"'{quoteData raw}' is not representable — weir floats are finite (non-finite results raise; there is no value to read into)"
+                    $"'{excerpt raw}' is not representable — weir floats are finite (non-finite results raise; there is no value to read into)"
             | _ ->
                 match parseFloat raw with
                 // a float field is no way around the int refusal
                 // [D:yaml-float-text]
                 | Ok f when yamlLeadingZero raw -> yamlLeadingZeroRefusal line raw false
                 | Ok f -> VFloat f
-                | Error _ -> yamlRefuse line $"expected float, got '{quoteData raw}'"
+                | Error _ -> yamlRefuse line $"expected float, got '{excerpt raw}'"
     | (Yaml.SStr | Yaml.SSecret), Yaml.NScalar(raw, false, line) when d.Typed ->
         let got =
             if raw = "true" || raw = "false" then
@@ -5023,7 +5078,7 @@ let rec private yamlConvertWith (d: Dialect) (shape: Yaml.Shape) (node: Yaml.Nod
 
         yamlRefuse
             line
-            $"{quoteData raw} is {what} — it has no offset, so it names no instant; write an offset date-time (2024-03-01T10:00:00Z, or +02:00 for the zone), or read it into a string field"
+            $"{excerpt raw} is {what} — it has no offset, so it names no instant; write an offset date-time (2024-03-01T10:00:00Z, or +02:00 for the zone), or read it into a string field"
     // a JSON boolean is no codec's input: it takes the mismatch below
     | Yaml.SCodec c, Yaml.NScalar(raw, quoted, line) when not (d.Json && not quoted && (raw = "true" || raw = "false")) ->
         // a JSON number is its integer and no text, a JSON string its
@@ -5031,7 +5086,7 @@ let rec private yamlConvertWith (d: Dialect) (shape: Yaml.Shape) (node: Yaml.Nod
         let text, num =
             match (if quoted then (false, 0L) else System.Int64.TryParse raw) with
             | true, n -> (if d.Json then None else Some raw), Some n
-            | _ when d.Json && not quoted -> yamlRefuse line $"[<{codecName c}>] reads an integer, got {quoteData raw}"
+            | _ when d.Json && not quoted -> yamlRefuse line $"[<{codecName c}>] reads an integer, got {excerpt raw}"
             | _ -> Some raw, None
 
         let where = $"from yaml: line {line}"
@@ -5302,7 +5357,17 @@ and private yamlFromRaw (shape: Yaml.Shape) (stream: bool) : Value =
 // the public node union back into the binder's tree [D:from-node]: a
 // DStr is a string as a quoted scalar is, a number keeps the text it was
 // read from; no node has a line
-let rec private nodeOfValue (v: Value) : Yaml.Node =
+// as deep as the YAML reader reads [D:data-walk-bounded]: a node built past
+// it is refused here, where the walk down it would otherwise end the process
+let private nodeDepthLimit = 500
+
+let rec private nodeOfValueAt (depth: int) (v: Value) : Yaml.Node =
+    if depth > nodeDepthLimit then
+        failwith
+            $"from node: the node nests deeper than {nodeDepthLimit} levels — no YAML document is read that deep; a value built to it is not a document's shape"
+
+    let nodeOfValue = nodeOfValueAt (depth + 1)
+
     let text (fallback: string) =
         match yamlPlainText v with
         | Some t -> t
@@ -5351,7 +5416,7 @@ and private nodeFromRaw (shape: Yaml.Shape) : Value =
 
         try
             // a DStr is the node's own word for what yaml calls quoted
-            yamlConvertWith { yamlDialect with Quoted = "a DStr" } shape (nodeOfValue v)
+            yamlConvertWith { yamlDialect with Quoted = "a DStr" } shape (nodeOfValueAt 1 v)
         with
         | YamlInvalid(_, place, _, _, _, _) when secret -> withheld place
         | Failure _ when secret -> withheld ""
@@ -6731,7 +6796,8 @@ let private argvFindCase
 let private usageProg () : string =
     match Session.EntryPath with
     | "" -> ""
-    | p -> System.IO.Path.GetFileName p + " "
+    // a file's name is data like any other [D:diagnostic-data-bounded]
+    | p -> quoteData (System.IO.Path.GetFileName p) + " "
 
 // a type's own doc, the program (or subcommand) description
 // [D:help-case-docs]: its first paragraph, kept in Docs under ""

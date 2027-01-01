@@ -168,6 +168,162 @@
 
 ### Fixed
 
+- **`Proc.stop` inside `plan` is refused however it is reached.**
+  Written directly it was a check error; passed to a helper as a
+  value it ran, and a dry run stopped a real process.
+
+- **`weir doc <file>` and `#help` of a module with one very long
+  member name no longer take time for every member.** Each row was
+  padded out to the longest name before being cut to the line.
+
+- **Two texts read one way by `weir check` and another by a run are
+  read one way.** `xs[^..3]`, a slice whose `^` has no bound after
+  it, was accepted with the `^` dropped; it is the parse error it
+  always was to the grammar. `pub`, a tab, then `type` or `let` was
+  a command named `pub` to the checker and a declaration to a run;
+  it is a declaration.
+
+- **An empty path is an error, not the working directory.** `""`
+  handed to a `File` or `Dir` function was joined to the working
+  directory and named it: `Dir.deleteAll ""` removed the tree the
+  script stood in, `Dir.exists ""` was true. Every such call now
+  raises "no such path" and says the path is empty; `File.exists ""`
+  and `Dir.exists ""` are false. The working directory is `"."`.
+
+- **`Env.get`, `Env.need` and `Env.getOr` read the variable they are
+  asked for.** A name with a NUL in it was cut there by the platform
+  and another variable's value came back; such a name, like one with
+  `=`, is now simply not set.
+
+- **weir starts from a working directory that has been deleted.**
+  Every command, `--version` included, aborted with a .NET stack
+  trace.
+
+- **`File.size` and `File.stat` of a file deleted at that moment say
+  "no such file"**, where the race surfaced as an internal error.
+
+- **A program started with `| exec` stops quietly at a closed pipe**
+  when the exec is the first thing the script runs, as it already did
+  after any other command: `weir -e 'yes | exec' | head -1` printed
+  `Broken pipe`.
+
+- **`File.read` of a FIFO whose writer has already finished ends.**
+  On Linux the read took the writer's bytes and then waited forever
+  for an end the kernel only reports to a reader that was there when
+  the writer left. `File.readBytes`, `File.readSecret`, `File.sha256`
+  and `File.copy` from a FIFO waited the same way.
+
+- **An error shows the start of the input it refuses, not all of
+  it.** Several messages still echoed a value whole, so one bad
+  megabyte of input was a megabyte of error: an unknown `Size.parse`
+  unit, a `Str.splitOnce` separator, an `rreplace` group, an invalid
+  regex, a missing `Map.get` key or `Env.need` name, a `Path.under`
+  escape, and the data readers' complaints about a header, a cell, a
+  number, a key or a token (`from csv`, `table`, `toml`, `yaml`,
+  `json`). Each now shows 64 characters and the true length, as the
+  other parse errors already did.
+
+- **A few messages printed data as it came.** An `Env.fromFile` key,
+  an env key holding `=`, the text an `Instant.parseWith` format did
+  not match, a script's file name in `Args.load` usage, and the name
+  asked of `weir doc` or `#help` are now escaped like all other data
+  in a message. The Unicode line and paragraph separators are escaped
+  too, and a module's doc shown by `weir doc` or `#help` at a
+  terminal can colour its text but no longer drive the terminal.
+
+- **`Path.glob` and `Path.globPattern` no longer take forever on two
+  shapes of pattern.** Several `**` in one pattern walked a directory
+  once for every way the blocks could share the levels above it —
+  over a minute for a 60-character pattern on a tree 24 deep — and
+  now once. A long run of plain segments (`../../…`) copied the whole
+  path for each segment and is now one pass. The matches and their
+  order are unchanged.
+
+- **A read of a very long path inside `plan` is checked in time that
+  grows with the path.** A path of 32,000 components that did not
+  exist took 14 seconds to check against the plan's writes.
+
+- **`Seq.distinct`, `distinctBy`, `except`, `groupBy` and `countBy`
+  over byte values or lists grow with their input.** Every `Bytes` of
+  one length, and every list, shared a hash, so each new element was
+  compared with all before it: 32,000 digests took 22 seconds.
+
+- **`Str.rmatchAll`, `Str.rsplit` and `Str.rreplace` time out as a
+  whole.** The 5-second regex timeout was per match; a pattern such
+  as `a+b|a` over a long run stayed under it at every match while the
+  total grew with the input squared. All the matches of one call now
+  share a budget (5 s, and 5 s more per mebibyte of input), and
+  running past it is the same `regex timeout` error.
+
+- **`Seq.tryItem` answers `None` at once for an index below zero or
+  past 2,147,483,647**, where it used to walk the whole seq, and an
+  endless one forever.
+
+- **A script that builds regex patterns from data no longer keeps
+  every one of them.** The cache of compiled patterns starts over
+  past 1,024.
+
+- **`Json.inferShape`, `Yaml.inferShape` and `#infer` draft a large
+  sample in time that grows with it.** An array of 16,000 objects
+  with keys of their own took over a minute: every element was
+  merged into a fresh copy of everything before it. The draft and its
+  notes are the same.
+
+- **Two reader errors no longer cost the document squared.** `from
+  xml` named every prefix of an attribute spelled under many
+  namespaces, looking each up through all the declarations; it names
+  four and counts the rest. `from table` looked for the text crossing
+  a column's start at every column a long run passed; it looks once,
+  at the column a field reads, and shows the first 80 characters.
+
+- **`Yaml.merge` of a long patch takes time that grows with the
+  patch.** Every item of a patch was searched for through everything
+  merged so far: a patch built with `for` over 20,000 names took 26
+  seconds. Items are now looked up. The answers are the same.
+
+- **A tree nested deeper than any YAML document is an error, not a
+  crash.** `Yaml.merge` and `from node` walked a value built 10,000
+  levels deep until the process ran out of stack. Past 500 levels,
+  the depth the YAML reader stops at, both raise an error a script
+  can catch. A TOML document could pass that same limit by putting
+  long dotted keys inside nested inline tables; it is refused now.
+
+- **A very long `0x` or `0o` number in YAML is read in one pass.** A
+  256,000-digit hexadecimal scalar took 20 seconds to type.
+
+- **A long run of `let` lines in one block checks in time that grows
+  with its length.** Each `let` of a block is nested in the one
+  before, and the parser carried every level's expectations up
+  through all the others: 4,000 lets in a function body took five
+  seconds to check and 44 to format, and twice as many took eight
+  times as long. They now check in about half a second and format in
+  six.
+
+- **A large command signature no longer slows every line it checks.**
+  Checking a command against its `#sig` did work in proportion to the
+  whole signature for each word: the Globals were merged again per
+  flag, each subcommand's words were worked out again per operand,
+  and a line of unknown flags was read again per flag. A signature of
+  8,000 subcommands under 8,000 lines took 32 seconds and takes under
+  2. In the editor the signature file is loaded once a change of the
+  document, where completion and signature help loaded it on every
+  request.
+
+- **Completion on a line of nested braces or interpolation holes
+  answers at once.** The editor and the REPL looked for the record in
+  `{ r with ` by parsing from every `{` of the line, and peeled
+  `$"{…` holes one level a pass, copying the line each time: a long
+  nested line kept the language server busy for seconds to minutes.
+  Both now cost a pass over the line. Holes nested more than 64 deep
+  complete nothing.
+
+- **The editor reads a module that is not open as `weir check` does.**
+  A file the editor does not hold in a buffer was read whole with no
+  check on what it is, so an `import` of a device or of a huge file
+  filled the language server's memory. It is now the same bounded
+  read, with the same diagnostics: not a regular file, a directory,
+  larger than 64 MiB, invalid UTF-8.
+
 - **The editor's workspace stops at its folders.** References, rename
   and workspace symbols read every `*.weir` file under the folders the
   editor opened, and followed a symbolic link out of them. A linked

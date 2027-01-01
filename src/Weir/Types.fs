@@ -891,7 +891,9 @@ let sanitizeTtyEcho (s: string) : string = sanitizeWith true s
 /// LF, ESC and every control render visibly, as the echo renders them —
 /// the value can neither rewrite, forge nor restyle the message line
 let quoteData (s: string) : string =
-    (sanitizeTtyEcho s).Replace("\n", "\\x0a")
+    // the line and paragraph separators end a line to many of the things
+    // that read a log, as LF does to all of them [D:diagnostic-data-bounded]
+    (sanitizeTtyEcho s).Replace("\n", "\\x0a").Replace("\u2028", "\\u2028").Replace("\u2029", "\\u2029")
 
 // Regex counts code points [D:regex-code-points]: .NET's engine walks
 // UTF-16 units, so `.`, a negated class or `\S` would take half an emoji
@@ -2614,7 +2616,7 @@ let parseSize (text: string) : Result<int64, string> =
         match units |> List.tryFind (fun (u, _) -> u = m.Groups[3].Value) with
         | None ->
             Error
-                $"not a size: '{excerpt text}' — unknown unit '{m.Groups[3].Value}' (binary KiB/MiB/GiB/TiB, SI KB/MB/GB/TB, or B)"
+                $"not a size: '{excerpt text}' — unknown unit '{excerpt m.Groups[3].Value}' (binary KiB/MiB/GiB/TiB, SI KB/MB/GB/TB, or B)"
         | Some(_, unit) ->
             // the no-silent-wrap law of int arithmetic: overflow gets its
             // own words, never Int64.Parse's [D:transport-words]
@@ -2872,7 +2874,7 @@ let parseInstantWithMs (fmt: string) (text: string) : Result<int64, string> =
 
             error <-
                 Some
-                    $"input does not match the format at position {ti + 1}: expected {n} digits for {what}, got '{got}'"
+                    $"input does not match the format at position {ti + 1}: expected {n} digits for {what}, got '{quoteData got}'"
 
             0
         else
@@ -2917,7 +2919,7 @@ let parseInstantWithMs (fmt: string) (text: string) : Result<int64, string> =
                      | None ->
                          error <-
                              Some
-                                 $"input does not match the format at position {ti + 1}: expected a month name (Jan..Dec) for %%b, got '{w}'"
+                                 $"input does not match the format at position {ti + 1}: expected a month name (Jan..Dec) for %%b, got '{quoteData w}'"
                  else
                      error <-
                          Some
@@ -2988,7 +2990,8 @@ let parseInstantWithMs (fmt: string) (text: string) : Result<int64, string> =
                  let got = if ti < text.Length then string text[ti] else "end of input"
 
                  error <-
-                     Some $"input does not match the format at position {ti + 1}: expected '{fmt[fi]}', got '{got}'")
+                     Some
+                         $"input does not match the format at position {ti + 1}: expected '{quoteData (string fmt[fi])}', got '{quoteData got}'")
 
             fi <- fi + 1
 

@@ -132,21 +132,82 @@ let sigPath (si: SigInfo) (key: string) : string list =
         | Some ws -> ws
         | None -> key.Split '-' |> List.ofArray
 
+// what a check asks of a signature once a word, kept once a signature
+// [D:sig-check-bounded]: the case a word path names, the paths some case
+// goes on from, and each key's surface and whether it has cases under it
+type private SigIndex = {
+    ByPath: Collections.Generic.Dictionary<string, string>
+    Deeper: Collections.Generic.HashSet<string>
+    SurfaceAt: Collections.Concurrent.ConcurrentDictionary<string, SigSurface option>
+    HasChildren: Collections.Concurrent.ConcurrentDictionary<string, bool>
+    // every field bool and none of the convention lets [D:sig-arity]
+    Older: Lazy<bool>
+}
+
+// a word path as one key: each word behind its length, so no word's text
+// reads as two
+let private pathKey (path: string list) : string =
+    path |> List.map (fun w -> $"{w.Length}:{w}") |> String.concat ""
+
+let private sigIndexes =
+    Runtime.CompilerServices.ConditionalWeakTable<SigInfo, SigIndex>()
+
+let private sigIndex (si: SigInfo) : SigIndex =
+    sigIndexes.GetValue(
+        si,
+        Runtime.CompilerServices.ConditionalWeakTable<SigInfo, SigIndex>.CreateValueCallback(fun si ->
+            let byPath = Collections.Generic.Dictionary<string, string>()
+            let deeper = Collections.Generic.HashSet<string>()
+
+            // in key order: the first case of a path is the one a scan of the
+            // map found
+            for KeyValue(k, _) in si.Surfaces do
+                let path = sigPath si k
+
+                if k <> "" then
+                    byPath.TryAdd(pathKey path, k) |> ignore
+
+                // each proper prefix of the path has this case past it
+                let mutable prefix = ""
+
+                for w in path do
+                    deeper.Add prefix |> ignore
+                    prefix <- prefix + $"{w.Length}:{w}"
+
+            {
+                ByPath = byPath
+                Deeper = deeper
+                SurfaceAt = Collections.Concurrent.ConcurrentDictionary()
+                HasChildren = Collections.Concurrent.ConcurrentDictionary()
+                Older =
+                    lazy
+                        (si.Convention = "gnu"
+                         && not si.Abbreviations
+                         && not si.Negatable
+                         && not si.DashWords
+                         && not si.Bundles
+                         && si.StopAtOperand.IsEmpty
+                         && si.Unchecked.IsEmpty
+                         && (Option.toList si.Globals @ (si.Surfaces |> Map.toList |> List.map snd))
+                            |> List.forall (fun sf ->
+                                [ sf.Longs; sf.Shorts; sf.Literals ]
+                                |> List.forall (Map.forall (fun _ a -> a = ANone))))
+            })
+    )
+
 /// the case the words typed after `key` name, if they name one
 let sigKeyUnder (si: SigInfo) (key: string) (words: string list) : string option =
     if si.Words.IsEmpty then
         let k = String.concat "-" (if key = "" then words else key :: words)
         if Map.containsKey k si.Surfaces then Some k else None
     else
-        let want = sigPath si key @ words
-        si.Surfaces |> Map.tryFindKey (fun k _ -> k <> "" && sigPath si k = want)
+        match (sigIndex si).ByPath.TryGetValue(pathKey (sigPath si key @ words)) with
+        | true, k -> Some k
+        | _ -> None
 
 // is there a case whose path goes on from these words?
 let private sigPathHasDeeper (si: SigInfo) (path: string list) : bool =
-    si.Surfaces
-    |> Map.exists (fun k _ ->
-        let p = sigPath si k
-        p.Length > path.Length && List.truncate path.Length p = path)
+    (sigIndex si).Deeper.Contains(pathKey path)
 
 // a value word that names a file: the field's name or a spelling has a
 // path word, or its doc's first line does [D:sig-arg-complete] —
@@ -449,17 +510,51 @@ let resolveSigFile (scriptDir: string) (decl: SigDecl) : Result<string, string> 
 
 // the decl's head line carries the TYPE's doc, never a field's or a
 // case's (a doc above it attaches to the type name), so it is skipped
-let internal fieldDocsFor (rawLines: string list) (ll: LogicalLine) : Map<string, string> =
-    let physLines = ll.Segments |> List.map (fun (_, p, _) -> p) |> Set.ofList
-    let arr = List.toArray rawLines
+// a file's `///` attachments, scanned once a file and found by line: a
+// file of many declarations asks for them once a declaration
+// [D:sig-check-bounded]. Each keeps its place in the scan's order
+type private DocIndex = {
+    Raw: string[]
+    ByLine: Collections.Generic.Dictionary<int, ResizeArray<int * DocAttach>>
+}
 
-    docAttachments rawLines
-    |> List.choose (fun d ->
+let private docIndexes =
+    Runtime.CompilerServices.ConditionalWeakTable<string list, DocIndex>()
+
+let private docIndex (rawLines: string list) : DocIndex =
+    docIndexes.GetValue(
+        rawLines,
+        Runtime.CompilerServices.ConditionalWeakTable<string list, DocIndex>.CreateValueCallback(fun rawLines ->
+            let byLine = Collections.Generic.Dictionary<int, ResizeArray<int * DocAttach>>()
+
+            docAttachments rawLines
+            |> List.iteri (fun i d ->
+                match byLine.TryGetValue d.Line with
+                | true, at -> at.Add(i, d)
+                | _ -> byLine[d.Line] <- ResizeArray [ i, d ])
+
+            {
+                Raw = List.toArray rawLines
+                ByLine = byLine
+            })
+    )
+
+let internal fieldDocsFor (rawLines: string list) (ll: LogicalLine) : Map<string, string> =
+    let index = docIndex rawLines
+    let arr = index.Raw
+
+    ll.Segments
+    |> List.map (fun (_, p, _) -> p)
+    |> List.distinct
+    |> List.collect (fun p ->
+        match index.ByLine.TryGetValue p with
+        | true, at when p <> ll.Head -> List.ofSeq at
+        | _ -> [])
+    |> List.sortBy fst
+    |> List.choose (fun (_, d) ->
         match d.Doc with
         | first :: _ when
             first <> ""
-            && d.Line <> ll.Head
-            && Set.contains d.Line physLines
             && d.Line - 1 < arr.Length
             && d.Col - 1 + d.Len <= arr[d.Line - 1].Length
             ->
@@ -471,8 +566,9 @@ let internal fieldDocsFor (rawLines: string list) (ll: LogicalLine) : Map<string
 // program description in --help [D:help-case-docs]. Stored in the
 // decl's Docs under the key "", which no field or case can spell.
 let internal typeDocFor (rawLines: string list) (ll: LogicalLine) : Map<string, string> =
-    docAttachments rawLines
-    |> List.tryFind (fun d -> d.Line = ll.Head)
+    (match (docIndex rawLines).ByLine.TryGetValue ll.Head with
+     | true, at -> Some(snd at[0])
+     | _ -> None)
     |> Option.map (fun d -> d.Doc |> List.takeWhile (fun l -> l.Trim() <> "") |> String.concat "\n")
     |> Option.filter (fun p -> p <> "")
     |> Option.map (fun p -> Map.ofList [ "", p ])
@@ -579,7 +675,12 @@ let loadSigs (path: string) (decls: SigDecl list) : Diagnostic list * SigInfo li
                     // [D:sig-arg-complete]
                     let fieldDocs =
                         try
-                            let raw = IO.File.ReadAllLines sigFile |> List.ofArray
+                            let raw =
+                                match readImportSource sigFile with
+                                | ISource lines -> lines
+                                | IAbsent
+                                | IUnreadable _
+                                | IBadUtf8 _ -> []
 
                             let numbered =
                                 raw
@@ -786,20 +887,31 @@ let private sigRootSurface (si: SigInfo) : SigSurface option =
 /// the surface a case key checks (and completes) against: its own
 /// flags and the Globals; "" is the top level
 let sigSurfaceAt (si: SigInfo) (key: string) : SigSurface option =
-    if key = "" then
-        sigRootSurface si
-    else
-        let globals = si.Globals |> Option.defaultValue emptySigSurface
-        Map.tryFind key si.Surfaces |> Option.map (fun sf -> mergeSurface sf globals)
+    // merged with the Globals once a key, not once a word [D:sig-check-bounded]
+    (sigIndex si)
+        .SurfaceAt.GetOrAdd(
+            key,
+            fun key ->
+                if key = "" then
+                    sigRootSurface si
+                else
+                    let globals = si.Globals |> Option.defaultValue emptySigSurface
+                    Map.tryFind key si.Surfaces |> Option.map (fun sf -> mergeSurface sf globals)
+        )
 
 /// a case key with deeper cases under it — an operand there names one
 let sigHasChildren (si: SigInfo) (key: string) : bool =
     not (Map.containsKey "" si.Surfaces)
     && (key = ""
-        || (if si.Words.IsEmpty then
-                si.Surfaces |> Map.exists (fun k _ -> k.StartsWith(key + "-"))
-            else
-                sigPathHasDeeper si (sigPath si key)))
+        || (sigIndex si)
+            .HasChildren.GetOrAdd(
+                key,
+                fun key ->
+                    if si.Words.IsEmpty then
+                        si.Surfaces |> Map.exists (fun k _ -> k.StartsWith(key + "-"))
+                    else
+                        sigPathHasDeeper si (sigPath si key)
+            ))
 
 let private stmtRoots (chk: CheckedStatement) : Check.TypedExpr list =
     match chk.Kind with
@@ -894,18 +1006,7 @@ let sigCmdDiagnostics
                     // none of the convention lets — it checks as it always
                     // did, a multi-letter single-dash word unread (`-fsSL`,
                     // `-i.bak`, `-TERM`)
-                    let older =
-                        si.Convention = "gnu"
-                        && not si.Abbreviations
-                        && not si.Negatable
-                        && not si.DashWords
-                        && not si.Bundles
-                        && si.StopAtOperand.IsEmpty
-                        && si.Unchecked.IsEmpty
-                        && (Option.toList si.Globals @ (si.Surfaces |> Map.toList |> List.map snd))
-                           |> List.forall (fun sf ->
-                               [ sf.Longs; sf.Shorts; sf.Literals ]
-                               |> List.forall (Map.forall (fun _ a -> a = ANone)))
+                    let older = (sigIndex si).Older.Value
 
                     let note =
                         if si.Exhaustive then
@@ -1127,28 +1228,60 @@ let sigCmdDiagnostics
 
                     // where the rest of the line lands, diagnostics aside:
                     // flags step over their known values, operands descend
-                    let rec reach key typed (ws: (string option * Span) list) =
-                        match ws with
-                        | [] -> key, typed
-                        | (Some "--", _) :: _ -> key, typed
-                        | (Some w, sp) :: rest when isFlag w ->
-                            match surfaceAt key with
-                            | Some sf ->
-                                match checkFlag sf typed w sp with
-                                | [], 1 ->
-                                    match rest with
-                                    | _ :: r -> reach key typed r
-                                    | [] -> key, typed
-                                | _ -> reach key typed rest
-                            | None -> reach key typed rest
-                        | _ ->
-                            if hasChildren key then
-                                match subAt key ws with
-                                | Some(n, k, toks) when not (Set.contains k si.Unchecked) ->
-                                    reach k (typed @ toks) (List.skip n ws)
-                                | _ -> key, typed
-                            else
-                                key, typed
+                    // asked once per unknown flag of the tail after it, so
+                    // every tail passed on the way takes the answer with it
+                    // [D:sig-check-bounded]
+                    let reached =
+                        Collections.Generic.Dictionary<obj, (string * (string * string list)) list>(
+                            HashIdentity.Reference
+                        )
+
+                    let reach key typed (ws: (string option * Span) list) =
+                        let passed = ResizeArray<string * obj>()
+
+                        let rec go key typed (ws: (string option * Span) list) =
+                            let known =
+                                match reached.TryGetValue(box ws) with
+                                | true, at -> at |> List.tryFind (fun (k, _) -> k = key) |> Option.map snd
+                                | _ -> None
+
+                            match known with
+                            | Some landed -> landed
+                            | None ->
+                                passed.Add(key, box ws)
+
+                                match ws with
+                                | [] -> key, typed
+                                | (Some "--", _) :: _ -> key, typed
+                                | (Some w, sp) :: rest when isFlag w ->
+                                    match surfaceAt key with
+                                    | Some sf ->
+                                        match checkFlag sf typed w sp with
+                                        | [], 1 ->
+                                            match rest with
+                                            | _ :: r -> go key typed r
+                                            | [] -> key, typed
+                                        | _ -> go key typed rest
+                                    | None -> go key typed rest
+                                | _ ->
+                                    if hasChildren key then
+                                        match subAt key ws with
+                                        | Some(n, k, toks) when not (Set.contains k si.Unchecked) ->
+                                            go k (typed @ toks) (List.skip n ws)
+                                        | _ -> key, typed
+                                    else
+                                        key, typed
+
+                        let landed = go key typed ws
+
+                        for k, tail in passed do
+                            reached[tail] <-
+                                (k, landed)
+                                :: (match reached.TryGetValue tail with
+                                    | true, at -> at
+                                    | _ -> [])
+
+                        landed
 
                     // the walk [D:sig-operand-stop]: flags check against the
                     // case reached so far; an operand either names a deeper

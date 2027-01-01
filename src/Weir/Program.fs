@@ -1087,7 +1087,9 @@ let main argv =
             let say (a: Weir.Repl.DocAnswer) =
                 match a with
                 | Weir.Repl.DocText t ->
-                    Console.WriteLine t
+                    // a module's doc is its author's text: at a terminal it
+                    // is shown, never obeyed [D:diagnostic-data-bounded]
+                    Console.WriteLine(Eval.sanitizeIfTty Console.IsOutputRedirected t)
                     0
                 | Weir.Repl.DocMiss m ->
                     Console.Error.WriteLine m

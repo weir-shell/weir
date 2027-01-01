@@ -641,6 +641,13 @@ let private sessionFieldHover (path: string) (rawLines: string list) (line: int)
                 else
                     None
 
+/// a document's signatures from the analysis `analyze` keeps for it: loaded
+/// once a change of the document, not once a request [D:sig-check-bounded]
+let private sigInfosOfDoc (path: string) (text: string) =
+    let raw = ModuleLoader.splitSourceText text
+
+    (analysisEntry (isReplInitPath path || Assemble.isInitMarked raw) path raw).Sigs.Force()
+
 let private analyze (uri: string) (text: string) =
     // analyze against the real path so imports resolve relative to the file;
     // diagnostics come back File-identified (the entry + its modules)
@@ -3151,17 +3158,7 @@ let private renameBreaks
     let through (file: string) : string list option =
         match edited |> List.tryFind (fun (f, _) -> samePath f file) with
         | Some(_, lines) -> Some lines
-        | None ->
-            match saved with
-            | Some f -> f file
-            | None ->
-                try
-                    if IO.File.Exists file then
-                        Some(ModuleLoader.splitSourceText (IO.File.ReadAllText file))
-                    else
-                        None
-                with _ ->
-                    None
+        | None -> saved |> Option.bind (fun held -> held file)
 
     let errorsIn (file: string) (diags: Diagnostics.Diagnostic list) =
         diags |> List.filter (fun d -> d.Severity = "error" && samePath d.File file)
@@ -4984,7 +4981,7 @@ let signatureHelpAt (path: string) (lines: string list) (line: int) (col: int) :
         let commandHelp (ctxEnv: TypeEnv) (pre: string) : SigHelp option =
             Complete.commandArgvAt ctxEnv pre
             |> Option.bind (fun (head, argText) ->
-                Sigs.sigInfosForFile path lines
+                sigInfosCached path lines
                 |> List.tryFind (fun si -> si.Tool = head)
                 |> Option.bind (fun si ->
                     let before, cur = Sigs.SigComplete.split argText
@@ -5227,23 +5224,16 @@ let run (debug: bool) : int =
     let docs = Collections.Generic.Dictionary<string, string>()
 
     // buffer-over-disk [D:modules-v1]: an imported file open in the editor is
-    // read from its (possibly unsaved) buffer, else disk (decision 14)
+    // read from its (possibly unsaved) buffer (decision 14); one that is not
+    // open is the loader's own read of the disk [D:lsp-disk-read-bound]
     ModuleLoader.importSourceOverride.Value <-
         Some(fun absPath ->
             // match by decoded path, not a re-derived URI spelling — a
             // dependency open under the client's own spelling (%6C…) must
             // still read from its buffer [D:lsp-uri-spelling]
-            let buffered =
-                docs
-                |> Seq.tryPick (fun kv -> if uriToPath kv.Key = absPath then Some kv.Value else None)
-
-            match buffered with
-            | Some text -> Some(ModuleLoader.splitSourceText text)
-            | None ->
-                if IO.File.Exists absPath then
-                    Some(IO.File.ReadAllLines absPath |> Array.toList)
-                else
-                    None)
+            docs
+            |> Seq.tryPick (fun kv -> if uriToPath kv.Key = absPath then Some kv.Value else None)
+            |> Option.map ModuleLoader.splitSourceText)
 
     // transport hardening [D:lsp-transport-caps]: the shared reader never
     // allocates for a client-supplied length before reading, bounds a
@@ -6024,13 +6014,7 @@ let run (debug: bool) : int =
                                 // the nearest sig'd tool to the left — the
                                 // shared completer below reads from it
                                 let nearestSig =
-                                    let path =
-                                        try
-                                            Uri(uri).LocalPath
-                                        with _ ->
-                                            uri
-
-                                    Sigs.sigInfosForFile path (List.ofArray lines)
+                                    sigInfosOfDoc (uriToPath uri) text
                                     |> List.choose (fun si ->
                                         let m =
                                             Text.RegularExpressions.Regex.Matches(

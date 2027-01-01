@@ -355,9 +355,10 @@ let readEntryScript (path: string) : Result<string list, string> =
             $"{quoteData path}:{l}:{c}: invalid UTF-8 — a source file must be UTF-8; this byte is not")
 
 // buffer-over-disk [D:modules-v1]: when the LSP sets this, an imported file's
-// content is read through it (open editor buffers first, then disk) so an
-// unsaved dependency checks against what the user sees; None -> CLI, plain
-// disk (decision 14).
+// content is asked of it first, so an unsaved dependency checks against what
+// the user sees (decision 14). It answers for text it HOLDS — an open
+// buffer, a rename's edited lines — and None sends the read to the disk,
+// which is read one way whoever asks [D:lsp-disk-read-bound].
 let importSourceOverride: (string -> string list option) option ref = ref None
 
 // the import read, once into a Result [D:lockfile-confinement]: an
@@ -365,8 +366,8 @@ let importSourceOverride: (string -> string list option) option ref = ref None
 // (mode 000), and the two-call shape (isNone then get) races a file
 // deleted between them. Absent -> None (the "no file at …" message);
 // present-but-unreadable -> Error naming the path (a located
-// diagnostic, never a crash). The buffer override (LSP) is absent-or-present
-// by its own contract, so it maps to Ok.
+// diagnostic, never a crash). A buffer the override holds is its text;
+// anything else is the disk's bounded read [D:lsp-disk-read-bound].
 type internal ImportRead =
     | ISource of string list
     | IAbsent
@@ -380,8 +381,8 @@ let internal readImportSource (absPath: string) : ImportRead =
         IUnreadable "not a regular file — a module is a text file"
     else
 
-        match importSourceOverride.Value with
-        | Some f -> f absPath |> Option.map ISource |> Option.defaultValue IAbsent
+        match importSourceOverride.Value |> Option.bind (fun held -> held absPath) with
+        | Some lines -> ISource lines
         | None ->
             // present but unreadable — permission denied, a directory, a
             // device, an IO fault; name the path and the reason, located

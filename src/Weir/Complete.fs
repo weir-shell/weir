@@ -33,8 +33,8 @@ let inferLetStrip (line: string) : int option =
 /// members, not a filesystem path. A stated subset (like the map-key
 /// scanner): a nested string inside a hole is skipped by balanced `"`,
 /// escapes are not tracked.
-let interpHoleStart (text: string) : int option =
-    let mutable i = 0
+let interpHoleStartFrom (text: string) (from: int) : int option =
+    let mutable i = from
     let mutable inStr = false // inside a $"…" interpolation string
     let mutable depth = 0 // brace nesting inside the current hole
     let mutable holeStart = -1 // interior start of the innermost open hole
@@ -77,6 +77,12 @@ let interpHoleStart (text: string) : int option =
             i <- i + 1
 
     if inStr && depth > 0 then Some holeStart else None
+
+let interpHoleStart (text: string) : int option = interpHoleStartFrom text 0
+
+// holes nested deeper than this complete nothing [D:complete-bounded]: each
+// level is one pass over the rest of the line, and no code is this deep
+let private holeLevels = 64
 
 // the session directives, one source [D:repl-directives] — the set the
 // REPL's dispatch string-matches (Repl.fs) and #help documents, `#help`
@@ -1326,12 +1332,26 @@ and private suggestedAt
         // and recurse (innermost hole, so this recurses at most once per hole).
         match interpHoleStart text with
         | Some off when wordStart >= off ->
-            // a hole is an expression, never a statement head: the `(`
-            // closes the head slot and the directives [D:hole-is-expression]
-            let inner = "(" + text.Substring off
-            // the outer text stays the binder scope: a hole's head is
-            // bound outside it (`for p in … do print $"{p.`) [D:entry-complete]
-            suggestScopedWith aliasHeads env binderScope inner (wordStart - off + 1)
+            // the innermost hole the word is in, found by scanning on from
+            // each hole's start: the text is copied once, for that hole
+            // [D:complete-bounded]
+            let rec innermost (off: int) (levels: int) : int option =
+                if levels > holeLevels then
+                    None
+                else
+                    match interpHoleStartFrom text off with
+                    | Some deeper when wordStart >= deeper -> innermost deeper (levels + 1)
+                    | _ -> Some off
+
+            match innermost off 1 with
+            | None -> []
+            | Some off ->
+                // a hole is an expression, never a statement head: the `(`
+                // closes the head slot and the directives [D:hole-is-expression]
+                let inner = "(" + text.Substring off
+                // the outer text stays the binder scope: a hole's head is
+                // bound outside it (`for p in … do print $"{p.`) [D:entry-complete]
+                suggestScopedWith aliasHeads env binderScope inner (wordStart - off + 1)
         | _ ->
 
             let word =
@@ -1508,13 +1528,26 @@ and private suggestedAt
                     else
                         let uptoWith = before.Substring(0, before.Length - 4)
 
-                        [
-                            for i in 0 .. uptoWith.Length - 1 do
-                                if uptoWith[i] = '{' then
-                                    yield i
-                        ]
-                        |> List.rev
-                        |> List.tryPick (fun bi ->
+                        // the update's `{` is one the text has not closed, and
+                        // an unclosed brace inside a slice leaves it unbalanced:
+                        // the innermost few unclosed are the candidates, then the
+                        // nearest few of any kind (a `}` in a string can hide the
+                        // real one). A parse a candidate, and never one a brace of
+                        // the line [D:complete-bounded]
+                        let braces = ResizeArray<int>()
+                        let unclosed = System.Collections.Generic.Stack<int>()
+
+                        for i in 0 .. uptoWith.Length - 1 do
+                            match uptoWith[i] with
+                            | '{' ->
+                                braces.Add i
+                                unclosed.Push i
+                            | '}' when unclosed.Count > 0 -> unclosed.Pop() |> ignore
+                            | _ -> ()
+
+                        Seq.append (Seq.truncate 8 unclosed) (Seq.truncate 8 (Seq.rev braces))
+                        |> Seq.distinct
+                        |> Seq.tryPick (fun bi ->
                             let slice = uptoWith.Substring(bi + 1).Trim()
 
                             if slice = "" then

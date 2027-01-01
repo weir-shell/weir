@@ -132,9 +132,9 @@ let envKeyRefusal (where: string) (k: string) : unit =
         failwith $"{where}: an env key is empty — a child cannot receive an unnamed variable"
     elif k.Contains '=' then
         failwith
-            $"{where}: the env key '{k}' contains '=' — a child would read it as the variable '{k.Substring(0, k.IndexOf '=')}'; an env name has no '='"
+            $"{where}: the env key '{Weir.Types.excerpt k}' contains '=' — a child would read it as the variable '{Weir.Types.excerpt (k.Substring(0, k.IndexOf '='))}'; an env name has no '='"
     elif k.Contains '\u0000' then
-        failwith $"{where}: the env key '{Weir.Types.quoteData k}' contains a NUL byte — an env name is NUL-free"
+        failwith $"{where}: the env key '{Weir.Types.excerpt k}' contains a NUL byte — an env name is NUL-free"
 
 // no command runs while a module is imported [D:module-import-no-commands]:
 // the check-time walk refuses the direct forms; a helper reached through
@@ -957,6 +957,11 @@ let exec (s: Spec) : unit =
             System.IO.Directory.SetCurrentDirectory savedCwd
         with _ ->
             ()
+
+    // the replacement starts at the default SIGPIPE like every spawned
+    // child [D:pipe-early-exit]: a first spawn that is an exec had skipped
+    // the step a spawn takes, and the image inherited the runtime's ignore
+    Session.sigpipeForChildren.Force()
 
     try
         for k, v in pairs do
