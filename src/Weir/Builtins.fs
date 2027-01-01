@@ -2584,6 +2584,7 @@ let private runParallelWith (degree: int) (f: Value) (items: seq<Value>) : Value
     // fork the ambient session: workers inherit the parent cwd; cd inside
     // a worker is worker-local and dies at the join
     let parentCwd = Session.Cwd()
+    let parentEnv = Session.envOverlay ()
     // arms block (child waits, sleeps, network) — LongRunning gives
     // each active worker a dedicated thread, sidestepping the pool's
     // slow injection heuristic; the ceiling is resource protection,
@@ -2640,7 +2641,7 @@ let private runParallelWith (degree: int) (f: Value) (items: seq<Value>) : Value
                 let mutable i = take ()
 
                 while i < arr.Length do
-                    Session.enterWorker parentCwd
+                    Session.enterWorker parentCwd parentEnv
                     Session.setArmPosition (i + 1) arr.Length
                     RunPos.Current <- callNode
 
@@ -2725,6 +2726,7 @@ let private runRaceWith (degree: int) (f: Value) (items: seq<Value>) : Value =
         failwith "pfirst: empty sequence — a race needs at least one arm; guard with Seq.isEmpty"
 
     let parentCwd = Session.Cwd()
+    let parentEnv = Session.envOverlay ()
     let mutable won = 0
     let mutable failedCount = 0
     let errors = System.Collections.Concurrent.ConcurrentDictionary<int, exn>()
@@ -2762,7 +2764,7 @@ let private runRaceWith (degree: int) (f: Value) (items: seq<Value>) : Value =
                   && not (Session.isCut raceNode)
                   && not (Session.stopTakingArms ())
                   && not (Session.interruptRequested ()) do
-                Session.enterWorker parentCwd
+                Session.enterWorker parentCwd parentEnv
                 Session.setArmPosition (i + 1) arr.Length
                 // null once the race was won meanwhile: the arm never starts
                 let armNode = Session.tryOpenArm raceNode

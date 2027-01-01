@@ -338,6 +338,8 @@ let private spawnWith
         // a shim a ^C killed before its trap never started the command:
         // start it again [D:cleanup-sigign]
         let rec startOnce (tries: int) =
+            let keys = Session.terminalKeysSeen ()
+
             let p =
                 try
                     Process.Start psi
@@ -348,7 +350,14 @@ let private spawnWith
                     | Some m -> failwith $"cannot start {Weir.Types.quoteData prog}: {m}"
                     | None -> failwith (startFailureMessage prog args (List.append ambient env) e.NativeErrorCode)
 
-            if viaShim && tries < 5 && not (Session.CleanupShim.passedTrap p) then
+            if
+                viaShim
+                && tries < 5
+                && not (Session.CleanupShim.passedTrap p)
+                // and the key that killed it reached weir too: a command
+                // that ran and exited 130 is done [D:shim-restart-keyed]
+                && Session.terminalKeySince keys
+            then
                 p.Dispose()
                 startOnce (tries + 1)
             else

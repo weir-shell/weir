@@ -5070,6 +5070,33 @@ let portOverlayTests =
 
     testSequenced
     <| testList "starship port findings: the env overlay" [
+        test "a nested fan-out keeps the within env it opened under, at every item [D:flow-env-own]" {
+            Expect.equal
+                (runFile [
+                    "[1; 2] |> Seq.piterWith 2 (fun _ ->"
+                    "    within env WEIR_FLOW_ENV=\"scoped\""
+                    "        [1; 2; 3] |> Seq.piterWith 1 (fun _ ->"
+                    "            if Env.tryGet \"WEIR_FLOW_ENV\" <> Some \"scoped\" then exit 3))"
+                    "if Env.tryGet \"WEIR_FLOW_ENV\" <> None then exit 4"
+                ])
+                0
+                "every nested item reads the overlay, and none is left behind"
+        }
+        test "a within env in a serve body is not a handler's [D:flow-env-own]" {
+            Expect.equal
+                (runFile [
+                    "let route = fun _ -> Reply.text 200 (Env.tryGet \"WEIR_FLOW_ENV\" |> Option.defaultValue \"unset\")"
+                    "within env WEIR_FLOW_ENV=\"outer\""
+                    "    within serve srv handler=route"
+                    "        let seen () = Http.send (Http.get $\"http://127.0.0.1:{Server.port srv}/\") |> _.body |> Str.join \"\""
+                    "        if seen () <> \"outer\" then exit 3"
+                    "        within env WEIR_FLOW_ENV=\"body\""
+                    "            if seen () <> \"outer\" then exit 4"
+                    "        if seen () <> \"outer\" then exit 5"
+                ])
+                0
+                "a handler reads the env its server opened under, whatever the body scopes meanwhile"
+        }
         test "home and the XDG dirs read the within-env overlay [D:home-overlay]" {
             skipOnWindows ()
             let home = Weir.Builtins.homeDir ()
