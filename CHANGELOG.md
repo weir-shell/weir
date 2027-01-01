@@ -168,6 +168,19 @@
 
 ### Fixed
 
+- **`Dir.copy` of a link to a directory copies the link.** Links
+  inside the tree were copied as links, as documented, but a link
+  named as the source itself was followed and its target's tree
+  copied. It is copied as the link it is, as `cp -R` and `Dir.move`
+  treat it.
+
+- **`Dir.copy` keeps a private directory private while it copies.**
+  The copy's directories were created with the default mode and
+  given the source's only once full, so the files of a `0700` tree
+  could be read by others during the copy, and for good if the copy
+  was interrupted. They are created owner-only and given the
+  source's mode at the end.
+
 - **`Proc.stop` inside `plan` is refused however it is reached.**
   Written directly it was a check error; passed to a helper as a
   value it ran, and a dry run stopped a real process.
