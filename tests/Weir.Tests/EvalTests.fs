@@ -8875,6 +8875,52 @@ let hunt3PerfTests =
 
             growsLinearly "write-if-absent, depth 300 vs 30" (loop 30) (loop 300)
         }
+        test "a plan's stale-read check of one long path that is not there costs its length [D:plan-guard-linear]" {
+            let root = tempPath "weir-planlong"
+            let written = System.IO.Path.Combine(root, "w")
+
+            let once (components: int) () =
+                let long =
+                    System.IO.Path.Combine(root, System.String.Join("/", Array.create components "a"))
+
+                Weir.Eval.PlanMode.capturing (fun () ->
+                    Weir.Eval.PlanMode.capture (VUnion("WriteFile", Some(VTuple [ VStr written; VSeq [] ]))) [
+                        written
+                    ]
+
+                    Weir.Eval.PlanMode.checkRead "File.exists" long)
+                |> ignore
+
+            // sizes that stay clear of the large-object heap: the suite's own
+            // collections would be what is timed
+            growsLinearly "a path of 8,000 components against one of 800" (once 800) (once 8000)
+        }
+        test "a glob walks each directory once for each place in its pattern [D:path-walk-bounded]" {
+            withTempDir "weir-globwalk" (fun td ->
+                let chain = System.IO.Path.Combine(Array.append [| td |] (Array.create 22 "a"))
+                System.IO.Directory.CreateDirectory chain |> ignore
+
+                let count (pattern: string) =
+                    runLive $"Path.globPattern \"{weirPath td}/{pattern}\" |> Seq.length"
+
+                // six `**` over 22 levels: the ways to share the levels out
+                // are in the millions, the places to stand are 22 times 13
+                let clock = System.Diagnostics.Stopwatch.StartNew()
+                Expect.equal (count "**/a/**/a/**/a/**/a/**/a/**/a/**/nope") (VInt 0L) "nothing matches"
+
+                Expect.isLessThan
+                    clock.Elapsed.TotalSeconds
+                    20.0
+                    "in the time the tree takes, not the ways to split it"
+
+                Expect.equal (count "**/a/**/a") (VInt 21L) "and each path still comes once"
+
+                // a long run of literal segments is one pass
+                let upAndDown (n: int) () =
+                    Expect.equal (count (String.replicate n "a/../" + "a")) (VInt 1L) $"{n} steps down and up"
+
+                growsLinearly "a run of literal segments" (upAndDown 2000) (upAndDown 20000))
+        }
         test "refusing deep JSON is linear in its depth [D:json-deep-linear]" {
             let deep n =
                 String.replicate n "{\"a\":" + "1" + String.replicate n "}"

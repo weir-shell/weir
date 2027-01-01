@@ -1472,6 +1472,11 @@ module PlanMode =
             // one path, not one per component
             let mutable baseR = node.Resolved
             let mutable from = 0
+            // nothing under a path that is not there is a link: once a
+            // component is missing the rest stand as written, unasked —
+            // asking built the whole path again for each of them
+            // [D:plan-guard-linear]
+            let mutable gone = false
 
             let upTo (i: int) =
                 if i <= from then
@@ -1485,16 +1490,23 @@ module PlanMode =
                 if i < comps.Length - 1 || followLast then
                     match node.Find part with
                     | null ->
-                        let parent = upTo i
-
                         let resolved =
-                            match linkOf (System.IO.Path.Combine(parent, part)) with
-                            | Some target when hops.Value < 40 ->
-                                hops.Value <- hops.Value + 1
-                                let full = System.IO.Path.GetFullPath(System.IO.Path.Combine(parent, target))
-                                let r = System.IO.Path.GetPathRoot full
-                                walk r (split (full.Substring r.Length)) true
-                            | _ -> null
+                            if gone then
+                                null
+                            else
+                                let parent = upTo i
+                                let here = System.IO.Path.Combine(parent, part)
+
+                                match linkOf here with
+                                | Some target when hops.Value < 40 ->
+                                    hops.Value <- hops.Value + 1
+                                    let full = System.IO.Path.GetFullPath(System.IO.Path.Combine(parent, target))
+                                    let r = System.IO.Path.GetPathRoot full
+                                    walk r (split (full.Substring r.Length)) true
+                                | Some _ -> null
+                                | None ->
+                                    gone <- not (System.IO.File.Exists here || System.IO.Directory.Exists here)
+                                    null
 
                         let n = GuardNode(System.StringComparer.Ordinal, Resolved = resolved)
                         node.Add(part, n)

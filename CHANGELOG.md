@@ -168,6 +168,18 @@
 
 ### Fixed
 
+- **`Path.glob` and `Path.globPattern` no longer take forever on two
+  shapes of pattern.** Several `**` in one pattern walked a directory
+  once for every way the blocks could share the levels above it —
+  over a minute for a 60-character pattern on a tree 24 deep — and
+  now once. A long run of plain segments (`../../…`) copied the whole
+  path for each segment and is now one pass. The matches and their
+  order are unchanged.
+
+- **A read of a very long path inside `plan` is checked in time that
+  grows with the path.** A path of 32,000 components that did not
+  exist took 14 seconds to check against the plan's writes.
+
 - **`Seq.distinct`, `distinctBy`, `except`, `groupBy` and `countBy`
   over byte values or lists grow with their input.** Every `Bytes` of
   one length, and every list, shared a hash, so each new element was
