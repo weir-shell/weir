@@ -487,22 +487,31 @@ let ctlVerifyClean d =
     let o = ttyOf proj ["lock"; "verify"]
     (o |> Str.contains "lib: ok") && (o |> Str.contains "EXIT 0")
 
+// a project vendoring one signature, its lock entry's name given: a tool's
+// name is the lock name no path follows from [D:lock-path-kind]
+let sigProj d sub name extra =
+    let proj = $"{d}/{sub}"
+    Dir.create $"{proj}/.weir/sigs"
+    ["// sig"] |> File.write $"{proj}/.weir/sigs/ls.weir"
+    let sha = File.sha256 $"{proj}/.weir/sigs/ls.weir"
+    writeLock proj [lockEntry "sig" name "generated:help" sha "sigs/ls.weir" extra]
+    proj
+
 let h3r3e2 d =
-    let named = moduleProj d "named" "module" $"lib{jEsc}"
+    let named = sigProj d "named" $"ls{jEsc}" ""
     let oVerify = ttyOf named ["lock"; "verify"]
     let oRestore = ttyOf named ["lock"; "restore"]
+    let moduled = moduleProj d "moduled" "module" $"lib{jEsc}"
+    let oModule = ttyOf moduled ["lock"; "verify"]
     let kinded = moduleProj d "kinded" $"bogus{jEsc}" "lib"
     let oKind = ttyOf kinded ["lock"; "verify"]
-    let sig = $"{d}/sig"
-    Dir.create $"{sig}/.weir/sigs"
-    ["// sig"] |> File.write $"{sig}/.weir/sigs/ls.weir"
-    let ssha = File.sha256 $"{sig}/.weir/sigs/ls.weir"
-    writeLock sig [lockEntry "sig" "ls" "generated:help" ssha "sigs/ls.weir" $",\"version\":\"x{jEsc}\""]
+    let sig = sigProj d "sig" "ls" $",\"version\":\"x{jEsc}\""
     let oSig = ttyOf sig ["lock"; "verify"]
     let raw o = o |> Str.contains "<ESC>]52"
     failing [
-        ("weir lock verify at a tty prints a module name's OSC 52 raw", not (raw oVerify) && (oVerify |> Str.contains "EXIT 0"))
-        ("weir lock restore at a tty prints a module name's OSC 52 raw", not (raw oRestore) && (oRestore |> Str.contains "EXIT 0"))
+        ("weir lock verify at a tty prints a sig name's OSC 52 raw", not (raw oVerify) && (oVerify |> Str.contains "EXIT 0"))
+        ("weir lock restore at a tty prints a sig name's OSC 52 raw", not (raw oRestore) && (oRestore |> Str.contains "EXIT 0"))
+        ($"""weir lock verify accepts a module name no --as takes (exit 0) or prints it raw ('{oModule |> oneLine}')""", not (raw oModule) && not (oModule |> Str.contains "EXIT 0") && (oModule |> Str.contains "EXIT"))
         ($"""weir lock verify accepts an unknown kind (exit 0) or prints it raw ('{oKind |> oneLine}')""", not (raw oKind) && not (oKind |> Str.contains "EXIT 0") && (oKind |> Str.contains "EXIT"))
         ("weir lock verify at a tty prints a sig's recorded --version raw", not (raw oSig) && (oSig |> Str.contains "EXIT"))
     ]
