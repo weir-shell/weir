@@ -627,6 +627,16 @@ let docsJson () : string =
                         ]
                 }
         ]
+
+        // the diagnostic codes with what each marks [D:diagnostic-codes]
+        "codes",
+        [
+            for code, marks in Types.Codes.all ->
+                Json.jobj {
+                    "code", code
+                    "marks", marks
+                }
+        ]
     })
         w
 
@@ -5837,6 +5847,7 @@ let rec private loop (state: State) =
                      diagLine (
                          Check.formatError {
                              Span = sp
+                             Code = d.Code
                              Message = d.Message
                              Origin = None
                          }

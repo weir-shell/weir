@@ -497,6 +497,7 @@ let loadSigs (path: string) (decls: SigDecl list) : Diagnostic list * SigInfo li
         EndLine = None
         EndCol = None
         Severity = "error"
+        Parse = false
         Code = "sig"
         Related = []
         Fix = None
@@ -921,6 +922,7 @@ let sigCmdDiagnostics
                             EndLine = Some l2
                             EndCol = Some(c2 + 1)
                             Severity = sev
+                            Parse = false
                             Code = "sig"
                             Related = []
                             Fix =
@@ -1451,6 +1453,7 @@ let continuedCommandDiagnostics
         EndLine = Some h.CLine
         EndCol = Some h.CEndCol
         Severity = "warning"
+        Parse = false
         Code = "continued-command"
         Related = []
         Fix = None

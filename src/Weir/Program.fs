@@ -180,7 +180,7 @@ let private evalOnce (raw: bool) (input: string) : int =
                     1
                 | None ->
                     for _, chk in checked' do
-                        for wl, wc, wm in chk.Warnings do
+                        for wl, wc, _, wm in chk.Warnings do
                             if List.length lls > 1 then
                                 Console.Error.WriteLine $"{wl}:{wc}: warning: {wm}"
                             else

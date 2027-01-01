@@ -229,6 +229,9 @@ type Diagnostic = {
     EndLine: int option
     EndCol: int option
     Severity: string // "error" | "warning"
+    // the parser refused the text: whatever its code, nothing of the
+    // statement was read [D:diagnostic-codes]
+    Parse: bool
     Code: string
     Message: string
     // related sites (file, line, col, message) — the signature a
@@ -247,65 +250,6 @@ let private replaceEdit (line: int) (col: int) (len: int) (text: string) : FixEd
     EndCol = col + len
     NewText = text
 }
-
-let internal codeOf (parse: bool) (msg: string) : string =
-    if parse then
-        "parse"
-    elif msg.StartsWith "binding names start lowercase" then
-        "lowercase-binding"
-    elif msg.Contains "discards it" || msg.Contains partialDiscardMark then
-        "discard"
-    elif msg.StartsWith "a sequenced expression must be unit" then
-        "non-unit-statement"
-    elif msg.StartsWith "this pattern can fail" then
-        "refutable-binder"
-    elif msg.StartsWith "match is not exhaustive" || msg.Contains "needs a catch-all" then
-        "non-exhaustive"
-    elif msg.Contains "unreachable" then
-        "unreachable-arm"
-    elif msg.StartsWith "invalid regex" then
-        "regex"
-    elif msg.StartsWith "this regex has" then
-        "regex-binder-count"
-    elif msg.StartsWith "cannot sort by this key" then
-        "unsortable-key"
-    elif msg.Contains "equatable" || msg.Contains "cannot be compared" then
-        "not-equatable"
-    elif msg.Contains "cannot render functions" then
-        "unrenderable-function"
-    elif msg.StartsWith "unbound variable" then
-        "unbound"
-    elif msg.Contains "nothing determines" then
-        "undetermined-type"
-    elif
-        msg.StartsWith "the type written here is"
-        || (msg.StartsWith "expected " && msg.Contains ", got ")
-    then
-        "type-mismatch"
-    elif msg.Contains " has no member '" then
-        "unknown-member"
-    elif msg.Contains " has no field '" then
-        "unknown-field"
-    elif msg.StartsWith "unknown type '" then
-        "unknown-type"
-    elif msg.Contains "' is retired: " then
-        "retired"
-    elif
-        msg.Contains " is module-private"
-        || msg.Contains " is private to its module"
-        || msg.Contains " of the private type "
-    then
-        "private"
-    elif
-        msg.Contains " forbids effects, but "
-        || msg.Contains " forbids external mutation, but "
-        || msg.Contains " is refused inside 'plan'"
-        || msg.Contains " cannot run inside 'plan'"
-        || msg.StartsWith "'validate' must be pure"
-    then
-        "effect"
-    else
-        "check"
 
 // Replace with 'X' [D:structured-fixes]: the typo named by a did-you-mean
 // message, located inside the span's own text; a span that does not
@@ -488,7 +432,7 @@ let fixOf
                     ]
                 | _ -> one title [ insertAt el ec (arms |> List.map (fun a -> " " + a) |> String.concat "") ]
         | _ -> None
-    | "check" when msg.StartsWith "an if without an else" ->
+    | "type-mismatch" when msg.StartsWith "an if without an else" ->
         match endLine, endCol with
         | Some el, Some ec ->
             let before = beforeSpan ()
@@ -511,7 +455,7 @@ let fixOf
         | Some t, Some el, Some ec when Text.RegularExpressions.Regex.IsMatch(t, @"^[A-Za-z_][\w.']*$") ->
             one $"Call it: {t} ()" [ insertAt el ec " ()" ]
         | _ -> None
-    | ("check" | "type-mismatch") when msg.EndsWith Check.orFailTail ->
+    | "type-mismatch" when msg.EndsWith Check.orFailTail ->
         match endLine, endCol with
         | Some el, Some ec ->
             let before = beforeSpan ()
@@ -688,6 +632,7 @@ let internal docMisalignments (path: string) (lines: string list) : Diagnostic l
                                  EndLine = None
                                  EndCol = None
                                  Severity = "error"
+                                 Parse = false
                                  Code = "doc-align"
                                  Related = []
                                  Fix =
@@ -809,6 +754,7 @@ let schemaDiagnostics (path: string) (pairs: (LogicalLine * CheckedStatement) li
                     EndLine = Some l2
                     EndCol = Some(c2 + 1)
                     Severity = "error"
+                    Parse = false
                     Code = "schema"
                     Related = []
                     Fix = None

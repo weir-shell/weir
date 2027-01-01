@@ -793,6 +793,7 @@ let private refuseDeadPrivate (r: Result<LoadedModule, ImportError>) : Result<Lo
             File = Some abs
             Line = l
             Col = c
+            Code = Codes.unusedBinding
             Message = msg
         }
     | r -> r
@@ -821,6 +822,7 @@ let rec loadModuleCachedWith
             File = None
             Line = 0
             Col = 0
+            Code = Codes.import
             Message = msg
         }
 
@@ -869,6 +871,7 @@ let rec loadModuleCachedWith
                     File = Some absPath
                     Line = l
                     Col = c
+                    Code = Codes.parse
                     Message = "invalid UTF-8 — a source file must be UTF-8; this byte is not"
                 }
             | ISource rawLines ->
@@ -882,6 +885,7 @@ let rec loadModuleCachedWith
                         File = Some absPath
                         Line = line
                         Col = 1
+                        Code = Codes.directive
                         Message = msg
                     }
                 | None, Error msg -> stmt (assemblyErrorLocated absPath numbered msg)
@@ -906,11 +910,12 @@ let rec loadModuleCachedWith
                                     |> refuseDeadPrivate
 
                             // a module-content error reports at the module's own site
-                            let at line col msg : Result<_, ImportError> =
+                            let at (code: string) line col msg : Result<_, ImportError> =
                                 Error {
                                     File = Some absPath
                                     Line = line
                                     Col = col
+                                    Code = code
                                     Message = msg
                                 }
 
@@ -944,6 +949,7 @@ let rec loadModuleCachedWith
                                             File = d.File |> Option.orElse (Some absPath)
                                             Line = d.PhysLine
                                             Col = d.PhysCol
+                                            Code = d.Code
                                             Message = d.Message
                                         }
                                     | Ok chk ->
@@ -961,6 +967,7 @@ let rec loadModuleCachedWith
                                             let firstLine, viaImport = declaredTypes[decl.Name]
 
                                             at
+                                                Codes.duplicate
                                                 ll.Head
                                                 1
                                                 (if viaImport then
@@ -978,11 +985,12 @@ let rec loadModuleCachedWith
 
                                             go chk.Env sc helpers ((ll, CImport lm) :: accBody) tail
                                         | KLet _
-                                        | KLetPat _ when runsNow.IsSome -> at ll.Head 1 (commandAtImport runsNow.Value)
+                                        | KLetPat _ when runsNow.IsSome ->
+                                            at Codes.import ll.Head 1 (commandAtImport runsNow.Value)
                                         | KLet(name, _, _) when eagerHelper.IsSome ->
-                                            at ll.Head 1 (helperAtImport name eagerHelper.Value)
+                                            at Codes.import ll.Head 1 (helperAtImport name eagerHelper.Value)
                                         | KLetPat _ when eagerHelper.IsSome ->
-                                            at ll.Head 1 (helperAtImport "f" eagerHelper.Value)
+                                            at Codes.import ll.Head 1 (helperAtImport "f" eagerHelper.Value)
                                         | KLet(name, _, te) ->
                                             // a `pub let` signs itself [D:pub-let]
                                             let sc =
@@ -1018,10 +1026,15 @@ let rec loadModuleCachedWith
                                             moduleUnused.Feed ll chk
                                             go chk.Env sc' helpers ((ll, CLetPat(pat, te)) :: accBody) tail
                                         | KModule _ ->
-                                            at ll.Head 1 "a file has at most one 'module' marker, and it comes first"
+                                            at
+                                                Codes.import
+                                                ll.Head
+                                                1
+                                                "a file has at most one 'module' marker, and it comes first"
                                         | KCmd _
                                         | KExpr _ ->
                                             at
+                                                Codes.moduleDeclaresOnly
                                                 ll.Head
                                                 1
                                                 "a module declares only — 'type' and 'let', no commands or bare expressions"
@@ -1050,7 +1063,7 @@ let rec loadModuleCachedWith
                                         None
 
                                 match lawError with
-                                | Some(l, c, msg) -> at l c msg
+                                | Some(l, c, msg) -> at Codes.unusedBinding l c msg
                                 | None ->
 
                                     // a module's own types (from its Body's decls); what it
@@ -1271,6 +1284,7 @@ let rec loadModuleCachedWith
                             File = Some absPath
                             Line = l
                             Col = c
+                            Code = f.Code
                             Message = cleanParseDump first f.Message
                         }
                     | Error _ -> notAModule)
@@ -1694,5 +1708,6 @@ let scriptOnlyImport: ImportLoader =
             File = None
             Line = 0
             Col = 0
+            Code = Codes.formPosition
             Message = "import is a statement of its own — not available here"
         }

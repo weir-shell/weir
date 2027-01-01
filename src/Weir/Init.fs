@@ -158,6 +158,7 @@ let private initError (file: string) (line: int) (col: int) (endCol: int option)
     EndLine = endCol |> Option.map (fun _ -> line)
     EndCol = endCol
     Severity = "error"
+    Parse = false
     Code = code
     Related = []
     Fix = None
@@ -295,7 +296,7 @@ let checkInit (mkR: TypeEnv -> Parser.Resolver) (file: string) (lines: string li
     let ownLines = List.toArray lines
 
     let stmtDiag (d: StmtDiag) =
-        let code = codeOf d.Parse d.Message
+        let code = d.Code
 
         {
             File = d.File |> Option.defaultValue file
@@ -304,6 +305,7 @@ let checkInit (mkR: TypeEnv -> Parser.Resolver) (file: string) (lines: string li
             EndLine = d.PhysEnd |> Option.map fst
             EndCol = d.PhysEnd |> Option.map snd
             Severity = "error"
+            Parse = d.Parse
             Related =
                 d.Related
                 |> List.map (fun (l, c, m) -> d.File |> Option.defaultValue file, l, c, m)

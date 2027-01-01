@@ -3719,5 +3719,363 @@
         }
       ]
     }
+  ],
+  "codes": [
+    {
+      "code": "parse",
+      "marks": "the text is not weir"
+    },
+    {
+      "code": "layout",
+      "marks": "the file\u0027s indentation or a statement\u0027s shape on its lines"
+    },
+    {
+      "code": "directive",
+      "marks": "a \u0060#\u0060 line: \u0060#weir\u0060, \u0060#sig\u0060, a REPL directive in a script"
+    },
+    {
+      "code": "import",
+      "marks": "an \u0060import\u0060 that does not resolve, or a module that cannot load"
+    },
+    {
+      "code": "export",
+      "marks": "a \u0060pub\u0060 declaration that cannot export"
+    },
+    {
+      "code": "type-mismatch",
+      "marks": "a value of one type where another is expected, a written type included"
+    },
+    {
+      "code": "undetermined-type",
+      "marks": "a type nothing in the statement decides"
+    },
+    {
+      "code": "infinite-type",
+      "marks": "a type that would contain itself"
+    },
+    {
+      "code": "type-arity",
+      "marks": "a type given the wrong number of type arguments, or an undeclared type parameter"
+    },
+    {
+      "code": "not-a-function",
+      "marks": "a value applied, piped into or composed as a function that is not one, or given too many arguments"
+    },
+    {
+      "code": "not-a-record",
+      "marks": "a field read or update on a value that is not a record"
+    },
+    {
+      "code": "not-equatable",
+      "marks": "\u0060==\u0060 or a key over a type that has no equality"
+    },
+    {
+      "code": "not-orderable",
+      "marks": "a sort key, or \u0060\u003C\u0060 and its kin, over a type that has no order"
+    },
+    {
+      "code": "not-renderable",
+      "marks": "\u0060show\u0060, an interpolation hole or \u0060print\u0060 over a value that does not render"
+    },
+    {
+      "code": "operator",
+      "marks": "an operator on types it is not defined for"
+    },
+    {
+      "code": "index",
+      "marks": "an index or slice on a value that takes none"
+    },
+    {
+      "code": "unbound",
+      "marks": "a name nothing binds"
+    },
+    {
+      "code": "unknown-member",
+      "marks": "a module member that does not exist"
+    },
+    {
+      "code": "unknown-field",
+      "marks": "a record field that does not exist"
+    },
+    {
+      "code": "unknown-type",
+      "marks": "a type that does not exist"
+    },
+    {
+      "code": "unknown-case",
+      "marks": "a union case that does not exist"
+    },
+    {
+      "code": "unknown-module",
+      "marks": "a module that does not exist"
+    },
+    {
+      "code": "unknown-attribute",
+      "marks": "an attribute that does not exist"
+    },
+    {
+      "code": "unknown-format",
+      "marks": "an adapter format that does not exist"
+    },
+    {
+      "code": "ambiguous-name",
+      "marks": "a name that more than one declaration answers"
+    },
+    {
+      "code": "module-qualified",
+      "marks": "a module member written bare, or a module used as a value"
+    },
+    {
+      "code": "reserved-name",
+      "marks": "a declaration that takes a built-in\u0027s name"
+    },
+    {
+      "code": "duplicate",
+      "marks": "a name, field, case, key or attribute given twice"
+    },
+    {
+      "code": "retired",
+      "marks": "a name weir used to have; the message names its replacement"
+    },
+    {
+      "code": "private",
+      "marks": "a module\u0027s member or type that is not exported"
+    },
+    {
+      "code": "shadowed-command",
+      "marks": "a command head that a binding of the same name hides"
+    },
+    {
+      "code": "foreign-form",
+      "marks": "another language\u0027s spelling of something weir writes differently"
+    },
+    {
+      "code": "literal",
+      "marks": "a number, size, duration or string literal that is not written that way"
+    },
+    {
+      "code": "uppercase-name",
+      "marks": "a type or case name that starts lowercase"
+    },
+    {
+      "code": "scope-form",
+      "marks": "a \u0060within\u0060 head or section that does not fit its kind"
+    },
+    {
+      "code": "precedence",
+      "marks": "an expression that parses differently from how it reads"
+    },
+    {
+      "code": "lowercase-binding",
+      "marks": "a binder that starts with a capital"
+    },
+    {
+      "code": "unused-binding",
+      "marks": "a \u0060let\u0060 nothing reads"
+    },
+    {
+      "code": "discard",
+      "marks": "a value computed and dropped"
+    },
+    {
+      "code": "non-unit-statement",
+      "marks": "a line in a block whose value is neither bound nor unit"
+    },
+    {
+      "code": "refutable-binder",
+      "marks": "a \u0060let\u0060 pattern that can fail"
+    },
+    {
+      "code": "non-exhaustive",
+      "marks": "a \u0060match\u0060 that misses a case"
+    },
+    {
+      "code": "unreachable-arm",
+      "marks": "a \u0060match\u0060 arm no value reaches"
+    },
+    {
+      "code": "pattern",
+      "marks": "a pattern that does not fit the value it matches"
+    },
+    {
+      "code": "regex",
+      "marks": "a regex that does not compile"
+    },
+    {
+      "code": "regex-binder-count",
+      "marks": "a \u0060Regex\u0060 pattern whose binders do not fit its groups"
+    },
+    {
+      "code": "record-shape",
+      "marks": "a record literal whose fields fit no declared record"
+    },
+    {
+      "code": "read-only-record",
+      "marks": "a literal or update of a record only weir fills in"
+    },
+    {
+      "code": "record-from-defaults",
+      "marks": "a whole literal of a record that is built from its defaults"
+    },
+    {
+      "code": "anonymous-record",
+      "marks": "an anonymous record that cannot be formed"
+    },
+    {
+      "code": "command-argument",
+      "marks": "a value that cannot be a command\u0027s word, head or input"
+    },
+    {
+      "code": "form-position",
+      "marks": "a form used where it does not go"
+    },
+    {
+      "code": "loop-form",
+      "marks": "a \u0060retry\u0060, \u0060poll\u0060 or \u0060repeat\u0060 whose options or body do not fit"
+    },
+    {
+      "code": "argument-order",
+      "marks": "a member\u0027s arguments in the wrong order"
+    },
+    {
+      "code": "exit-code",
+      "marks": "an exit code outside 0..255"
+    },
+    {
+      "code": "glob-pattern",
+      "marks": "a \u0060Path.glob\u0060 pattern that cannot be one"
+    },
+    {
+      "code": "script-only",
+      "marks": "something only a script file has, used in the REPL or \u0060-e\u0060"
+    },
+    {
+      "code": "effect",
+      "marks": "an effect a \u0060pure\u0060, \u0060readonly\u0060, \u0060plan\u0060 or \u0060validate\u0060 region forbids"
+    },
+    {
+      "code": "effect-before-args",
+      "marks": "an effect above the script\u0027s \u0060Args.load\u0060 or \u0060Env.load\u0060"
+    },
+    {
+      "code": "validated-type",
+      "marks": "a \u0060validate\u0060 block or a validated type\u0027s constructor misused"
+    },
+    {
+      "code": "attribute",
+      "marks": "an attribute in the wrong place or with the wrong argument"
+    },
+    {
+      "code": "load-shape",
+      "marks": "a type \u0060Args.load\u0060 or \u0060Env.load\u0060 cannot load"
+    },
+    {
+      "code": "adapter-slot",
+      "marks": "a \u0060from\u0060 or \u0060to\u0060 whose type slot does not fit the format"
+    },
+    {
+      "code": "wire-type",
+      "marks": "a type that cannot cross an adapter"
+    },
+    {
+      "code": "wire-identity",
+      "marks": "two fields or cases with one name on the wire"
+    },
+    {
+      "code": "tagged-union",
+      "marks": "a \u0060[\u003CTag\u003E]\u0060 union that breaks the tagged-union rules"
+    },
+    {
+      "code": "yaml-district",
+      "marks": "a \u0060yaml\u0060 block, patch or splice that cannot be one"
+    },
+    {
+      "code": "sig",
+      "marks": "a command signature"
+    },
+    {
+      "code": "schema",
+      "marks": "a schema"
+    },
+    {
+      "code": "cmd-not-found",
+      "marks": "a command that is not on PATH (a warning)"
+    },
+    {
+      "code": "re-enumeration",
+      "marks": "a lazy seq read a second time (a warning)"
+    },
+    {
+      "code": "redundant-tolist",
+      "marks": "\u0060Seq.toList\u0060 over what is already a list (a warning)"
+    },
+    {
+      "code": "list-early-exit",
+      "marks": "an early exit over a list that was read whole (a warning)"
+    },
+    {
+      "code": "temp-dir-cleanup",
+      "marks": "a temp directory removed by hand (a warning)"
+    },
+    {
+      "code": "continued-command",
+      "marks": "a command line that reads as two (a warning)"
+    },
+    {
+      "code": "debug-aid",
+      "marks": "a \u0060Debug\u0060 call left in (a warning)"
+    },
+    {
+      "code": "doc-align",
+      "marks": "a \u0060///\u0060 doc that does not sit on its declaration"
+    },
+    {
+      "code": "session-key",
+      "marks": "a \u0060#session\u0060 key given twice or unknown, in an init file"
+    },
+    {
+      "code": "session-names-declaration",
+      "marks": "a \u0060#session\u0060 value that names a declaration it cannot use"
+    },
+    {
+      "code": "session-shape",
+      "marks": "a \u0060#session\u0060 line that is not \u0060key = value\u0060"
+    },
+    {
+      "code": "session-type",
+      "marks": "a \u0060#session\u0060 value of the wrong type"
+    },
+    {
+      "code": "session-value",
+      "marks": "a \u0060#session\u0060 value that cannot be one"
+    },
+    {
+      "code": "init-alias",
+      "marks": "an alias in an init file that cannot be one"
+    },
+    {
+      "code": "init-decl",
+      "marks": "a declaration an init file does not allow"
+    },
+    {
+      "code": "init-marker",
+      "marks": "an init file without its \u0060#init\u0060 first line"
+    },
+    {
+      "code": "module-declares-only",
+      "marks": "a module whose top level does more than declare"
+    },
+    {
+      "code": "imported-here",
+      "marks": "the import a module\u0027s error came through (a note)"
+    },
+    {
+      "code": "budget",
+      "marks": "a statement too large or too deeply nested to check"
+    },
+    {
+      "code": "internal",
+      "marks": "a fault in weir itself"
+    }
   ]
 }
