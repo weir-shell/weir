@@ -3314,6 +3314,18 @@ let private exitLiteral (e: Expr) : int64 option =
 let private regexCache =
     System.Collections.Concurrent.ConcurrentDictionary<string, System.Text.RegularExpressions.Regex>()
 
+// a script can build patterns from data without end, and each stayed for
+// the life of the process: past this many the cache starts over
+// [D:seq-str-bounded] — a pattern met again is compiled again, at the cost
+// it had the first time
+let private regexCacheCap = 1024
+
+let private rememberRegex (pat: string) (rx: System.Text.RegularExpressions.Regex) : unit =
+    if regexCache.Count >= regexCacheCap then
+        regexCache.Clear()
+
+    regexCache[pat] <- rx
+
 // every match carries a timeout [D:regex-timeout]: catastrophic
 // backtracking (`^(a+)+$` on a long near-miss) hung the script, and a
 // `within serve` handler matching request input made it a DoS.
@@ -3344,6 +3356,33 @@ let regexGuarded (pat: string) (input: string) (f: unit -> 'a) : 'a =
         else
             failwith
                 $"{ran} — the pattern backtracks catastrophically on this input (nested repetition like (a+)+ or (a|a)*); rewrite it so each character can match only one way"
+
+/// the matches of one enumeration share a budget [D:seq-str-bounded]. Each
+/// call is timed out alone [D:regex-timeout], and a pattern that rescans
+/// the rest of the input for every match (`a+b|a` over a run of `a`) stays
+/// under that every time while the whole grows with the input squared. The
+/// time spent matching — never the consumer's between two matches — may
+/// come to the timeout once, and once more for each mebibyte of input
+type RegexBudget(pat: string, input: string, allowed: float) =
+    let spent = System.Diagnostics.Stopwatch()
+
+    new(pat: string, input: string) =
+        RegexBudget(pat, input, regexTimeout.TotalSeconds * float (1 + input.Length / regexLargeInput))
+
+    member _.Run(f: unit -> 'a) : 'a =
+        spent.Start()
+
+        let result =
+            try
+                regexGuarded pat input f
+            finally
+                spent.Stop()
+
+        if spent.Elapsed.TotalSeconds > allowed then
+            failwith
+                $"regex timeout: matching @\"{Types.excerpt pat}\" took more than {int allowed}s over all its matches on a {input.Length}-char input — each match is quick and there are many, each rescanning what is left (an alternative like a+b|a over a long run of a); reorder or anchor the alternatives, or split the input first"
+
+        result
 
 let private namedGroupMsg (opener: string) =
     $"named group '{opener}' cannot be read by position here (a name used twice, a group numbered by hand, a reference to the group by its name, or the same text inside a [class]) — use a plain (…) group; the binder names the capture"
@@ -3477,11 +3516,11 @@ let rec compileRegex (pat: string) : Result<System.Text.RegularExpressions.Regex
             | Some n ->
                 match positional () with
                 | Some plain ->
-                    regexCache[pat] <- plain
+                    rememberRegex pat plain
                     Ok plain
                 | None -> Error(namedGroupMsg $"(?<{n}>")
             | None ->
-                regexCache[pat] <- rx
+                rememberRegex pat rx
                 Ok rx
         with ex ->
             // Python's `(?P<name>…)` is a named group too
@@ -3498,10 +3537,23 @@ let rec compileRegex (pat: string) : Result<System.Text.RegularExpressions.Regex
 
                 match compileRegex dotnet with
                 | Ok rx ->
-                    regexCache[pat] <- rx
+                    rememberRegex pat rx
                     Ok rx
                 | Error _ -> Error(namedGroupMsg opener)
-            | None -> Error ex.Message
+            | None ->
+                // the engine's message quotes the whole pattern, as written:
+                // said again around a bounded, escaped one
+                // [D:diagnostic-data-bounded]
+                match ex with
+                | :? System.Text.RegularExpressions.RegexParseException as bad ->
+                    let mark = $"' at offset {bad.Offset}. "
+
+                    match bad.Message.LastIndexOf(mark, System.StringComparison.Ordinal) with
+                    | -1 -> Error $"Invalid pattern '{Types.excerpt pat}' at offset {bad.Offset}."
+                    | at ->
+                        Error
+                            $"Invalid pattern '{Types.excerpt pat}' at offset {bad.Offset}. {bad.Message.Substring(at + mark.Length)}"
+                | _ -> Error(Types.excerpt ex.Message)
 
 let casingError (span: Span) (name: string) : Result<'a, TypeError> =
     err

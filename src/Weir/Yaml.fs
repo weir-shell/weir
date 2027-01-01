@@ -1221,7 +1221,7 @@ let rec private parseBlock
                                         Error
                                             $"line {no}: a merge key (<<) is outside the yaml subset — weir does not merge: write the keys out, or quote it (\"<<\") for a key of that name"
                                     elif seen.Contains key then
-                                        Error $"line {no}: duplicate key '{key}'"
+                                        Error $"line {no}: duplicate key '{Weir.Types.excerpt key}'"
                                     else
                                         // the comment lines above the entry are
                                         // its own [D:yaml-comments]
@@ -1268,7 +1268,7 @@ let rec private parseBlock
                                                     | None ->
                                                         if j > i + 1 then
                                                             Error
-                                                                $"line {no}: '{key}' has both an inline value and a nested block"
+                                                                $"line {no}: '{Weir.Types.excerpt key}' has both an inline value and a nested block"
                                                         else
                                                             emptyFlow no rest
                                                             |> Option.map Ok

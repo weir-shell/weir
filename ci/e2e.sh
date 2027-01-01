@@ -1701,6 +1701,24 @@ out=$( cd "$scriptdir" && $BIN check dollar-quiet.weir 2>&1 ) || fail "string-li
 [ -z "$out" ] || fail "string-literal-dollar: an env read, a single-quoted word and an interpolated string are quiet: $out"
 echo "e2e ok: a \$name of a binding in a plain string warns, and the unused binder names the string [D:string-literal-dollar]"
 
+# a working directory that is gone does not end weir before it begins
+# [D:cwd-gone]: it answers, and a read there fails as a read
+if [ "$IS_WINDOWS" = "0" ]; then
+    gone="$scriptdir/gone-cwd"
+    mkdir -p "$gone"
+    rc=0; out=$( cd "$gone" && rmdir "$gone" && $BIN --version 2>&1 ) || rc=$?
+    [ "$rc" -eq 0 ] || fail "cwd-gone: --version from a deleted directory (rc=$rc; 134 is the abort): $out"
+    mkdir -p "$gone"
+    rc=0; out=$( cd "$gone" && rmdir "$gone" && $BIN -e 'print "still here"' 2>&1 ) || rc=$?
+    [ "$rc" -eq 0 ] || fail "cwd-gone: a script that touches no file runs (rc=$rc): $out"
+    expect "a script runs from a directory that is gone" "still here" "$out"
+    mkdir -p "$gone"
+    rc=0; out=$( cd "$gone" && rmdir "$gone" && $BIN -e 'File.read "x.txt" |> Seq.iter print' 2>&1 ) || rc=$?
+    [ "$rc" -eq 1 ] || fail "cwd-gone: a read there is an ordinary failure (rc=$rc): $out"
+    echo "$out" | grep -qF "internal error" && fail "cwd-gone: no internal error: $out"
+    echo "e2e ok: weir starts from a working directory that no longer exists [D:cwd-gone]"
+fi
+
 # unreachable arms are hard errors, coverage's dual (2026-07-21: the
 # casing-law footgun — a typo'd constructor becomes a catch-all binder)
 cat > "$scriptdir/dead.weir" <<'WEOF'
@@ -8363,7 +8381,27 @@ WEOF
             [ "$out" = "$(printf 'race=timeout\nD1,D2')" ] || fail "an abandoned FIFO read took a later writer's data: $out"
         done
         echo "e2e ok: an abandoned FIFO read closes its fd — the next reader gets every line"
+
+        # a writer that finished before the read opened its end: its lines
+        # are read, and so is their end [D:fifo-read-end]
+        printf '%s\n' 'print (File.read (Self.args |> Seq.head) |> Seq.toList |> Str.join ",")' > "$pdir/ended.weir"
+        rm -f "$pdir/ef"; mkfifo "$pdir/ef"
+        ( printf 'hello\nthere\n' > "$pdir/ef" & )
+        exec 9< "$pdir/ef"
+        sleep 0.3
+        rc=0; out=$(timeout 15 $BIN "$pdir/ended.weir" "$pdir/ef" 2>&1) || rc=$?
+        exec 9<&-
+        [ "$rc" = 0 ] || fail "File.read of a FIFO whose writer had gone never saw its end (rc=$rc; 124 is the outer timeout): $out"
+        expect "a finished writer's lines are read to their end" "hello,there" "$out"
+        echo "e2e ok: File.read of a FIFO whose writer finished first reads its lines and ends [D:fifo-read-end]"
     fi
+
+    # the image `| exec` starts dies of a closed pipe like any child
+    # [D:pipe-early-exit], also when the exec is the process's first spawn:
+    # `yes` under an ignored SIGPIPE says "Broken pipe" instead
+    errout=$( ( $BIN -e 'yes | exec' | head -1 >/dev/null ) 2>&1 ) || true
+    [ -z "$errout" ] || fail "a first-spawn exec'd image must start at the default SIGPIPE: $errout"
+    echo "e2e ok: an image started by a first-spawn | exec stops at a closed pipe without a word [D:pipe-early-exit]"
 fi
 rm -rf "$pdir"
 
