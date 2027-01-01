@@ -4180,7 +4180,7 @@ type private WindowStream(inner: Stream, start: int64, len: int64) =
 
 // File.readFrom's body [D:file-readfrom]: the complete lines from byte
 // `off` up to the size at open (a snapshot), and the offset just past the
-// last one's '\n'. File.read's decoding and line split over that window;
+// last one's line end. File.read's decoding and line split over that window;
 // a UTF-8 BOM is skipped only at offset 0.
 let private readLinesFrom (op: string) (r: string) (off: int64) : string[] * int64[] * int64 =
     withReadStream r (fun s0 ->
@@ -4241,8 +4241,11 @@ let private readLinesFrom (op: string) (r: string) (off: int64) : string[] * int
             failwith
                 $"{op}: the offset {off} is not at a line start in {quoteData r} — the byte before it is not a newline (pass 0 or a 'next' File.readFrom returned)"
 
-        // the last '\n' in [off, size): the snapshot's complete lines end there
-        let lastLf =
+        // the last line end in [off, size) that the snapshot holds whole:
+        // a '\n', or a '\r' with a byte after it — not its '\n', or the
+        // scan had stopped there. A '\r' that ends the snapshot may yet
+        // become a '\r\n', so it waits [D:readfrom-lone-cr]
+        let lastEnd =
             let buf = Array.zeroCreate<byte> 65536
 
             let rec scan (hi: int64) =
@@ -4254,16 +4257,25 @@ let private readLinesFrom (op: string) (r: string) (off: int64) : string[] * int
                     s.Position <- lo
                     s.ReadExactly(buf, 0, n)
 
-                    match System.Array.LastIndexOf(buf, 10uy, n - 1, n) with
-                    | -1 -> scan lo
-                    | i -> lo + int64 i
+                    let mutable i = n - 1
+                    let mutable found = -1L
+
+                    while found < 0L && i >= 0 do
+                        let at = lo + int64 i
+
+                        if buf[i] = 10uy || (buf[i] = 13uy && at < size - 1L) then
+                            found <- at
+
+                        i <- i - 1
+
+                    if found >= 0L then found else scan lo
 
             scan size
 
-        if lastLf < 0L then
+        if lastEnd < 0L then
             [||], [||], off
         else
-            let next = lastLf + 1L
+            let next = lastEnd + 1L
 
             // each line's end, as the reader below splits them: at '\n',
             // '\r\n' or a lone '\r' [D:readfrom-line-ends]

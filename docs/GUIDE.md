@@ -1622,6 +1622,9 @@ resume after any one line.
 Only the bytes from the offset to the file's size are read, and a
 last line still missing its newline is left for the next call, so
 each line comes back once and whole even while writers are appending.
+A line ends as `File.read` ends it: at `\n`, `\r\n`, or a `\r` alone.
+A `\r` that is the file's last byte waits too, since a `\n` may follow
+it.
 
 That unfinished record has no complete line to stop at, so each call
 re-examines it until its newline lands. For a large record, gate the

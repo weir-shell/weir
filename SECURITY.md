@@ -292,7 +292,9 @@ It does not cover:
   still sending a body; past it the answer is 503. The number of open
   connections is not capped, and neither is the number of open streams:
   a stream stops counting against `maxConcurrent` once its handler has
-  returned.
+  returned. `Server.streamErrors` keeps the most recent 1,000 failures,
+  each cut to 4,096 characters, and quotes at most 256 characters of a
+  request's method or path.
 
 ### Editor and REPL
 

@@ -358,62 +358,6 @@ let isInitMarked (lines: string list) : bool =
     |> List.tryFind (fun l -> classifyLine l = LineKind.Code)
     |> Option.exists (fun l -> (stripComment l).Trim() = "#init")
 
-// init.weir carries init-only directives (#session, #alias) the script
-// checker does not know [D:repl-init][D:session-prompt] — rewrite them
-// into an equivalent script for diagnostics AND completion: blank the
-// `#init`/`#session {`/`}`/`#alias` lines, and turn each
-// `<4-indent>key = value` field into `let <binder> = value`
-// COLUMN-PRESERVING — 4-space indent out, `let ` in, a same-length
-// binder (so the value stays at its exact column for hover/completion,
-// and a distinct `_`-led binder neither self-references the value nor
-// warns unused).
-let sameLenBinder (key: string) : string =
-    // same length as the key, distinct from it (no self-reference), no
-    // unused/discard warning: `_` + the key's tail, e.g. prompt -> _rompt
-    if key.Length = 0 then "_" else "_" + key.Substring 1
-
-let stripInitDirectives (lines: string list) : string list =
-    let fieldStart =
-        System.Text.RegularExpressions.Regex @"^(\s{0,4})([A-Za-z_][A-Za-z0-9_]*)(\s*=\s*)(.*)$"
-
-    let mutable inBlock = false
-
-    [
-        for l in lines do
-            let t = l.Trim()
-
-            if inBlock then
-                if t = "}" then
-                    inBlock <- false
-                    yield ""
-                else
-                    let m = fieldStart.Match l
-
-                    if m.Success then
-                        // `<indent>key = value` -> `let <binder> = value`; when the
-                        // indent is 4, `let ` + a same-length binder keeps the value
-                        // column exact (columns matter for hover/completion)
-                        let indent = m.Groups.[1].Value
-                        let binder = sameLenBinder m.Groups.[2].Value
-
-                        if indent.Length = 4 then
-                            yield "let " + binder + m.Groups.[3].Value + m.Groups.[4].Value
-                        else
-                            yield "let " + binder + " = " + m.Groups.[4].Value
-                    else
-                        yield l // a continuation line (list entry) is part of the value
-            elif t.StartsWith "#session" then
-                inBlock <- t.EndsWith "{"
-                yield ""
-            elif t = "#init" || t = "#alias" || t.StartsWith "#alias " || l.StartsWith "#" then
-                // any other directive line is splitInit's to report
-                // [D:directive-diagnostic]
-                yield ""
-            else
-                yield l
-    ]
-
-
 /// a col-0 `else`/`elif` line continues its open `if` [D:toplevel-if-else]
 /// — the top-level block form (`if c then <block>` then a dedented
 /// `else`/`elif <block>`). `else`/`elif` are keywords, so a line whose
@@ -1000,6 +944,66 @@ let private districtContentMaskOf (raws: string[]) (codes: string[]) : bool[] =
 let districtContentMask (lines: string list) : bool[] =
     let raws = List.toArray lines
     districtContentMaskOf raws (Array.map stripComment raws)
+
+// init.weir carries init-only directives (#session, #alias) the script
+// checker does not know [D:repl-init][D:session-prompt] — rewrite them
+// into an equivalent script for diagnostics AND completion: blank the
+// `#init`/`#session {`/`}`/`#alias` lines, and turn each
+// `<4-indent>key = value` field into `let <binder> = value`
+// COLUMN-PRESERVING — 4-space indent out, `let ` in, a same-length
+// binder (so the value stays at its exact column for hover/completion,
+// and a distinct `_`-led binder neither self-references the value nor
+// warns unused).
+let sameLenBinder (key: string) : string =
+    // same length as the key, distinct from it (no self-reference), no
+    // unused/discard warning: `_` + the key's tail, e.g. prompt -> _rompt
+    if key.Length = 0 then "_" else "_" + key.Substring 1
+
+let stripInitDirectives (lines: string list) : string list =
+    let fieldStart =
+        System.Text.RegularExpressions.Regex @"^(\s{0,4})([A-Za-z_][A-Za-z0-9_]*)(\s*=\s*)(.*)$"
+
+    let mutable inBlock = false
+    // a literal block's lines are its text, never directives
+    // [D:init-directive-lines]
+    let content = districtContentMask lines
+
+    [
+        for i, l in List.indexed lines do
+            let t = l.Trim()
+
+            if content[i] then
+                yield l
+            elif inBlock then
+                if t = "}" then
+                    inBlock <- false
+                    yield ""
+                else
+                    let m = fieldStart.Match l
+
+                    if m.Success then
+                        // `<indent>key = value` -> `let <binder> = value`; when the
+                        // indent is 4, `let ` + a same-length binder keeps the value
+                        // column exact (columns matter for hover/completion)
+                        let indent = m.Groups.[1].Value
+                        let binder = sameLenBinder m.Groups.[2].Value
+
+                        if indent.Length = 4 then
+                            yield "let " + binder + m.Groups.[3].Value + m.Groups.[4].Value
+                        else
+                            yield "let " + binder + " = " + m.Groups.[4].Value
+                    else
+                        yield l // a continuation line (list entry) is part of the value
+            elif t.StartsWith "#session" then
+                inBlock <- t.EndsWith "{"
+                yield ""
+            elif t = "#init" || t = "#alias" || t.StartsWith "#alias " || l.StartsWith "#" then
+                // any other directive line is splitInit's to report
+                // [D:directive-diagnostic]
+                yield ""
+            else
+                yield l
+    ]
 
 /// Pure pass: a contiguous run of `///` lines attaches to the
 /// declaration on the next code line; a blank or a plain `//` line

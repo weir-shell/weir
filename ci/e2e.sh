@@ -11416,6 +11416,17 @@ expect "File.readFrom — a reader polling 3 concurrent appenders" "readfrom-rea
 cmp -s "$rflog" "$rfdir/got.jsonl" || fail "readFrom stress: the lines read differ from the file (lost, duplicated or reordered)"
 [ "$(wc -l < "$rfdir/got.jsonl" | tr -d ' ')" = "108" ] || fail "readFrom stress: expected 108 lines"
 echo "e2e ok: File.readFrom — every appended line read exactly once, whole and in order"
+# a CR alone ends a line the follower gets; the CR that ends the file
+# waits for what comes after it [D:readfrom-lone-cr]
+printf 'a\rb\rc\r' > "$rfdir/cr.txt"
+cat > "$rfdir/cr.weir" <<'WEOF'
+let c = File.readFrom 0B "cr.txt"
+let names = c.lines |> Seq.map (fun l -> l.line) |> Str.join ","
+print $"{names} next={Size.toBytes c.next}"
+WEOF
+out=$( cd "$rfdir" && "$BIN" cr.weir 2>&1 ) || fail "readfrom-lone-cr: the read failed: $out"
+expect "File.readFrom — a lone CR with a byte after it ends a line" "a,b next=4" "$out"
+echo "e2e ok: File.readFrom returns the lines a lone CR ends, and leaves the CR at the end of the file [D:readfrom-lone-cr]"
 rm -rf "$rfdir"
 
 # ---- File.write integrity + File.writeAtomic [D:write-integrity] ----------
@@ -16103,6 +16114,29 @@ iout=$(printf '#quit\n' | XDG_CONFIG_HOME="$initcfg" XDG_STATE_HOME="$initcfg/st
 echo "$iout" | grep -qF "\`| line\` runs the command now — drop the reifier to keep it lazy, or wrap it in a function" || fail "an eager init let must name its reifier: $iout"
 echo "$iout" | grep -qF "init: not loaded" || fail "an eager init let must not load: $iout"
 
+# a literal block's lines are its text, never directives
+# [D:init-directive-lines]: nothing in the block is applied, and the
+# value keeps every line
+cat > "$INITHOME/weir/init.weir" <<'WEOF'
+#init
+let note = <<<
+    first
+    #session {
+        env = [ "E2E_HIDDEN", "smuggled" ]
+    }
+    #alias e2ehidden = echo aliased
+    last
+WEOF
+# the session ends 1: the alias the text spells is no command
+iout=$(printf 'print (Env.tryGet "E2E_HIDDEN" |> Option.defaultValue "unset")\nprint $"{note |> Seq.length} lines"\ne2ehidden\n#quit\n' | XDG_CONFIG_HOME="$initcfg" XDG_STATE_HOME="$initcfg/state" "$BIN" 2>&1) || true
+echo "$iout" | grep -qF "init: not loaded" && fail "init-directive-lines: the file loads: $iout" || true
+echo "$iout" | grep -qxF "weir> unset" || fail "init-directive-lines: a #session inside a text block is text: $iout"
+echo "$iout" | grep -qxF "weir> 6 lines" || fail "init-directive-lines: the block keeps its lines: $iout"
+echo "$iout" | grep -qF "aliased" && fail "init-directive-lines: an #alias inside a text block is text: $iout" || true
+echo "$iout" | grep -qF "unknown command 'e2ehidden'" || fail "init-directive-lines: the name the text spells is no alias: $iout"
+cout=$("$BIN" check "$INITHOME/weir/init.weir" 2>&1) || fail "init-directive-lines: check takes the file: $cout"
+echo "e2e ok: a text block in the init file keeps its lines; none of them is a directive [D:init-directive-lines]"
+
 # the marker is required [D:init-marker]: the canonical file without
 # #init refuses, located, and the session starts without it
 cat > "$INITHOME/weir/init.weir" <<'WEOF'
@@ -18446,6 +18480,7 @@ echo "e2e ok: within serve — E5 slow request bodies never hold a handler slot 
 svport12=8482
 cat > "$svdir/e7.weir" <<WEOF
 let handler = fun req ->
+    if Str.startsWith "/long" req.path then fail "long boom"
     match req.path with
     | "/raise" -> fail "handler boom"
     | "/status0" -> HttpServerResponse { status = 0; headers = []; body = Text "x" }
@@ -18456,16 +18491,22 @@ within serve srv = { port = Some $svport12; maxConcurrent = 2; handler = handler
         Net.portOpen "127.0.0.1" $svport12
     let a = curl -s --max-time 5 -w " %{http_code}" http://127.0.0.1:$svport12/raise | complete
     let b = curl -s --max-time 5 -w " %{http_code}" http://127.0.0.1:$svport12/status0 | complete
+    let c = curl -s --max-time 5 -w " %{http_code}" http://127.0.0.1:$svport12/long$(printf 'x%.0s' $(seq 1 300)) | complete
     print \$"raise={a.stdout |> Str.join ""}"
     print \$"status0={b.stdout |> Str.join ""}"
+    print \$"long={c.stdout |> Str.join ""}"
     Server.streamErrors srv |> Seq.iter (fun e -> print \$"recorded={e}")
 WEOF
 out=$($BIN "$svdir/e7.weir" 2>&1) || fail "serve E7 run failed: $out"
+# a recorded failure quotes a bounded part of the request
+# [D:serve-stream-error-size]
+echo "$out" | grep -qF "long=internal error 500" || fail "E7: a raise on a long path answers 500: $out"
+echo "$out" | grep -qF "recorded=serve handler on GET /long$(printf 'x%.0s' $(seq 1 251))… (305 chars) failed: long boom" || fail "E7: the recorded path is cut to 256 characters, its length said: $out"
 echo "$out" | grep -qF "raise=internal error 500" || fail "E7: a raising handler still answers 500 internal error: $out"
 echo "$out" | grep -qF "status0=internal error 500" || fail "E7: an invalid status answers 500: $out"
 echo "$out" | grep -qF "recorded=serve handler on GET /raise failed: handler boom" || fail "E7: the raise must be recorded for the script: $out"
 echo "$out" | grep -qF "recorded=serve handler on GET /status0 failed: status 0 is not an HTTP status (100 to 999)" || fail "E7: the invalid status must be recorded: $out"
-echo "e2e ok: within serve — E7 a raising handler and an invalid status are recorded on Server.streamErrors"
+echo "e2e ok: within serve — E7 a raising handler and an invalid status are recorded on Server.streamErrors, a long path cut [D:serve-stream-error-size]"
 
 # (H3-C3) a handler outliving the scope never crashes weir: the late
 # handler's result is discarded, `always` runs, and the port is free at

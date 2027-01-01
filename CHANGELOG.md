@@ -186,6 +186,21 @@
 
 ### Fixed
 
+- **Text inside a `<<<` or `yaml` block in `init.weir` is text.** A
+  line of the block that began with `#session` or `#alias` was read as
+  that directive, applied, and dropped from the value. The block now
+  keeps every line, and `weir check` and the REPL read the file the
+  same way.
+- **`File.readFrom` returns the lines a `\r` alone ends.** It looked
+  for the last `\n` only, so a file of `\r`-ended lines gave nothing and
+  `next` never moved, and after the last `\n` of a mixed file the rest
+  was never returned. A `\r` with a byte after it now ends a line, as it
+  does for `File.read`; only a `\r` that is the file's last byte waits,
+  since a `\n` may follow.
+- **One `Server.streamErrors` entry is bounded.** The list kept 1,000
+  entries, and each was as long as the request that caused it. An
+  entry is now at most 4,096 characters, and a method or path longer
+  than 256 characters is cut there with its length.
 - **A command runs the program PATH names.** On Linux and macOS a
   file named like the command in the directory weir was started in,
   or beside the weir binary, was tried before PATH. weir now looks

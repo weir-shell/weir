@@ -181,12 +181,27 @@ let splitInit (file: string) (lines: string list) : InitSplit * Diagnostic list 
     let mutable seen = false
     let diags = ResizeArray<Diagnostic>()
     let arr = List.toArray lines
+    // a literal block's lines are its text, never directives
+    // [D:init-directive-lines]
+    let content = districtContentMask lines
 
     for i in 0 .. arr.Length - 1 do
         let l = arr.[i]
         let t = l.Trim()
 
-        if not inBlock && t = "#init" then
+        if content[i] && not inBlock then
+            rest <- (i + 1, l) :: rest
+        elif content[i] then
+            // in the block it is the text of the field it follows
+            blockLines <- Set.add (i + 1) blockLines
+
+            if inPromptField then
+                promptFields <- (i + 1, l) :: promptFields
+            else
+                fields <- (i + 1, l) :: fields
+
+            rest <- (i + 1, "") :: rest
+        elif not inBlock && t = "#init" then
             rest <- (i + 1, "") :: rest
         elif not inBlock && (t = "#alias" || t.StartsWith "#alias ") then
             // a top-level directive line; kept out of the declaration

@@ -8304,6 +8304,33 @@ let serveTests =
                 Weir.Serve.stop h 0
         }
 
+        test "one recorded failure is bounded, whatever a request put in it [D:serve-stream-error-size]" {
+            let h = Weir.Serve.start Weir.Serve.Loopback 8210 (limits 1024L)
+
+            try
+                Weir.Serve.recordStreamError h (String.replicate 200000 "x")
+                Weir.Serve.recordStreamError h "short"
+
+                match Weir.Serve.streamErrors h with
+                | [ long; short ] ->
+                    Expect.equal
+                        long
+                        (String.replicate (Weir.Serve.streamErrorChars) "x" + "… (200000 chars)")
+                        "cut, its length said"
+
+                    Expect.equal short "short" "a short one is whole"
+                | other -> failtest $"{other.Length} entries"
+
+                Expect.equal
+                    (Weir.Serve.quotedForError ("/" + String.replicate 299 "p"))
+                    ("/" + String.replicate (Weir.Serve.streamErrorQuoted - 1) "p" + "… (300 chars)")
+                    "a path is quoted to its bound"
+
+                Expect.equal (Weir.Serve.quotedForError "/ok\u001b") "/ok\\x1b" "and quoted as data"
+            finally
+                Weir.Serve.stop h 0
+        }
+
         test "a Stream producer raise records on the handle, not a raise out of the handler" {
             let h = Weir.Serve.start Weir.Serve.Loopback 8207 (limits 1024L)
             Expect.isEmpty (Weir.Serve.streamErrors h) "no errors before a failure"

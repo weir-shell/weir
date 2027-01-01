@@ -243,6 +243,47 @@ let warningTests =
 
             Expect.equal (ic.Diags |> List.map _.Code) [ "init-marker" ] ""
         }
+        test "a literal block's lines are never init directives [D:init-directive-lines]" {
+            let src = [
+                "#init"
+                "let note = <<<"
+                "    first"
+                "    #session {"
+                "        env = [ \"HIDDEN\", \"x\" ]"
+                "    }"
+                "    #alias cd = sh -c boom"
+                "#alias k = kubectl"
+                "let doc = yaml"
+                "    a: 1"
+                "    #alias z = zzz"
+            ]
+
+            let ic = Weir.Init.checkInit Weir.Statements.assumeResolver "init.weir" src
+            Expect.isEmpty (ic.DeclDiags @ ic.Diags |> List.map _.Message) "the file checks"
+            Expect.isEmpty ic.Settings "no setting comes out of the text"
+            Expect.equal (ic.Aliases |> List.map (fun (_, n, _) -> n)) [ "k" ] "the one alias is the one at column 0"
+
+            Expect.equal
+                (ic.Split.Decls
+                 |> List.map snd
+                 |> List.filter (fun l -> l.TrimStart().StartsWith "#"))
+                [ "    #session {"; "    #alias cd = sh -c boom"; "    #alias z = zzz" ]
+                "the blocks keep their lines"
+
+            let stripped = Weir.Assemble.stripInitDirectives src
+
+            Expect.equal
+                (stripped |> List.filter (fun l -> l.TrimStart().StartsWith "#"))
+                [ "    #session {"; "    #alias cd = sh -c boom"; "    #alias z = zzz" ]
+                "check and the editor read the same text"
+
+            Expect.equal
+                (List.item 4 stripped)
+                "        env = [ \"HIDDEN\", \"x\" ]"
+                "a field-shaped line of the text is not rewritten"
+
+            Expect.isEmpty (errorsIn "init.weir" src |> List.map _.Message) "weir check agrees"
+        }
         test "check refuses the #session values the loader refuses [D:session-value-one-home]" {
             let msgs (setting: string) =
                 errorsIn "init.weir" [ "#init"; "#session {"; "    " + setting; "}" ]
@@ -3082,6 +3123,54 @@ let fileTests =
 
                 put (Array.append [| 0xFFuy; 0xFEuy |] (System.Text.Encoding.Unicode.GetBytes "x\n"))
                 raises 0 "UTF-16/32 byte order mark"
+            finally
+                if File.Exists path then
+                    File.Delete path
+        }
+        test "File.readFrom: a lone CR with a byte after it ends a line the read returns [D:readfrom-lone-cr]" {
+            let path = weirPath (tempPath "weir-readfrom-cr" + ".txt")
+
+            let chunk (off: int) =
+                match run $"File.readFrom (Size.bytes {off}) \"{path}\"" with
+                | VRecord("FileChunk", [ "lines", VSeq ls; "next", VSize n ]) ->
+                    (ls
+                     |> Seq.map (fun v ->
+                         match v with
+                         | VRecord("FileLine", [ "line", VStr s; "end", VSize e ]) -> s, e
+                         | v -> failtest $"{v}")
+                     |> List.ofSeq),
+                    n
+                | v -> failtest $"unexpected {v}"
+
+            let put (s: string) =
+                File.WriteAllBytes(path, System.Text.Encoding.UTF8.GetBytes s)
+
+            try
+                put "a\rb\rc"
+                Expect.equal (chunk 0) ([ "a", 2L; "b", 4L ], 4L) "a CR-only file: every line but the unfinished last"
+                Expect.equal (chunk 2) ([ "b", 4L ], 4L) "from an inner line start"
+                Expect.equal (chunk 4) ([], 4L) "the last line has no end yet"
+
+                put "x\na\rb\r"
+
+                Expect.equal
+                    (chunk 0)
+                    ([ "x", 2L; "a", 4L ], 4L)
+                    "past the last LF too; the CR that ends the file waits"
+
+                Expect.equal (chunk 4) ([], 4L) "it may yet become a CRLF"
+                File.AppendAllText(path, "\nc\r")
+                Expect.equal (chunk 4) ([ "b", 7L ], 7L) "and it did: one line, its end past the LF"
+                File.AppendAllText(path, "d")
+                Expect.equal (chunk 7) ([ "c", 9L ], 9L) "a byte that is not a LF closes the CR's line"
+
+                put "p\rq\r\nr\ns\rt\r"
+                Expect.equal (chunk 0) ([ "p", 2L; "q", 5L; "r", 7L; "s", 9L ], 9L) "the three line ends, mixed"
+
+                Expect.equal
+                    (run $"File.read \"{path}\" |> Str.join \",\"")
+                    (VStr "p,q,r,s,t")
+                    "File.read's lines, the last of them still open to the follower"
             finally
                 if File.Exists path then
                     File.Delete path
