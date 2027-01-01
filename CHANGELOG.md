@@ -168,6 +168,16 @@
 
 ### Fixed
 
+- **A large command signature no longer slows every line it checks.**
+  Checking a command against its `#sig` did work in proportion to the
+  whole signature for each word: the Globals were merged again per
+  flag, each subcommand's words were worked out again per operand,
+  and a line of unknown flags was read again per flag. A signature of
+  8,000 subcommands under 8,000 lines took 32 seconds and takes under
+  2. In the editor the signature file is loaded once a change of the
+  document, where completion and signature help loaded it on every
+  request.
+
 - **Completion on a line of nested braces or interpolation holes
   answers at once.** The editor and the REPL looked for the record in
   `{ r with ` by parsing from every `{` of the line, and peeled

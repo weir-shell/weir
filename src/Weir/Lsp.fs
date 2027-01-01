@@ -641,6 +641,13 @@ let private sessionFieldHover (path: string) (rawLines: string list) (line: int)
                 else
                     None
 
+/// a document's signatures from the analysis `analyze` keeps for it: loaded
+/// once a change of the document, not once a request [D:sig-check-bounded]
+let private sigInfosOfDoc (path: string) (text: string) =
+    let raw = ModuleLoader.splitSourceText text
+
+    (analysisEntry (isReplInitPath path || Assemble.isInitMarked raw) path raw).Sigs.Force()
+
 let private analyze (uri: string) (text: string) =
     // analyze against the real path so imports resolve relative to the file;
     // diagnostics come back File-identified (the entry + its modules)
@@ -4974,7 +4981,7 @@ let signatureHelpAt (path: string) (lines: string list) (line: int) (col: int) :
         let commandHelp (ctxEnv: TypeEnv) (pre: string) : SigHelp option =
             Complete.commandArgvAt ctxEnv pre
             |> Option.bind (fun (head, argText) ->
-                Sigs.sigInfosForFile path lines
+                sigInfosCached path lines
                 |> List.tryFind (fun si -> si.Tool = head)
                 |> Option.bind (fun si ->
                     let before, cur = Sigs.SigComplete.split argText
@@ -6007,13 +6014,7 @@ let run (debug: bool) : int =
                                 // the nearest sig'd tool to the left — the
                                 // shared completer below reads from it
                                 let nearestSig =
-                                    let path =
-                                        try
-                                            Uri(uri).LocalPath
-                                        with _ ->
-                                            uri
-
-                                    Sigs.sigInfosForFile path (List.ofArray lines)
+                                    sigInfosOfDoc (uriToPath uri) text
                                     |> List.choose (fun si ->
                                         let m =
                                             Text.RegularExpressions.Regex.Matches(
