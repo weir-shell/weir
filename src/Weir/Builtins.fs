@@ -5666,7 +5666,21 @@ let private copyTree (op: string) (keepTimes: bool) (src: string) (dst: string) 
     let unix = not (System.OperatingSystem.IsWindows())
 
     let rec go (s: string) (d: string) =
-        System.IO.Directory.CreateDirectory d |> ignore
+        // the copy's directory is its owner's alone until it has the
+        // source's own mode, set below once it is full [D:dircopy-private]:
+        // under the umask's default a private tree's files could be read
+        // while they were being copied, and for good if the copy was cut
+        if unix then
+            System.IO.Directory.CreateDirectory(
+                d,
+                System.IO.UnixFileMode.UserRead
+                ||| System.IO.UnixFileMode.UserWrite
+                ||| System.IO.UnixFileMode.UserExecute
+            )
+            |> ignore
+        else
+            System.IO.Directory.CreateDirectory d |> ignore
+
         let srcInfo = DirectoryInfo s
 
         for e in srcInfo.EnumerateFileSystemInfos() do
@@ -5696,7 +5710,12 @@ let private copyTree (op: string) (keepTimes: bool) (src: string) (dst: string) 
         if keepTimes then
             System.IO.Directory.SetLastWriteTimeUtc(d, srcInfo.LastWriteTimeUtc)
 
-    go src dst
+    // a source that is itself a link is copied as the link it is, like
+    // every link below it [D:dircopy-link] — `cp -R`'s reading of a link
+    // named as the source, and what Dir.move does with one
+    match (DirectoryInfo src).LinkTarget with
+    | null -> go src dst
+    | link -> System.IO.Directory.CreateSymbolicLink(dst, link) |> ignore
 
 let private doDirCopy (op: string) (src: string) (dst: string) : unit =
     preDirCopy realProbe op src dst

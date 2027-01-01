@@ -744,6 +744,45 @@ let streamingTests =
             Expect.equal (runLive "Env.tryGet \"PATH=x\"") (VUnion("None", None)) "nor does an equals sign"
             Expect.isTrue ((runLive "Env.getOr \"PATH\" \"\"") <> VStr "") "the whole name still reads"
         }
+        test
+            "Dir.copy copies a link named as its source as the link, and leaves the copy with the source's mode [D:dircopy-link] [D:dircopy-private]" {
+            if not (System.OperatingSystem.IsWindows()) then
+                withTempDir "weir-dircopy" (fun td ->
+                    let at (name: string) = System.IO.Path.Combine(td, name)
+                    let real = at "real"
+
+                    System.IO.Directory.CreateDirectory(System.IO.Path.Combine(real, "sub"))
+                    |> ignore
+
+                    System.IO.File.WriteAllText(System.IO.Path.Combine(real, "sub", "f.txt"), "x")
+
+                    let owner =
+                        System.IO.UnixFileMode.UserRead
+                        ||| System.IO.UnixFileMode.UserWrite
+                        ||| System.IO.UnixFileMode.UserExecute
+
+                    System.IO.File.SetUnixFileMode(real, owner)
+                    System.IO.Directory.CreateSymbolicLink(at "link", "real") |> ignore
+
+                    runLive $"Dir.copy \"{td}/link\" \"{td}/linkcopy\"" |> ignore
+
+                    Expect.equal
+                        (System.IO.DirectoryInfo(at "linkcopy").LinkTarget)
+                        "real"
+                        "a link is copied as the link, its target as written"
+
+                    runLive $"Dir.copy \"{td}/real\" \"{td}/copy\"" |> ignore
+                    Expect.isNull (System.IO.DirectoryInfo(at "copy").LinkTarget) "a directory is copied as one"
+
+                    Expect.equal
+                        (System.IO.File.GetUnixFileMode(at "copy"))
+                        owner
+                        "with the source's own mode at the end"
+
+                    Expect.isTrue
+                        (System.IO.File.Exists(System.IO.Path.Combine(at "copy", "sub", "f.txt")))
+                        "and everything in it")
+        }
         test "catastrophic backtracking raises the named regex timeout [D:regex-timeout]" {
             let ex =
                 Expect.throwsC (fun () -> run "Str.isMatch @\"^(a+)+$\" (Str.replicate 40 \"a\" + \"!\")" |> ignore) id
