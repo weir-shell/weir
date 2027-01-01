@@ -73,6 +73,11 @@
   or `run './tool.weir --help' for usage` for a script run by its `#!`
   line.
 
+- **An argument that cannot be one exits 2.** `weir module add
+  semver@0.1.0`, an `--as` that is not a plain name and `weir schema
+  add` of something that is not an http(s) URL each exited 1, like a
+  fetch that failed. They are usage errors now: exit 2, the same
+  message. Exit 1 remains what was tried and did not work.
 - **A full disk under weir's output is reported as that.** `weir check
   > file` on a full disk (and `--help`, `weir doc`) printed `internal
   error … this is a weir bug` and exited 2. It now prints `weir:

@@ -11975,6 +11975,8 @@ echo "$out" | grep -qF "must be a plain file name" || fail "F14 absolute --as te
 test ! -e "$f14abs" || fail "F14: an absolute --as must write nothing outside .weir/"
 out=$( cd "$ctdir/f14" && $BIN schema add http://127.0.0.1:$ctport/configmap-v1.json --as "../escape" 2>&1 ) && fail "a traversal --as must refuse" || true
 echo "$out" | grep -qF "must be a plain file name" || fail "F14 traversal --as teaches the plain-name rule: $out"
+rc=0; ( cd "$ctdir/f14" && $BIN schema add http://127.0.0.1:$ctport/configmap-v1.json --as "../escape" >/dev/null 2>&1 ) || rc=$?
+[ "$rc" -eq 2 ] || fail "a traversal --as is a usage error [D:cli-values-usage] (rc=$rc)"
 test ! -e "$ctdir/f14/../escape.json" || fail "F14: a traversal --as must write nothing outside .weir/"
 echo "e2e ok: schema add refuses an absolute/traversal --as, writing nothing (F14)"
 # a local path or file:// URL is refused by add's own usage, never the
@@ -11983,6 +11985,8 @@ mkdir -p "$ctdir/local" && ( cd "$ctdir/local" && git init -q . )
 for src in "$ctdir/serve/configmap-v1.json" "file://$ctdir/serve/configmap-v1.json"; do
     out=$( cd "$ctdir/local" && $BIN schema add "$src" --as cm 2>&1 ) && fail "schema add of a local source must refuse: $out" || true
     expect "schema add refuses '$src' by usage" "weir schema add: schema add takes an http(s) URL; got '$src'" "$out"
+    rc=0; ( cd "$ctdir/local" && $BIN schema add "$src" --as cm >/dev/null 2>&1 ) || rc=$?
+    [ "$rc" -eq 2 ] || fail "schema add of what is not a URL is a usage error [D:cli-values-usage] (rc=$rc)"
     test ! -e "$ctdir/local/.weir" || fail "schema add of a local source must write nothing"
 done
 # the lock is committed: add writes the URL without its userinfo and says
@@ -15972,6 +15976,16 @@ printf '\n\n/// third\npub let bye (n: string) : string = $"bye {n}"\n' >> "$amd
 ( cd "$amdir/proj" && $BIN module add "github.com/acme/lib/x.weir@v1" --as x 2>&1 || true ) | grep -q "needs the // repo/path separator" || fail "// teach"
 ( cd "$amdir/proj" && $BIN module add "github.com/acme/lib//x.weir" --as x 2>&1 || true ) | grep -q "an explicit @ref is required" || fail "@ref teach"
 ( cd "$amdir/proj" && $BIN module add "sr.ht/a/b//x.weir@v1" --as x 2>&1 || true ) | grep -q "unknown host 'sr.ht'" || fail "unknown-host teach"
+# a value that cannot be one is the caller's usage error
+# [D:cli-values-usage]: exit 2, its reason alone on stderr, nothing fetched
+for bad in "github.com/acme/lib/x.weir@v1 --as x" "github.com/acme/lib//x.weir --as x" "sr.ht/a/b//x.weir@v1 --as x" "http://127.0.0.1:$amport/greet.weir --as ../up" "http://127.0.0.1:$amport/greet.weir --as seq" "http://127.0.0.1:$amport/?q=1 --path a.weir --as q"; do
+    rc=0; out=$( cd "$amdir/proj" && $BIN module add $bad 2>&1 >/dev/null ) || rc=$?
+    [ "$rc" -eq 2 ] || fail "cli-values-usage: 'module add $bad' is a usage error (rc=$rc): $out"
+    [ "$(printf '%s\n' "$out" | wc -l)" -eq 1 ] || fail "cli-values-usage: the reason stands alone, no usage text under it: $out"
+done
+rc=0; out=$( cd "$amdir/proj" && $BIN module add "http://127.0.0.1:1/nothing-listens.weir" --as gone 2>&1 ) || rc=$?
+[ "$rc" -eq 1 ] || fail "cli-values-usage: a source that cannot be reached is a failure, not usage (rc=$rc): $out"
+echo "e2e ok: module add exits 2 on a spec, --as or --path that cannot be one, 1 when the fetch fails [D:cli-values-usage]"
 ( cd "$amdir/proj" && $BIN module add "http://127.0.0.1:$amport/greet.weir" --as seq 2>&1 || true ) | grep -q "a builtin module — pick another --as" || fail "builtin alias refusal"
 printf 'import "weir:nope" as N\nprint "x"\n' > "$amdir/proj/missing.weir"
 ( cd "$amdir/proj" && $BIN missing.weir 2>&1 || true ) | grep -q "no vendored module 'nope'.*weir module add nope (an official library module, its latest release; @<tag> pins one)" || fail "missing-vendored teach names the library spelling first"
@@ -15981,11 +15995,11 @@ printf 'import "weir:nope" as N\nprint "x"\n' > "$amdir/proj/missing.weir"
 # empty @ and a version without its v name the spelling
 libtree=$(cd "$amdir/proj" && find .weir -type f -exec sha256sum {} + | sort | sha256sum)
 rc=0; libout=$(cd "$amdir/proj" && $BIN module add semver@ 2>&1) || rc=$?
-[ "$rc" -eq 1 ] || fail "the empty-@ refusal exits 1 (got $rc): $libout"
+[ "$rc" -eq 2 ] || fail "the empty-@ refusal is a usage error (got $rc): $libout"
 echo "$libout" | grep -q "has nothing after the @" || fail "empty @: $libout"
 echo "$libout" | grep -qF "weir module add semver@v0.1.0" || fail "the empty-@ refusal names the spelling: $libout"
 rc=0; libout=$(cd "$amdir/proj" && $BIN module add semver@0.1.0 2>&1) || rc=$?
-[ "$rc" -eq 1 ] || fail "the missing-v refusal exits 1 (got $rc): $libout"
+[ "$rc" -eq 2 ] || fail "the missing-v refusal is a usage error (got $rc): $libout"
 echo "$libout" | grep -qF "the tag is semver/v0.1.0" || fail "missing v names the tag: $libout"
 echo "$libout" | grep -qF "weir module add semver@v0.1.0" || fail "the missing-v refusal names the spelling: $libout"
 [ "$(cd "$amdir/proj" && find .weir -type f -exec sha256sum {} + | sort | sha256sum)" = "$libtree" ] || fail "a refused bare add must write nothing"

@@ -349,19 +349,33 @@ let private moduleAddCore (spec: string) (flags: string list) : int =
         else
             name
 
+    // what was typed cannot be a module to add: the caller's usage error
+    // [D:cli-values-usage]. An update replays the lock's record, which
+    // nobody typed
+    let asTyped = if updating then 1 else 2
+
+    let specRefusal =
+        if lib.IsSome then
+            entryPath |> Option.bind (fun _ -> Contracts.moduleSpecRefusal spec entryPath)
+        else
+            Contracts.moduleSpecRefusal spec entryPath
+
     if libError.IsSome then
         Console.Error.WriteLine $"weir module add: {lockText (Option.get libError)}"
-        1
+        asTyped
     elif not nameOk then
         Console.Error.WriteLine
             $"weir module add: '--as {quoteData name}' must be a plain name (a letter, then letters/digits/_) — it becomes the vendored file and the import alias"
 
-        1
+        asTyped
     elif Map.containsKey derivedAlias Builtins.typeEnvStrict.Modules then
         Console.Error.WriteLine
             $"weir module add: '{name}' derives the alias '{derivedAlias}', a builtin module — pick another --as"
 
-        1
+        asTyped
+    elif specRefusal.IsSome then
+        Console.Error.WriteLine $"weir module add: {lockText (Option.get specRefusal)}"
+        asTyped
     elif (scratchRefusal ()).IsSome then
         Console.Error.WriteLine $"weir module add: {Option.get (scratchRefusal ())}"
         1
@@ -1218,7 +1232,14 @@ let main argv =
                 Console.Error.WriteLine
                     $"weir schema add: '--as {quoteData name}' must be a plain file name — no path separators, '..', or leading dot; it becomes the vendored file .weir/schemas/{quoteData name}.json"
 
-                1
+                2
+            elif (Http.urlUnsendable url).IsSome then
+                // not a URL to fetch: said as addFetched says it, as the
+                // usage error it is [D:cli-values-usage]
+                Console.Error.WriteLine
+                    $"weir schema add: schema add takes an http(s) URL; got '{quoteData (Http.redactUrl url)}'"
+
+                2
             else
                 (match Contracts.addFetched weirDir "schema" name url with
                  | Ok line ->
