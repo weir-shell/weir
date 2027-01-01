@@ -11548,6 +11548,35 @@ let hunt3BehaviorTests =
             | Error e -> failtest e
 
     testList "hunt3 behaviour" [
+        test "the generated module's provenance lines are comments, whatever the lock held [D:error-data-escape]" {
+            match
+                Weir.Contracts.parseSchema "t" "{\"type\": \"object\", \"properties\": {\"a\": {\"type\": \"string\"}}}"
+            with
+            | Error e -> failtest e
+            | Ok d ->
+                match
+                    Weir.SchemaTypes.moduleText
+                        Weir.Parser.keywords
+                        Set.empty
+                        "t\npub let n : int = 1"
+                        None
+                        "0123456789abcdef"
+                        "http://src\npub let u : int = 1\rpub let r : int = 1"
+                        d
+                with
+                | Error e -> failtest e
+                | Ok g ->
+                    let code =
+                        Weir.ModuleLoader.splitSourceText g.Text
+                        |> List.filter (fun l -> l.StartsWith "pub let")
+
+                    Expect.isEmpty code g.Text
+
+                    Expect.stringContains
+                        g.Text
+                        "// source: http://src\\x0apub let u"
+                        "the line break is shown, not made"
+        }
         test "from json reads a document up to weir's 100-level bound; past it names the depth [D:json-depth]" {
             Expect.equal (runUnder henv (doc (deep 99) + " |> from json HN |> fun _ -> 1")) (VInt 1L) "99 deep reads"
 

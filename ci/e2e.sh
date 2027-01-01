@@ -11922,13 +11922,13 @@ cat > "$f1repo/.weir/lock.json" <<F1EOF
 ] }
 F1EOF
 out=$( cd "$f1repo" && $BIN lock restore 2>&1 ) && fail "restore on a hostile lock must exit nonzero" || true
-echo "$out" | grep -qF "escapes .weir/" || fail "F1: the hostile entry is a located refusal naming the escape: $out"
+echo "$out" | grep -qF "follows from the kind and the name" || fail "F1: the hostile entry is a located refusal naming the rule: $out"
 test -f "$f1repo/.weir/schemas/benign.json" || fail "F1: the benign sibling must still restore"
 test ! -e "$f1esc" || fail "F1: an absolute lock path must not be written outside .weir/"
 test ! -e "$ctdir/F1-TRAVERSAL.json" || fail "F1: a traversal lock path must not be written outside .weir/"
 # verify refuses to read outside .weir/ too — same located refusal
 out=$( cd "$f1repo" && $BIN lock verify 2>&1 ) && fail "verify on a hostile lock must exit nonzero" || true
-echo "$out" | grep -qF "escapes .weir/" || fail "F1: verify names the escape rather than reading it: $out"
+echo "$out" | grep -qF "follows from the kind and the name" || fail "F1: verify names the rule rather than reading the path: $out"
 echo "e2e ok: a hostile lock refuses per entry (restore + verify), the benign sibling restores, nothing escapes (F1)"
 
 # DA-04: confinement resolves symlinks [D:lockfile-symlink-confinement].
@@ -11980,9 +11980,51 @@ DA04EOF3
     out=$( cd "$da3repo" && $BIN lock restore 2>&1 ) || fail "DA-04 control: a real .weir/schemas must still restore: $out"
     test -f "$da3repo/.weir/schemas/benign.json" || fail "DA-04 control: the benign artifact must land inside .weir/"
     echo "e2e ok: a real .weir/schemas directory still restores — not over-refused (DA-04 control)"
+
+    # (5) a link ABOVE a real directory [D:lock-link-anywhere]: through
+    # .weir/modules -> .. the closure file is the repo's own m/sub/f.weir
+    da5repo="$ctdir/da04repo5"
+    mkdir -p "$da5repo/.weir" "$da5repo/m/sub"
+    printf 'module F\n' > "$da5repo/m/sub/f.weir"
+    da5hash=$(sha256sum "$da5repo/m/sub/f.weir" | cut -d' ' -f1)
+    da5tree=$(printf '%s  %s\n' "$da5hash" "sub/f.weir" | sha256sum | cut -d' ' -f1)
+    ln -s .. "$da5repo/.weir/modules"
+    cat > "$da5repo/.weir/lock.json" <<DA04EOF5
+{ "schemaVersion": 2, "artifacts": [
+  {"kind":"module","name":"m","url":"http://127.0.0.1:$ctport/","sha256":"$da5tree","path":"modules/m","entry":"sub/f.weir","files":[{"path":"sub/f.weir","sha256":"$da5hash"}]}
+] }
+DA04EOF5
+    out=$( cd "$da5repo" && $BIN lock verify 2>&1 ) && fail "a link above a real directory: verify must exit nonzero: $out" || true
+    echo "$out" | grep -qF "escapes .weir/" || fail "a link above a real directory is followed and refused: $out"
+    out=$( cd "$da5repo" && $BIN lock restore 2>&1 ) && fail "a link above a real directory: restore must exit nonzero: $out" || true
+    echo "$out" | grep -qF "escapes .weir/" || fail "a link above a real directory is refused on restore: $out"
+    echo "e2e ok: a link above a real directory is followed before the path is judged [D:lock-link-anywhere]"
 else
     echo "e2e skip: DA-04 symlink-confinement (POSIX native symlinks)"
 fi
+
+# an entry's path is its kind's [D:lock-path-kind]: a schema entry cannot
+# name a generated types module, and restore leaves that file as it was
+kprepo="$ctdir/kindrepo"
+mkdir -p "$kprepo/.weir/types"
+printf 'module Pod\n\npub type Pod = { name: string }\n' > "$kprepo/.weir/types/pod.weir"
+cat > "$kprepo/.weir/lock.json" <<KINDEOF
+{ "schemaVersion": 1, "artifacts": [
+  {"kind":"schema","name":"pod","url":"http://127.0.0.1:$ctport/configmap-v1.json","sha256":"$f1hash","path":"types/pod.weir"}
+] }
+KINDEOF
+out=$( cd "$kprepo" && $BIN lock restore 2>&1 ) && fail "lock-path-kind: a schema entry at types/ must refuse: $out" || true
+expect "a schema entry names its own path" "weir lock restore: schema pod: the lock records path 'types/pod.weir', and a schema of this name lives at schemas/pod.json — the path follows from the kind and the name; this lock was tampered with or hand-edited" "$out"
+grep -qF 'pub type Pod' "$kprepo/.weir/types/pod.weir" || fail "lock-path-kind: the types module must be left as it was"
+# a path is no longer than a path gets [D:lock-path-bounds]
+cat > "$kprepo/.weir/lock.json" <<KINDEOF2
+{ "schemaVersion": 1, "artifacts": [
+  {"kind":"schema","name":"pod","url":"http://x/s.json","sha256":"$f1hash","path":"$(printf 'a/%.0s' $(seq 3000))x"}
+] }
+KINDEOF2
+out=$( cd "$kprepo" && $BIN lock verify 2>&1 ) && fail "lock-path-bounds: an over-long path must refuse: $out" || true
+echo "$out" | grep -qF '"path" is 6001 characters long' || fail "lock-path-bounds: the refusal names the field: $out"
+echo "e2e ok: a lock entry's path is its kind's, and no longer than a path gets [D:lock-path-kind] [D:lock-path-bounds]"
 
 # DA-05: the contract-fetch client drops the credential on a cross-origin
 # redirect [D:contract-redirect]. `module add <full-url>` attaches
@@ -12278,7 +12320,7 @@ H7EOF
         # a missing signature is regenerated, never restored
         rm -f "$h7dir/pa/.weir/sigs/s2.weir"
         out=$( cd "$h7dir/pa" && PATH="$h7dir/pa/bin:$PATH" "$BIN" lock verify 2>&1 ) && fail "weir-dir-lock: verify must report the absent sig"
-        echo "$out" | grep -qF "sig s2: ABSENT — regenerate it: weir sig add 's2'" || fail "verify-sig-absent: the hint must name weir sig add: $out"
+        echo "$out" | grep -qF "sig s2: ABSENT — regenerate it: weir sig add s2" || fail "verify-sig-absent: the hint must name weir sig add: $out"
         echo "e2e ok: parallel adds keep every lock entry; lock.json is replaced whole; an absent sig says weir sig add [D:weir-dir-lock]"
     fi
 else

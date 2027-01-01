@@ -8938,6 +8938,37 @@ let parallelImportTests =
                     "the split is named for `weir module add`'s note")
         }
 
+        test "the vendored scan stays inside .weir/modules: a link is neither walked into nor read through" {
+            if not (System.OperatingSystem.IsWindows()) then
+                withTempDir "weir-vendored-links" (fun dir ->
+                    let mods = Path.Combine(dir, ".weir", "modules")
+                    let outside = Path.Combine(dir, "outside")
+                    Directory.CreateDirectory mods |> ignore
+                    Directory.CreateDirectory outside |> ignore
+                    write mods "a.weir" [ "module A"; ""; "/// x"; "pub let v : int = 1" ] |> ignore
+                    // the same name with other content, reachable only through links
+                    write outside "a.weir" [ "module A"; ""; "/// x"; "pub let v : int = 2" ]
+                    |> ignore
+
+                    Directory.CreateSymbolicLink(Path.Combine(mods, "linkdir"), outside) |> ignore
+
+                    File.CreateSymbolicLink(Path.Combine(mods, "b.weir"), Path.Combine(outside, "a.weir"))
+                    |> ignore
+
+                    Directory.CreateSymbolicLink(Path.Combine(mods, "loop"), ".") |> ignore
+
+                    Expect.isEmpty
+                        (Weir.ModuleLoader.vendoredSplits (Path.Combine(dir, ".weir")))
+                        "the file outside is not part of the tree"
+
+                    let entry = write dir "use.weir" [ "import \"weir:a\" as A"; "print A.v" ]
+
+                    let ds, _, _, _, _ =
+                        Weir.Analyze.analyzeLines entry (File.ReadAllLines entry |> List.ofArray)
+
+                    Expect.isEmpty (ds |> List.map (fun d -> d.Message)) "the import checks")
+        }
+
         test "a vendored copy whose import differs is not the same module [D:vendored-identity]" {
             withTempDir "weir-vendored-deps" (fun dir ->
                 let mods = Path.Combine(dir, ".weir", "modules")

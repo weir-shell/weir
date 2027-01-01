@@ -546,8 +546,14 @@ let private moduleAddCore (spec: string) (flags: string list) : int =
                      1
                  | [] -> addLeaf src.Url bytes
          | Ok({ Root = Some(rawBase, entry) } as src) ->
+             // a file of the closure is fetched under the root it was named
+             // from, as restore fetches it [D:closure-url-under]
              let fetch (p: string) =
-                 Contracts.fetchBytesWith src.FetchHeaders (rawBase + p) |> Result.map fst
+                 if Contracts.urlUnder rawBase (rawBase + p) then
+                     Contracts.fetchBytesWith src.FetchHeaders (rawBase + p) |> Result.map fst
+                 else
+                     Error
+                         $"'{quoteData p}' is not a file under {quoteData (Http.redactUrl rawBase)} — a vendored module reaches only files inside its repo, and an encoded '..' (%%2e%%2e) or a backslash in a path is read as leaving it"
 
              match ModuleLoader.walkVendorClosure fetch entry with
              | Error e -> fetchFail src e
@@ -692,9 +698,10 @@ let private moduleUpdate (asked: string list) : int =
                          match Contracts.resolveLibSpec { l with Tag = None } None with
                          | Ok(_, latest) when latest <> $"{l.Name}/{t}" ->
                              let v = latest.Substring(latest.IndexOf '/' + 1)
+                             let moved = Contracts.shellWord $"{l.Name}@{v}"
 
                              Console.WriteLine
-                                 $"module {lockText e.Name}: pinned at {lockText t}; the latest is {lockText v} — weir module add {lockText l.Name}@{lockText v} moves it"
+                                 $"module {lockText e.Name}: pinned at {lockText t}; the latest is {lockText v} — weir module add {lockText moved} moves it"
                          | _ -> ()
                      | _ -> ())
 
@@ -1170,6 +1177,14 @@ let main argv =
         // kind-aware (acquiring differs per kind); `restore`/`verify`
         // operate on the lockfile and are kind-agnostic by construction.
         // All resolve .weir/ from the CWD; check never does any of this.
+        // A .weir that is someone else's is neither read nor written to,
+        // and an add does not start a second one beside it [D:weir-dir-owner]
+        | ("module" | "sig" | "schema" | "lock" as group) :: verb :: _ when
+            verb <> "available" && (Contracts.foreignWeirDir ".").IsSome
+            ->
+            let why = Contracts.foreignWeirDir "." |> Option.defaultValue ""
+            Console.Error.WriteLine $"weir {group} {quoteData verb}: {lockText why}"
+            1
         | [ ("module" | "sig" | "schema" as kind); "list" ] -> listEntries (Some kind)
         | [ "lock"; "list" ] -> listEntries None
         | [ ("module" | "sig" | "schema" as kind); "remove"; name ] when not (name.StartsWith "-") ->
@@ -1349,7 +1364,7 @@ let main argv =
                       | None ->
                           Contracts.findWeirDir "."
                           |> Result.mapError (fun e ->
-                              $"{e} — vendor the schema first: weir schema add <url> --as {quoteData name}"))
+                              $"{e} — vendor the schema first: weir schema add <url> --as {Contracts.shellWord name}"))
                  with
                  | Error e -> fail1 e
                  | Ok weirDir ->
