@@ -1547,10 +1547,18 @@ let private globWalk (rootFs: string) (pattern: string) : seq<string> =
             with _ ->
                 false
 
+        // with more than one `**` a directory is reached at the same place
+        // in the pattern once for every way the blocks before it can share
+        // the levels above: each such place is walked once — what a second
+        // walk yields is what `once` drops [D:path-walk-bounded]
+        let several = (segs |> List.filter ((=) "**") |> List.length) > 1
+        let walked = System.Collections.Generic.HashSet<struct (string * string * int)>()
+
         let rec walk (dirFs: string) (prefix: string) (segs: string list) : seq<string> =
             seq {
                 match segs with
                 | [] -> ()
+                | _ when several && not (walked.Add(struct (dirFs, prefix, segs.Length))) -> ()
                 | [ "**" ] ->
                     // trailing globstar: everything below, recursively
                     for name in entriesOf dirFs do
@@ -1571,24 +1579,47 @@ let private globWalk (rootFs: string) (pattern: string) : seq<string> =
 
                             if realDir sub then
                                 yield! walk sub (prefix + name + "/") ("**" :: rest)
-                | seg :: rest when not (hasWild seg) ->
+                | seg :: _ when not (hasWild seg) ->
                     // literal segments echo without enumeration; `..`
                     // steps up physically, as File.*/Dir.* resolve it
                     // [D:fs-dotdot-physical] — an enumeration would
-                    // collapse it lexically
-                    let sub =
-                        if seg = ".." then
-                            Session.resolveFs (System.IO.Path.Combine(dirFs, seg))
-                        else
-                            System.IO.Path.Combine(dirFs, seg)
+                    // collapse it lexically. A run of them is one pass with
+                    // the shown path built once: a walk and a copy of the
+                    // whole prefix per segment cost the run squared
+                    // [D:path-walk-bounded]
+                    let shown = System.Text.StringBuilder(prefix)
+                    let mutable dir = dirFs
+                    let mutable left = segs
+                    let mutable going = true
 
-                    match rest with
-                    | [] ->
-                        if System.IO.File.Exists sub || System.IO.Directory.Exists sub then
-                            yield prefix + seg
-                    | _ ->
-                        if System.IO.Directory.Exists sub then
-                            yield! walk sub (prefix + seg + "/") rest
+                    while going
+                          && (match left with
+                              | s :: _ -> not (hasWild s)
+                              | [] -> false) do
+                        let s = List.head left
+
+                        let sub =
+                            if s = ".." then
+                                Session.resolveFs (System.IO.Path.Combine(dir, s))
+                            else
+                                System.IO.Path.Combine(dir, s)
+
+                        match List.tail left with
+                        | [] ->
+                            if System.IO.File.Exists sub || System.IO.Directory.Exists sub then
+                                yield shown.ToString() + s
+
+                            going <- false
+                        | tail ->
+                            if System.IO.Directory.Exists sub then
+                                dir <- sub
+                                shown.Append(s).Append('/') |> ignore
+                                left <- tail
+                            else
+                                going <- false
+
+                    if going then
+                        yield! walk dir (shown.ToString()) left
                 | seg :: rest ->
                     let matches = globSegMatcher seg
                     let dotOk = seg.StartsWith "."
