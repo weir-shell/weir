@@ -5052,6 +5052,17 @@ PYEOF
         echo "$tout" | grep -qF "chain-ran 2" || fail "a chain of #! scripts ending at a native interpreter runs in a cleanup at a tty: $tout"
     fi
     echo "e2e ok: the shim follows the #! chain as execve does — a shebang-less interpreter is refused, a script chain runs"
+    # a bare name on a relative PATH entry is one file to the shim's check
+    # and to its exec: the session directory's [D:spawn-one-lookup]
+    mkdir -p "$stdir/la/bin" "$stdir/lb/bin"
+    printf '#!/bin/sh\necho launch-dir-ran\n' > "$stdir/la/bin/weirshimtool"; chmod +x "$stdir/la/bin/weirshimtool"
+    printf 'echo noshebang-ran\n' > "$stdir/lb/bin/weirshimtool"; chmod +x "$stdir/lb/bin/weirshimtool"
+    printf '%s\n' 'let tool = "weirshimtool"' "within cd \"$stdir/lb\"" '    within' '        print "body"' '    always' '        ^$tool' > "$stdir/relshim.weir"
+    ptyabs="$(cd "$(dirname "$ptyrun")" && pwd)/pty-run.py"
+    tout=$(cd "$stdir/la" && printf 'SLEEP 1500\n' | PATH=bin "$(command -v python3)" "$ptyabs" 8 "$BIN" "$stdir/relshim.weir")
+    echo "$tout" | grep -qF "not executable" || fail "a shebang-less executable on a relative PATH entry is refused in a cleanup at a tty: $tout"
+    echo "$tout" | grep -qE "noshebang-ran|launch-dir-ran" && fail "the shim checks and runs one file — the session directory's: $tout"
+    echo "e2e ok: on a relative PATH entry the shim checks the file it would run — the session directory's, refused when shebang-less [D:spawn-one-lookup]"
 
     # C1-5: the shim holds for a weir started in the background and brought
     # to the foreground while its cleanup runs: the ^C never kills the
@@ -12920,6 +12931,43 @@ if [ "$IS_WINDOWS" = "0" ]; then
     out=$(cd "$ovdir" && $BIN litpath.weir 2>&1) && fail "port: a literal head the overlay PATH lacks must not run: $out"
     echo "$out" | grep -qF "not on the PATH it runs with" || fail "port: the overlay-PATH miss is named: $out"
     echo "e2e ok: ^\$tool and a literal head resolve on the overlay PATH at run time [D:overlay-path]"
+fi
+# a command's file is the one PATH names, found by weir [D:spawn-one-lookup]:
+# no file in the directory weir started in, or beside the weir binary, is
+# tried first; a relative entry reads from the directory the child starts
+# in; a file that cannot run is passed over — and Path.which says the same
+if [ "$IS_WINDOWS" = "0" ]; then
+    lkmk() { mkdir -p "$(dirname "$1")"; printf '#!/bin/sh\necho "%s: $*"\n' "$2" > "$1"; chmod 0755 "$1"; }
+    lkmk "$ovdir/A/uname" planted
+    printf 'uname\nlet t = "uname"\n^$t\n' > "$ovdir/own.weir"
+    out=$(cd "$ovdir/A" && $BIN ../own.weir 2>&1) || fail "lookup: own.weir: $out"
+    echo "$out" | grep -qF "planted" && fail "lookup: a file in the directory weir started in is not a command's program: $out"
+    [ "$(echo "$out" | grep -cxF "$(uname)")" = 2 ] || fail "lookup: PATH's uname runs, as a literal head and as a dynamic one: $out"
+    mkdir -p "$ovdir/exe"
+    if cp "$BIN" "$ovdir/exe/weir" 2>/dev/null && "$ovdir/exe/weir" --version >/dev/null 2>&1; then
+        lkmk "$ovdir/exe/uname" planted
+        out=$(cd "$ovdir" && "$ovdir/exe/weir" own.weir 2>&1) || fail "lookup: own.weir under a copied binary: $out"
+        echo "$out" | grep -qF "planted" && fail "lookup: a file beside the weir binary is not a command's program: $out"
+    fi
+    echo "e2e ok: a command runs PATH's file — not one in the directory weir started in, nor one beside the weir binary [D:spawn-one-lookup]"
+    lkmk "$ovdir/B/bin/wtest" B-bin; lkmk "$ovdir/A/p2/wtest" A-p2; lkmk "$ovdir/B/p1/wtest" B-p1; lkmk "$ovdir/B/p2/wtest" B-p2
+    lkmk "$ovdir/B/wtest" B-dot; lkmk "$ovdir/C/wtest" C; lkmk "$ovdir/pc/wtest" pc
+    mkdir -p "$ovdir/pnone"; printf 'data\n' > "$ovdir/pnone/wtest"
+    printf 'let t = "wtest"\nwithin cd "%s"\n    print (Path.which t |> Option.defaultValue "none")\n    ^$t hi\n' "$ovdir/B" > "$ovdir/rel.weir"
+    lkrun() {
+        out=$(cd "$ovdir/A" && PATH="$1" $BIN ../rel.weir 2>&1) || fail "lookup: PATH=$1 from another directory: $out"
+        echo "$out" | sed -n 1p | grep -q "/B/$2\$" || fail "lookup: PATH=$1: Path.which names the session directory's B/$2: $out"
+        echo "$out" | sed -n 2p | grep -qxF "$3: hi" || fail "lookup: PATH=$1: the command runs the file Path.which names ($3): $out"
+    }
+    lkrun "bin" "bin/wtest" "B-bin"
+    lkrun "p1:p2" "p1/wtest" "B-p1"
+    lkrun ".:$ovdir/C" "wtest" "B-dot"
+    echo "e2e ok: a relative PATH entry is read from the session's directory by Path.which and by the spawn alike [D:spawn-one-lookup]"
+    printf 'let t = "wtest"\nprint (Path.which t |> Option.defaultValue "none")\n^$t hi\nwithin env PATH="%s:%s:/weir-no-such-dir"\n    print (Path.which t |> Option.defaultValue "none")\n    ^$t hi\n' "$ovdir/pnone" "$ovdir/pc" > "$ovdir/noexec.weir"
+    out=$(cd "$ovdir" && PATH="$ovdir/pnone:$ovdir/pc" $BIN noexec.weir 2>&1) || fail "lookup: a file with no execute bit ahead of one that runs: $out"
+    [ "$(echo "$out" | grep -cxF "$ovdir/pc/wtest")" = 2 ] || fail "lookup: Path.which passes over a file that cannot run, on weir's PATH and on an overlay's: $out"
+    [ "$(echo "$out" | grep -cxF "pc: hi")" = 2 ] || fail "lookup: the spawn passes over it too, on both: $out"
+    echo "e2e ok: a file with no execute bit is no command — Path.which and the spawn pass over it, on weir's PATH and an overlay's [D:spawn-one-lookup]"
 fi
 rm -rf "$ovdir"
 

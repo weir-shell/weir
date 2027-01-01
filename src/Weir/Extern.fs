@@ -36,6 +36,19 @@ let private shellRule: PathLookup.Rule = {
     Executable = false
 }
 
+// the file a command name starts [D:spawn-one-lookup]: the same walk, to
+// the first entry holding a file that can run, a relative entry read from
+// the directory the child starts in
+let private startRule (cwd: string option) : PathLookup.Rule = {
+    Anchor =
+        Some(
+            match cwd with
+            | Some dir -> fun p -> Path.GetFullPath(p, dir)
+            | None -> Session.resolve
+        )
+    Executable = true
+}
+
 let private pathExts () : string list =
     pathExtsOf (Environment.GetEnvironmentVariable "PATHEXT" |> Option.ofObj)
 
@@ -77,12 +90,13 @@ let private extsUnder (pairs: (string * string) list) : string list =
 let overlayPath (pairs: (string * string) list) : string option =
     lastPair pairs "PATH" |> Option.filter (fun v -> v <> envPath ())
 
-/// a bare program on the given PATH (and the env's PATHEXT on Windows):
-/// the name as-given first in each dir, then each extension; a relative
-/// entry reads from weir's working directory, where the child starts
-let resolveOn (pairs: (string * string) list) (pathValue: string) (prog: string) : string option =
-    let exts = extsUnder pairs
-    PathLookup.find shellRule exts (pathDirsOf pathValue) prog
+/// the file a bare program name starts [D:spawn-one-lookup], on the PATH
+/// its env sets, else weir's own (and the env's PATHEXT on Windows): the
+/// name as-given first in each dir, then each extension; a relative entry
+/// reads from `cwd`, where the child starts — None is the session's
+let resolveOn (cwd: string option) (pairs: (string * string) list) (prog: string) : string option =
+    let pathValue = lastPair pairs "PATH" |> Option.defaultWith envPath
+    PathLookup.find (startRule cwd) (extsUnder pairs) (pathDirsOf pathValue) prog
 
 /// the file a command head names [D:path-which]: a bare name on the
 /// PATH its env sets, else weir's own — the spawn's rule [D:overlay-path]
@@ -94,7 +108,7 @@ let which (pairs: (string * string) list) (prog: string) : string option =
         let exts = extsUnder pairs
         PathLookup.fileOrExt shellRule exts (Session.resolve prog)
     else
-        resolveOn pairs (lastPair pairs "PATH" |> Option.defaultWith envPath) prog
+        resolveOn None pairs prog
 
 let names () : Set<string> =
     lock cacheGate (fun () ->
@@ -169,5 +183,5 @@ let existsUnder (pairs: (string * string) list) (prog: string) : bool =
         exists prog
     else
         match overlayPath pairs with
-        | Some pv -> (resolveOn pairs pv prog).IsSome
+        | Some _ -> (resolveOn None pairs prog).IsSome
         | None -> exists prog

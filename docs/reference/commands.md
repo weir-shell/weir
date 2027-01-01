@@ -27,6 +27,15 @@ match Path.which "git" with
 | None -> print "git is not installed"
 ```
 
+The lookup is the one a command's start makes. PATH's directories are
+tried in order, a relative one read from the working directory the
+command starts in — after a `cd`, that directory — and the first file
+that can run is the program: on Linux and macOS a file with no execute
+bit is passed over. Nothing outside PATH is tried, so a program in the
+working directory runs as `./tool`, never as `tool`. The command starts
+by the path found, and that path is the name the program sees for
+itself (`$0`, `argv[0]`).
+
 `Path.has name` is the same lookup as a bool. A script that uses
 whichever tool the machine has tests for it in the statement that
 runs it: a command whose name that statement passes to `Path.has` or
