@@ -3807,7 +3807,10 @@ let private moduleMembersOf (te: TypeEnv) (name: string) : string list =
 
 /// pad names into a two-column glance table, one entry per line
 let private glanceTable (width: int) (rows: (string * string) list) : string =
-    let pad = 2 + (rows |> List.fold (fun w (n, _) -> max w n.Length) 0)
+    // the second column never starts past the line: one name wider than it
+    // padded every row out to that name before the clip cut the row back
+    // [D:glance-pad-bounded] — what is shown is the same
+    let pad = min width (2 + (rows |> List.fold (fun w (n, _) -> max w n.Length) 0))
 
     rows
     |> List.map (fun (n, g) ->

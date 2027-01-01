@@ -2925,6 +2925,27 @@ let planApplyTests =
             finally
                 System.IO.Directory.Delete(dir, true)
         }
+        test
+            "a Proc.stop reached through a helper's parameter is refused inside a plan, and the process lives [D:plan-proc-runtime-guard]" {
+            skipOnWindows ()
+
+            Expect.equal
+                (runFile [
+                    "let viaHelper f p ="
+                    "    plan"
+                    "        f p"
+                    "within proc srv = sh -c \"sleep 30\""
+                    "    let tried = viaHelper Proc.stop srv |> try result"
+                    "    let refused ="
+                    "        match tried with"
+                    "        | Error m -> Str.contains \"'Proc.stop' is refused inside 'plan'\" m"
+                    "        | Ok _ -> false"
+                    "    if not refused then exit 3"
+                    "    if not (Proc.running srv) then exit 4"
+                ])
+                0
+                "the dry run raised, and stopped nothing"
+        }
         test "DA-02: a helper-wrapped `| exec` inside a plan REFUSES at runtime, no image replaced [D:exec]" {
             // execvp does not funnel through Proc.spawn, so the runtime plan
             // guard is applied in Proc.exec directly; without it an indirect

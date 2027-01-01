@@ -168,6 +168,14 @@
 
 ### Fixed
 
+- **`Proc.stop` inside `plan` is refused however it is reached.**
+  Written directly it was a check error; passed to a helper as a
+  value it ran, and a dry run stopped a real process.
+
+- **`weir doc <file>` and `#help` of a module with one very long
+  member name no longer take time for every member.** Each row was
+  padded out to the longest name before being cut to the line.
+
 - **Two texts read one way by `weir check` and another by a run are
   read one way.** `xs[^..3]`, a slice whose `^` has no bound after
   it, was accepted with the `^` dropped; it is the parse error it

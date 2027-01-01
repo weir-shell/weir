@@ -7908,6 +7908,13 @@ let private procMembers: (string * Ty * Value) list = [
     "stop",
     TFun(procTy, TUnit),
     VBuiltin(fun v ->
+        // the run-time half of plan's refusal [D:plan-proc-runtime-guard]:
+        // a stop reached through a helper's parameter is no call the
+        // checker can name, and it stopped a real process in a dry run
+        if Session.planGuardActive () then
+            failwith
+                "'Proc.stop' is refused inside 'plan' — it stops a real process, and a dry run changes nothing; stop the process outside the plan"
+
         Proc.stopTree (asProc "Proc.stop" v).Proc
         VUnit)
     "tail", TFun(procTy, listTy TStr), VBuiltin(fun v -> VSeq(procTail (asProc "Proc.tail" v) |> List.map VStr))
