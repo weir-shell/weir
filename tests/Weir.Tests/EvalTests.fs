@@ -7855,6 +7855,22 @@ let argsSecretEchoTests =
                 0
                 "a word no flag is near"
 
+            // a value attached to a short flag and spelled only in letters
+            // that are flags reads as a bundle: it is withheld all the same
+            let attached = [
+                "type Cli = { token: Secret; port: int }"
+                "match Args.load Cli |> try result with"
+                "| Error m when Str.contains \"tptppt\" m -> exit 3"
+                "| Error m when Str.contains \"unknown flag '-p…'\" m -> exit 0"
+                "| Error m -> fail m"
+                "| Ok _ -> exit 4"
+            ]
+
+            Expect.equal
+                (runArgs attached [ "-ptptppt"; "--token"; "t" ])
+                0
+                "a value glued to a short flag, in flags' letters"
+
             Expect.equal
                 (runArgs (probe "unknown flag '--tokn'. Did you mean '--token'?") [
                     "--tokn"

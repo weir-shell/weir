@@ -7249,8 +7249,11 @@ let private attachedShortMessage (t: string) (shorts: Map<string, ShortOwner>) (
 
         $"unknown flag '{shown}' — {broke}"
     // every letter a flag: a bundle with its value flag first [D:args-attached]
+    // — unless the type holds a Secret, whose value may be spelled in
+    // letters that are flags too [D:boundary-secret-wide]
     | Some(ShortOf flag) when
-        not (t.Contains '=')
+        not argvSecret.Value
+        && not (t.Contains '=')
         && t.Substring 2
            |> Seq.forall (fun c ->
                match Map.tryFind (string c) shorts with

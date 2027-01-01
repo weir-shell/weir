@@ -4567,6 +4567,26 @@ let argsHelpTests =
                 ])
                 "shared twin: the withheld value never anchors as the command"
         }
+        test
+            "usage error: a value attached to a short flag is withheld under a Secret, spelled in flags' letters or not [D:boundary-secret-wide]" {
+            let def = record "Cli" [ "tok", TSecret; "port", TInt ] []
+            let said = usageErr (Weir.Check.ArgsRecord def) [ "-ptptppt"; "--tok"; "s" ]
+
+            Expect.isFalse (said.Contains "tptppt") $"the attached value is not shown: {said}"
+
+            Expect.stringContains
+                said
+                "unknown flag '-p…' — a flag's value is the next argument: write '-p <value>'"
+                "the flag is named and the repair given"
+
+            // a type with no Secret keeps the bundle's own reading
+            let plain = record "Cli" [ "tag", TStr; "port", TInt ] []
+
+            Expect.stringContains
+                (usageErr (Weir.Check.ArgsRecord plain) [ "-ptp" ])
+                "unknown flag '-ptp' — '-p' (--port) takes a value, so it goes last"
+                "where nothing is secret the bundle is named whole"
+        }
         test "usage error: every unknown flag spelling withholds the token after it [D:args-unknown-flag-no-echo]" {
             let def = record "Cli" [ "tok", TSecret; "n", TInt ] []
 
