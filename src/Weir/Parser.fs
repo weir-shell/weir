@@ -4668,9 +4668,15 @@ let private districtTail: Parser<(int * int * string)[] * int, unit> =
 
         lineList.ToArray(), colCursor
 
+// a schema's name as `schema=` takes it
+let private schemaNameChar (c: char) =
+    System.Char.IsLower c || System.Char.IsDigit c || c = '-'
+
+let isSchemaName (s: string) : bool =
+    s <> "" && s |> Seq.forall schemaNameChar
+
 let private yamlSchemaMod: Parser<string, unit> =
-    pstring " schema="
-    >>. many1Satisfy (fun c -> System.Char.IsLower c || System.Char.IsDigit c || c = '-')
+    pstring " schema=" >>. many1Satisfy schemaNameChar
 
 let private yamlPatchMod: Parser<string option, unit> =
     pstring " patch"

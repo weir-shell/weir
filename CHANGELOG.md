@@ -142,6 +142,17 @@
   read while working out which vendored copies are the same module.
   Links are now left alone.
 
+- **Completion inserts a file name, a program name, a variable name,
+  a schema name or a signature's flag only as text that reads back as
+  that name.** In the editor and the REPL, a name is now escaped for
+  the kind of string the cursor is in (`"`, `@"`, `$"`), and is left
+  out where no spelling exists: a name with a line break anywhere, a
+  quote in a `"""` string, a brace in a `$"""` string. In a comment, a
+  text block or a yaml block, only plain names are offered, without
+  added quotes. A command's head offers only PATH entries that are
+  plain program names. Such names could previously end the string or
+  comment they were completed into.
+
 - **An inlay hint no longer lands inside `{| x with field = v |}`.**
   The editor showed the type of `x` a second time, in the middle of
   the first field's name: `{| x with hos: {| workspace: string |}t =

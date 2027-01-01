@@ -70,6 +70,14 @@ with `^` completes from PATH only, skipping bindings and aliases.
 Completion never runs anything. At most it reads a directory, a
 signature file, or a cached PATH entry.
 
+A file name, a program name or a variable name is inserted as text
+that means that name where the cursor is: quoted as an argument when
+it holds a space, escaped inside a string. A name that cannot be
+written there is not offered and has to be typed: one with a line
+break anywhere, one with a quote inside a `"""` string, one with a
+brace inside a `$"""` string. In a comment, a text block or a yaml
+block only plain names are offered.
+
 **At an empty prompt.** Tab types `#help`, not a list of everything;
 Enter then shows the directives. `#` and Tab lists the directives.
 Once you start typing you get the usual filtered list. Tab in an

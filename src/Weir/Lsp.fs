@@ -5967,7 +5967,7 @@ let run (debug: bool) : int =
                                             @"^\s*#alias\s+[A-Za-z_][A-Za-z0-9_]*\s*=\s*[^\s]*$"
                                         )
                                     then
-                                        Extern.names ()
+                                        Complete.programNames ()
                                         |> Seq.filter (fun n -> n.StartsWith word)
                                         |> Seq.truncate 100
                                         |> List.ofSeq
@@ -6203,11 +6203,19 @@ let run (debug: bool) : int =
                                         let word = upto.Substring wordStart
 
                                         items
-                                        @ (Extern.names ()
+                                        @ (Complete.programNames ()
                                            |> Seq.filter (fun n -> n.StartsWith word)
                                            |> Seq.truncate 50
                                            |> List.ofSeq)
                                     else
+                                        items
+
+                                // in a comment or a block's body the word is
+                                // text [D:complete-outside-names]
+                                let items =
+                                    Complete.offeredInText
+                                        lines[0 .. min (line - 2) (lines.Length - 1)]
+                                        (upto.Substring(0, wordStart))
                                         items
 
                                 // completion detail [D:doc-comments]: the `///`
