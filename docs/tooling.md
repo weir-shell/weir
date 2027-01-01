@@ -263,6 +263,10 @@ in CI.
 
 Over several scripts the exit code is the highest any one gave.
 
+- A `;` between two expressions is spaced on both sides (`e1 ; e2`);
+  inside a list or a record it follows its item (`[1; 2]`). An operator
+  section stays whole (`(==)`), and a named argument stays glued
+  (`timeout=10s`).
 - A shebang line is left exactly as written, and a formatted file ends
   in one newline. A file of only blank lines becomes that one newline;
   an empty file stays empty.

@@ -792,7 +792,7 @@ let h3a2 d =
 let ctlLockSidecar d =
     let f = $"{d}/data.json"
     ["{}"] |> File.write f
-    within lock $"{d}/data.lock" timeout = 5s
+    within lock $"{d}/data.lock" timeout=5s
         (File.read f |> Seq.length) == 1
 
 // ---- H3-C1: commands inside `always` refused on SIGINT/SIGTERM ----------------

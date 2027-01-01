@@ -49,6 +49,13 @@
 
 ### Changed
 
+- **`weir fmt` writes three spellings as the documentation does.** A
+  `;` between two expressions is spaced on both sides (`e1 ; e2`; inside
+  a list or a record it stays `[1; 2]`), an operator section stays whole
+  (`(==)`, not `( == )`), and `within lock … timeout=10s` stays glued
+  like the other named arguments. A file that uses one of these will be
+  reformatted once.
+
 - **A usage error ends with the command that shows the help, as you
   ran the script.** `run 'tool.weir --help' for usage` only worked for
   an executable script on your PATH. The line is now `run 'weir
