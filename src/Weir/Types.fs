@@ -918,6 +918,115 @@ let quoteData (s: string) : string =
 // between the halves of a pair. Groups keep their numbers (only
 // non-capturing groups are added); the user's own pattern is validated
 // first, so errors still quote what they wrote.
+/// the first escape in a pattern that names half of a surrogate pair
+/// (`\uD83D`) [D:regex-surrogate-escapes]: it is no character, and a
+/// match of it would hand out a string no text holds
+let regexSurrogateEscape (pat: string) : string option =
+    let mutable i = 0
+    let mutable found = None
+
+    while found.IsNone && i < pat.Length do
+        if pat[i] = '\\' && i + 1 < pat.Length then
+            let hex =
+                if pat[i + 1] = 'u' && i + 6 <= pat.Length then
+                    pat.Substring(i + 2, 4)
+                else
+                    ""
+
+            match System.Int32.TryParse(hex, System.Globalization.NumberStyles.AllowHexSpecifier, null) with
+            | true, code when hex.Length = 4 && hex |> Seq.forall System.Uri.IsHexDigit ->
+                if code >= 0xD800 && code <= 0xDFFF then
+                    found <- Some(pat.Substring(i, 6))
+
+                i <- i + 6
+            | _ -> i <- i + 2
+        else
+            i <- i + 1
+
+    found
+
+/// whether free-spacing (the `x` option) is on where the pattern ends
+/// [D:regex-surrogate-escapes], read from the pattern's own groups: an
+/// option set inside a group ends with it, and one written in a class,
+/// after a backslash or in a comment is text
+let regexFreeSpacingAtEnd (pat: string) : bool =
+    let outer = System.Collections.Generic.Stack<bool>()
+    let mutable on = false
+    let mutable i = 0
+
+    // the index just past the class opened at pat[i] = '['
+    let pastClass (start: int) =
+        let mutable j = start + 1
+        let mutable depth = 1
+
+        if j < pat.Length && pat[j] = '^' then
+            j <- j + 1
+
+        if j < pat.Length && pat[j] = ']' then
+            j <- j + 1
+
+        while depth > 0 && j < pat.Length do
+            (match pat[j] with
+             | '\\' -> j <- j + 1
+             | '[' when pat[j - 1] = '-' -> depth <- depth + 1
+             | ']' -> depth <- depth - 1
+             | _ -> ())
+
+            j <- j + 1
+
+        j
+
+    while i < pat.Length do
+        match pat[i] with
+        | '\\' -> i <- i + 2
+        | '[' -> i <- pastClass i
+        | '#' when on ->
+            i <-
+                match pat.IndexOf('\n', i) with
+                | -1 -> pat.Length
+                | k -> k + 1
+        | '(' when i + 2 < pat.Length && pat[i + 1] = '?' && pat[i + 2] = '#' ->
+            i <-
+                match pat.IndexOf(')', i) with
+                | -1 -> pat.Length
+                | k -> k + 1
+        | '(' when i + 1 < pat.Length && pat[i + 1] = '?' ->
+            // the option letters, those after a '-' switched off
+            let mutable j = i + 2
+            let mutable off = false
+            let mutable set = on
+
+            while j < pat.Length && "imnsx-".Contains pat[j] do
+                if pat[j] = '-' then
+                    off <- true
+                elif pat[j] = 'x' then
+                    set <- not off
+
+                j <- j + 1
+
+            if j < pat.Length && pat[j] = ')' && j > i + 2 then
+                // for the rest of the group it stands in
+                on <- set
+                i <- j + 1
+            elif j < pat.Length && pat[j] = ':' then
+                outer.Push on
+                on <- set
+                i <- j + 1
+            else
+                outer.Push on
+                i <- i + 2
+        | '(' ->
+            outer.Push on
+            i <- i + 1
+        | ')' ->
+            if outer.Count > 0 then
+                on <- outer.Pop()
+
+            i <- i + 1
+        | _ -> i <- i + 1
+
+    on
+
 let regexCodePoints (pat: string) : string =
     let pair = @"[\uD800-\uDBFF][\uDC00-\uDFFF]"
     let notSurrogate = @"(?![\uD800-\uDFFF])"
@@ -1205,13 +1314,13 @@ let regexCodePoints (pat: string) : string =
 
     let body = sb.ToString()
 
-    // no match starts between the halves of a pair; a free-spacing
-    // pattern ((?x)) could comment out the closing paren, so it goes
-    // without that guard
-    if System.Text.RegularExpressions.Regex.IsMatch(pat, @"\(\?[imnsx-]*x") then
-        body
-    else
-        @"(?!(?<=[\uD800-\uDBFF])[\uDC00-\uDFFF])(?:" + body + ")"
+    // no match starts between the halves of a pair. Where the pattern
+    // ends in free-spacing a comment could take the closing paren with
+    // it, so a line end goes first: it ends the comment, and is white
+    // space there [D:regex-surrogate-escapes]
+    @"(?!(?<=[\uD800-\uDBFF])[\uDC00-\uDFFF])(?:"
+    + body
+    + (if regexFreeSpacingAtEnd pat then "\n)" else ")")
 
 /// .NET's string ceiling in chars: a result past it is refused in
 /// weir's words [D:int-narrowing], never the runtime's exception text
@@ -2686,13 +2795,14 @@ let formatDuration (totalMs: int64) : string =
 // to UTC on the way in; fractional seconds truncate to ms) and the
 // bare date (midnight UTC). Only this format list is accepted — never
 // the platform parser's leniency (invariant M/d/yyyy must not slip in).
-let private instantFormats = [|
-    "yyyy-MM-dd'T'HH:mm:ssK"
-    "yyyy-MM-dd'T'HH:mm:ss.FFFFFFFK"
-    "yyyy-MM-dd'T'HH:mm:ss"
-    "yyyy-MM-dd'T'HH:mm:ss.FFFFFFF"
-    "yyyy-MM-dd"
-|]
+let private instantFormats = [| "yyyy-MM-dd'T'HH:mm:ss"; "yyyy-MM-dd'T'HH:mm:ss.FFFFFFF" |]
+
+// the offset is read here, never by the platform's `K`
+// [D:instant-offset]: the timestamp, then Z, or a sign and two hour
+// digits with two minute digits after them, a colon between or not
+let private instantWithOffset =
+    System.Text.RegularExpressions.Regex
+        @"^([0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]+)?)(?:Z|([+-])([0-9]{2})(?::?([0-9]{2}))?)?$"
 
 // RFC 3339 (and so TOML) also spells the separator as a space and the
 // fraction past .NET's 7 digits (nanoseconds); both normalize into the
@@ -2717,7 +2827,9 @@ let private instantEmptyFrac =
     System.Text.RegularExpressions.Regex @"T\d{2}:\d{2}:\d{2}\.(?!\d)"
 
 let parseInstantMs (text: string) : Result<int64, string> =
-    let t = text.Trim()
+    // the white space a number may have around it, and no other
+    // [D:instant-offset]
+    let t = text.Trim([| ' '; '\t'; '\n'; '\r'; '\u000B'; '\u000C' |])
 
     let norm =
         instantSpaceSep.Replace(t, "$1T$2")
@@ -2729,20 +2841,54 @@ let parseInstantMs (text: string) : Result<int64, string> =
         Error
             $"not an ISO 8601 instant ('{excerpt t}'; 2026-08-14T12:34:56Z — offsets allowed, a bare date reads as midnight UTC)"
 
-    if instantEmptyFrac.IsMatch norm then
-        refused ()
-    else
+    let utc (s: string) (formats: string[]) : int64 option =
         match
             System.DateTimeOffset.TryParseExact(
-                norm,
-                instantFormats,
+                s,
+                formats,
                 System.Globalization.CultureInfo.InvariantCulture,
                 System.Globalization.DateTimeStyles.AssumeUniversal
                 ||| System.Globalization.DateTimeStyles.AdjustToUniversal
             )
         with
-        | true, dto -> Ok(dto.ToUnixTimeMilliseconds())
+        | true, dto -> Some(dto.ToUnixTimeMilliseconds())
+        | _ -> None
+
+    let m = instantWithOffset.Match norm
+
+    if instantEmptyFrac.IsMatch norm then
+        refused ()
+    elif m.Success then
+        // hours to 23 and minutes to 59: the timeline has no offset the
+        // platform's type cannot hold [D:instant-offset]
+        let offsetMinutes =
+            if not m.Groups[2].Success then
+                Some 0L
+            else
+                let hours = int64 m.Groups[3].Value
+                let minutes = if m.Groups[4].Success then int64 m.Groups[4].Value else 0L
+
+                if hours > 23L || minutes > 59L then
+                    None
+                else
+                    Some((if m.Groups[2].Value = "-" then -1L else 1L) * (hours * 60L + minutes))
+
+        match offsetMinutes, utc m.Groups[1].Value instantFormats with
+        | Some offset, Some ms ->
+            let at = ms - offset * 60000L
+
+            if
+                at >= System.DateTimeOffset.MinValue.ToUnixTimeMilliseconds()
+                && at <= System.DateTimeOffset.MaxValue.ToUnixTimeMilliseconds()
+            then
+                Ok at
+            else
+                refused ()
         | _ -> refused ()
+    else
+        match utc norm [| "yyyy-MM-dd" |] with
+        | Some ms -> Ok ms
+        | None -> refused ()
 
 /// an Instant is an epoch-ms in DateTimeOffset's range (years 1-9999);
 /// a value outside it raises in weir's words at the point it is made,

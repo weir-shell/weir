@@ -186,6 +186,23 @@
 
 ### Fixed
 
+- **`Path.normalize` keeps a Windows share, device or extended-length
+  root.** `\\server\share\x` came back as `/server/share/x`, a path on
+  the current drive, and `..` could climb out of the share. It is now
+  `//server/share/x`, with `..` stopping at the share; `\\?\C:\…` and
+  `\\.\…` keep their prefix the same way. Nothing changes on Linux and
+  macOS.
+- **A regex cannot match half of an emoji.** An escape naming half
+  of a surrogate pair (`\uD83D`) matched that half and handed it out
+  as a one-character string no text holds; such a pattern is now
+  refused, naming the escape. A free-spacing pattern (`(?x)`) could
+  start a match between the halves; it is held to whole characters
+  like any other pattern.
+- **`Instant.parse` reads the offset by its own rule.** An offset of
+  hours alone (`+02`) and one past 14 hours (`-15:00`) are read now,
+  and a one-digit hour (`+2:00`) is refused. Around the text only
+  spaces, tabs and line ends are dropped, no longer every Unicode
+  space. The `[<Iso8601>]` codec reads the same way.
 - **`weir doc <file>` refuses a module named as one weir has.** A
   file declaring `module Str` was shown merged with the built-in
   `Str`: its listing held the built-in's members and its own members

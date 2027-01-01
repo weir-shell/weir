@@ -11956,6 +11956,40 @@ let hunt3BehaviorTests =
             Expect.throwsC (fun () -> runUnder henv (read "1979-05-27T07:32") |> ignore) (fun e ->
                 Expect.stringContains e.Message "a local date-time" "still offset-less")
         }
+        test "an Instant's offset is Z, a sign and hh:mm, hhmm or hh, hours to 23 [D:instant-offset]" {
+            let parsed (s: string) =
+                run $"match Instant.tryParse \"{s}\" with | Some i -> show i | None -> \"refused\""
+
+            for s, want in
+                [
+                    "2026-08-14T12:00:00+02:00", "2026-08-14T10:00:00Z"
+                    "2026-08-14T12:00:00+0200", "2026-08-14T10:00:00Z"
+                    "2026-08-14T12:00:00+02", "2026-08-14T10:00:00Z"
+                    "2026-08-14T12:00:00-15:00", "2026-08-15T03:00:00Z"
+                    "2026-08-14T12:00:00+14:01", "2026-08-13T21:59:00Z"
+                    "2026-08-14T23:59:00+23:59", "2026-08-14T00:00:00Z"
+                    "2026-08-14T12:00:00-00:00", "2026-08-14T12:00:00Z"
+                    "2026-08-14T12:00:00.5+02", "2026-08-14T10:00:00.500Z"
+                    "2026-08-14 12:00+02", "2026-08-14T10:00:00Z"
+                    " 2026-08-14T12:00:00Z\\n", "2026-08-14T12:00:00Z"
+                ] do
+                Expect.equal (parsed s) (VStr want) s
+
+            for s in
+                [
+                    "2026-08-14T12:00:00+2:00"
+                    "2026-08-14T12:00:00+0:00"
+                    "2026-08-14T12:00:00+24:00"
+                    "2026-08-14T12:00:00+02:60"
+                    "2026-08-14T12:00:00+020"
+                    "2026-08-14T12:00:00+02:0"
+                    "\\u{00A0}2026-08-14T12:00:00Z"
+                    "2026-08-14T12:00:00Z\\u{3000}"
+                    "0001-01-01T00:00:00+01:00"
+                    "9999-12-31T23:59:59-01:00"
+                ] do
+                Expect.equal (parsed s) (VStr "refused") s
+        }
         test "duplicate JSON keys into a DNode field last-win at the first position [D:json-yaml-dupkeys]" {
             let src = doc """{"a": {"x": 1, "y": 2, "x": 3}}"""
             Expect.equal (runUnder henv $"{src} |> from json HN |> to json" |> text) """{"a":{"x":3,"y":2}}""" "json"

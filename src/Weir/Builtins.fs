@@ -4690,9 +4690,31 @@ let pathNormalizeOn (windows: bool) (p: string) : string =
         && Array.contains p[2] seps
 
     let rooted = drive || (p.Length > 0 && Array.contains p[0] seps)
+
+    let segments =
+        (if drive then p.Substring 3 else p).Split(seps, System.StringSplitOptions.RemoveEmptyEntries)
+
+    // two leading separators name a root of their own on Windows
+    // [D:path-unc-root]: a share (\\server\share), the device namespace
+    // (\\.\) or the extended-length prefix (\\?\, with the drive or the
+    // UNC\server\share after it). Its segments stand as written, and
+    // '..' stops at it as at "/" and a drive root
+    let rootSegments =
+        if not (windows && p.Length >= 2 && Array.contains p[0] seps && Array.contains p[1] seps) then
+            0
+        else
+            let isDrive (s: string) =
+                s.Length = 2 && System.Char.IsAsciiLetter s[0] && s[1] = ':'
+
+            match List.ofArray segments with
+            | ("?" | ".") :: d :: _ when isDrive d -> 2
+            | "?" :: unc :: _ when unc.Equals("UNC", System.StringComparison.OrdinalIgnoreCase) -> min segments.Length 4
+            | ("?" | ".") :: _ -> 1
+            | _ -> min segments.Length 2
+
     let out = ResizeArray<string>()
 
-    for s in (if drive then p.Substring 3 else p).Split(seps, System.StringSplitOptions.RemoveEmptyEntries) do
+    for s in Array.skip rootSegments segments do
         match s with
         | "." -> ()
         | ".." ->
@@ -4707,10 +4729,16 @@ let pathNormalizeOn (windows: bool) (p: string) : string =
     // normalize to it (the originals do .Replace('\\', "/"))
     let body = String.concat "/" (List.ofSeq out)
 
-    if drive then p.Substring(0, 2) + "/" + body
-    elif rooted then "/" + body
-    elif body = "" then "."
-    else body
+    if rootSegments > 0 then
+        "//" + String.concat "/" (Array.take rootSegments segments) + "/" + body
+    elif drive then
+        p.Substring(0, 2) + "/" + body
+    elif rooted then
+        "/" + body
+    elif body = "" then
+        "."
+    else
+        body
 
 let private pathNormalize (p: string) : string =
     pathNormalizeOn (System.OperatingSystem.IsWindows()) p
@@ -10442,7 +10470,7 @@ let builtinDocs: Lazy<Map<string, BuiltinDoc>> =
              |> named [ "base"; "path" ])
             "Path.normalize",
             (bd
-                "Resolve '.' and '..' segments in the text of a path, without touching the filesystem, using the current directory, or following symlinks. combine leaves '..' in place and under rejects paths that leave the base; use normalize when going up out of a directory is intended. A relative path keeps its leading '..' segments; at the root of an absolute path, '..' is dropped (on Windows a drive root such as C:/ counts as a root)."
+                "Resolve '.' and '..' segments in the text of a path, without touching the filesystem, using the current directory, or following symlinks. combine leaves '..' in place and under rejects paths that leave the base; use normalize when going up out of a directory is intended. A relative path keeps its leading '..' segments; at the root of an absolute path, '..' is dropped (on Windows a drive root such as C:/ counts as a root, and so does a share: \\\\server\\share is written //server/share/)."
                 (Some "Path.normalize \"src/App/../Core/Core.csproj\"")
                 None
              |> named [ "path" ])

@@ -3429,6 +3429,10 @@ let rec compileRegex (pat: string) : Result<System.Text.RegularExpressions.Regex
     | _ when subtractionDepth pat > regexClassNesting ->
         Error
             $"the pattern subtracts character classes more than {regexClassNesting} deep ([a-[b-[…]]]) — write the class out"
+    | _ when (Types.regexSurrogateEscape pat).IsSome ->
+        // half of a pair is no character [D:regex-surrogate-escapes]
+        Error
+            $"the pattern names {(Types.regexSurrogateEscape pat).Value}, half of a UTF-16 surrogate pair and not a character — write the character itself"
     | _ ->
         try
             // the engine runs the pattern's code-point form

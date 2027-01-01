@@ -681,6 +681,8 @@ print $"{back.took}"
 - A codec applies to a `T`, `Option<T>` or `seq<T>` field and must fit
   the field's type, checked at the declaration.
 - `[<Iso8601>]` reads a JSON or YAML time without an offset as UTC.
+  An offset is `Z`, or a sign and `hh:mm`, `hhmm` or `hh`, with hours
+  up to 23; `+2:00` is refused.
 - `[<Iso8601>]` keeps whole milliseconds: fraction digits past the
   third are dropped on read, not rounded (`.123999Z` reads as `.123Z`
   and is written back that way).

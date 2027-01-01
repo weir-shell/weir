@@ -1563,7 +1563,8 @@ if expiry - Instant.now () > 24h * 30 then print "cert healthy" else print "rene
 UTC, and a date on its own means midnight UTC. A time with no offset
 is read as UTC, in the `[<Iso8601>]` codec too. RFC 3339's space
 separator, lowercase `t` and `z`, a time without seconds (`HH:MM`) and
-fractions of any length are read as well. An `Instant` holds whole
+fractions of any length are read as well. The offset is `Z`, or a sign
+and `hh:mm`, `hhmm` or `hh`, with hours up to 23. An `Instant` holds whole
 milliseconds, so digits past the third are dropped, not rounded:
 `.123999Z` is `.123Z`. For log lines,
 `parseWith` and `tryParseWith` take a format built from

@@ -1530,6 +1530,29 @@ let stringTests =
             // the user's own pattern is what an error quotes
             Expect.stringStarts (msgOf "Str.rreplace \"[\" \"x\" \"a\"") "invalid regex:" "still the r-family's class"
         }
+        test
+            "a pattern cannot name half of a surrogate pair, and free-spacing keeps the pair whole [D:regex-surrogate-escapes]" {
+            for src in
+                [
+                    "Str.isMatch @\"\\uD83D\" \"😀\""
+                    "Str.rmatch @\"(\\uD83D)\" \"😀\""
+                    "Str.isMatch @\"[\\uDE00]\" \"😀\""
+                    "Str.isMatch @\"(?x)\\uDE00\" \"😀\""
+                ] do
+                Expect.stringContains (msgOf src) "half of a UTF-16 surrogate pair and not a character" src
+
+            expectValue "Str.isMatch @\"\\\\uD83D\" @\"\\uD83D\"" (VBool true)
+            expectValue "Str.isMatch @\"^\\u00E9$\" \"é\"" (VBool true)
+            // free-spacing keeps the guard, a comment at its end or not
+            expectValue "Str.rsplit @\"\\B\" \"😀\" |> Seq.length" (VInt 3L)
+            expectValue "Str.rsplit @\"(?x)\\B\" \"😀\" |> Seq.length" (VInt 3L)
+            expectValue "Str.rsplit @\"(?x) \\B # where no word ends\" \"😀\" |> Seq.length" (VInt 3L)
+            expectValue "Str.rreplace @\"(?x) . # any one\" \"*\" \"a😀\"" (VStr "**")
+            // an escaped paren is text, and an option ends with its group
+            expectValue "Str.rsplit @\"\\(?x|\\B\" \"😀\" |> Seq.length" (VInt 3L)
+            expectValue "Str.isMatch @\"^(?x: a b )c d$\" \"abc d\"" (VBool true)
+            expectValue "Str.isMatch @\"^(?x: a b )c d$\" \"abcd\"" (VBool false)
+        }
         test "splitOnceLast splits at the LAST separator [D:split-once]" {
             // the from-the-right receipt: user@host:port, [::1]:port
             expectValue "Str.splitOnceLast \":\" \"[::1]:8080\"" (VTuple [ VStr "[::1]"; VStr "8080" ])

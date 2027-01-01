@@ -6427,6 +6427,16 @@ let agentFindingsTests =
             Expect.equal (norm true "C:/..") "C:/" "the drive root itself"
             Expect.equal (norm true @"\a\..\b") "/b" "a leading backslash roots"
             Expect.equal (norm true "../x") "../x" "a relative path keeps its '..'"
+            // two leading separators are a root of their own [D:path-unc-root]
+            Expect.equal (norm true @"\\server\share\x") "//server/share/x" "a share keeps both separators"
+            Expect.equal (norm true @"\\server\share\..\..\x") "//server/share/x" "'..' stops at the share"
+            Expect.equal (norm true @"\\server\share") "//server/share/" "the share itself"
+            Expect.equal (norm true "//server/share/a/./b/../c") "//server/share/a/c" "forward slashes, the same root"
+            Expect.equal (norm true @"\\?\C:\x\..\..\y") "//?/C:/y" "the extended-length prefix keeps its drive"
+            Expect.equal (norm true @"\\?\UNC\server\share\..\x") "//?/UNC/server/share/x" "and its share"
+            Expect.equal (norm true @"\\.\pipe\foo") "//./pipe/foo" "the device namespace"
+            Expect.equal (norm true @"\\.\pipe\..\..\x") "//./x" "'..' stops at its prefix"
+            Expect.equal (norm false "//server/share/../x") "/server/x" "on POSIX two slashes are one root"
             Expect.equal (norm false "C:/../y") "y" "on POSIX C: is an ordinary segment"
             Expect.equal (norm false @"a\..\b") @"a\..\b" "on POSIX a backslash is a name byte"
 
