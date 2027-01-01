@@ -254,7 +254,12 @@ let exitImportGuard () : unit =
          | [] -> [])
     )
 
-let enterWorker (parentCwd: string) : unit = localCwd.Value <- Some parentCwd
+// a worker item starts in the scope its fan-out opened in [D:flow-env-own]:
+// the directory and the `within env` layers read there, at each item — the
+// flow's own copy, which no other flow's `within env` moves
+let enterWorker (parentCwd: string) (parentEnv: (string * string) list list) : unit =
+    localCwd.Value <- Some parentCwd
+    localEnvOverlay.Value <- Some parentEnv
 
 // which arm of a fan-out this logical context runs, one-based with the
 // arm count, (0, 0) outside one [D:debug-aids]: the break prompt's banner
@@ -1130,6 +1135,10 @@ let mutable private replFlow = false
 // signals the handler has received and not yet acted on — what a settle
 // wait waits for [D:settle-pending]
 let mutable private signalsInFlight = 0
+
+// the terminal's ^C and ^\ the handler has received, counted
+// [D:shim-restart-keyed]
+let mutable private terminalKeys = 0
 
 let registerMainThread () : unit =
     mainThreadId <- System.Threading.Thread.CurrentThread.ManagedThreadId
@@ -2049,6 +2058,16 @@ let private settleWhile (pool: bool) (waiting: unit -> bool) : unit =
         if go then
             System.Threading.Thread.Sleep(if pending then 1 else 0)
 
+/// the ^C and ^\ signals weir has received so far
+let terminalKeysSeen () : int =
+    System.Threading.Volatile.Read &terminalKeys
+
+/// has a ^C or ^\ reached weir since `before` was read [D:shim-restart-keyed]
+/// — one still on its way to the handler is waited for [D:settle-pending]
+let terminalKeySince (before: int) : bool =
+    settleWhile false (fun () -> System.Threading.Volatile.Read &terminalKeys = before)
+    System.Threading.Volatile.Read &terminalKeys <> before
+
 // a command died 129-143 since the start: the exit settles a signal still
 // on its way to the handler first, so a received signal is never dropped
 // [D:settle-pending]
@@ -2236,6 +2255,19 @@ let waitOrCancel (span: System.TimeSpan) (token: System.Threading.CancellationTo
         raiseWoken ()
         i = 0
 
+// a process's exit is one task, whoever waits [D:proc-wait-shared]: the
+// platform's async wait subscribes to the exit event per call, and two
+// flows subscribing at once can lose one subscription — its waiter then
+// never wakes
+let private exitTasks =
+    System.Runtime.CompilerServices.ConditionalWeakTable<
+        System.Diagnostics.Process,
+        System.Lazy<System.Threading.Tasks.Task>
+     >()
+
+let private exitTask (p: System.Diagnostics.Process) : System.Threading.Tasks.Task =
+    exitTasks.GetValue(p, (fun p -> lazy (p.WaitForExitAsync()))).Value
+
 /// wait for a process to exit; the flow's cut raises — the process may be
 /// one no kill of the cut reaches, a `within proc` opened outside a fan-out
 /// [D:scope-tree]; a soft teardown (the terminal's ^C) waits for it
@@ -2247,7 +2279,7 @@ let waitProcess (p: System.Diagnostics.Process) : unit =
     | t when not t.CanBeCanceled -> p.WaitForExit()
     | t ->
         // the exit and the cut, waited on together — no poll floor
-        let exited = p.WaitForExitAsync()
+        let exited = exitTask p
         let handles = [| (exited :> System.IAsyncResult).AsyncWaitHandle; t.WaitHandle |]
 
         while not exited.IsCompleted do
@@ -2736,7 +2768,7 @@ let processExit (p: System.Diagnostics.Process) : System.Threading.Tasks.Task =
     if p.HasExited then
         System.Threading.Tasks.Task.CompletedTask
     else
-        p.WaitForExitAsync()
+        exitTask p
 
 // a wait for `span` that either token ends early; disposed by its waiter
 type private Wake(span: System.TimeSpan, a: System.Threading.CancellationToken, b: System.Threading.CancellationToken) =
@@ -3784,6 +3816,12 @@ let private onSignal (ctx: System.Runtime.InteropServices.PosixSignalContext) =
     // first: a settle wait sees the signal until it is acted on
     // [D:settle-pending]
     System.Threading.Interlocked.Increment &signalsInFlight |> ignore
+
+    if
+        ctx.Signal = System.Runtime.InteropServices.PosixSignal.SIGINT
+        || ctx.Signal = System.Runtime.InteropServices.PosixSignal.SIGQUIT
+    then
+        System.Threading.Interlocked.Increment &terminalKeys |> ignore
 
     try
         dispatchSignal ctx

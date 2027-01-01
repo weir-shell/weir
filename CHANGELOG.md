@@ -168,6 +168,23 @@
 
 ### Fixed
 
+- **`within env` holds for every item of a fan-out nested in it.**
+  Inside a parallel arm or a serve handler, a `within env` around a
+  nested `Seq.pmap`/`piter`/`pfirst` reached only the first item each
+  worker ran: the rest saw the process environment, so a scoped
+  `PATH` or variable was dropped for them.
+- **A `within env` in a `within serve` body no longer shows in the
+  handlers.** A handler reads the environment its server opened
+  under; a block the body enters later is the body's own.
+- **Two flows waiting on one `within proc` handle both wake.**
+  `Proc.wait` on the same handle from two parallel arms, or from two
+  requests of a serve handler, could leave one of them waiting after
+  the process had exited.
+- **A cleanup's command that exits 130 or 131 runs once.** At a
+  terminal on Linux, a command in an `always` block that finished
+  quickly with one of those codes was taken for one Ctrl+C had
+  stopped before it began, and was started again.
+
 - **`File.read "/dev/stdin"` works when stdin is a pipe.** On Linux
   it, `/proc/self/fd/0` and `/dev/fd/0` were refused as dangling
   symlinks, because the link's target text (`pipe:[…]`) is not a

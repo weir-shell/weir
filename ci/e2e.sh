@@ -4593,6 +4593,15 @@ WEOF
         echo "e2e ok: a ^C landing as a cleanup's command starts never loses it (12/12)"
     fi
 
+    # a cleanup's command that exits 130 or 131 on its own ran once: only a
+    # shim a key killed is started again [D:shim-restart-keyed]
+    printf '%s\n' 'let log = Self.args |> Seq.head' 'within' '    print "body"' 'always' '    for code in [130; 131] do' '        [1..20] |> Seq.iter (fun _ ->' "            let _r = sh -c 'echo ran >> \"\$0\"; exit \$1' \$log \$code | complete" '            ())' '    print "cleanup done"' > "$stdir/once.weir"
+    rm -f "$stdir/once.log"
+    tout=$(printf 'SLEEP 2500\n' | python3 "$ptyrun" 12 "$BIN" "$stdir/once.weir" "$stdir/once.log")
+    echo "$tout" | grep -qF "cleanup done" || fail "a cleanup whose commands exit 130/131 runs whole at a tty: $tout"
+    [ "$(wc -l < "$stdir/once.log" | tr -d ' ')" = 40 ] || fail "a cleanup's command exiting 130/131 at a tty runs once each (40 runs, $(wc -l < "$stdir/once.log") seen): $tout"
+    echo "e2e ok: a cleanup's command that exits 130 or 131 at a tty runs once — only a shim a key killed is started again [D:shim-restart-keyed]"
+
     # R2 (C1-3): a terminal ^\ during an always: the command ignores it, the
     # cleanups run whole, the tmp dir goes, weir dies by SIGQUIT
     # [D:sigquit-teardown]
@@ -13979,6 +13988,19 @@ pwout=$($BIN "$pfdir/pw.weir" 2>&1) || xrc=$?
 t1=$(date +%s)
 pkill -9 -f "^sleep $MKPW\$" 2>/dev/null || true
 [ "$xrc" = "7" ] && [ "$pwout" = "always" ] && [ $((t1 - t0)) -le 3 ] || fail "exit in a fan-out arm must cut a sibling's Proc.wait on an outer proc (rc $xrc, $((t1 - t0))s): $pwout"
+# two arms waiting on one scoped proc both wake at its exit [D:proc-wait-shared]
+cat > "$pfdir/pw2.weir" <<WEOF
+within proc h = sh -c "sleep 0.2; exit 5"
+    let rs = [1; 2; 3] |> Seq.pmapWith 3 (fun _ -> Proc.wait h) |> Seq.toList
+    print \$"{rs}"
+print "joined"
+WEOF
+for _ in 1 2 3 4 5 6; do
+    xrc=0; pwout=$(timeout 20 $BIN "$pfdir/pw2.weir" 2>&1) || xrc=$?
+    [ "$xrc" = "0" ] && [ "$pwout" = "[5; 5; 5]
+joined" ] || fail "arms waiting on one scoped proc all wake at its exit (rc $xrc): $pwout"
+done
+echo "e2e ok: arms that wait on one scoped proc all wake at its exit, each with its code [D:proc-wait-shared]"
 for outer in race exit serve; do
     rm -f "$pfdir/na.log"
     case $outer in

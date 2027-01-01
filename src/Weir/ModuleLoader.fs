@@ -454,6 +454,7 @@ type ModuleLoads() =
 
     let sources = Collections.Generic.Dictionary<string, PreparedSource>()
     let parentCwd = Session.Cwd()
+    let parentEnv = Session.envOverlay ()
     let mutable active = 0
 
     let isDone key =
@@ -517,7 +518,7 @@ type ModuleLoads() =
     // computes. A load that returns without passing Run (none does, by
     // discovery's filter) is finished here all the same
     member private this.Worker() =
-        Session.enterWorker parentCwd
+        Session.enterWorker parentCwd parentEnv
 
         try
             let mutable go = true
