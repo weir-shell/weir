@@ -9,6 +9,11 @@
   name still works, and `weir check` and a run both warn with the
   code `deprecated`, the replacement and the release where the name
   goes. Editors strike it through. Nothing is deprecated yet.
+- **`weir check` shows the line at a terminal.** Under each
+  diagnostic it prints the source line with the span marked, the
+  related sites and the repair an editor offers: what `--json` already
+  carried and the text output left out. Piped or redirected, the
+  output is the one line per diagnostic it has always been.
 - **`"hello $name"` is told to be text.** A plain string never
   interpolates, so the bash habit printed the dollar and the word,
   and the only thing `weir check` said was that `name` is never used.
