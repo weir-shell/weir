@@ -168,6 +168,26 @@
 
 ### Fixed
 
+- **A command runs the program PATH names.** On Linux and macOS a
+  file named like the command in the directory weir was started in,
+  or beside the weir binary, was tried before PATH. weir now looks
+  the name up itself, on PATH only; a program in the working
+  directory runs as `./tool`. The command starts by the path found,
+  so that path is what the program sees as its own name (`$0`,
+  `argv[0]`), as it already was under `within env PATH=…` and on
+  Windows.
+- **A relative PATH entry means one directory to `Path.which` and to
+  the command it answers for.** After a `cd`, `Path.which` read the
+  entry from the new directory while the command was looked up from
+  the one weir started in, so the two could name different files, or
+  the command could fail to start. Both read it from the directory
+  the command starts in, a cleanup's command at a terminal included.
+- **`Path.which` and `Path.has` pass over a file that cannot run.** A
+  file with no execute bit ahead of the real program on PATH was the
+  answer, and under `within env PATH=…` the command then failed on
+  it. The lookup and the command both take the first file that can
+  run.
+
 - **`within env` holds for every item of a fan-out nested in it.**
   Inside a parallel arm or a serve handler, a `within env` around a
   nested `Seq.pmap`/`piter`/`pfirst` reached only the first item each

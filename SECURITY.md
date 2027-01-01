@@ -50,6 +50,9 @@ Which program a name refers to is decided by the script's source and
 scope, not by the ambient `PATH`. A `let git = …` binding shadows a
 binary of the same name, and `^git` is the only way to reach `PATH`
 past it. The checker resolves names the same way the runtime does.
+A name that does reach `PATH` is looked up by weir itself, on `PATH`
+only: a same-named file in the working directory, or beside the weir
+binary, is not tried.
 
 ### 3. Hostile text is rejected, not misexecuted
 

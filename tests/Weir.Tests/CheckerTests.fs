@@ -5152,6 +5152,61 @@ let portOverlayTests =
                 1
                 "the overlay PATH decides at run time"
         }
+        test
+            "a command's file is the first that can run, a relative entry read from where the child starts [D:spawn-one-lookup]" {
+            withTempDir "weir-startfile" (fun td ->
+                if not (System.OperatingSystem.IsWindows()) then
+                    let mk (rel: string) (runs: bool) =
+                        let p = System.IO.Path.Combine(td, rel)
+                        System.IO.Directory.CreateDirectory(System.IO.Path.GetDirectoryName p) |> ignore
+                        System.IO.File.WriteAllText(p, "#!/bin/sh\nexit 0\n")
+
+                        if runs then
+                            System.IO.File.SetUnixFileMode(
+                                p,
+                                System.IO.UnixFileMode.UserRead ||| System.IO.UnixFileMode.UserExecute
+                            )
+
+                        p
+
+                    let plain = mk "pnone/weirstarttool" false
+                    let tool = mk "pc/weirstarttool" true
+                    let inB = mk "B/bin/weirstarttool" true
+                    let dirOf (p: string) = System.IO.Path.GetDirectoryName p
+                    let path = [ "PATH", $"{dirOf plain}:{dirOf tool}" ]
+
+                    Expect.equal
+                        (Weir.Extern.resolveOn None path "weirstarttool")
+                        (Some tool)
+                        "a file with no execute bit is passed over"
+
+                    Expect.equal
+                        (Weir.Extern.which path "weirstarttool")
+                        (Some tool)
+                        "and Path.which answers the same file"
+
+                    Expect.equal
+                        (Weir.Extern.resolveOn
+                            (Some(System.IO.Path.Combine(td, "B")))
+                            [ "PATH", "bin" ]
+                            "weirstarttool")
+                        (Some inB)
+                        "a relative entry, read from the child's directory"
+
+                    Expect.equal
+                        (Weir.Extern.resolveOn (Some td) [ "PATH", "bin" ] "weirstarttool")
+                        None
+                        "and from no other"
+
+                    Expect.equal
+                        (runFile [
+                            "let t = \"weirstarttool\""
+                            $"within env PATH=\"{weirPath (dirOf plain)}:{weirPath (dirOf tool)}\""
+                            "    ^$t"
+                        ])
+                        0
+                        "the spawn starts the file the lookup names")
+        }
         test "Path.which finds what a command head would run, on the overlay PATH too [D:path-which]" {
             skipOnWindows ()
 
