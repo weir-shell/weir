@@ -168,6 +168,30 @@
 
 ### Fixed
 
+- **`weir fmt` no longer changes what a script does.** Six cases where
+  the formatted file ran differently from the one written, each now
+  left as written:
+  - `sort a+b`, `head a+b` and the other programs that share a name
+    with a `Seq` or `Str` member were respaced into `sort a + b`, three
+    arguments;
+  - `cd a+b` was respaced the same way, into a line that no longer
+    checks;
+  - the command inside a `^$(…)` head was respaced;
+  - trailing spaces on a line that ends inside a string, which are
+    part of the string, were removed;
+  - a text block or yaml block scalar holding a line of non-ASCII
+    white space (a no-break space, say) had the lines after it
+    re-indented;
+  - in an init file, a `#session` field indented past column 4 was
+    moved without all of its continuation lines, which could merge two
+    `match` levels. A field now moves with every line that continues
+    it, or stays where it is.
+
+- **`weir fmt` writes the formatted file in one step.** A write that
+  failed part-way (a full disk, a quota) could leave the script
+  truncated or missing; it now leaves it as it was. The script's
+  directory must be writable.
+
 - **`Args.load` and `Env.load` show no misplaced value when the type
   holds a `Secret`.** A value under the wrong flag or in the wrong
   variable, a stray argument, an unknown command and a validated type's

@@ -19,6 +19,8 @@ open BuiltinsTests
 open AdaptersTests
 open CliTests
 
+let private indentOfLine (l: string) : int = l.Length - l.TrimStart(' ').Length
+
 // the one formatter entry point the CLI and the LSP share [D:fmt-v1]
 let fmtSourceTests =
     testList "fmt: formatSource (CLI and LSP)" [
@@ -167,6 +169,222 @@ let fmtSourceTests =
                     ]
                     "aligned"
             | Error e -> failtest e
+        }
+        test "a field with a line that cannot ride along stays where it is [D:init-session-fields]" {
+            let src =
+                String.concat "\n" [
+                    "#init"
+                    "#session {"
+                    "      prompt = fun () -> match 1 with"
+                    "      | 1 -> match 2 with"
+                    "        | 2 -> \"A\""
+                    "        | _ -> \"B\""
+                    "      | _ -> \"C\""
+                    "}"
+                    "let marker = \"MARKER_LOADED\""
+                    ""
+                ]
+
+            let errors (text: string) =
+                let diags, _, _, _, _ =
+                    Weir.Analyze.analyzeLines "init.weir" (Weir.ModuleLoader.splitSourceText text)
+
+                diags |> List.filter (fun d -> d.Severity = "error") |> List.map _.Code
+
+            Expect.isEmpty (errors src) "the source checks"
+
+            match Weir.Fmt.formatSource "init.weir" src with
+            | Ok(lines, _) ->
+                let text = String.concat "\n" lines + "\n"
+                Expect.isEmpty (errors text) $"the formatted init still checks:\n{text}"
+
+                let arms =
+                    lines
+                    |> List.filter (fun l -> l.TrimStart().StartsWith "|")
+                    |> List.map indentOfLine
+
+                Expect.equal (List.length (List.distinct arms)) 2 $"two arm levels stay two:\n{text}"
+
+                match Weir.Fmt.formatSource "init.weir" text with
+                | Ok(again, changed) ->
+                    Expect.isFalse changed "a fixed point"
+                    Expect.equal again lines ""
+                | Error e -> failtest e
+            | Error e -> failtest e
+
+            // a field whose lines are all deeper than it still seats at 4, as one piece
+            match
+                Weir.Fmt.formatSource
+                    "init.weir"
+                    "#init\n#session {\n      paths = [\n          \"/a\"\n          \"/b\"\n      ]\n}\n"
+            with
+            | Ok(lines, _) ->
+                Expect.equal (List.item 2 lines) "    paths = [" "the field"
+                Expect.equal (List.item 5 lines) "    ]" "its closer rides by the same amount"
+            | Error e -> failtest e
+        }
+        test "a session block ends where the loader ends it [D:init-session-fields]" {
+            let src =
+                "#init\nlet _s = <<<\n    #session {\n      cwd = \"/work\"\n      }\u3000\n      target = \"value\"\n      end\n"
+
+            let errors (text: string) =
+                let diags, _, _, _, _ =
+                    Weir.Analyze.analyzeLines "init.weir" (Weir.ModuleLoader.splitSourceText text)
+
+                diags |> List.filter (fun d -> d.Severity = "error") |> List.map _.Code
+
+            match Weir.Fmt.formatSource "init.weir" src with
+            | Ok(lines, _) ->
+                let text = String.concat "\n" lines + "\n"
+                Expect.equal (errors text) (errors src) $"fmt adds no error:\n{text}"
+
+                let rel (ls: string list) =
+                    let at (frag: string) =
+                        ls |> List.find (fun l -> l.Contains frag) |> indentOfLine
+
+                    at "end" - at "target"
+
+                Expect.equal
+                    (rel lines)
+                    (rel (Weir.ModuleLoader.splitSourceText src))
+                    "the text block's lines keep their offsets"
+            | Error _ -> ()
+        }
+        test "fmt keeps a command's argv whichever way its head reads [D:fmt-argv-verbatim]" {
+            for line in
+                [
+                    "sort a+b"
+                    "head a+b"
+                    "find a=b"
+                    "join a<>b"
+                    "cd a+b"
+                    "cd a=b"
+                    "^$(echo p1+p2 |> Seq.exactlyOne) outer"
+                    "let x = ^$(echo p1+p2 |> Seq.exactlyOne) outer"
+                ] do
+                match Weir.Fmt.formatLines [ line ] with
+                | Ok out -> Expect.equal out [ line ] $"kept as written: {line}"
+                | Error e -> failtest $"{line}: {e}"
+
+            match Weir.Fmt.formatLines [ "let n = 1+2"; "let ys = xs|>Seq.map (fun x -> x+1)" ] with
+            | Ok out ->
+                Expect.equal out [ "let n = 1 + 2"; "let ys = xs |> Seq.map (fun x -> x + 1)" ] "expressions still pad"
+            | Error e -> failtest e
+        }
+        test "the end of a line that ends inside a string is the string's [D:fmt-data-ends]" {
+            match Weir.Fmt.formatSource "t.weir" "let s = \"a  \n    b\"\nlet n = 1  \nprint $\"{s}{n}\"\n" with
+            | Ok(lines, changed) ->
+                Expect.equal
+                    lines
+                    [ "let s = \"a  "; "    b\""; "let n = 1"; "print $\"{s}{n}\"" ]
+                    "the string keeps its two spaces; the space after code goes"
+
+                Expect.isTrue changed "line 3 changed"
+            | Error e -> failtest e
+
+            for opener in [ "@\""; "$\""; "\"\"\"" ] do
+                let closer = if opener.EndsWith "\"\"\"" then "\"\"\"" else "\""
+                let src = $"let s = {opener}a\t \n      b{closer}\nprint s\n"
+
+                match Weir.Fmt.formatSource "t.weir" src with
+                | Ok(lines, _) -> Expect.equal (List.head lines) $"let s = {opener}a\t " $"kept: {opener}"
+                | Error e -> failtest $"{opener}: {e}"
+        }
+        test "a line of any white space is blank to fmt, as it is to the reader [D:one-pipeline]" {
+            let read (ls: string list) =
+                match ls |> List.mapi (fun i l -> i + 1, l) |> Weir.Assemble.assemble with
+                | Ok lls -> lls |> List.map (fun ll -> ll.Text)
+                | Error e -> failtest e
+
+            for blank in [ "\u00A0"; "\u3000"; "\u000B"; "\u000C"; "\u2028"; "  \u00A0 " ] do
+                for body in
+                    [
+                        [ "let s = <<<"; "      a"; blank; "      // c"; "      b"; "print (show s)" ]
+                        [ "let d = yaml"; "    k: |"; "      a"; blank; "      // c"; "print (show d)" ]
+                    ] do
+                    match Weir.Fmt.formatSource "t.weir" (String.concat "\n" body + "\n") with
+                    | Ok(lines, _) ->
+                        Expect.equal
+                            (read lines)
+                            (read body)
+                            $"the value is the one written (blank U+{int blank[blank.Length / 2]:X4})"
+
+                        match Weir.Fmt.formatSource "t.weir" (String.concat "\n" lines + "\n") with
+                        | Ok(_, changed) -> Expect.isFalse changed "a fixed point"
+                        | Error e -> failtest e
+                    | Error e -> failtest e
+        }
+        test "weir fmt replaces the file in one step: mode, link and BOM survive, no temp is left [D:write-integrity]" {
+            withTempDir "weir-fmt-atomic" (fun d ->
+                let real = Path.Combine(d, "real.weir")
+                let link = Path.Combine(d, "link.weir")
+
+                File.WriteAllBytes(
+                    real,
+                    Array.append [| 0xEFuy; 0xBBuy; 0xBFuy |] "#!/usr/bin/env weir\nlet x=1\nprint (show x)\n"B
+                )
+
+                if not (System.OperatingSystem.IsWindows()) then
+                    File.SetUnixFileMode(
+                        real,
+                        UnixFileMode.UserRead
+                        ||| UnixFileMode.UserWrite
+                        ||| UnixFileMode.UserExecute
+                        ||| UnixFileMode.GroupRead
+                    )
+
+                    File.CreateSymbolicLink(link, real) |> ignore
+
+                let target = if System.OperatingSystem.IsWindows() then real else link
+                Expect.equal (Weir.Fmt.formatFile false target) 0 "formatted"
+
+                Expect.equal
+                    (File.ReadAllBytes real)
+                    (Array.append [| 0xEFuy; 0xBBuy; 0xBFuy |] "#!/usr/bin/env weir\nlet x = 1\nprint (show x)\n"B)
+                    "the BOM and the new text"
+
+                if not (System.OperatingSystem.IsWindows()) then
+                    Expect.isNotNull (FileInfo(link).LinkTarget) "the link is still a link"
+
+                    Expect.equal
+                        (File.GetUnixFileMode real)
+                        (UnixFileMode.UserRead
+                         ||| UnixFileMode.UserWrite
+                         ||| UnixFileMode.UserExecute
+                         ||| UnixFileMode.GroupRead)
+                        "the script keeps its mode"
+
+                Expect.equal
+                    (Directory.GetFiles d |> Array.map Path.GetFileName |> Array.sort |> List.ofArray)
+                    (if System.OperatingSystem.IsWindows() then
+                         [ "real.weir" ]
+                     else
+                         [ "link.weir"; "real.weir" ])
+                    "no temp file is left beside it"
+
+                // a read-only script is refused, as an in-place write refused it
+                let ro = Path.Combine(d, "ro.weir")
+                File.WriteAllText(ro, "let y=2\nprint (show y)\n")
+
+                if not (System.OperatingSystem.IsWindows()) then
+                    File.SetUnixFileMode(ro, UnixFileMode.UserRead)
+
+                    let writable =
+                        try
+                            (use _f = new FileStream(ro, FileMode.Open, FileAccess.Write)
+                             ())
+
+                            true
+                        with _ ->
+                            false
+
+                    if not writable then
+                        Expect.equal (Weir.Fmt.formatFile false ro) 2 "permission denied"
+                        Expect.equal (File.ReadAllText ro) "let y=2\nprint (show y)\n" "left as it was"
+
+                    File.SetUnixFileMode(ro, UnixFileMode.UserRead ||| UnixFileMode.UserWrite)
+
+                File.Delete ro)
         }
         test "a misplaced directive refuses fmt with check's message, not a parser dump [D:directive-diagnostic]" {
             match Weir.Fmt.formatSource "t.weir" "print \"a\"\n#sig git\n" with

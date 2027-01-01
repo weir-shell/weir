@@ -266,19 +266,45 @@ let private midLineMatchHead (code: string) : int option =
 // `lineOffset`: the physical lines above `body` (a shebang), so an error
 // names the file's own line number
 let private formatLinesCore (lineOffset: int) (body: string list) : Result<string list, string> =
-    // trailing whitespace is never significant (strings are single-line and
-    // close with a quote), so both equivalence passes compare TrimEnd'd code
-    let commentOnly (raw: string) =
-        Assemble.classifyLine raw = Assemble.LineKind.CommentOnly
+    // a line's trailing whitespace is layout, except where it is data
+    // [D:fmt-data-ends]: on a line that ends inside an open string (the
+    // join carries it into the value) and on district content, which is
+    // bytes [D:content-bytes]. `keepOf` marks those lines of a text
+    let keepOf (ls: string list) : bool[] =
+        let arr = List.toArray ls
+        let keep = Assemble.districtContentMask ls
 
-    let logicalAt (off: int) (ls: string list) =
+        match ls |> List.mapi (fun i l -> i + 1, l) |> Assemble.assemble with
+        | Ok lls ->
+            for ll in lls do
+                let mutable st = Assemble.stringStart
+
+                for (_, pl, _) in ll.Segments do
+                    let i = pl - 1
+
+                    if i >= 0 && i < arr.Length then
+                        st <- Assemble.stringStep st ("\n" + Assemble.stripComment arr[i])
+
+                        if Assemble.isInsideString st then
+                            keep[i] <- true
+        | Error _ -> ()
+
+        keep
+
+    // both equivalence passes hand the assembler what the script reader
+    // hands it [D:one-pipeline] — comment lines included, since inside a
+    // block they are content — less the trailing whitespace that is layout
+    let logicalWith (keep: bool[]) (off: int) (ls: string list) =
         ls
-        |> List.mapi (fun i l -> i + 1 + off, l)
-        |> List.filter (fun (_, raw) -> not (commentOnly raw))
-        |> List.map (fun (n, raw) -> n, (Assemble.stripComment raw).TrimEnd(parserWs))
+        |> List.mapi (fun i l ->
+            i + 1 + off,
+            (if i < keep.Length && keep[i] then
+                 l
+             else
+                 l.TrimEnd(parserWs)))
         |> Assemble.assemble
 
-    let logicalOf = logicalAt 0
+    let logicalOf (ls: string list) = logicalWith (keepOf ls) 0 ls
 
     let texts (lls: Assemble.LogicalLine list) = lls |> List.map (fun ll -> ll.Text)
 
@@ -298,8 +324,10 @@ let private formatLinesCore (lineOffset: int) (body: string list) : Result<strin
 
     // the gate reads comment lines as the script reader does: inside a
     // heredoc they are content and can break its layout [D:one-pipeline]
+    let keep = keepOf body
+
     let gate =
-        logicalAt lineOffset body
+        logicalWith keep lineOffset body
         |> Result.bind (fun lls ->
             body
             |> List.mapi (fun i l -> i + 1 + lineOffset, l)
@@ -394,14 +422,23 @@ let private formatLinesCore (lineOffset: int) (body: string list) : Result<strin
             body
             |> List.mapi (fun lineIdx raw ->
                 let code = Assemble.stripComment raw
-                let content = raw.TrimStart(parserWs).TrimEnd(parserWs)
 
-                if raw.Trim(parserWs) = "" then
+                // the end of a line that ends inside a string is the
+                // string's [D:fmt-data-ends]
+                let content =
+                    if keep[lineIdx] then
+                        raw.TrimStart(parserWs)
+                    else
+                        raw.TrimStart(parserWs).TrimEnd(parserWs)
+
+                // blank as the reader finds it [D:one-pipeline]: any
+                // white space, not the indentation characters alone
+                if System.String.IsNullOrWhiteSpace raw then
                     // blanks never end statements [D:body-blanks]: all
                     // state survives the gap; the col-0 branches reset
                     // levels/matches at real statement boundaries
                     ""
-                elif code.Trim(parserWs) = "" then
+                elif System.String.IsNullOrWhiteSpace code then
                     // comment-only: transparent to assembly [D:comment-transparency];
                     // keep it verbatim and leave formatter state alone
                     // — except inside a yaml district, where the line
@@ -722,7 +759,7 @@ let private formatLinesCore (lineOffset: int) (body: string list) : Result<strin
                         braces <- pushed @ (braces |> List.skip (List.length braces - survived))
                         formatted)
 
-        match logicalAt lineOffset formatted with
+        match logicalWith keep lineOffset formatted with
         | Error e -> Error $"fmt safety check failed (file left unchanged): {e}"
         | Ok formattedLogical ->
             if texts originalLogical <> texts formattedLogical then
@@ -736,6 +773,12 @@ let private formatLinesCore (lineOffset: int) (body: string list) : Result<strin
                 // an always-true IsExternal would claim `{Lomo` as a
                 // head and make every let-RHS a command
                 let shapeResolver = Statements.assumeResolver Builtins.typeEnv
+
+                // a script reads under the strict names, where `sort` and
+                // `head` are programs; an init file under the loose ones,
+                // where they are functions — a respace holds only where
+                // both readings keep their shape [D:fmt-argv-readings]
+                let strictResolver = Statements.assumeResolver Builtins.typeEnvStrict
 
                 // the expression-only twin [D:fmt-respace]: under it no
                 // head is a command, so an ident-headed RHS (`dirty ||
@@ -755,22 +798,30 @@ let private formatLinesCore (lineOffset: int) (body: string list) : Result<strin
                     Parser.parseLine r text |> Result.toOption |> Option.map sexprStmt
 
                 let shape = shapeWith shapeResolver
+                let shapeStrict = shapeWith strictResolver
                 let shapeExpr = shapeWith exprResolver
 
                 // a statement that reads as a command under the assume
                 // resolver may BE one — its argv words are data
                 // [D:fmt-argv-verbatim], so only the command-side shape
                 // may vouch for its respace; one the assume side cannot
-                // parse (`echo a||b`) is not proven command-free either
+                // parse (`echo a||b`) is not proven command-free either.
+                // A builtin head (`cd a+b`) builds no command node: it
+                // shows as a reading the expression side does not share
+                // [D:fmt-argv-readings]
                 let mayRunCommand (text: string) =
                     let rec hasCmd (e: Expr) =
                         match e.Kind with
                         | ECmd _ -> true
                         | _ -> exprChildren e |> List.exists hasCmd
 
-                    match Parser.parseLine shapeResolver text with
-                    | Ok stmt -> Parser.stmtExprs stmt |> List.exists hasCmd
-                    | Error _ -> true
+                    let viaExpr = shapeExpr text
+
+                    [ shapeResolver; strictResolver ]
+                    |> List.exists (fun r ->
+                        match Parser.parseLine r text with
+                        | Ok stmt -> Parser.stmtExprs stmt |> List.exists hasCmd || Some(sexprStmt stmt) <> viaExpr
+                        | Error _ -> true)
 
                 // lines respace never touches [D:fmt-respace]: district
                 // content is bytes [D:content-bytes], and a line that begins
@@ -829,7 +880,7 @@ let private formatLinesCore (lineOffset: int) (body: string list) : Result<strin
                             + code.Substring codeTrim.Length
                             + raw.Substring code.Length)
 
-                match logicalOf respaced with
+                match logicalWith keep 0 respaced with
                 | Error _ -> Ok formatted // respace broke assembly: revert wholesale
                 | Ok respacedLogical when List.length respacedLogical <> List.length formattedLogical -> Ok formatted
                 | Ok respacedLogical ->
@@ -849,7 +900,7 @@ let private formatLinesCore (lineOffset: int) (body: string list) : Result<strin
                                 | _ -> false
 
                             if
-                                agreesUnder shape
+                                (agreesUnder shape && agreesUnder shapeStrict)
                                 || (not (mayRunCommand o.Text)
                                     && not (mayRunCommand n.Text)
                                     && agreesUnder shapeExpr)
@@ -893,40 +944,62 @@ let private formatSettled (lineOffset: int) (body: string list) : Result<string 
 
 let formatLines (body: string list) : Result<string list, string> = formatSettled 0 body
 
+// the block is found as the loader finds it (Init.splitInit): a line is
+// read trimmed of any white space, and a `key =` line starts a field at
+// any indent [D:init-fields-one-piece]
 let private alignSessionFields (body: string list) : string list =
     let fieldStart = System.Text.RegularExpressions.Regex @"^[A-Za-z_][A-Za-z0-9_]*\s*="
-
+    let arr = List.toArray body
+    let out = Array.copy arr
     let mutable inBlock = false
-    let mutable delta = 0
+    let mutable i = 0
 
-    [
-        for l in body do
-            let t = l.Trim(parserWs)
+    while i < arr.Length do
+        let t = arr[i].Trim()
 
-            if not inBlock then
-                if t = "#session {" then
-                    inBlock <- true
-                    delta <- 0
+        if not inBlock then
+            if t = "#session {" then
+                inBlock <- true
 
-                l
-            elif t = "}" then
-                inBlock <- false
-                l
-            elif t = "" || Assemble.classifyLine l <> Assemble.LineKind.Code then
-                l
-            elif fieldStart.IsMatch t then
-                delta <- 4 - indentOf l
-                "    " + l.TrimStart ' '
-            else
-                // a continuation keeps its offset from its field, never
-                // leaving the block's body
-                let i = indentOf l
+            i <- i + 1
+        elif t = "}" then
+            inBlock <- false
+            i <- i + 1
+        elif fieldStart.IsMatch t then
+            // the field's own lines: up to the next field or the close
+            let mutable j = i + 1
 
-                if i + delta > 4 then
-                    String.replicate (i + delta) " " + l.TrimStart ' '
-                else
-                    l
-    ]
+            while j < arr.Length
+                  && (let u = arr[j].Trim()
+                      u <> "}" && not (fieldStart.IsMatch u)) do
+                j <- j + 1
+
+            let delta = 4 - indentOf arr[i]
+
+            let isCode (l: string) =
+                Assemble.classifyLine l = Assemble.LineKind.Code
+
+            // a field moves only as one piece: every line that continues
+            // it keeps its offset and stays inside the block's body — a
+            // field with a line that cannot is left where it is
+            let fits =
+                seq { i + 1 .. j - 1 }
+                |> Seq.forall (fun k -> not (isCode arr[k]) || indentOf arr[k] + delta >= 4)
+
+            if delta <> 0 && fits then
+                out[i] <- "    " + arr[i].TrimStart ' '
+
+                for k in i + 1 .. j - 1 do
+                    let at = indentOf arr[k] + delta
+
+                    if arr[k].Trim() <> "" && at >= 4 then
+                        out[k] <- String.replicate at " " + arr[k].TrimStart ' '
+
+            i <- j
+        else
+            i <- i + 1
+
+    List.ofArray out
 
 /// The one formatter entry point for `weir fmt` and the LSP's
 /// formatting request [D:fmt-v1]: a source text in, its canonical lines
@@ -972,7 +1045,47 @@ let formatSource (path: string) (text: string) : Result<string list * bool, stri
     // [D:init-session-fields]
     let body =
         if Assemble.isInitMarked lines then
-            alignSessionFields body
+            let aligned = alignSessionFields body
+
+            if aligned = body then
+                body
+            else
+                // the seated layout is adopted only under proof
+                // [D:init-fields-one-piece]: the loader reads the same
+                // settings and declarations out of both, and the checker
+                // finds the same errors in both
+                let resolver = Statements.assumeResolver Builtins.typeEnvStrict
+
+                let loaded (ls: string list) =
+                    let split, shape = Init.splitInit path ls
+
+                    let shapes (part: (int * string) list) =
+                        Assemble.assemble part
+                        |> Result.map (
+                            List.map (fun ll ->
+                                match Parser.parseLine resolver ll.Text with
+                                | Ok stmt -> sexprStmt stmt
+                                | Error _ -> ll.Text)
+                        )
+
+                    shapes split.Fields,
+                    shapes split.PromptFields,
+                    shapes split.Decls,
+                    split.Aliases |> List.map snd,
+                    shape |> List.map _.Code
+
+                let errors (ls: string list) =
+                    let diags, _, _, _, _ = Analyze.analyzeLines path (header @ ls)
+
+                    diags
+                    |> List.filter (fun d -> d.Severity = "error")
+                    |> List.map _.Code
+                    |> List.sort
+
+                if loaded aligned = loaded body && errors aligned = errors body then
+                    aligned
+                else
+                    body
         else
             body
 
@@ -1231,7 +1344,26 @@ let formatFile (checkOnly: bool) (path: string) : int =
                         let head = Array.zeroCreate<byte> 3
                         f.Read(head, 0, 3) = 3 && head = [| 0xEFuy; 0xBBuy; 0xBFuy |]
 
-                    System.IO.File.WriteAllText(path, formattedText text result, System.Text.UTF8Encoding(bom))
+                    // one step [D:fmt-write-atomic]: a write that fails
+                    // leaves the script as it was
+                    let payload =
+                        Array.append
+                            (if bom then [| 0xEFuy; 0xBBuy; 0xBFuy |] else [||])
+                            (System.Text.UTF8Encoding(false).GetBytes(formattedText text result))
+
+                    // a file made read-only is not rewritten: the rename
+                    // would get past its mode
+                    (use _writable =
+                        new System.IO.FileStream(
+                            path,
+                            System.IO.FileMode.Open,
+                            System.IO.FileAccess.Write,
+                            System.IO.FileShare.ReadWrite
+                        )
+
+                     ())
+
+                    Contracts.AtomicFile.replaceFile path payload
                     System.Console.Error.WriteLine $"weir fmt: formatted {Weir.Types.quoteData path}"
                     0
                 with
