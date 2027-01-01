@@ -196,7 +196,7 @@ gives a list.
 ```weir
 let big =
     ls
-    |> Seq.where (fun f -> f.bytes > 1KiB)
+    |> Seq.where (fun f -> f.size > 1KiB)
     |> Seq.map (_.name >> Path.stem)
 
 big |> print
@@ -219,7 +219,7 @@ once over a list.
   `pick`, and their `try` variants
 
 `Seq.sum` and `Seq.average` work on ints, floats, sizes and durations
-(`ls |> Seq.map _.bytes |> Seq.sum` is a `Size`). The average of ints
+(`ls |> Seq.map _.size |> Seq.sum` is a `Size`). The average of ints
 is a float; a size or duration average keeps its type, truncated to
 whole bytes or milliseconds. When nothing says what a sequence holds,
 they take it to hold ints, so `let total xs = Seq.sum xs` adds ints.
@@ -935,7 +935,7 @@ kinds take an argument rather than giving you one:
   back however the block exits. If the directory doesn't exist,
   you get an error naming its absolute path before the block runs.
 - `within env vars` adds environment variables for every command the
-  block runs. `Env.get`, `Env.vars` and `Env.load` inside the block
+  block runs. `Env.tryGet`, `Env.vars` and `Env.load` inside the block
   see them too; after the block they're gone. Nested `within env`
   blocks combine, and the inner one wins when both set the same
   variable.
@@ -1306,7 +1306,7 @@ within env e
 let got = $e(sh -c "echo captured: $GREETING") |> Seq.head
 print got
 
-print (Env.get "GREETING" |> Option.defaultValue "parent stays clean")
+print (Env.tryGet "GREETING" |> Option.defaultValue "parent stays clean")
 ```
 
 ## Matching and scraping text
@@ -1443,10 +1443,10 @@ current directory:
 `Path.glob $"{Self.scriptPath |> Path.dir}/fixtures/**/*.txt"`
 
 `ls` gives the current directory as typed rows (`seq<FileRow>`), and
-`Dir.stat p` the same rows for a named directory; `File.stat p` is one
+`Dir.entries p` the same rows for a named directory; `File.stat p` is one
 path's row, so `Path.glob "*.md" |> Seq.map File.stat` filters a glob
 on any field. A row has `name`, `kind` (`Regular`, `Directory` or
-`Symlink`), `target` (`Some` for a symlink), `bytes`, `modified`,
+`Symlink`), `target` (`Some` for a symlink), `size`, `modified`,
 `hidden` and `path`.
 
 - Rows, `Dir.list`, `Path.glob` and `Env.vars` are sorted by ordinal
@@ -1586,9 +1586,9 @@ Instants can be compared and sorted. `Args.load` and `Env.load`
 parse ISO text into `Instant` fields (`--since 2026-08-01`). JSON
 won't take a plain `Instant` field, because there's no single
 standard way to write a timestamp in JSON. Declare the encoding on
-the field (`[<Iso8601>]`, `[<EpochMs>]` or `[<EpochSec>]`) and
+the field (`[<Iso8601>]`, `[<EpochMillis>]` or `[<EpochSeconds>]`) and
 `to json`/`from json` use it; the error lists these, plus
-`Instant.epochMs` or `show` to convert by hand.
+`Instant.toEpochMillis` or `show` to convert by hand.
 
 ### Size thresholds: bytes as a type
 
@@ -1669,7 +1669,7 @@ Floats print in their shortest form, and `Float.parse` reads that
 back exactly. A whole-number float keeps its decimal point
 (`show 1.0` is `"1.0"`). `==` compares floats exactly, and 0.1 + 0.2
 isn't exactly 0.3, so compare computed values with
-`Float.near a b 1e-9`, or after `Float.round`. Sorting
+`Float.near 1e-9 a b`, or after `Float.round`. Sorting
 works (`Seq.sortBy` accepts float keys), and `Duration.toSeconds`
 makes timing ratios easy:
 
@@ -1831,7 +1831,7 @@ or QUERY is safe, since by definition it doesn't change anything on
 the server:
 
 ```weir-demo
-let health = retry attempts=3 delay=2s
+let health = retry attempts=3 interval=2s
     Http.send (Http.get $"{api}/items/1")
 until r
     r.status < 500
@@ -2067,7 +2067,7 @@ proj.refs |> Seq.iter (fun r -> print r.Include)
 Everything in XML is text, so a field is a `string`, an
 `Option<string>` (for something that may be missing), a record, or a
 `seq` of strings or records. For a number, declare the field as
-`string` and convert it (`Str.toInt`). The checker tells you this,
+`string` and convert it (`Int.parse`). The checker tells you this,
 rather than guessing a number format that XML doesn't define. An XML
 document has a single root, so there's no `from xml seq<T>` (use a
 `seq< >` field for repeated elements). There's also no `to xml`.
@@ -2358,9 +2358,9 @@ or piped (`rows |> Reply.json 200`), and renders it as `to json` would;
 `lines |> Reply.lines 200` sends plain lines as they are produced
 (JSONL, a log), and `events |> Reply.events 200` sends server-sent
 events.
-`Reply.header "cache-control" "no-store"` adds one header to a
+`Reply.withHeader "cache-control" "no-store"` adds one header to a
 response and keeps the ones it has
-(`Reply.html 200 page |> Reply.header "cache-control" "no-store"`). Each is an ordinary `HttpServerResponse`
+(`Reply.html 200 page |> Reply.withHeader "cache-control" "no-store"`). Each is an ordinary `HttpServerResponse`
 record, so headers are a record update
 (`{ Reply.text 200 "ok" with headers = [("cache-control", "no-store")] }`),
 and anything else is the record written out. Its `body` uses the same
@@ -2571,8 +2571,9 @@ flag (`cp.weir --from a --to b`), for the same reason records beat
 tuples: a name is easier to read than a position you have to count.
 
 You only lose the typed, help-generating route, though. To read
-arguments your own way, `Args.flag "--clean" "-c"` and
-`Args.value "--out"` search the raw `Self.args` sequence. An option
+arguments your own way, `Args.flag "--clean"` and
+`Args.value "--out"` search the raw `Self.args` sequence, each for
+the one spelling it is given. An option
 with several values becomes one flag per value
 (`--stack X --env Y`).
 
@@ -2825,7 +2826,7 @@ If the body returns a `bool`, that's the test, and the loop returns
 unit:
 
 ```weir
-retry attempts=3 delay=100ms
+retry attempts=3 interval=100ms
     weir -e "print 1" | succeeds
 ```
 
@@ -2833,7 +2834,7 @@ To keep the output of the attempt that succeeded, return a value
 from the body and name it in `until`:
 
 ```weir
-let out = retry attempts=3 delay=100ms
+let out = retry attempts=3 interval=100ms
     let r = weir -e "print 42" | complete
     r
 until r
@@ -2874,7 +2875,7 @@ wait for the port, use it, `kill`, `wait`) become:
 ```weir
 within proc srv = python3 -u -c "import socketserver,http.server as h; s=socketserver.TCPServer(('127.0.0.1',8617),h.SimpleHTTPRequestHandler); s.serve_forever()"
     poll timeout=15s interval=100ms watch=srv
-        Net.portOpen 8617
+        Net.portOpen "127.0.0.1" 8617
     print $"server {Proc.pid srv} answered"
 print "scope closed, server gone"
 ```
@@ -2978,7 +2979,7 @@ What the report does and doesn't tell you:
 1. It shows what the script **can** do, not what it will do. A
    command in a branch that never runs is still listed.
 2. `sh -c` and other interpreters are listed as unknowns, and counted
-   at the top. With `--strict`, the check exits with code 2 if there
+   at the top. With `--strict`, the check exits with code 1 if there
    are any, so CI can reject scripts that can't be fully analyzed.
 3. It only covers what weir itself does. An external program can do
    anything, and no report can see inside it.
@@ -3091,7 +3092,7 @@ pending `WriteFile` operation in a `plan`.
     changes |> Plan.apply                        // now perform them
 
 The block returns a `Plan`, which holds the operations (`Plan.ops`
-gives them as a `seq<Op>`). You can compare plans with `==` and
+gives them as a `seq<PlanOp>`). You can compare plans with `==` and
 render them with `show` or `Plan.preview`.
 
 That means you can test code without mocks.
@@ -3102,17 +3103,17 @@ operation, with the plan bound as `p`,
 checks it (the parentheses are needed, and a recorded operation holds
 the absolute path). Preview and diff come for free.
 
-These are the operations a plan can hold (the `Op` union):
+These are the operations a plan can hold (the `PlanOp` union):
 
-| `Op` | from |
+| `PlanOp` | from |
 |---|---|
 | `WriteFile` | `File.write` |
 | `WriteFileAtomic` | `File.writeAtomic`; `apply` replaces the file atomically too |
 | `WriteText` | `File.writeText`; the text whole, no line ending added |
 | `DeleteFile` | `File.delete` |
-| `Copy`, `Move` | `File.copy`, `File.move` |
+| `CopyFile`, `MoveFile` | `File.copy`, `File.move` |
 | `CopyDir`, `MoveDir` | `Dir.copy`, `Dir.move` |
-| `MakeDir` | `Dir.create` |
+| `CreateDir` | `Dir.create` |
 | `DeleteDir` | `Dir.delete`, empty only |
 | `DeleteTree` | `Dir.deleteAll` |
 | `HttpSend` | HTTP methods that change things only; `show` masks the auth Secret |
@@ -3332,7 +3333,7 @@ print "done"
 
 Three tools, from lightest to heaviest.
 
-**See every command.** `weir --trace deploy.weir` prints each command
+**See every command.** `weir --xtrace deploy.weir` prints each command
 on stderr just before it starts, with where it was written:
 
 ```text
@@ -3342,7 +3343,7 @@ on stderr just before it starts, with where it was written:
 
 Each word is one argument. A word that holds a space, or nothing at
 all, is quoted so you can see it arrived as one; a `Secret` shows as
-`***`. For a script you run through its shebang, set `WEIR_TRACE=1`.
+`***`. For a script you run through its shebang, set `WEIR_XTRACE=1`.
 
 **Look at a value in passing.** `Debug.peek` prints what flows through
 a pipeline, with the file and line, and hands it on unchanged:

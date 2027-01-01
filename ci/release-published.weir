@@ -47,7 +47,7 @@ if Seq.isEmpty tags then
 // newest by version, not by text — v0.0.9 sorts after v0.0.31 textually
 let verKey t =
     match t with
-    | Regex @"^v(\d+)\.(\d+)\.(\d+)$" (ma, mi, pa) -> (Str.toInt ma) * 1000000 + (Str.toInt mi) * 1000 + (Str.toInt pa)
+    | Regex @"^v(\d+)\.(\d+)\.(\d+)$" (ma, mi, pa) -> (Int.parse ma) * 1000000 + (Int.parse mi) * 1000 + (Int.parse pa)
     | _ -> -1
 
 let newest = tags |> Seq.maxBy verKey
@@ -57,7 +57,7 @@ let newest = tags |> Seq.maxBy verKey
 // GITHUB_TOKEN when present: CI runners share egress IPs, so the
 // unauthenticated rate limit 403s routinely — auth lifts it.
 let sendGh req =
-    match Env.get "GITHUB_TOKEN" with
+    match Env.tryGet "GITHUB_TOKEN" with
     | Some t -> Http.send { req with auth = Bearer (Secret.of t) }
     | None -> Http.send req
 

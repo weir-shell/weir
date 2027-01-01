@@ -35,9 +35,9 @@ try:
     # 2. retry lists its keys, minus the given one
     start = len(r.out)
     r.send("retry attempts=2 \t")
-    t = r.wait_for(r"delay=\s+timeout=", start)
+    t = r.wait_for(r"interval=\s+timeout=", start)
     if t is None or "attempts=" in clean(r.out[start:]).rsplit("\n", 2)[-2]:
-        failures.append(f"retry attempts=2 <Tab> must offer delay= and timeout= only: {clean(r.out[start:])[-300:]!r}")
+        failures.append(f"retry attempts=2 <Tab> must offer interval= and timeout= only: {clean(r.out[start:])[-300:]!r}")
     r.send("\x1b")
     r.prompt(start)
 

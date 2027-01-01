@@ -12,19 +12,19 @@ let rs = [1; 2] |> Seq.pmap (fun i ->
     let ex = $(sh -c "yes") |> Seq.exists (fun l -> l == "y")
     let fa = $(sh -c "yes") |> Seq.forall (fun l -> l == "n")
     let tf = c 9 |> Seq.tryFind (fun l -> ($(sh -c $"echo {l}") |> Str.join "") == "4")
-    let fi = c 9 |> Seq.find (fun l -> Str.toInt l > 6)
+    let fi = c 9 |> Seq.find (fun l -> Int.parse l > 6)
     let nf = c 3 |> Seq.find (fun l -> l == "x") |> try result
     let pk = c 9 |> Seq.pick (fun l -> if l == "3" then Some (l + "!") else None)
     let tp = c 3 |> Seq.tryPick (fun l -> if l == "9" then Some l else None)
     let co = $(sh -c "yes") |> Seq.contains "y"
     let nc = c 3 |> Seq.contains "y"
-    let su = c 100 |> Seq.map Str.toInt |> Seq.sum
+    let su = c 100 |> Seq.map Int.parse |> Seq.sum
     let la = c 5 |> Seq.last
     let tl = $(sh -c "true") |> Seq.tryLast
-    let mx = c 12 |> Seq.map Str.toInt |> Seq.max
-    let mb = c 12 |> Seq.minBy (fun l -> 0 - Str.toInt l)
-    let av = c 4 |> Seq.map Str.toInt |> Seq.average
-    let rd = c 5 |> Seq.map Str.toInt |> Seq.reduce (fun x y -> x * y)
+    let mx = c 12 |> Seq.map Int.parse |> Seq.max
+    let mb = c 12 |> Seq.minBy (fun l -> 0 - Int.parse l)
+    let av = c 4 |> Seq.map Int.parse |> Seq.average
+    let rd = c 5 |> Seq.map Int.parse |> Seq.reduce (fun x y -> x * y)
     let tw = c 9 |> Seq.takeWhile (fun l -> ($(sh -c $"echo {l}") |> Str.join "") <> "4") |> Str.join ""
     let sw = c 6 |> Seq.skipWhile (fun l -> ($(sh -c $"echo {l}") |> Str.join "") <> "4") |> Str.join ""
     let cl = c 3 |> Seq.collect (fun l -> $(sh -c $"echo {l}a; echo {l}b")) |> Str.join ""

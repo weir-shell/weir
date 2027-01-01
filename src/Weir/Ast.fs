@@ -223,7 +223,7 @@ let withinKinds: WithinKind list = [
     }
     // [D:plan-apply]: the third standalone head — like readonly it
     // partitions ambient/mutation, but instead of refusing mutation it
-    // captures it as an Op; the region yields a Plan. Its own head,
+    // captures it as an PlanOp; the region yields a Plan. Its own head,
     // never `within plan`.
     {
         Id = WithinPlan
@@ -626,7 +626,7 @@ let reifiedProgSlot (v: string) : (int * int) option =
 
 /// `$NAME` — an environment read [D:env-sigil]: a name that starts
 /// uppercase is no binder's (the casing law), so after `$` it is the
-/// variable, read as `Env.need "NAME"`
+/// variable, read as `Env.get "NAME"`
 let isEnvName (name: string) : bool =
     name.Length > 0 && System.Char.IsUpper name[0]
 
@@ -634,7 +634,7 @@ let envRead (name: string) (sp: Span) : Expr = {
     Kind =
         EApp(
             {
-                Kind = EField({ Kind = EVar "Env"; Span = sp }, "need", sp)
+                Kind = EField({ Kind = EVar "Env"; Span = sp }, "get", sp)
                 Span = sp
             },
             { Kind = EStr name; Span = sp }
@@ -650,11 +650,11 @@ let spliceName (name: string) (sp: Span) : Expr =
         { Kind = EVar name; Span = sp }
 
 /// the variable a `$NAME` named, read back off its desugar: one span
-/// covers the whole of it, which a written `Env.need "NAME"` never does
+/// covers the whole of it, which a written `Env.get "NAME"` never does
 let envReadName (e: Expr) : string option =
     match e.Kind with
     | EApp({
-               Kind = EField({ Kind = EVar "Env" }, "need", _)
+               Kind = EField({ Kind = EVar "Env" }, "get", _)
                Span = hsp
            },
            { Kind = EStr name; Span = asp }) when hsp = e.Span && asp = e.Span -> Some name

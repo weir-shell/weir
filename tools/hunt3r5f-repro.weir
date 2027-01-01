@@ -368,7 +368,7 @@ let withPy dir name src args body =
         let v = body (reported |> Option.defaultValue "")
         v
 
-let portOf line = line |> Str.fields |> Seq.head |> Str.toInt
+let portOf line = line |> Str.fields |> Seq.head |> Int.parse
 
 type PtyRun = { text: string; code: string; exitMs: int; sent: seq<int>; statuses: seq<string>; ttyMode: string }
 
@@ -382,11 +382,11 @@ let ptyRun d secs args steps =
         let r = steps | timeout 120 python3 -I $py $secs env $@noProxy $"TMPDIR={d}" $@args | complete
         if codeOf r <> 0 then fail $"the pty driver failed (exit {codeOf r}): {errOf r}"
         let ls = r.stdout
-        let ints s = s |> Str.fields |> Seq.map Str.toInt
+        let ints s = s |> Str.fields |> Seq.map Int.parse
         {
             text = outOf r
             code = fieldOf ls "EXIT" |> Option.defaultValue "none"
-            exitMs = fieldOf ls "EXITMS" |> Option.map Str.toInt |> Option.defaultValue -1
+            exitMs = fieldOf ls "EXITMS" |> Option.map Int.parse |> Option.defaultValue -1
             sent = fieldOf ls "SENT" |> Option.map ints |> Option.defaultValue []
             statuses = ls |> Seq.choose (fun l -> if l |> Str.startsWith "STATUS " then Some (Str.sub 7 (Str.length l - 7) l) else None)
             ttyMode = fieldOf ls "TTYMODE" |> Option.defaultValue "none"
@@ -425,7 +425,7 @@ let sigRun d specs tmo mark args =
         let line = outOf r |> Str.trim
         let err = linesOf $"{d}/err" |> Str.join "\n"
         match line with
-        | Regex @"rc=(\S+) ms=(\d+) left=(\d+) sig=(\S+)" (rc, ms, left, s) -> { rc = rc; ms = Str.toInt ms; left = Str.toInt left; out = linesOf $"{d}/out"; err = err; summary = $"{s}, rc={rc}, {ms}ms after the last, {left} left" }
+        | Regex @"rc=(\S+) ms=(\d+) left=(\d+) sig=(\S+)" (rc, ms, left, s) -> { rc = rc; ms = Int.parse ms; left = Int.parse left; out = linesOf $"{d}/out"; err = err; summary = $"{s}, rc={rc}, {ms}ms after the last, {left} left" }
         | _ -> fail $"the signal driver said '{line}' ({errOf r |> oneLine})"
 
 // ---- formats: shared fixtures ------------------------------------------------
@@ -499,7 +499,7 @@ let e1Run d name redir lines =
     let p = put d name lines
     within cd d
         let r = sh -c $"ulimit -c 0; unset HTTP_PROXY http_proxy HTTPS_PROXY https_proxy ALL_PROXY all_proxy NO_PROXY no_proxy; TMPDIR='{d}' '{cli.bin}' '{p}' {redir}; echo RC=$?" | complete
-        let rc = r.stdout |> Seq.tryPick (function | Regex @"^RC=(\d+)$" c -> Some (Str.toInt c) | _ -> None) |> Option.defaultValue -1
+        let rc = r.stdout |> Seq.tryPick (function | Regex @"^RC=(\d+)$" c -> Some (Int.parse c) | _ -> None) |> Option.defaultValue -1
         (rc, r.stdout |> Seq.where (fun l -> not (l |> Str.startsWith "RC=")))
 
 // the neighbours: stdout-only work with stderr on /dev/full exits 0; a fail
@@ -829,7 +829,7 @@ let c17Fixture = <<<
 
 let c17Num text tag =
     match Str.rmatch (tag + @"=(\d+)") text with
-    | Some g -> g |> Seq.head |> Str.toInt
+    | Some g -> g |> Seq.head |> Int.parse
     | None -> -1
 
 // without a terminal the cleanup's commands cost what the body's do
@@ -1043,11 +1043,11 @@ let h3r5c22 d =
 
 // ---- H3R5-D1: Proc.wait floors at ~50ms -------------------------------------------
 
-let d1Wait = ["let n = Self.args |> Seq.head |> Str.toInt"; "for i in [1..n] do"; "    within proc p = /bin/true"; "        let _c = Proc.wait p"; "        ()"; "print \"0\""]
+let d1Wait = ["let n = Self.args |> Seq.head |> Int.parse"; "for i in [1..n] do"; "    within proc p = /bin/true"; "        let _c = Proc.wait p"; "        ()"; "print \"0\""]
 
-let d1NoWait = ["let n = Self.args |> Seq.head |> Str.toInt"; "for i in [1..n] do"; "    within proc p = /bin/true"; "        let _z = i"; "        ()"; "print \"0\""]
+let d1NoWait = ["let n = Self.args |> Seq.head |> Int.parse"; "for i in [1..n] do"; "    within proc p = /bin/true"; "        let _z = i"; "        ()"; "print \"0\""]
 
-let d1Arm = ["let n = Self.args |> Seq.head |> Str.toInt"; "let work _ ="; "    for i in [1..n] do"; "        within proc p = /bin/true"; "            let _c = Proc.wait p"; "            ()"; "    0"; "print (show ([1] |> Seq.pmap work |> Seq.sum))"]
+let d1Arm = ["let n = Self.args |> Seq.head |> Int.parse"; "let work _ ="; "    for i in [1..n] do"; "        within proc p = /bin/true"; "            let _c = Proc.wait p"; "            ()"; "    0"; "print (show ([1] |> Seq.pmap work |> Seq.sum))"]
 
 let d1N = 100
 
@@ -1150,7 +1150,7 @@ let ctlEExpectOk d =
 let e5Data = "a" + esc + "]52;c;ZXZp" + bel + cr + "b"
 
 let e5Header = [
-    "let h = Env.need \"X\""
+    "let h = Env.get \"X\""
     "let r = Http.send { (Http.get (Self.args |> Seq.head)) with headers = [(h, \"v\")] }"
     "print $\"{r.status}\""
 ]
@@ -1237,7 +1237,7 @@ let eNp d pp np url =
 
 let ePair d body =
     withPy d "pair.py" ePairPy [] (fun line ->
-        match line |> Str.fields |> Seq.map Str.toInt with
+        match line |> Str.fields |> Seq.map Int.parse with
         | [pp; p4] -> body pp p4
         | _ -> fail $"the pair server said '{line}'")
 
@@ -1462,7 +1462,7 @@ let sTool proj name ver help =
     help |> Seq.map (Str.replace "<T>" sTab) |> File.write $"{proj}/bin/{name}.help"
     sChmod (put proj $"bin/{name}" sFake)
 
-let sPathOf proj = $"""PATH={proj}/bin:{Env.get "PATH" |> Option.defaultValue "/usr/bin:/bin"}"""
+let sPathOf proj = $"""PATH={proj}/bin:{Env.tryGet "PATH" |> Option.defaultValue "/usr/bin:/bin"}"""
 
 let sAdd proj tool = runEnv proj "60" [sPathOf proj] ["sig"; "add"; tool]
 
@@ -2091,7 +2091,7 @@ let h3r5e11 d =
     match line with
     | Regex @"ms=(\d+) rss=(\d+) rc=(\S+)" (ms, rss, rc) ->
         failing [
-            ($"weir sig add of a tool printing ~{e11Lines * 200 / 1000000} MB of help: peak RSS {rss} MiB (limit {e11RssLimit}; rc {rc}, {ms}ms)", rc <> "HANG" && Str.toInt rss <= e11RssLimit)
+            ($"weir sig add of a tool printing ~{e11Lines * 200 / 1000000} MB of help: peak RSS {rss} MiB (limit {e11RssLimit}; rc {rc}, {ms}ms)", rc <> "HANG" && Int.parse rss <= e11RssLimit)
         ]
     | _ -> fail $"the RSS meter said '{line}'"
 

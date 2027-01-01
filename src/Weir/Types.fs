@@ -8,7 +8,7 @@ let isUserName (n: string) =
     n.Length > 0 && (System.Char.IsLetter n[0] || n[0] = '_')
 
 // Receipt records [D:receipts-read-only]: only the runtime mints these
-// (`| complete`, `ls`/`Dir.stat`/`File.stat`, `Http.send`), so a literal
+// (`| complete`, `ls`/`Dir.entries`/`File.stat`, `Http.send`), so a literal
 // asserts a run that never happened and an update rewrites one — and a
 // derived field (Completed.ok) could contradict its source. Both forms
 // are refused, each naming where the value comes from and the
@@ -40,7 +40,7 @@ let receipts: Map<string, Receipt> =
             Article = "a"
             Derived = [ "hidden" ]
             Source =
-                "a FileRow is what 'ls', 'Dir.stat' and 'File.stat' return — stat a path to get one (File.stat \"a.txt\")"
+                "a FileRow is what 'ls', 'Dir.entries' and 'File.stat' return — stat a path to get one (File.stat \"a.txt\")"
             Reports = "a path as it was seen"
             Anon = "{| name = \"a.txt\"; path = \"a.txt\" |}"
         }
@@ -1695,8 +1695,8 @@ let wireName (def: RecordDef) (field: string) : string =
 /// or ==. Which type a codec fits is the wire table's answer (Check).
 type Codec =
     | Iso8601
-    | EpochMs
-    | EpochSec
+    | EpochMillis
+    | EpochSeconds
     | Millis
     | Seconds
     | ByteCount
@@ -1704,14 +1704,14 @@ type Codec =
 let codecName (c: Codec) : string =
     match c with
     | Iso8601 -> "Iso8601"
-    | EpochMs -> "EpochMs"
-    | EpochSec -> "EpochSec"
+    | EpochMillis -> "EpochMillis"
+    | EpochSeconds -> "EpochSeconds"
     | Millis -> "Millis"
     | Seconds -> "Seconds"
     | ByteCount -> "ByteCount"
 
 /// every codec, for the attribute registry
-let allCodecs = [ Iso8601; EpochMs; EpochSec; Millis; Seconds; ByteCount ]
+let allCodecs = [ Iso8601; EpochMillis; EpochSeconds; Millis; Seconds; ByteCount ]
 
 let codecOfName (name: string) : Codec option =
     allCodecs |> List.tryFind (fun c -> codecName c = name)
@@ -2019,6 +2019,10 @@ let foreignReflex (name: string) : string option =
         Some
             $"weir has no {name} — put the values in the string: `print $\"{{n}} files\"` prints, `$\"{{n}} files\"` alone is the text"
     | "string" -> Some "weir has no string function — `show x` is a value as text, and `$\"{x}\"` puts it in a string"
+    | "int" ->
+        Some "weir has no int function — text to an int is `Int.parse s`, and a float to an int is `Float.toInt x`"
+    | "float" ->
+        Some "weir has no float function — text to a float is `Float.parse s`, and an int to a float is `Float.ofInt n`"
     | "ignore" -> Some "weir has no ignore — bind what is not needed to a `_` name: `let _unused = expr`"
     | _ -> None
 

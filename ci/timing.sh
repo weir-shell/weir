@@ -34,7 +34,7 @@ median() {
 
 $BIN -e '1 + 1' > /dev/null # warm the fs cache
 
-EXPR_SNIPPET='ls |> Seq.where (fun f -> f.bytes > 1MiB) |> Seq.take 5'
+EXPR_SNIPPET='ls |> Seq.where (fun f -> f.size > 1MiB) |> Seq.take 5'
 CMD_SNIPPET='echo hi |> Seq.take 1'
 
 # pre-flight each snippet outside the timing substitution

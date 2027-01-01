@@ -175,7 +175,7 @@ let sigExit rc n = rc == $"{128 + n}" || rc == $"-{n}"
 let basePort = 14000 + (Self.pid % 5) * 100
 
 let portCandidates off =
-    [0..19] |> Seq.ofList |> Seq.map (fun i -> basePort + off * 20 + i) |> Seq.where (fun p -> not (Net.portOpen p))
+    [0..19] |> Seq.ofList |> Seq.map (fun i -> basePort + off * 20 + i) |> Seq.where (fun p -> not (Net.portOpen "127.0.0.1" p))
 
 let lostBind msg = (msg |> Str.contains "cannot listen") || (msg |> Str.contains "Address already in use")
 
@@ -398,7 +398,7 @@ let withPy dir name src args body =
         let v = body (reported |> Option.defaultValue "")
         v
 
-let portOf line = line |> Str.fields |> Seq.head |> Str.toInt
+let portOf line = line |> Str.fields |> Seq.head |> Int.parse
 
 type PtyRun = { text: string; code: string; exitMs: int; sent: seq<int>; statuses: seq<string> }
 
@@ -412,11 +412,11 @@ let ptyRun d secs args steps =
         let r = steps | timeout 120 python3 -I $py $secs env $@noProxy $"TMPDIR={d}" $@args | complete
         if codeOf r <> 0 then fail $"the pty driver failed (exit {codeOf r}): {errOf r}"
         let ls = r.stdout
-        let ints s = s |> Str.fields |> Seq.map Str.toInt
+        let ints s = s |> Str.fields |> Seq.map Int.parse
         {
             text = outOf r
             code = fieldOf ls "EXIT" |> Option.defaultValue "none"
-            exitMs = fieldOf ls "EXITMS" |> Option.map Str.toInt |> Option.defaultValue -1
+            exitMs = fieldOf ls "EXITMS" |> Option.map Int.parse |> Option.defaultValue -1
             sent = fieldOf ls "SENT" |> Option.map ints |> Option.defaultValue []
             statuses = ls |> Seq.choose (fun l -> if l |> Str.startsWith "STATUS " then Some (Str.sub 7 (Str.length l - 7) l) else None)
         }
@@ -456,7 +456,7 @@ let sigRun d specs tmo mark args =
         let line = outOf r |> Str.trim
         let err = linesOf $"{d}/err" |> Str.join "\n"
         match line with
-        | Regex @"rc=(\S+) ms=(\d+) left=(\d+) sig=(\S+)" (rc, ms, left, s) -> { rc = rc; ms = Str.toInt ms; left = Str.toInt left; out = linesOf $"{d}/out"; err = err; summary = $"{s}, rc={rc}, {ms}ms after the last, {left} left" }
+        | Regex @"rc=(\S+) ms=(\d+) left=(\d+) sig=(\S+)" (rc, ms, left, s) -> { rc = rc; ms = Int.parse ms; left = Int.parse left; out = linesOf $"{d}/out"; err = err; summary = $"{s}, rc={rc}, {ms}ms after the last, {left} left" }
         | _ -> fail $"the signal driver said '{line}' ({errOf r |> oneLine})"
 
 type RssRun = { ms: int; rss: int; rc: string }
@@ -469,7 +469,7 @@ let rssRun d secs args =
     within cd d
         let line = env $@noProxy $"TMPDIR={d}" DOTNET_GCgen0size=0x1000000 python3 -I $py $secs -- $cli.bin $@args | line
         match line with
-        | Regex @"ms=(\d+) rss=(\d+) rc=(\S+)" (ms, rss, rc) -> { ms = Str.toInt ms; rss = Str.toInt rss; rc = rc }
+        | Regex @"ms=(\d+) rss=(\d+) rc=(\S+)" (ms, rss, rc) -> { ms = Int.parse ms; rss = Int.parse rss; rc = rc }
         | _ -> fail $"the RSS meter said '{line}'"
 
 // ---- H3R4-C1-1: a second signal runs a concurrent sweep, never hard-exits -------
@@ -920,7 +920,7 @@ let d1Spawns = 8000
 let d1Few = 1000
 
 let d1Arm kind = [
-    "let n = Self.args |> Seq.head |> Str.toInt"
+    "let n = Self.args |> Seq.head |> Int.parse"
     "let work _ ="
     "    for i in [1..n] do"
     "        ^true"
@@ -1051,7 +1051,7 @@ let ePairPy = <<<
     print(sp.server_address[1], s4.server_address[1], flush=True)
     threading.Event().wait()
 
-let ePorts line = line |> Str.fields |> Seq.map Str.toInt
+let ePorts line = line |> Str.fields |> Seq.map Int.parse
 
 // data a hostile body/file/name carries: a CR that rewrites the line, a
 // colour, a conceal that outlives the exit
@@ -1100,10 +1100,10 @@ let ctlDeadProxyNamed d =
 // ---- H3R4-E2: Plan.preview's http send line passes ESC from data ---------------
 
 let ePreview = <<<
-    let hook = Env.need "HOOK"
+    let hook = Env.get "HOOK"
     let pl =
         plan
-            let _r = Http.send { Http.defaults with method = Post; url = hook; body = Text (Env.need "BODY") }
+            let _r = Http.send { Http.defaults with method = Post; url = hook; body = Text (Env.get "BODY") }
             File.delete "pv/keep.txt"
     pl |> Plan.preview |> Seq.iter print
 
@@ -1193,7 +1193,7 @@ let h3r4e4 d =
 
 // ---- H3R4-E5: runtime errors quoting data pass CR and SGR (R1) -----------------
 
-let eReplSteps = [promptReady; typedLine "Float.parse (Env.need \"BODY\")"; "SLEEP 1000"; "HEX 04"; "SLEEP 500"]
+let eReplSteps = [promptReady; typedLine "Float.parse (Env.get \"BODY\")"; "SLEEP 1000"; "HEX 04"; "SLEEP 500"]
 
 // R1's other side: weir's own diagnostic styling keeps its SGR at a tty
 let ctlDiagStyled d =
@@ -1208,10 +1208,10 @@ let h3r4e5 d =
     let body = [$"BODY={eData}"]
     let badName = put d $"bad{esc}[8mname.weir" ["let x = 1 +"]
     let cases = [
-        ("a from json excerpt", eTty d "10" body [put d "j.weir" ["type T = { a: int }"; "let t = [Env.need \"BODY\"] |> from json T"; "print $\"{t.a}\""]], "from json")
-        ("a Float.parse input", eTty d "10" body [put d "f.weir" ["let n = Float.parse (Env.need \"BODY\")"; "print $\"{n}\""]], "Float.parse")
-        ("a Duration.parse input", eTty d "10" body [put d "u.weir" ["let n = Duration.parse (Env.need \"BODY\")"; "print $\"{n}\""]], "Duration.parse")
-        ("a File.read path", eTty d "10" body [put d "r.weir" ["File.read (\"nope-\" + Env.need \"BODY\") |> Seq.iter print"]], "File.read")
+        ("a from json excerpt", eTty d "10" body [put d "j.weir" ["type T = { a: int }"; "let t = [Env.get \"BODY\"] |> from json T"; "print $\"{t.a}\""]], "from json")
+        ("a Float.parse input", eTty d "10" body [put d "f.weir" ["let n = Float.parse (Env.get \"BODY\")"; "print $\"{n}\""]], "Float.parse")
+        ("a Duration.parse input", eTty d "10" body [put d "u.weir" ["let n = Duration.parse (Env.get \"BODY\")"; "print $\"{n}\""]], "Duration.parse")
+        ("a File.read path", eTty d "10" body [put d "r.weir" ["File.read (\"nope-\" + Env.get \"BODY\") |> Seq.iter print"]], "File.read")
         ("a file name in a weir check diagnostic", eTty d "10" [] ["check"; badName], "error")
         ("a REPL error line", ptyRun d "6" (Seq.concat [["env"]; body; replArgv d]) eReplSteps, "Float.parse")
     ]

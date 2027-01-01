@@ -124,7 +124,7 @@ let hx s = Bytes.toHex (Str.toUtf8 s)
 let basePort = 20000 + (Self.pid % 40) * 300
 
 let portCandidates off =
-    [0..19] |> Seq.ofList |> Seq.map (fun i -> basePort + off * 20 + i) |> Seq.where (fun p -> not (Net.portOpen p))
+    [0..19] |> Seq.ofList |> Seq.map (fun i -> basePort + off * 20 + i) |> Seq.where (fun p -> not (Net.portOpen "127.0.0.1" p))
 
 let lostBind msg = (msg |> Str.contains "cannot listen") || (msg |> Str.contains "Address already in use")
 
@@ -312,7 +312,7 @@ let withRawServer dir body =
     within proc srv = python3 $py
         let reported =
             poll timeout=10s interval=100ms watch=srv
-                Proc.tail srv |> Seq.tryHead |> Option.bind Str.tryToInt
+                Proc.tail srv |> Seq.tryHead |> Option.bind Int.tryParse
             until p
                 p <> None
         let v = body (reported |> Option.defaultValue 0)
@@ -959,15 +959,15 @@ let h38 d =
     let ok =
         match Str.rmatch @"h38\.weir:(\d+):(\d+)" (diagOf r) with
         | Some [l; c] ->
-            let line = src |> Seq.tryItem (Str.toInt l - 1) |> Option.defaultValue ""
-            Str.toInt c <= Str.length line + 1
+            let line = src |> Seq.tryItem (Int.parse l - 1) |> Option.defaultValue ""
+            Int.parse c <= Str.length line + 1
         | _ -> false
     failing [ ("the reported column lies on its line", codeOf r == 1 && ok) ]
 
 // ---- H39: a timed-out retry reports configured attempts ------------------------
 
 let h39 d =
-    let r = runAt d "30" (put d "h39.weir" ["retry attempts=50 delay=200ms timeout=(Some 1s)"; "    false"; "print \"x\""])
+    let r = runAt d "30" (put d "h39.weir" ["retry attempts=50 interval=200ms timeout=(Some 1s)"; "    false"; "print \"x\""])
     failing [ ("timed out after ~5 tries, says 50", codeOf r == 1 && not (errOf r |> Str.contains "50 attempt")) ]
 
 // ---- H40/H41: JSON messages ------------------------------------------------------

@@ -11,13 +11,13 @@ page is for when you know what you want and need the spelling.
 
 `ls` is a weir builtin: it lists the current directory as typed rows
 (`name`, `kind`, `path`, …), so you can filter it like any other
-value. `^ls` runs the program from PATH, and `Dir.stat` gives the
+value. `^ls` runs the program from PATH, and `Dir.entries` gives the
 same rows for another directory.
 
 ```weir
 ls |> Seq.where (fun f -> f.kind == Directory) |> Seq.iter (fun f -> print f.name)
 ^ls -a
-Dir.stat "/" |> Seq.where (fun f -> f.kind == Directory) |> Seq.iter (fun f -> print f.name)
+Dir.entries "/" |> Seq.where (fun f -> f.kind == Directory) |> Seq.iter (fun f -> print f.name)
 ```
 
 See [How a line decides](GUIDE.md#how-a-line-decides).
@@ -183,7 +183,7 @@ the failure ends its call with `|> try result` and gets `Ok` or
 
 ```weir
 let portOf cfg =
-    Map.tryGet "port" cfg |> orFail "no port" |> Str.tryToInt |> orFail "port is not a number"
+    Map.tryGet "port" cfg |> orFail "no port" |> Int.tryParse |> orFail "port is not a number"
 
 let good = Map.ofPairs [("port", "8080")]
 let bad = Map.ofPairs [("port", "http")]
@@ -428,13 +428,13 @@ See [`prompt`: your own prompt](repl.md#prompt-your-own-prompt).
 
 ### How do I set the terminal window title?
 
-Call `Term.title` from your prompt function in init.weir, and the
+Call `Term.setTitle` from your prompt function in init.weir, and the
 title follows every `cd`. With no terminal attached it does nothing.
 
 ```text
 #init
 let sigil () =
-    Term.title $"weir: {pwd}"
+    Term.setTitle $"weir: {pwd}"
     "> "
 
 #session {

@@ -428,11 +428,11 @@ open(d + "/b.txt", "w").write("y")
 # marker-driven: drain until the table rule (U+2500) arrives or a 20s
 # deadline — fixed settles lost to loaded runners twice; one
 # whole-probe retry stays (tabulation is deterministic, timing is not)
-keys = [("cd \"%s\"\r" % d, 0.8), ("ls |> Seq.sortByDescending _.bytes\r", 0.3)]
+keys = [("cd \"%s\"\r" % d, 0.8), ("ls |> Seq.sortByDescending _.size\r", 0.3)]
 t, _ = run(keys, until="\u2500")
-if "\u2500" not in t or "bytes" not in t:
+if "\u2500" not in t or "size" not in t:
     t, _ = run(keys, until="\u2500")
-if "\u2500" not in t or "bytes" not in t:
+if "\u2500" not in t or "size" not in t:
     failures.append(f"a record seq must tabulate under a tty: {t[-300:]!r}")
 if "[{" in t:
     failures.append(f"the tty echo must not fall back to the line rendering: {t[-300:]!r}")
@@ -440,7 +440,7 @@ if "[{" in t:
 p = subprocess.run([WEIR], input='ls |> Seq.take 1\n#quit\n', capture_output=True, text=True, cwd=d)
 if "\u2500" in p.stdout:
     failures.append(f"piped output must keep the line rendering: {p.stdout!r}")
-if "bytes =" not in p.stdout:
+if "size =" not in p.stdout:
     failures.append(f"piped output must render records inline: {p.stdout!r}")
 
 # --- the echo rule [D:echo-rule]: forced tables render every row on a

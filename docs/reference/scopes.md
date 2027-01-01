@@ -147,7 +147,7 @@ fails with an error that names the directory:
 Adds environment variables for every process started in the block.
 
 Inside the block weir's own reads see the overlay too, as `pwd` sees
-`within cd`: `Env.get`, `Env.vars`, `Env.load`, `Path.home`, the XDG
+`within cd`: `Env.tryGet`, `Env.vars`, `Env.load`, `Path.home`, the XDG
 helpers (`Path.configHome` and the rest) and a `~` written in a
 command line. After the
 block they read the unchanged process environment.
@@ -164,7 +164,7 @@ let vars = [Env.pair "GREETING" "scoped"]
 within env vars
     sh -c "echo child sees $GREETING"
 
-print (Env.get "GREETING" |> Option.defaultValue "parent stays clean")
+print (Env.tryGet "GREETING" |> Option.defaultValue "parent stays clean")
 
 within env HOME="/srv/app"
     print (Path.home ())
@@ -269,7 +269,7 @@ with a server behind it:
 ```weir-demo
 within proc fwd = kubectl port-forward svc/db 5432:5432
     poll timeout=30s interval=200ms watch=fwd
-        Net.portOpen 5432
+        Net.portOpen "127.0.0.1" 5432
     within proc tun = ssh -N -R 9000:localhost:8080 bastion
         within serve srv port=8080 handler=route
             print "up"
@@ -527,7 +527,7 @@ the stream, so a reader can rely on one line being one element:
 let app = fun req ->
     Seq.initInfinite (fun i -> {| n = i |} |> to json |> Str.join "")
     |> Reply.lines 200
-    |> Reply.header "Content-Type" "application/x-ndjson"
+    |> Reply.withHeader "Content-Type" "application/x-ndjson"
 
 let _server = { Server.defaults with handler = app }
 ```
@@ -554,7 +554,7 @@ An event carries an id
 let since n = Seq.initInfinite (fun i -> { id = $"{n + i + 1}"; data = $"message {n + i + 1}" })
 
 let app = fun req ->
-    let last = req |> Http.header "last-event-id" |> Option.map Str.toInt |> Option.defaultValue 0
+    let last = req |> Http.header "last-event-id" |> Option.map Int.parse |> Option.defaultValue 0
     since last |> Reply.events 200
 
 let _server = { Server.defaults with handler = app }

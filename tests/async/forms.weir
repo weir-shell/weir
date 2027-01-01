@@ -29,7 +29,7 @@ within serve outer handler=handler
                 Duration.sleep 10ms
                 (Http.send (Http.get $"http://127.0.0.1:{Server.port srv}/")).body |> Str.join ""
         let counted =
-            retry attempts=5 delay=10ms
+            retry attempts=5 interval=10ms
                 $(sh -c "echo 3") |> Str.join ""
             until n
                 (Duration.sleep 1ms; n == "3")

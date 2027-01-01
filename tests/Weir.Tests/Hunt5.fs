@@ -723,7 +723,7 @@ let hunt5Tests =
                     "`Seq.equal a b`"
                     [ "print [1; 2]" ], "Seq.map show"
                     [ "print 10MiB" ], "`print (show x)`"
-                    [ "print (show (Int.parse \"42\"))" ], "`Str.toInt`"
+                    [ "print (show (Int32.parse \"42\"))" ], "`Int.parse`"
                     [ "let xs = 1 :: [2]"; "print (show xs)" ], "`Seq.append [x] xs`"
                     [ "print (show (\"abc\".Length))" ], "`Str.length s`"
                     [ "let double x = x + x"; "print $\"{double 3}\"" ], "it adds ints, floats and strings"

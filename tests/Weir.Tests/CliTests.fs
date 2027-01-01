@@ -1640,11 +1640,11 @@ let windowsV1Tests =
                 System.Environment.SetEnvironmentVariable("PATH", oldPath)
                 Weir.Extern.refresh ()
         }
-        test "env lookup carries the platform's case rule through Env.get" {
+        test "env lookup carries the platform's case rule through Env.tryGet" {
             System.Environment.SetEnvironmentVariable("WEIR_CASE_PROBE", "here")
 
             try
-                let got = run "Env.get \"weir_case_probe\""
+                let got = run "Env.tryGet \"weir_case_probe\""
 
                 let expected =
                     if System.OperatingSystem.IsWindows() then
@@ -1763,7 +1763,7 @@ let hunt4Tests =
                     "File.stat"
                     "Dir.exists"
                     "Dir.list"
-                    "Dir.stat"
+                    "Dir.entries"
                 ]
 
             let members =
@@ -2050,7 +2050,7 @@ let hunt4Tests =
             skipOnWindows ()
 
             let src = [
-                "retry attempts=3 delay=10ms"
+                "retry attempts=3 interval=10ms"
                 "    let r = sh -c \"exit 0\" | complete"
                 "    r.ok"
                 "within tmp d"
@@ -3053,8 +3053,8 @@ let hunt5CheckerTests =
 
             mustSayIn
                 "b2b.weir"
-                [ "retry attempts=3 delay=1ms * 2"; "    true" ]
-                "'delay='s value is an atom — parenthesize the compound"
+                [ "retry attempts=3 interval=1ms * 2"; "    true" ]
+                "'interval='s value is an atom — parenthesize the compound"
                 "a key value"
         }
         test "an argv word starting with `in` parses in a block let (H5-E2) [D:block-let-cmd]" {

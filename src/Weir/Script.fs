@@ -157,10 +157,10 @@ let breakPrompt (at: string) (tenv0: TypeEnv) (venv0: Eval.Env) : unit =
             Eval.RunPos.Current <- savedNode
             Eval.RunPos.Exact <- savedExact)
 
-/// `--trace` or WEIR_TRACE=1 [D:command-trace]: a run tells stderr each
-/// command it starts
+/// `--xtrace` or WEIR_XTRACE=1 [D:command-trace]: a run tells stderr
+/// each command it starts
 let traceCommands: bool ref =
-    ref (Environment.GetEnvironmentVariable "WEIR_TRACE" = "1")
+    ref (Environment.GetEnvironmentVariable "WEIR_XTRACE" = "1")
 
 let run (path: string) (scriptArgs: string list) : int =
     // this run's own hooks and break scopes [D:run-hooks], put back at its end

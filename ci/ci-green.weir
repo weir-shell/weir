@@ -26,7 +26,7 @@ let cli = Args.load Cli
 let repo = "weir-shell/weir"
 let api = $"https://api.github.com/repos/{repo}/actions"
 
-let token = Env.get "GH_TOKEN" |> Option.orElse (Env.get "GITHUB_TOKEN")
+let token = Env.tryGet "GH_TOKEN" |> Option.orElse (Env.tryGet "GITHUB_TOKEN")
 
 // a transient 5xx retries (the preflight pattern); a 4xx is a fact
 let send url =
@@ -35,7 +35,7 @@ let send url =
         match token with
         | Some t -> { req with auth = Bearer (Secret.of t) }
         | None -> req
-    retry attempts=3 delay=5s
+    retry attempts=3 interval=5s
         Http.send authed
     until r
         r.status < 500

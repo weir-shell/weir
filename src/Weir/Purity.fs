@@ -231,7 +231,7 @@ let rec private effectPhrase (n: string) : string =
         | "Duration.measure" -> "'Duration.measure' reads the clock"
         | "Self.stdin" -> "'Self.stdin' reads the process's input stream"
         | "Self.prompt" -> "'Self.prompt' reads a line from stdin and writes to stderr"
-        | "Term.title" -> "'Term.title' writes to the terminal"
+        | "Term.setTitle" -> "'Term.setTitle' writes to the terminal"
         | "Plan.apply" -> "'Plan.apply' runs a plan's writes, deletes and requests"
         | _ ->
             match n.Split '.' with
@@ -617,19 +617,19 @@ let rec private planRefusalRoot (refused: Map<string, string>) (te: TypedExpr) :
     | TEVar n when refused.ContainsKey n ->
         Some(te.Span, $"'{n}' cannot run inside 'plan' — in its body, {refused[n]}", refused[n])
     // a mutating Http.expect has no response inside a plan (the request
-    // is a pending Op) — the run-time refusal, decided here when the
+    // is a pending PlanOp) — the run-time refusal, decided here when the
     // method is determinable; an unknown one is the run time's
     // [D:plan-apply]
     | TEPipe(reqArg, { Kind = TEVar "Http.expect" })
     | TEApp({ Kind = TEVar "Http.expect" }, reqArg) when httpSendIsKnownMutation reqArg ->
         found
             te.Span
-            "'Http.expect' with a mutating method is refused inside 'plan' — the request is a pending Op with no response to return; Http.send captures it as the Op"
+            "'Http.expect' with a mutating method is refused inside 'plan' — the request is a pending PlanOp with no response to return; Http.send captures it as the PlanOp"
     | TEPipe(reqArg, { Kind = TEVar "Http.stream" })
     | TEApp({ Kind = TEVar "Http.stream" }, reqArg) when httpSendIsKnownMutation reqArg ->
         found
             te.Span
-            "'Http.stream' with a mutating method is refused inside 'plan' — the request is a pending Op with no response to return; Http.send captures it as the Op"
+            "'Http.stream' with a mutating method is refused inside 'plan' — the request is a pending PlanOp with no response to return; Http.send captures it as the PlanOp"
     // the fan-out family runs its callbacks on worker threads outside
     // the plan's capture frame [D:plan-refuses-fanout] [D:plan-parallel-refusal]
     | TEVar("|seqPiter") ->
@@ -658,7 +658,7 @@ let rec private planRefusalRoot (refused: Map<string, string>) (te: TypedExpr) :
             found
                 te.Span
                 "'Plan.apply' is refused inside 'plan' — a mutation cannot be coherently captured; build the plan here, apply it OUTSIDE the block"
-        // a write the plan has no Op for: refused here, as the run refuses it
+        // a write the plan has no PlanOp for: refused here, as the run refuses it
         | [| "File"; ("append" | "appendText") |] ->
             found
                 te.Span
@@ -672,7 +672,7 @@ let rec private planRefusalRoot (refused: Map<string, string>) (te: TypedExpr) :
             found
                 te.Span
                 "'exit' is refused inside 'plan' — it ends the script before the plan it is building can be applied; leave the block, then exit"
-        // the working directory is the process's, and a plan has no Op
+        // the working directory is the process's, and a plan has no PlanOp
         // for it: a `cd` here would move every later relative path, in
         // the plan and after it
         | [| "cd" |] ->

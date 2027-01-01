@@ -417,7 +417,7 @@ print $"""say "{v}" with a \ backslash"""
   A non-finite result raises (`1.0 / 0.0`, overflow). No implicit
   widening: `3 / 2` is int division `1`, `3 / 2.0` is a type error —
   wrap with `Float.ofInt`. `==` compares floats exactly (`0.1 + 0.2
-  == 0.3` is false): for computed values use `Float.near a b eps`.
+  == 0.3` is false): for computed values use `Float.near eps a b`.
   They sort, print, and interpolate. `show 1.0` =
   `"1.0"`; `Float.parse`/`tryParse` read what show writes. Module:
   `Float.ofInt/toInt/round/abs/near/parse/tryParse` (qualified only).
@@ -461,8 +461,8 @@ print $"""say "{v}" with a \ backslash"""
   %m %d %H %M %S` …). `instant - instant` is a `Duration`; `instant ±
   duration` shifts. Instants sort and compare. `Args.load`/`Env.load`
   parse ISO; json/yaml need the field's encoding: `[<Iso8601>] at:
-  Instant`, `[<EpochMs>]`/`[<EpochSec>]` (combine with a wire key as
-  `[<EpochMs; Wire "ts">]`; on `T`, `Option<T>` or `seq<T>` fields).
+  Instant`, `[<EpochMillis>]`/`[<EpochSeconds>]` (combine with a wire key as
+  `[<EpochMillis; Wire "ts">]`; on `T`, `Option<T>` or `seq<T>` fields).
 - Identifiers are `Uuid`, its own type: `Uuid.v7 ()` (time-ordered,
   strictly increasing in the process — the log key), `Uuid.v4 ()`,
   `Uuid.v5 Uuid.ns.dns "name"` (deterministic), `Uuid.parse`/
@@ -521,7 +521,7 @@ print $"""say "{v}" with a \ backslash"""
   indented block (starting on the next line): the scope is the
   lifetime — at every exit the process tree is killed and reaped.
   There is no `&`. Wait for readiness with `poll timeout=10s
-  watch=srv` + `Net.portOpen <port>` as the body (`watch=` fails the
+  watch=srv` + `Net.portOpen "127.0.0.1" <port>` as the body (`watch=` fails the
   poll if the child dies). The handle is data: `Proc.pid`/`running`/
   `tail` (its last output)/`wait` (let it finish; the exit code as
   data)/`stop`. The child's output spills to files, never the
@@ -638,17 +638,17 @@ let pure leak p = File.write p ["x"]
 // reads the world, changes nothing — the read-only island
 let cfg =
     readonly
-        let home = Env.get "HOME" |> Option.defaultValue "/"
+        let home = Env.tryGet "HOME" |> Option.defaultValue "/"
         $"{home}/config"
 print cfg
 ```
 
 - `plan` + an indented block is the plan/apply capture — dry-run as
   a primitive. The body runs, but its external mutations (`File`/
-  `Dir`/mutating `Http.send`) are captured as `Op` values instead of
+  `Dir`/mutating `Http.send`) are captured as `PlanOp` values instead of
   performed, while reads still run. The block yields a `Plan`:
   `Plan.preview` renders lines, `Plan.isEmpty`, `Plan.ops` the
-  `seq<Op>`, `Plan.apply` performs in order (not transactional: it
+  `seq<PlanOp>`, `Plan.apply` performs in order (not transactional: it
   stops at the first failing op). Two plans compare with `==` — the
   mock-free test; one op: `(pl |> Plan.ops |> Seq.exactlyOne) ==
   WriteFile(p, c)` (a recorded op holds the absolute path). Refused
@@ -686,7 +686,7 @@ let p =
   match x with …` exactly; first `|` optional, guards work) — the
   usual spelling for `Seq.choose` over lines.
 - No `while`. The loops: `for` over a seq, `retry` (attempts), `poll`
-  (time) and `repeat` (until stopped). `retry attempts=5 delay=30s` +
+  (time) and `repeat` (until stopped). `retry attempts=5 interval=30s` +
   an indented body block (optional ceiling `timeout=2m`), then
   optionally `until r` + an indented predicate block binding the
   body's value. A `bool` body is the predicate (no `until`, yields
@@ -1015,7 +1015,7 @@ print (codeOf {| exitCode = 3 |})
   `let x = vi f` captures, so an editor goes in statement position.
 - Bareword heads run externals: `git status` works at a statement
   head. Builtins shadow PATH: `ls` is typed rows, `seq<FileRow>` —
-  `name`, `kind` (`Regular | Directory | Symlink`), `target`, `bytes`
+  `name`, `kind` (`Regular | Directory | Symlink`), `target`, `size`
   (a `Size`), `modified` (an `Instant`), `hidden`, `path` — sorted by
   name, ordinal (uppercase first, never the locale). `name` is for
   matching and display, `path` for handing to `File.*`. Permissions
@@ -1032,7 +1032,7 @@ xs[1..2] |> Seq.iter print
 print "abcdef"[1..3]
 ```
 
-- Discovery: `ls` gives the cwd's rows, `Dir.stat p` a named
+- Discovery: `ls` gives the cwd's rows, `Dir.entries p` a named
   directory's rows, `Dir.list p` its paths (`seq<string>`), `File.stat
   p` one path's row (a symlink itself; `Path.glob ... |> Seq.map
   File.stat` filters a glob on any row field). `Path.glob
@@ -1068,7 +1068,7 @@ print "abcdef"[1..3]
   quoted, `$p`, `$"…"`; it ends the line; a literal `>` is quoted);
   nothing else redirects (no `2>`, `&>`, `<`). `$NAME` with an
   uppercase first letter is the environment variable —
-  `echo $HOME` is `echo (Env.need "HOME")`; lowercase is a weir
+  `echo $HOME` is `echo (Env.get "HOME")`; lowercase is a weir
   splice, and no binder starts uppercase, so the two never meet — the other
   characters pass through as literal argv (`echo a && b` prints
   "a && b", warning with `| and`; `||` refuses, naming `| or`).
@@ -1335,7 +1335,7 @@ doc |> Yaml.merge p |> to yaml |> Seq.iter print
   "ProjectReference">]` names the repeated child a `seq< >` field
   reads. Every leaf is text — a field is `string`, `Option<string>`,
   a record, or a `seq` of those; convert numbers yourself
-  (`Str.toInt`). `File.readBytes p |> from xml T` decodes by BOM or
+  (`Int.parse`). `File.readBytes p |> from xml T` decodes by BOM or
   the declared encoding. No `to xml`. See
   docs/reference/adapters.md#xml.
 
@@ -1585,7 +1585,7 @@ for { names = n } in [{ names = "a"; size = 1 }] do print n
   dst`) are flags (`--from`/`--to`). A small script may write the
   record inline: `Args.load {| verbose: bool; out: Option<string>
   |}` (an anonymous type takes no attributes). The untyped floor:
-  `Args.flag "--clean" "-c"`, `Args.value "--out"`. See
+  `Args.flag "--clean"`, `Args.value "--out"`. See
   docs/reference/boundaries.md.
 
 ```weir
@@ -1605,8 +1605,8 @@ let cli = Args.load Cli
 print $"{cli.files |> Seq.length} {cli.verbose}"
 ```
 
-- Environment: `Env.get "NAME"` (Option<string>), `Env.need "NAME"`
-  (string — raises `Env.need: NAME is not set`), `Env.getOr "NAME"
+- Environment: `Env.tryGet "NAME"` (Option<string>), `Env.get "NAME"`
+  (string — raises `Env.get: NAME is not set`), `Env.getOr "NAME"
   "default"`; a set-but-empty var is set. Typed config is `Env.load
   Config` — `type Config = { PORT: int; DEBUG: bool; TOKEN:
   Option<string> }`: field names are the variable names verbatim
@@ -1616,16 +1616,16 @@ print $"{cli.files |> Seq.length} {cli.verbose}"
   error. `[<Default v>]` fills an absent var. The type may be inline:
   `Env.load {| TOKEN: string; CI: Option<string> |}` (no attributes
   on an anonymous type). `Env.vars` lists everything.
-- `$NAME` — the name's first letter uppercase — is `Env.need "NAME"`,
+- `$NAME` — the name's first letter uppercase — is `Env.get "NAME"`,
   in argv (`echo $HOME`, `FOO=$HOME cmd`, `^$EDITOR f`) and as an
   expression (`let h = $HOME`, `$"{$HOME}/bin"`): unset raises, never
   an empty argument. One whole word like any splice (`$HOME/bin`
   refuses); no default form (`Env.getOr`); a lowercase-named variable
-  is `Env.need "http_proxy"`. Inside a `$$<<<` or yaml block `$name`
+  is `Env.get "http_proxy"`. Inside a `$$<<<` or yaml block `$name`
   is a binding only (the variable there is `${$HOME}`).
 
 ```weir
-let home = Env.need "HOME"
+let home = Env.get "HOME"
 print $"{home == $HOME} {$"{$HOME}/bin" == $"{home}/bin"}"
 echo $HOME |> Seq.length |> show |> print
 let port = Env.getOr "WEIR_SKILL_PORT_ZZ" "8080"
@@ -1664,7 +1664,7 @@ print $"exit={r.exitCode}"
   `FOO=1` is an error (no shell variables — `let` binds). The same
   words scope a block: `within env A=1 B=$x` + an indented body (or
   `within env e` for a bound `seq<EnvVar>`); inside it weir's own
-  reads (`Env.get`, `Env.load`, a typed `~`) see the overlay and
+  reads (`Env.tryGet`, `Env.load`, a typed `~`) see the overlay and
   command heads resolve on its `PATH`.
 - The env capture sigil `$e(...)` (ident glued to the paren) injects
   the env `e` into every spawn in the captured chain. `Env.fromFile
@@ -1686,7 +1686,7 @@ print $"exit={r.exitCode}"
 - `weir check --can script.weir` reports what a script can do before
   anything runs (capability, not behaviour): commands, filesystem
   reads/writes, network, environment, Secret loads, scoped processes.
-  `sh -c` and other interpreters are opaque sites (`--strict` exits 2
+  `sh -c` and other interpreters are opaque sites (`--strict` exits 1
   on any); `--json` for machines. See docs/GUIDE.md, "What a script
   can do, before it runs".
 - A failure as a value: `e |> try` is `Option<'T>` (None if
@@ -1713,7 +1713,7 @@ print $"exit={r.exitCode}"
 
 ```weir
 let cfg = Map.ofPairs [("port", "8080")]
-let port = Map.tryGet "port" cfg |> orFail "no port" |> Str.tryToInt |> orFail
+let port = Map.tryGet "port" cfg |> orFail "no port" |> Int.tryParse |> orFail
 let host = Map.tryGet "host" cfg |> orFail "no host" |> try result
 print $"{port} {host}"
 ```
@@ -1764,7 +1764,7 @@ print port
 ```
 - `printerr` is `print` to stderr (same argument rule) — diagnostics
   there, data on stdout, so `weir script | next` stays clean.
-- Debugging: `weir --trace f.weir` (or `WEIR_TRACE=1`) shows each
+- Debugging: `weir --xtrace f.weir` (or `WEIR_XTRACE=1`) shows each
   command on stderr before it starts. `x |> Debug.peek` shows the
   value on stderr with its `file:line` and hands it on unchanged.
   `Debug.break ()` stops there and opens a prompt over the names in
@@ -1812,13 +1812,14 @@ are `weir doc Module.member`.
 
 - `Args`: `flag` `load` `value`
 - `Diff`: `of` — `Diff.of expected actual`: one `-`/`+` pair of lines per difference with its path, none when equal; compares seqs too, which `==` refuses
-- `Dir`: `copy` `create` `delete` `deleteAll` `exists` `list` `move` `stat`
+- `Dir`: `copy` `create` `delete` `deleteAll` `entries` `exists` `list` `move`
 - `Duration`: `h` `m` `measure` `ms` `parse` `s` `sleep` `toMillis` `toSeconds` `tryParse`
-- `Env`: `fromFile` `get` `getOr` `load` `need` `ofPairs` `pair` `vars`
+- `Env`: `fromFile` `get` `getOr` `load` `ofPairs` `pair` `tryGet` `vars`
 - `File`: `append` `appendText` `copy` `delete` `exists` `isExecutable` `mode` `move` `read` `readBytes` `readBytesAt` `readFrom` `readSecret` `sha1` `sha256` `size` `stat` `write` `writeAtomic` `writeBytes` `writeText` — `write` is in place; `writeAtomic` is the whole-file swap (a reader sees complete old or complete new; the inode changes); `append` is atomic for concurrent appenders
 - `Float`: `abs` `near` `ofInt` `parse` `round` `toInt` `tryParse`
-- `Instant`: `epochMs` `now` `ofEpochMs` `parse` `parseWith` `tryParse` `tryParseWith`
-- `Uuid`: `fromBytes` `instant` `max` `nil` `ns` `parse` `toBytes` `toString` `tryParse` `v4` `v5` `v7` `v7At` `version`
+- `Instant`: `now` `ofEpochMillis` `parse` `parseWith` `toEpochMillis` `tryParse` `tryParseWith`
+- `Int`: `parse` `tryParse`
+- `Uuid`: `fromBytes` `instant` `max` `nil` `ns` `parse` `toBytes` `tryParse` `v4` `v5` `v7` `v7At` `version`
 - `Json`: `inferShape`
 - `Table`: `inferShape` `render`
 - `Yaml`: `parse` `plain` `merge` `inferShape`
@@ -1828,9 +1829,9 @@ are `weir doc Module.member`.
 - `Http`: `defaults` `delete` `expect` `get` `head` `header` `headerAll` `lines` `options` `patch` `post` `put` `query` `send` `stream` `withQuery`
 - `Debug`: `break` `peek`
 - `Log`: `debug` `debugWith` `info` `infoWith` `level` `setLevel` `trace` `traceWith` `warn` `warnWith`
-- `Map`: `add` `count` `get` `has` `keys` `ofPairs` `pairs` `remove` `tryGet` `values`
+- `Map`: `add` `get` `has` `keys` `length` `ofPairs` `pairs` `remove` `tryGet` `values`
 - `Net`: `portOpen`
-- `Reply`: `empty` `events` `header` `html` `json` `lines` `rawJson` `redirect` `text` — a handler's responses, each an `HttpServerResponse`: `Reply.text 200 "ok"`, `Reply.json 200 {| ok = true |}`, `Reply.redirect 302 "/login"`, `resp |> Reply.header "k" "v"`
+- `Reply`: `empty` `events` `html` `json` `lines` `rawJson` `redirect` `text` `withHeader` — a handler's responses, each an `HttpServerResponse`: `Reply.text 200 "ok"`, `Reply.json 200 {| ok = true |}`, `Reply.redirect 302 "/login"`, `resp |> Reply.withHeader "k" "v"`
 - `Result`: `bind` `defaultValue` `isOk` `map` `mapError` `toOption` — what `e |> try result` gives (`Ok v` / `Error msg`)
 - `Option`: `bind` `defaultValue` `defaultWith` `flatten` `isNone` `isSome` `iter` `map` `orElse` `orElseWith`
 - `Path`: `cacheHome` `combine` `configHome` `dir` `extension` `fileName` `glob` `globPattern` `has` `home` `isName` `newTempDir` `normalize` `relativeTo` `stateHome` `stem` `tempRoot` `toName` `under` `which` `which` — `which name : Option<string>` is the full path of the program a command head would run, found as the spawn finds it (a `within env` PATH overlay included); `home`/`configHome`/`stateHome`/`cacheHome` (each `unit -> string`) are home in an expression (`File.read $"{Path.home ()}/.bashrc"`); in a command line an unquoted word-leading `~`/`~/…` expands to home at run time (`cat ~/.bashrc`, `~/bin/tool`) — quoted `"~/x"`, `$"…"` and spliced values stay literal, `~user` too. The working directory is `pwd`, a `string` read where it is used; `cd dir` returns the absolute directory it moved to (a bare `cd` statement in a script prints nothing, at top level and in every block — an if/for/function/lambda/`within` body or a match arm; inside a block write its argument as an expression: `cd "/tmp"`, `cd dir`)
@@ -1841,19 +1842,19 @@ are `weir doc Module.member`.
 - `Retry`: `defaults`
 - `Secret`: `map` `of` `reveal`
 - `Color`: `red` `green` `yellow` `blue` `magenta` `cyan` `gray` `bold` `dim` `underline` `sgr` — each `string -> string`; the escape is emitted only at a terminal with colour on, so piped output stays plain. Nest to combine (`Color.bold (Color.red "!")`)
-- `Term`: `width` `title` — `Term.width () : int` (80 when there is no terminal); `Term.title : string -> unit`
+- `Term`: `setTitle` `width` — `Term.width () : int` (80 when there is no terminal); `Term.setTitle : string -> unit`
 - `Self`: `args` `entryPath` `pid` `prompt` `scriptPath` `stdin` — `prompt` works everywhere: it writes its message to stderr and reads one stdin line (raises at end of input); the other five are script-only, absent in the REPL and `-e`
 - `Seq`: `append` `average` `choose` `chunkBySize` `collect` `concat` `contains` `countBy` `distinct` `distinctBy` `equal` `except` `exactlyOne` `exists` `find` `fold` `forall` `groupBy` `head` `indexed` `initInfinite` `isEmpty` `item` `iter` `last` `length` `map` `max` `maxBy` `min` `minBy` `ofList` `pairwise` `pfirst` `pfirstWith` `pick` `piter` `piterWith` `pmap` `pmapWith` `range` `reduce` `replicate` `rev` `scan` `skip` `skipWhile` `sort` `sortBy` `sortByDescending` `sortDescending` `splitWhen` `sum` `take` `takeWhile` `toList` `tryExactlyOne` `tryFind` `tryHead` `tryItem` `tryLast` `tryPick` `tryReduce` `where` `windowed` `zip`
 - `Bytes`: `fromBase64` `fromHex` `hmacSha256` `length` `sha1` `sha256` `sub` `toBase64` `toHex` `tryFromBase64`
 - `Size`: `bytes` `parse` `toBytes` `tryParse`
-- `Str`: `contains` `endsWith` `fields` `fromBase64` `isEmpty` `isMatch` `join` `length` `nonEmpty` `padLeft` `padRight` `replace` `replicate` `rmatch` `rmatchAll` `rreplace` `rsplit` `rsplitOnce` `sha1` `sha256` `split` `splitOnce` `startsWith` `sub` `toBase64` `toInt` `toLower` `toUpper` `toUtf8` `trim` `trimEnd` `trimStart` `tryFromBase64` `tryFromUtf8` `tryIndexOf` `tryRsplitOnce` `trySplitOnce` `tryToInt` `urlDecode` `urlEncode` `fromUtf8` `width`
+- `Str`: `contains` `endsWith` `fields` `fromBase64` `isEmpty` `isMatch` `join` `length` `nonEmpty` `padLeft` `padRight` `replace` `replicate` `rmatch` `rmatchAll` `rreplace` `rsplit` `splitOnceLast` `sha1` `sha256` `split` `splitOnce` `startsWith` `sub` `toBase64` `toLower` `toUpper` `toUtf8` `trim` `trimEnd` `trimStart` `tryFromBase64` `tryFromUtf8` `tryIndexOf` `trySplitOnceLast` `trySplitOnce` `urlDecode` `urlEncode` `fromUtf8` `width`
 
 Bare builtins and the prelude types (a union lists its cases, the
 constructors; a record its fields), kept honest by a unit test against
 the checker's own environment — same contract as above:
 
 - bare builtins: `cd` `exit` `fail` `fst` `id` `ls` `not` `print` `printerr` `pwd` `show` `snd`
-- type `Auth`: `NoAuth` `Bearer` `Basic`
+- type `HttpAuth`: `NoAuth` `Bearer` `Basic`
 - type `Completed`: { `ok` `exitCode` `stdout` `stderr` `elapsed` }
 - type `EnvVar`: { `name` `value` }
 - type `FileKind`: `Regular` `Directory` `Symlink`
@@ -1862,7 +1863,7 @@ the checker's own environment — same contract as above:
 - type `RaisedAt`: { `file` `line` `col` }
 - type `FileChunk`: { `lines` `next` }
 - type `FileLine`: { `line` `end` }
-- type `FileRow`: { `name` `kind` `target` `bytes` `modified` `hidden` `path` }
+- type `FileRow`: { `name` `kind` `target` `size` `modified` `hidden` `path` }
 - type `HttpBody`: `NoBody` `RawJson` `Text` `Lines` `Events` `Form`
 - type `HttpMethod`: `Get` `Post` `Put` `Delete` `Patch` `Head` `Options` `Query` `Other`
 - type `HttpRequest`: { `method` `url` `auth` `headers` `secretHeaders` `body` `timeout` `insecure` `publicOnly` }
@@ -1870,13 +1871,13 @@ the checker's own environment — same contract as above:
 - type `HttpStream`: { `status` `headers` `id` }
 - type `HttpServerRequest`: { `method` `path` `query` `headers` `body` }
 - type `HttpServerResponse`: { `status` `headers` `body` }
-- type `Op`: `WriteFile` `WriteFileAtomic` `WriteText` `DeleteFile` `Copy` `Move` `CopyDir` `MoveDir` `MakeDir` `DeleteDir` `DeleteTree` `HttpSend`
+- type `PlanOp`: `WriteFile` `WriteFileAtomic` `WriteText` `DeleteFile` `CopyFile` `MoveFile` `CopyDir` `MoveDir` `CreateDir` `DeleteDir` `DeleteTree` `HttpSend`
 - type `Option`: `Some` `None`
 - type `Poll`: { `timeout` `interval` }
 - type `Repeat`: { `interval` `timeout` }
-- type `PromptStatus`: { `ok` `exit` `duration` }
+- type `PromptStatus`: { `ok` `exitCode` `elapsed` }
 - type `Result`: `Ok` `Error`
-- type `Retry`: { `attempts` `delay` `timeout` }
+- type `Retry`: { `attempts` `interval` `timeout` }
 - type `ServerBind`: `ServerBind`
 - type `ServerEvent`: { `id` `data` }
 - type `ServerConfig`: { `bind` `port` `maxConcurrent` `maxQueued` `bodyTimeout` `maxBody` `handler` }

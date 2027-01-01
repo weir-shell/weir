@@ -16,7 +16,7 @@ let rowOf line =
     {
         cls = cls
         key = cells |> Seq.skip 1 |> Seq.take width |> Str.join " "
-        n = Str.toInt (Seq.item (width + 1) cells)
+        n = Int.parse (Seq.item (width + 1) cells)
         example = cells |> Seq.skip (width + 2) |> Str.join " "
     }
 

@@ -3862,8 +3862,8 @@ let secretTests =
             Expect.stringContains b64 "the message is withheld" b64
             Expect.isFalse (b64.Contains "S3CRET") b64
 
-            let toInt = errOf "Secret.map (fun t -> show (Str.toInt t)) (Secret.of \"S3CRET\")"
-            Expect.stringStarts toInt "toInt: failed inside Secret.map" toInt
+            let toInt = errOf "Secret.map (fun t -> show (Int.parse t)) (Secret.of \"S3CRET\")"
+            Expect.stringStarts toInt "Int.parse: failed inside Secret.map" toInt
             Expect.isFalse (toInt.Contains "S3CRET") toInt
 
             let hex =
@@ -3953,14 +3953,14 @@ let secretTests =
                 "type Mail = Mail of string"
                 "    validate s = if not (Str.contains \"@\" s) then fail $\"not an email: {s}\""
                 "type T = {"
-                "    [<EpochMs>]"
+                "    [<EpochMillis>]"
                 "    at: Instant"
                 "    n: int"
                 "    mail: Mail"
                 "    tok: Secret"
                 "}"
                 "type P = {"
-                "    [<EpochMs>]"
+                "    [<EpochMillis>]"
                 "    at: Instant"
                 "}"
                 "let withheld place = $\"{place}: the value does not read as its declared type, <excerpt withheld: the type holds a Secret>\""
@@ -4384,7 +4384,7 @@ let httpTests =
 
             for src in
                 [
-                    $"Str.toInt \"{big}\""
+                    $"Int.parse \"{big}\""
                     $"Str.fromBase64 \"{big}\""
                     $"Bytes.fromBase64 \"{big}\""
                     $"Bytes.fromHex \"{big}\""
@@ -4399,7 +4399,7 @@ let httpTests =
                 Expect.isFalse (m.Contains(String.replicate 200 "!")) "the whole input is NOT echoed"
 
             // a short invalid input is still quoted in full, unchanged
-            let shortMsg = msgOf "Str.toInt \"notanum\""
+            let shortMsg = msgOf "Int.parse \"notanum\""
             Expect.stringContains shortMsg "\"notanum\"" "a short input stays fully readable"
         }
         test "a request in a string slot names its repair [D:fetch-naming] [D:fetch-retired]" {
@@ -4975,7 +4975,7 @@ let httpTests =
             let msgs = errorMsgsIn "hh.weir"
 
             expectValue
-                "Reply.text 200 \"x\" |> Reply.header \"ETag\" \"v1\" |> Http.header \"etag\""
+                "Reply.text 200 \"x\" |> Reply.withHeader \"ETag\" \"v1\" |> Http.header \"etag\""
                 (VUnion("Some", Some(VStr "v1")))
 
             expectValue
@@ -4985,7 +4985,7 @@ let httpTests =
             Expect.isEmpty
                 (msgs [
                     "let app req ="
-                    "    let last = req |> Http.header \"last-event-id\" |> Option.map Str.toInt |> Option.defaultValue 0"
+                    "    let last = req |> Http.header \"last-event-id\" |> Option.map Int.parse |> Option.defaultValue 0"
                     "    Reply.text 200 $\"{last} {req.path}\""
                     "within serve s handler=app"
                     "    print \"up\""
@@ -6120,12 +6120,12 @@ let wireCodecTests =
     let te =
         env
         |> declare
-            "type CodecEv = { [<Iso8601>] at: Instant; [<EpochMs>] ms: Instant; [<EpochSec>] sec: Instant; [<Millis>] took: Duration; [<Seconds>] every: Duration; [<ByteCount; Wire \"bytes\">] size: Size; [<Iso8601>] seen: Option<Instant>; [<EpochMs>] marks: seq<Instant> }"
+            "type CodecEv = { [<Iso8601>] at: Instant; [<EpochMillis>] ms: Instant; [<EpochSeconds>] sec: Instant; [<Millis>] took: Duration; [<Seconds>] every: Duration; [<ByteCount; Wire \"bytes\">] size: Size; [<Iso8601>] seen: Option<Instant>; [<EpochMillis>] marks: seq<Instant> }"
         |> declare
             "type PlainEv = { at: Instant; ms: Instant; sec: Instant; took: Duration; every: Duration; size: Size; seen: Option<Instant>; marks: seq<Instant> }"
 
     let value =
-        "CodecEv { at = Instant.parse \"2026-08-14T12:00:00.250Z\"; ms = Instant.parse \"2026-08-14T12:00:00.250Z\"; sec = Instant.parse \"2026-08-14T12:00:00Z\"; took = 1500ms; every = 2m; size = Size.parse \"1KiB\"; seen = None; marks = [Instant.ofEpochMs 5] }"
+        "CodecEv { at = Instant.parse \"2026-08-14T12:00:00.250Z\"; ms = Instant.parse \"2026-08-14T12:00:00.250Z\"; sec = Instant.parse \"2026-08-14T12:00:00Z\"; took = 1500ms; every = 2m; size = Size.parse \"1KiB\"; seen = None; marks = [Instant.ofEpochMillis 5] }"
 
     testList "declared codecs [D:wire-codecs]" [
         test "[<Iso8601>] reads whole milliseconds: finer digits are dropped, not rounded [D:instant-ms-truncate]" {
@@ -6188,12 +6188,12 @@ let wireCodecTests =
         test "a lossy write raises instead of truncating" {
             let tes =
                 env
-                |> declare "type SecEv = { [<EpochSec>] t: Instant; [<Seconds>] d: Duration }"
+                |> declare "type SecEv = { [<EpochSeconds>] t: Instant; [<Seconds>] d: Duration }"
 
             for expr, want in
                 [
                     "[{ t = Instant.parse \"2026-01-01T00:00:00.5Z\"; d = 1s }] |> to jsonl |> Seq.toList",
-                    "round it, or declare [<EpochMs>]"
+                    "round it, or declare [<EpochMillis>]"
                     "{ t = Instant.parse \"2026-01-01T00:00:00Z\"; d = 1500ms } |> to yaml |> Seq.toList",
                     "round it, or declare [<Millis>]"
                 ] do
@@ -6207,17 +6207,17 @@ let wireCodecTests =
             let one decl = checkMsgs [ decl ] |> List.head
 
             Expect.stringContains
-                (one "type R = { [<EpochMs>] name: string }")
+                (one "type R = { [<EpochMillis>] name: string }")
                 "string crosses as itself, with no codec"
                 "a canonical type"
 
             Expect.stringContains
                 (one "type R = { [<Seconds>] t: Instant }")
-                "its encodings: [<Iso8601>], [<EpochMs>] or [<EpochSec>]"
+                "its encodings: [<Iso8601>], [<EpochMillis>] or [<EpochSeconds>]"
                 "did-you-mean lists the fitting codecs"
 
             Expect.stringContains
-                (one "type R = { [<Iso8601; EpochMs>] t: Instant }")
+                (one "type R = { [<Iso8601; EpochMillis>] t: Instant }")
                 "one codec per field"
                 "two encodings"
 
@@ -6234,10 +6234,10 @@ let wireCodecTests =
 
             Expect.stringContains
                 m
-                "declare the field's encoding ([<Iso8601>], [<EpochMs>] or [<EpochSec>])"
+                "declare the field's encoding ([<Iso8601>], [<EpochMillis>] or [<EpochSeconds>])"
                 "attributes first"
 
-            Expect.stringContains m "Instant.epochMs" "the explicit conversion stays"
+            Expect.stringContains m "Instant.toEpochMillis" "the explicit conversion stays"
 
             let top =
                 checkMsgs [ "let _j = [Instant.now ()] |> to jsonl |> Seq.toList" ] |> List.head
@@ -6253,12 +6253,13 @@ let wireCodecTests =
                 "the annotated type shows exactly as its unannotated twin"
             // == needs a seq-free record (a seq field rules out Eq)
             let teq =
-                env |> declare "type EqEv = { [<EpochMs>] t: Instant; [<Seconds>] d: Duration }"
+                env
+                |> declare "type EqEv = { [<EpochMillis>] t: Instant; [<Seconds>] d: Duration }"
 
             Expect.equal
                 (runIn
                     teq
-                    "EqEv { t = Instant.ofEpochMs 1; d = 1500ms } == EqEv { t = Instant.ofEpochMs 1; d = 1500ms }")
+                    "EqEv { t = Instant.ofEpochMillis 1; d = 1500ms } == EqEv { t = Instant.ofEpochMillis 1; d = 1500ms }")
                 (VBool true)
                 "== compares values, not encodings — 1500ms is not cut to 1s for equality"
         }
@@ -6326,7 +6327,7 @@ let mapStringTests =
                                 "{\"k\": {\"name\": \"x\", \"bytes\": 1, \"readOnly\": false}, \"k\": {\"name\": \"y\", \"bytes\": 2, \"readOnly\": false}}"
                         ]
                     ]
-                    "let m = src |> from json Map<string, JRow> in (m |> Map.get \"k\" |> _.name, m |> Map.count)"
+                    "let m = src |> from json Map<string, JRow> in (m |> Map.get \"k\" |> _.name, m |> Map.length)"
 
             Expect.equal v (VTuple [ VStr "y"; VInt 1L ]) "one key, the second value"
         }
@@ -6526,8 +6527,8 @@ let mapStringTests =
             Expect.equal (run "Map.ofPairs [(\"k\", 1)] |> Map.tryGet \"z\"") (VUnion("None", None)) ""
             Expect.equal (run "Map.ofPairs [(\"k\", 1)] |> Map.tryGet \"k\"") (VUnion("Some", Some(VInt 1L))) ""
             Expect.equal (run "Map.ofPairs [(\"k\", 1)] |> Map.has \"k\"") (VBool true) ""
-            Expect.equal (run "Map.ofPairs [(\"k\", 1)] |> Map.add \"z\" 5 |> Map.count") (VInt 2L) ""
-            Expect.equal (run "Map.ofPairs [(\"k\", 1)] |> Map.remove \"k\" |> Map.count") (VInt 0L) ""
+            Expect.equal (run "Map.ofPairs [(\"k\", 1)] |> Map.add \"z\" 5 |> Map.length") (VInt 2L) ""
+            Expect.equal (run "Map.ofPairs [(\"k\", 1)] |> Map.remove \"k\" |> Map.length") (VInt 0L) ""
 
             Expect.equal
                 (run "Map.ofPairs [(\"b\", 2); (\"a\", 1)] |> Map.keys" |> forceSeq)
@@ -6635,8 +6636,8 @@ let mapKeysTests =
         test "the whole surface takes any key: last-win, has, add, remove, count, pairs" {
             Expect.equal (runIn tiers "Map.ofPairs [(MkZinc, 1); (MkZinc, 9)] |> Map.get MkZinc") (VInt 9L) "last wins"
             Expect.equal (runIn tiers "Map.ofPairs [(1, 1)] |> Map.has 1") (VBool true) ""
-            Expect.equal (runIn tiers "Map.ofPairs [(1, 1)] |> Map.add 2 5 |> Map.count") (VInt 2L) ""
-            Expect.equal (runIn tiers "Map.ofPairs [(1, 1)] |> Map.remove 1 |> Map.count") (VInt 0L) ""
+            Expect.equal (runIn tiers "Map.ofPairs [(1, 1)] |> Map.add 2 5 |> Map.length") (VInt 2L) ""
+            Expect.equal (runIn tiers "Map.ofPairs [(1, 1)] |> Map.remove 1 |> Map.length") (VInt 0L) ""
 
             Expect.equal
                 (runIn tiers "Map.ofPairs [(2, \"b\"); (1, \"a\")] |> Map.pairs" |> forceSeq)
@@ -7216,7 +7217,7 @@ let serveTests =
                 [ "type T = Some of string | Nope"; "retry attempts=1 timeout=1s"; "    true" ]
                 "a user case named Some does not capture the lift"
 
-            expectValue "retry attempts=2 delay=0ms timeout=2m (1 + 1) until r (r == 2)" (VInt 2L)
+            expectValue "retry attempts=2 interval=0ms timeout=2m (1 + 1) until r (r == 2)" (VInt 2L)
 
             let ex =
                 Expect.throwsC (fun () -> run "repeat interval=5ms timeout=30ms (1 == 2)" |> ignore) id
@@ -7263,7 +7264,7 @@ let serveTests =
 
             Expect.stringContains
                 (hover [ "retry" ] 1 3)
-                "keys: attempts: int, delay: Duration, timeout: Option<Duration>\ndefaults: attempts = 5, delay = 1s, timeout = None"
+                "keys: attempts: int, interval: Duration, timeout: Option<Duration>\ndefaults: attempts = 5, interval = 1s, timeout = None"
                 "a half-typed retry"
 
             Expect.stringContains
@@ -8523,15 +8524,15 @@ let validatedTypeTests =
             runs
                 [
                     "type Pos = Pos of string"
-                    "    validate s = if Str.toInt s <= 0 then fail \"not positive\""
+                    "    validate s = if Int.parse s <= 0 then fail \"not positive\""
                     "type Dig = Dig of string"
-                    "    validate s = Str.tryToInt s |> orFail \"not digits\" |> fun _ -> ()"
+                    "    validate s = Int.tryParse s |> orFail \"not digits\" |> fun _ -> ()"
                     "type Row = { p: Pos }"
                     expectIs "(Pos.create \"0\" |> try result)" "Error \"not positive\""
-                    expectIs "(Pos.create \"x\" |> try result)" "Error \"toInt: not an integer: \\\"x\\\"\""
+                    expectIs "(Pos.create \"x\" |> try result)" "Error \"Int.parse: not an integer: \\\"x\\\"\""
                     expectIs "(Dig.create \"x\" |> try result)" "Error \"not digits\""
                     "let r = [\"{\\\"p\\\": \\\"x\\\"}\"] |> from json Row |> try result"
-                    expectErr "r" "\"from json: line 1: p: toInt: not an integer: \\\"x\\\"\""
+                    expectErr "r" "\"from json: line 1: p: Int.parse: not an integer: \\\"x\\\"\""
                 ]
                 "raising validators"
 
@@ -9371,7 +9372,7 @@ let qualifiedTypeNameTests =
                         "let keyed = [\"{}\"] |> from json Map<string, A.LangDefaults>"
                         "let anon = [\"{\\\"c\\\": {\\\"symbol\\\": \\\"w\\\"}}\"] |> from json {| c: A.LangDefaults |}"
                         "let y = [\"symbol: a\"; \"style: b\"] |> from yaml B.LangDefaults"
-                        "print $\"{one.symbol} {many |> Seq.length} {Map.count keyed} {anon.c.symbol} {y.style}\""
+                        "print $\"{one.symbol} {many |> Seq.length} {Map.length keyed} {anon.c.symbol} {y.style}\""
                     ]
                     "cases.weir",
                     both
@@ -10202,13 +10203,13 @@ let csvTests =
                     "| other -> fail (show other)"
                     // a codec's and a validator's message quote the cell: withheld too
                     "type T = {"
-                    "    [<EpochMs>]"
+                    "    [<EpochMillis>]"
                     "    at: Instant"
                     "    mail: Email"
                     "    tok: Secret"
                     "}"
                     "match [\"at,mail,tok\"; \"hunter2,a@b,1\"] |> from csv T |> Seq.toList |> try result with"
-                    "| Error m when m == \"from csv: line 2: column 'at': [<EpochMs>] does not read this cell, <excerpt withheld: the type holds a Secret>\" -> ()"
+                    "| Error m when m == \"from csv: line 2: column 'at': [<EpochMillis>] does not read this cell, <excerpt withheld: the type holds a Secret>\" -> ()"
                     "| other -> fail (show other)"
                     "match [\"at,mail,tok\"; \"1,hunter2,x\"] |> from csv T |> Seq.toList |> try result with"
                     "| Error m when m == \"from csv: line 2: column 'mail': the cell is refused by its type, <excerpt withheld: the type holds a Secret>\" -> ()"
@@ -11269,7 +11270,7 @@ let hunt3r4SafetyTests =
                     $"Instant.parse {x}"
                     $"Uuid.parse {x}"
                     $"File.read {x} |> Seq.length"
-                    $"Env.need {x}"
+                    $"Env.get {x}"
                     $"[{x}] |> from json {{| a: int |}}"
                     $"[\"a: \" + {x}] |> from yaml {{| a: int |}}"
                     "[\"a = \" + Str.fromBase64 \"MRtbOG0Neg==\"] |> from toml {| a: int |}"
@@ -13210,7 +13211,7 @@ let receiptTests =
         "a Completed is what '| complete' returns — run a command to get one (sh -c \"exit 3\" | complete); a function over its fields takes any record with them, so a test can pass {| exitCode = 3 |}"
 
     let fileRowLiteral =
-        "a FileRow is what 'ls', 'Dir.stat' and 'File.stat' return — stat a path to get one (File.stat \"a.txt\"); a function over its fields takes any record with them, so a test can pass {| name = \"a.txt\"; path = \"a.txt\" |}"
+        "a FileRow is what 'ls', 'Dir.entries' and 'File.stat' return — stat a path to get one (File.stat \"a.txt\"); a function over its fields takes any record with them, so a test can pass {| name = \"a.txt\"; path = \"a.txt\" |}"
 
     let httpResponseLiteral =
         "an HttpResponse is what 'Http.send' returns — send a request to get one (Http.get url |> Http.send); a function over its fields takes any record with them, so a test can pass {| status = 200 |}"
@@ -13296,7 +13297,7 @@ let receiptTests =
 
             refuses
                 [
-                    "let r = { name = \"a\"; kind = Regular; target = None; bytes = 0 B; modified = Instant.now (); path = \"a\" }"
+                    "let r = { name = \"a\"; kind = Regular; target = None; size = 0 B; modified = Instant.now (); path = \"a\" }"
                     "print r.name"
                 ]
                 fileRowLiteral
@@ -13304,7 +13305,7 @@ let receiptTests =
 
             refuses
                 [
-                    "let r = FileRow { name = \"a\"; kind = Regular; target = None; bytes = 0 B; modified = Instant.now (); hidden = false; path = \"a\" }"
+                    "let r = FileRow { name = \"a\"; kind = Regular; target = None; size = 0 B; modified = Instant.now (); hidden = false; path = \"a\" }"
                     "print r.name"
                 ]
                 fileRowLiteral
@@ -13347,7 +13348,7 @@ let receiptTests =
         }
         test "a record only the runtime fills is a receipt too [D:runtime-records]" {
             let literals = [
-                "PromptStatus", "{ ok = true; exit = None; duration = 1s }"
+                "PromptStatus", "{ ok = true; exitCode = None; elapsed = 1s }"
                 "HttpStream", "{ status = 200; headers = []; id = 1 }"
                 "FileLine", "{ line = \"x\"; end = 1B }"
                 "FileChunk", "{ lines = []; next = 0B }"
@@ -13535,7 +13536,7 @@ let defaultsRecordTests =
 
             refuses
                 [
-                    "let o = { attempts = 3; delay = 1s; timeout = None }"
+                    "let o = { attempts = 3; interval = 1s; timeout = None }"
                     "print $\"{o.attempts}\""
                 ]
                 ("a Retry is built from its defaults: { Retry.defaults with attempts = 3 }" + why)
@@ -13577,8 +13578,8 @@ let defaultsRecordTests =
             cleanIn
                 "opts.weir"
                 [
-                    "type Backoff = { attempts: int; delay: Duration; timeout: Option<Duration> }"
-                    "let b = { attempts = 3; delay = 1s; timeout = None }"
+                    "type Backoff = { attempts: int; interval: Duration; timeout: Option<Duration> }"
+                    "let b = { attempts = 3; interval = 1s; timeout = None }"
                     "let f (x: Backoff) = x.attempts"
                     "print $\"{f b}\""
                 ]
@@ -13615,6 +13616,91 @@ let defaultsRecordTests =
                 ]
                 "ambiguous record literal; it matches: A, B"
                 "two declared records are still ambiguous"
+        }
+    ]
+
+// the names settled before 0.1.0 [D:surface-0-1]: each old one teaches the new
+let surfaceNameTests =
+    let says (lines: string list) (needle: string) =
+        Expect.stringContains (firstErrorIn "old.weir" lines).Message needle (String.concat " / " lines)
+
+    testList "the surface before 0.1.0" [
+        test "an old member name is an error naming the new one" {
+            for call, needle in
+                [
+                    "Str.rsplitOnce \":\" \"a:b\"", "'Str.rsplitOnce' is retired: renamed 'Str.splitOnceLast'"
+                    "Str.tryRsplitOnce \":\" \"a:b\"", "renamed 'Str.trySplitOnceLast'"
+                    "Str.toInt \"1\"", "'Str.toInt' is retired: renamed 'Int.parse'"
+                    "Str.tryToInt \"1\"", "renamed 'Int.tryParse'"
+                    "Env.need \"HOME\"", "'Env.need' is retired: renamed 'Env.get'"
+                    "Map.count (Map.ofPairs [(\"a\", 1)])", "renamed 'Map.length'"
+                    "Dir.stat \".\"", "renamed 'Dir.entries'"
+                    "Instant.epochMs (Instant.now ())", "renamed 'Instant.toEpochMillis'"
+                    "Instant.ofEpochMs 0", "renamed 'Instant.ofEpochMillis'"
+                    "Uuid.toString Uuid.nil", "removed — 'show u'"
+                    "Reply.header \"a\" \"b\" (Reply.empty 200)", "renamed 'Reply.withHeader'"
+                    "Term.title \"x\"", "renamed 'Term.setTitle'"
+                    "(ls |> Seq.head).bytes", "'bytes' is retired: renamed 'size'"
+                    "{ Retry.defaults with delay = 1s }", "'delay' is retired: renamed 'interval'"
+                    "[Copy (\"a\", \"b\")]", "the plan operation is 'CopyFile'"
+                    "[MakeDir \"a\"]", "the plan operation is 'CreateDir'"
+                ] do
+                says [ $"let _v = {call}" ] needle
+        }
+        test "an old key, type or attribute teaches too" {
+            says
+                [
+                    "let n = retry attempts=2 delay=1ms"
+                    "    1"
+                    "until x"
+                    "    x == 1"
+                    "print $\"{n}\""
+                ]
+                "'delay' is retired: renamed 'interval'"
+
+            says
+                [ "let f (a: Auth) = a"; "print \"x\"" ]
+                "unknown type 'Auth' — the type of a request's auth is 'HttpAuth'"
+
+            says
+                [ "let f (o: Op) = o"; "print \"x\"" ]
+                "unknown type 'Op' — the type of a plan's operations is 'PlanOp'"
+
+            says
+                [ "type T = { [<EpochMs>] at: Instant }"; "print \"x\"" ]
+                "unknown attribute 'EpochMs' — it is [<EpochMillis>]"
+
+            says [ "type T = { [<EpochSec>] at: Instant }"; "print \"x\"" ] "it is [<EpochSeconds>]"
+        }
+        test "the new names run" {
+            let run (src: string) = runReal src
+
+            Expect.equal (run "Int.parse \"42\" + 1") (VInt 43L) "Int.parse"
+            Expect.equal (run "Int.tryParse \"x\"") (VUnion("None", None)) "Int.tryParse"
+            Expect.equal (run "Str.splitOnceLast \":\" \"[::1]:80\" |> snd") (VStr "80") "splitOnceLast"
+            Expect.equal (run "Map.length (Map.ofPairs [(\"a\", 1)])") (VInt 1L) "Map.length"
+            Expect.equal (run "Env.tryGet \"WEIR_NO_SUCH_VARIABLE\"") (VUnion("None", None)) "Env.tryGet"
+            Expect.equal (run "Instant.toEpochMillis (Instant.ofEpochMillis 5)") (VInt 5L) "the epoch pair"
+            Expect.equal (run "0.5 |> Float.near 0.6 1.0") (VBool true) "the tolerance leads, the value pipes in"
+            Expect.equal (run "0.5 |> Float.near 0.1 1.0") (VBool false) "outside it"
+
+            let unset =
+                Expect.throwsC (fun () -> run "Env.get \"WEIR_NO_SUCH_VARIABLE\"" |> ignore) id
+
+            Expect.equal unset.Message "Env.get: WEIR_NO_SUCH_VARIABLE is not set" "Env.get raises"
+        }
+        test "Net.portOpen takes its host" {
+            Expect.equal (runReal "Net.portOpen \"127.0.0.1\" 1") (VBool false) "an address"
+            Expect.equal (runReal "Net.portOpen \"localhost\" 1") (VBool false) "localhost, both loopbacks"
+
+            Expect.equal
+                (runReal "Net.portOpen \"no-such-host.invalid\" 80")
+                (VBool false)
+                "a name that does not resolve"
+
+            let empty = Expect.throwsC (fun () -> runReal "Net.portOpen \"\" 80" |> ignore) id
+
+            Expect.stringContains empty.Message "Net.portOpen: the host is empty" "an empty host is refused"
         }
     ]
 

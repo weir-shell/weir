@@ -1,6 +1,6 @@
 let rs = [1; 2] |> Seq.pmap (fun i ->
     let exF = fun _ ->
-        retry attempts=2 delay=20ms
+        retry attempts=2 interval=20ms
             sh -c "false" | succeeds
         i
     let ex = exF 0 |> try result

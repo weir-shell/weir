@@ -297,7 +297,7 @@ with the output captured, in whole milliseconds on a monotonic clock.
 
 Only `| complete` makes a `Completed`. A record literal or `{ r with …
 }` of one is a check error naming where the value comes from. Same for
-every record only weir fills in: `FileRow` (from `ls`, `Dir.stat`,
+every record only weir fills in: `FileRow` (from `ls`, `Dir.entries`,
 `File.stat`), `HttpResponse` (from `Http.send`), `HttpStream` (from
 `Http.stream`), `Raised` (from `|> try located`), `FileChunk` and
 `FileLine` (from `File.readFrom`) and `PromptStatus` (the REPL's

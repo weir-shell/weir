@@ -163,7 +163,7 @@ let reap mark =
 let basePort = 22000 + (Self.pid % 20) * 300
 
 let portCandidates off =
-    [0..19] |> Seq.ofList |> Seq.map (fun i -> basePort + off * 20 + i) |> Seq.where (fun p -> not (Net.portOpen p))
+    [0..19] |> Seq.ofList |> Seq.map (fun i -> basePort + off * 20 + i) |> Seq.where (fun p -> not (Net.portOpen "127.0.0.1" p))
 
 let lostBind msg = (msg |> Str.contains "cannot listen") || (msg |> Str.contains "Address already in use")
 
@@ -371,7 +371,7 @@ let withPy dir args body =
         let v = body (reported |> Option.defaultValue "")
         v
 
-let portOf line = line |> Str.fields |> Seq.head |> Str.toInt
+let portOf line = line |> Str.fields |> Seq.head |> Int.parse
 
 let ptyRun dir secs args scenario =
     let py = put dir "ptydrive.py" ptyPy
@@ -411,7 +411,7 @@ let sigRun d sig whenKind whenArg tmo mark args =
         let line = outOf r |> Str.trim
         let err = linesOf $"{d}/err" |> Str.join "\n"
         match line with
-        | Regex @"rc=(\S+) ms=(\d+) left=(\d+) sig=(\w+)" (rc, ms, left, s) -> { rc = rc; ms = Str.toInt ms; left = Str.toInt left; err = err; summary = $"SIG{s}, rc={rc}, {ms}ms, {left} left" }
+        | Regex @"rc=(\S+) ms=(\d+) left=(\d+) sig=(\w+)" (rc, ms, left, s) -> { rc = rc; ms = Int.parse ms; left = Int.parse left; err = err; summary = $"SIG{s}, rc={rc}, {ms}ms, {left} left" }
         | _ -> fail $"the signal driver said '{line}' ({errOf r |> oneLine})"
 
 // a bounded loop of runs that stops at the first reproduction; `run i` gives
@@ -596,7 +596,7 @@ let viaProxy d pp url noProxyList =
 
 let withPair4 d body =
     withPy d ["pair4"] (fun line ->
-        match line |> Str.fields |> Seq.map Str.toInt with
+        match line |> Str.fields |> Seq.map Int.parse with
         | [pp; p4] -> body pp p4
         | _ -> fail $"pair4 server said '{line}'")
 
@@ -875,7 +875,7 @@ let underMs label limit (t, r) = ($"{label}: {t}ms (limit {limit}ms, exit {codeO
 // write-if-absent at depth 10 (mode w) or the same reads with nothing
 // captured (mode r, the baseline)
 let d1Script = <<<
-    let n = Self.args |> Seq.head |> Str.toInt
+    let n = Self.args |> Seq.head |> Int.parse
     let mode = Self.args |> Seq.item 1
     let mid = [1..10] |> Seq.map (fun i -> $"d{i}") |> Str.join "/"
     // the plan's writes need their directories: an op certain to fail
@@ -918,7 +918,7 @@ let h3r3d1 d =
     ]
 
 let d2Script = <<<
-    let n = Self.args |> Seq.head |> Str.toInt
+    let n = Self.args |> Seq.head |> Int.parse
     let mode = Self.args |> Seq.item 1
     let pad = Str.replicate 300 "a"
     let total = [1..n] |> Seq.map (fun i -> $"{i}{pad}") |> Seq.map (fun s -> if mode == "none" then 1 else Str.length s + (Str.sub 3 1 s |> Str.length)) |> Seq.sum
@@ -935,7 +935,7 @@ let rssOf d secs args =
     within cd d
         let line = env $@noProxy $"TMPDIR={d}" python3 -I $py $secs -- $cli.bin $@args | line
         match line with
-        | Regex @"ms=(\d+) rss=(\d+) rc=(\S+)" (ms, rss, rc) -> { ms = Str.toInt ms; rss = Str.toInt rss; rc = rc }
+        | Regex @"ms=(\d+) rss=(\d+) rc=(\S+)" (ms, rss, rc) -> { ms = Int.parse ms; rss = Int.parse rss; rc = rc }
         | _ -> fail $"the rss meter said '{line}'"
 
 let h3r3d2 d =
@@ -950,7 +950,7 @@ let h3r3d2 d =
     ]
 
 let d3Procs = <<<
-    let n = Self.args |> Seq.head |> Str.toInt
+    let n = Self.args |> Seq.head |> Int.parse
     for i in [1..n] do
         within proc p = sleep 30
             print (show (Proc.running p))

@@ -45,16 +45,16 @@ let checkerTests =
             | Ok _ -> failtest "expected a type error"
         }
         test "typo in field is rejected with exact span and a hint" {
-            let input = "ls |> where (fun f -> f.bytse > 1048576) |> take 5"
+            let input = "ls |> where (fun f -> f.siez > 1048576) |> take 5"
             let terr = checkErr input
-            let expectedStart = input.IndexOf "bytse" + 1
+            let expectedStart = input.IndexOf "siez" + 1
             Expect.equal terr.Span.Start.Col expectedStart "start col"
-            Expect.equal terr.Span.End.Col (expectedStart + 5) "end col"
-            Expect.stringContains terr.Message "FileRow has no field 'bytse'" ""
-            Expect.stringContains terr.Message "Did you mean 'bytes'?" ""
+            Expect.equal terr.Span.End.Col (expectedStart + 4) "end col"
+            Expect.stringContains terr.Message "FileRow has no field 'siez'" ""
+            Expect.stringContains terr.Message "Did you mean 'size'?" ""
         }
         test "lambda body of wrong type reports expected vs actual" {
-            let terr = checkErr "ls |> where (fun f -> f.bytes) |> take 5"
+            let terr = checkErr "ls |> where (fun f -> f.size) |> take 5"
             Expect.stringContains terr.Message "expected bool, got Size" ""
         }
         test "unbound variable gets a hint" {
@@ -98,7 +98,7 @@ let rejectedAtCheckTests =
         test "unbound variable" { checkErr "nope" |> ignore }
         test "applying a non-function" { checkErr "1 2" |> ignore }
         test "string plus int" { checkErr "\"a\" + 1" |> ignore }
-        test "field typo in a pipeline" { checkErr "ls |> where (fun f -> f.bytse > 1)" |> ignore }
+        test "field typo in a pipeline" { checkErr "ls |> where (fun f -> f.siez > 1)" |> ignore }
         test "wrong argument to a builtin" { checkErr "double \"x\"" |> ignore }
         test "piping a seq into an int function" { checkErr "ls |> double" |> ignore }
         test "let-bound bare lambda cannot infer when nothing in the statement decides it [D:plus-defer]" {
@@ -234,9 +234,9 @@ let rowTests =
             (checkOk "fun r -> r.A == 1 && r == r").Ty |> ignore
         }
         test "field usage constrains the row" {
-            match (checkOk "fun f -> f.bytes > 1MiB").Ty with
-            | TFun(TRowVar(_, [ "bytes", TSize ]), TBool) -> ()
-            | t -> failtest $"expected {{ bytes: Size; .. }} -> bool, got {formatTy t}"
+            match (checkOk "fun f -> f.size > 1MiB").Ty with
+            | TFun(TRowVar(_, [ "size", TSize ]), TBool) -> ()
+            | t -> failtest $"expected {{ size: Size; .. }} -> bool, got {formatTy t}"
         }
         test "row-typed filter discharges against FileRow" {
             expectValue "let staged = where _.hidden in ls |> staged" (VSeq [ Weir.Builtins.file "b.bin" 5242880 true ])
@@ -259,16 +259,16 @@ let rowTests =
                 Expect.equal (eval valueEnv te) (VInt 4) "0+1 and 0+1+2"
         }
         test "row discharge through a let reports the typo at the use site" {
-            let input = "let f = where (fun c -> c.bytse > 1) in ls |> f"
+            let input = "let f = where (fun c -> c.siez > 1) in ls |> f"
             let terr = checkErr input
-            Expect.stringContains terr.Message "FileRow has no field 'bytse'" ""
-            Expect.stringContains terr.Message "Did you mean 'bytes'?" ""
+            Expect.stringContains terr.Message "FileRow has no field 'siez'" ""
+            Expect.stringContains terr.Message "Did you mean 'size'?" ""
             Expect.equal terr.Span.Start.Col (input.LastIndexOf "f" + 1) "span points at the use"
         }
         test "direct pipeline typo keeps the exact field span" {
-            let input = "ls |> where (fun c -> c.bytse > 1)"
+            let input = "ls |> where (fun c -> c.siez > 1)"
             let terr = checkErr input
-            Expect.equal terr.Span.Start.Col (input.IndexOf "bytse" + 1) "span points at the typo"
+            Expect.equal terr.Span.Start.Col (input.IndexOf "siez" + 1) "span points at the typo"
         }
         test "row discharge checks the field type" {
             let terr = checkErr "let f = where (fun c -> c.name > 1) in ls |> f"
@@ -1109,7 +1109,7 @@ let seqPatternTests =
             match
                 runWith
                     [ "ls", VSeq counted ]
-                    "match ls with | [] -> 0 | [a] -> Size.toBytes a.bytes | [p; q] -> Size.toBytes p.bytes | x :: rest -> Size.toBytes x.bytes + (rest |> Seq.map (fun f -> Size.toBytes f.bytes) |> Seq.sum)"
+                    "match ls with | [] -> 0 | [a] -> Size.toBytes a.size | [p; q] -> Size.toBytes p.size | x :: rest -> Size.toBytes x.size + (rest |> Seq.map (fun f -> Size.toBytes f.size) |> Seq.sum)"
             with
             | VInt n ->
                 Expect.equal n 15L "1 + 2+3+4+5"
@@ -1159,7 +1159,7 @@ let effectPartitionTests =
                     "File.size"
                     "Dir.list"
                     "Path.glob"
-                    "Env.get"
+                    "Env.tryGet"
                     "Args.load"
                     "Instant.now"
                     "Self.stdin"
@@ -1308,7 +1308,7 @@ let effectPartitionTests =
                 "File.write"
                 "Dir.create"
                 "Dir.list"
-                "Env.get"
+                "Env.tryGet"
                 "Args.load"
                 "Proc.stop"
                 "Net.portOpen"
@@ -1359,7 +1359,7 @@ let reserveBuiltinTests =
             // the alias distinction is the ruling's edge: Seq.max is
             // the way back, so `max` stays bindable
             expectValue "let max = 3 in max + Seq.max [1; 2]" (VInt 5L)
-            // the escape-bearer, not an alias [D:dir-stat]: Dir.stat
+            // the escape-bearer, not an alias [D:dir-stat]: Dir.entries
             // "." is ls's way back, so ls binds
             expectValue "let ls = 3 in ls" (VInt 3L)
         }
@@ -1398,10 +1398,10 @@ let boolBranchTests =
             Expect.stringContains (formatError terr) "add an else" "names the fix"
         }
         test "row constraints merge across branches" {
-            let te = checkOk "fun f -> if f.hidden then f.bytes else 0B"
+            let te = checkOk "fun f -> if f.hidden then f.size else 0B"
 
             Expect.equal
-                (Weir.Check.typecheck env (parse "ls |> Seq.map (fun f -> if f.hidden then f.bytes else 0B)")
+                (Weir.Check.typecheck env (parse "ls |> Seq.map (fun f -> if f.hidden then f.size else 0B)")
                  |> Result.isOk)
                 true
                 "discharges against FileRow"
@@ -1412,14 +1412,14 @@ let boolBranchTests =
         }
         test "branch-merged row constraints conflict at discharge, not before" {
             // pre-discharge: both fields legally share one row variable
-            let te = checkOk "fun f -> if f.hidden then f.name else f.bytes"
+            let te = checkOk "fun f -> if f.hidden then f.name else f.size"
 
             match te.Ty with
             | TFun(TRowVar _, TVar _) -> ()
             | t -> failtest $"expected a row-constrained function, got {formatTy t}"
 
             // discharge against FileRow exposes the Name/bytes conflict
-            let terr = checkErr "ls |> Seq.map (fun f -> if f.hidden then f.name else f.bytes)"
+            let terr = checkErr "ls |> Seq.map (fun f -> if f.hidden then f.name else f.size)"
 
             Expect.stringContains (formatError terr) "expected" "conflict surfaces at discharge"
         }
@@ -1643,7 +1643,7 @@ let typeClassTests =
         }
         test "rows x Eq: field-type constraint rides and solves at a good record" {
             let e =
-                parse "let eqn = fun a -> fun b -> a.bytes == b.bytes in eqn (ls |> Seq.head) (ls |> Seq.head)"
+                parse "let eqn = fun a -> fun b -> a.size == b.size in eqn (ls |> Seq.head) (ls |> Seq.head)"
 
             match Weir.Check.typecheck env e with
             | Ok te -> Expect.equal (formatTy te.Ty) "bool" ""
@@ -2205,7 +2205,7 @@ let adversarialTests =
         }
         test "1.4 row is closed after nominal discharge" {
             Expect.stringContains
-                (checkErr "ls |> where (fun f -> f.bytes > 1B) |> where (fun f -> f.Nonexistent == 1)").Message
+                (checkErr "ls |> where (fun f -> f.size > 1B) |> where (fun f -> f.Nonexistent == 1)").Message
                 "FileRow has no field 'Nonexistent'"
                 ""
         }
@@ -2826,7 +2826,7 @@ let loopStateTests =
                 "poll timeout=5s interval=1ms from acc = (1, 0)\n    match acc with | (a, b) -> (a * 2, b + 1)\nuntil s\n    match s with | (_, k) -> k == 4"
                 (VTuple [ VInt 16L; VInt 4L ])
 
-            expectValue "retry attempts=9 delay=0ms from n = 1\n    n * 3\nuntil v\n    v > 20" (VInt 27L)
+            expectValue "retry attempts=9 interval=0ms from n = 1\n    n * 3\nuntil v\n    v > 20" (VInt 27L)
         }
         test "a bool state is state: it ends nothing by itself" {
             expectValue "repeat interval=1ms from flag = false\n    not flag\nuntil f\n    f" (VBool true)
@@ -2848,7 +2848,7 @@ let loopStateTests =
                 (msgs [ "repeat interval=1s from n = 0"; "    print $\"tick {n}\""; "    n + 1" ])
                 "unit, so it stands as a statement"
 
-            for head in [ "retry attempts=3 delay=1ms"; "poll timeout=1s interval=10ms" ] do
+            for head in [ "retry attempts=3 interval=1ms"; "poll timeout=1s interval=10ms" ] do
                 says
                     [ $"let x = {head} from n = 0"; "    n + 1"; "print $\"{x}\"" ]
                     "carries state says when the state is its answer"
@@ -2876,7 +2876,12 @@ let repeatTests =
 
     testList "repeat [D:repeat]" [
         test "a let-headed loop's body lines sequence exactly as under a bare head [D:let-loop-body-sequences]" {
-            for head in [ "retry attempts=1 delay=0ms"; "poll interval=10ms"; "repeat interval=10ms" ] do
+            for head in
+                [
+                    "retry attempts=1 interval=0ms"
+                    "poll interval=10ms"
+                    "repeat interval=10ms"
+                ] do
                 match
                     Weir.Assemble.assemble [
                         1, $"let n = {head}"
@@ -2895,7 +2900,7 @@ let repeatTests =
 
             let ds =
                 diagsIn "u1.weir" [
-                    "let n = retry attempts=1 delay=0ms"
+                    "let n = retry attempts=1 interval=0ms"
                     "    echo first"
                     "    echo second"
                     "until r"
@@ -2907,7 +2912,7 @@ let repeatTests =
 
             Expect.isEmpty
                 (stopCheck [
-                    "let k = retry attempts=1 delay=0ms"
+                    "let k = retry attempts=1 interval=0ms"
                     "    print \"a\""
                     "    5"
                     "until r"
@@ -3130,12 +3135,12 @@ let uuidTests =
         }
         test "v5 reproduces RFC 9562 A.4; the namespaces are Table 3's" {
             Expect.equal
-                (run "Uuid.v5 Uuid.ns.dns \"www.example.com\" |> Uuid.toString")
+                (run "Uuid.v5 Uuid.ns.dns \"www.example.com\" |> show")
                 (VStr "2ed6657d-e927-568b-95e1-2665a8aea6a2")
                 "A.4: DNS namespace + www.example.com"
 
             Expect.equal
-                (run "[Uuid.ns.dns; Uuid.ns.url; Uuid.ns.oid; Uuid.ns.x500] |> Seq.map Uuid.toString |> Seq.toList")
+                (run "[Uuid.ns.dns; Uuid.ns.url; Uuid.ns.oid; Uuid.ns.x500] |> Seq.map show |> Seq.toList")
                 (VSeq [
                     VStr "6ba7b810-9dad-11d1-80b4-00c04fd430c8"
                     VStr "6ba7b811-9dad-11d1-80b4-00c04fd430c8"
@@ -3165,7 +3170,7 @@ let uuidTests =
                 Expect.equal (run $"Uuid.parse \"{text}\" |> Uuid.version") (VInt(int64 ver)) $"{text}"
 
                 Expect.equal
-                    (run $"Uuid.parse \"{text}\" |> Uuid.toString")
+                    (run $"Uuid.parse \"{text}\" |> show")
                     (VStr(text.ToLowerInvariant()))
                     "toString is the lowercase canonical form"
 
@@ -3180,7 +3185,7 @@ let uuidTests =
                     "urn:uuid:" + canon // Figure 4
                     "URN:UUID:" + canon.ToUpperInvariant()
                 ] do
-                Expect.equal (run $"Uuid.parse \"{form}\" |> Uuid.toString") (VStr canon) $"'{form}' reads"
+                Expect.equal (run $"Uuid.parse \"{form}\" |> show") (VStr canon) $"'{form}' reads"
         }
         test "invalid text: tryParse returns None and parse raises a teaching — never an exception escaping tryParse" {
             let bad = [
@@ -3244,7 +3249,7 @@ let uuidTests =
                 "sub-ms truncates"
 
             Expect.equal
-                (run "Uuid.v7At (Instant.ofEpochMs 0) |> Uuid.instant")
+                (run "Uuid.v7At (Instant.ofEpochMillis 0) |> Uuid.instant")
                 (VUnion("Some", Some(VInstant 0L)))
                 "the epoch itself encodes"
 
@@ -3376,7 +3381,7 @@ let uuidTests =
             Expect.equal
                 (runIn
                     te
-                    "[\"{\\\"id\\\":\\\"URN:UUID:F81D4FAE-7DEC-11D0-A765-00A0C91E6BF6\\\",\\\"parent\\\":null,\\\"tags\\\":[],\\\"note\\\":\\\"\\\"}\"] |> from jsonl JUuidRow |> Seq.map (fun r -> Uuid.toString r.id) |> Seq.toList")
+                    "[\"{\\\"id\\\":\\\"URN:UUID:F81D4FAE-7DEC-11D0-A765-00A0C91E6BF6\\\",\\\"parent\\\":null,\\\"tags\\\":[],\\\"note\\\":\\\"\\\"}\"] |> from jsonl JUuidRow |> Seq.map (fun r -> show r.id) |> Seq.toList")
                 (VSeq [ VStr "f81d4fae-7dec-11d0-a765-00a0c91e6bf6" ])
                 "the reader accepts every parse form"
 
@@ -3401,23 +3406,18 @@ let uuidTests =
                 [
                     "Uuid.v4 ()", "'Uuid.v4' draws randomness"
                     "Uuid.v7 ()", "'Uuid.v7' reads the clock and draws randomness"
-                    "Uuid.v7At (Instant.ofEpochMs 0)", "'Uuid.v7At' draws randomness"
+                    "Uuid.v7At (Instant.ofEpochMillis 0)", "'Uuid.v7At' draws randomness"
                 ] do
-                match errsOf [ "let x ="; "    pure"; $"        {call}"; "print (Uuid.toString x)" ] with
+                match errsOf [ "let x ="; "    pure"; $"        {call}"; "print (show x)" ] with
                 | e :: _ -> Expect.stringContains e.Message phrase $"pure refuses {call}"
                 | [] -> failtest $"pure must refuse {call}"
 
             Expect.isEmpty
-                (errsOf [
-                    "let x ="
-                    "    pure"
-                    "        Uuid.v5 Uuid.ns.dns \"a\""
-                    "print (Uuid.toString x)"
-                ])
+                (errsOf [ "let x ="; "    pure"; "        Uuid.v5 Uuid.ns.dns \"a\""; "print (show x)" ])
                 "pure admits v5"
 
             Expect.isEmpty
-                (errsOf [ "let x ="; "    readonly"; "        Uuid.v7 ()"; "print (Uuid.toString x)" ])
+                (errsOf [ "let x ="; "    readonly"; "        Uuid.v7 ()"; "print (show x)" ])
                 "readonly admits the ambient generators"
         }
         test "plan mode: a generator runs inside a plan and is not captured as an op" {
@@ -3425,13 +3425,7 @@ let uuidTests =
             let path =
                 (System.IO.Path.GetTempPath() + "weir-uuid-plan-never").Replace('\\', '/')
 
-            match
-                run (
-                    "plan"
-                    + Weir.Parser.sibSepStr
-                    + $"File.write \"{path}\" [Uuid.toString (Uuid.v7 ())]"
-                )
-            with
+            match run ("plan" + Weir.Parser.sibSepStr + $"File.write \"{path}\" [show (Uuid.v7 ())]") with
             | VRecord("Plan", [ "ops", VSeq ops ]) ->
                 match List.ofSeq ops with
                 | [ VUnion("WriteFile", Some(VTuple [ _; VSeq content ])) ] ->
@@ -3462,7 +3456,7 @@ let uuidTests =
             Expect.equal (run "$\"id={Uuid.nil}\"") (VStr "id=00000000-0000-0000-0000-000000000000") "interpolation"
 
             Expect.equal
-                (run "[Uuid.max; Uuid.nil] |> Seq.sortBy (fun u -> u) |> Seq.map Uuid.toString |> Seq.toList")
+                (run "[Uuid.max; Uuid.nil] |> Seq.sortBy (fun u -> u) |> Seq.map show |> Seq.toList")
                 (VSeq [
                     VStr "00000000-0000-0000-0000-000000000000"
                     VStr "ffffffff-ffff-ffff-ffff-ffffffffffff"
@@ -3681,11 +3675,11 @@ let operatorValueTests =
                 [
                     "File.read", Some Weir.Effects.Ambient
                     "File.write", Some Weir.Effects.Mutation
-                    "Env.get", Some Weir.Effects.Ambient
+                    "Env.tryGet", Some Weir.Effects.Ambient
                     "Proc.stop", Some Weir.Effects.Mutation
                     "Net.portOpen", Some Weir.Effects.Ambient
                     "Term.width", Some Weir.Effects.Ambient
-                    "Term.title", Some Weir.Effects.Mutation
+                    "Term.setTitle", Some Weir.Effects.Mutation
                     "Log.info", Some Weir.Effects.Mutation
                     "Debug.peek", Some Weir.Effects.Mutation
                     "Http.query", Some Weir.Effects.Ambient
@@ -3904,7 +3898,7 @@ let orFailTests =
         }
         test "the form types as the payload of a Result or an Option" {
             Expect.equal (formatTy (checkOk "Some 3 |> orFail").Ty) "int" "Option"
-            Expect.equal (formatTy (checkOk "Str.tryToInt \"3\" |> orFail \"m\"").Ty) "int" "Option, with a message"
+            Expect.equal (formatTy (checkOk "Int.tryParse \"3\" |> orFail \"m\"").Ty) "int" "Option, with a message"
             Expect.equal (formatTy (checkOk "3 |> try result |> orFail").Ty) "int" "Result"
             Expect.equal (formatTy (checkOk "Ok \"a\" |> orFail").Ty) "string" "an open error type becomes string"
         }
@@ -3984,9 +3978,9 @@ let orFailTests =
             let err = "(if 1 == 1 then Error \"bad\" else Ok 1)"
             Expect.equal (raisesWith $"{err} |> orFail") "bad" "Error, no message"
             Expect.equal (raisesWith $"{err} |> orFail \"small\"") "small: bad" "Error, a message"
-            Expect.equal (raisesWith "Str.tryToInt \"x\" |> orFail") "orFail: no value (None)" "None, no message"
-            Expect.equal (raisesWith "Str.tryToInt \"x\" |> orFail \"no port\"") "no port" "None, a message"
-            Expect.equal (raisesWith "Str.tryToInt \"x\" |> orFail $\"no {1 + 1}\"") "no 2" "a computed message"
+            Expect.equal (raisesWith "Int.tryParse \"x\" |> orFail") "orFail: no value (None)" "None, no message"
+            Expect.equal (raisesWith "Int.tryParse \"x\" |> orFail \"no port\"") "no port" "None, a message"
+            Expect.equal (raisesWith "Int.tryParse \"x\" |> orFail $\"no {1 + 1}\"") "no 2" "a computed message"
         }
         test "an Error's text is data: controls render visibly [D:error-data-escape]" {
             Expect.equal
@@ -3995,7 +3989,7 @@ let orFailTests =
                 "LF escaped"
         }
         test "the raise points at the orFail site" {
-            let src = "Some 1 |> Option.bind (fun _ -> Str.tryToInt \"x\") |> orFail \"gone\""
+            let src = "Some 1 |> Option.bind (fun _ -> Int.tryParse \"x\") |> orFail \"gone\""
             Expect.equal (raisesWith src) "gone" "raises"
             Expect.isTrue RunPos.Exact "an exact column"
 
@@ -4004,10 +3998,10 @@ let orFailTests =
             | other -> failtest $"expected the site node, got {other}"
         }
         test "|> try catches it like any raise" {
-            Expect.equal (run "(Str.tryToInt \"x\" |> orFail \"m\") |> try") (VUnion("None", None)) "try"
+            Expect.equal (run "(Int.tryParse \"x\" |> orFail \"m\") |> try") (VUnion("None", None)) "try"
 
             Expect.equal
-                (run "Str.tryToInt \"x\" |> orFail \"m\" |> try result")
+                (run "Int.tryParse \"x\" |> orFail \"m\" |> try result")
                 (VUnion("Error", Some(VStr "m")))
                 "try result, left-grouped"
 
@@ -4017,7 +4011,7 @@ let orFailTests =
                 "the round trip"
         }
         test "composition: the unwrapped value pipes on" {
-            Expect.equal (run "Str.tryToInt \"41\" |> orFail |> (fun n -> n + 1)") (VInt 42L) "pipes on"
+            Expect.equal (run "Int.tryParse \"41\" |> orFail |> (fun n -> n + 1)") (VInt 42L) "pipes on"
 
             Expect.equal
                 (run "[Some 1; Some 2] |> Seq.map (fun o -> o |> orFail) |> Seq.sum")
@@ -4030,7 +4024,7 @@ let orFailTests =
             errorsCleanIn
                 "pure.weir"
                 [
-                    "let pure port s = Str.tryToInt s |> orFail \"not a port\""
+                    "let pure port s = Int.tryParse s |> orFail \"not a port\""
                     "print (show (port \"80\"))"
                 ]
                 "pure"
@@ -4650,7 +4644,7 @@ let argsHelpTests =
                 (warns [
                     cli
                     "let h = Path.stateHome ()"
-                    "let e = Env.get \"HOME\""
+                    "let e = Env.tryGet \"HOME\""
                     "print h"
                     "printerr \"starting\""
                     "let setup () = Dir.create \"x\""

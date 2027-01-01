@@ -107,7 +107,7 @@ let stopped hb =
         let s2 = File.size hb |> Size.toBytes
         s1 == s2
 
-let freePort start = [start..(start + 60)] |> Seq.find (fun p -> not (Net.portOpen p))
+let freePort start = [start..(start + 60)] |> Seq.find (fun p -> not (Net.portOpen "127.0.0.1" p))
 
 let pyWorks exe =
     match $(^$exe -c "print('py-ok')") |> try with
@@ -127,7 +127,7 @@ let factsFixture = <<<
     print $"state={Path.stateHome ()}"
 
 let envFixture = <<<
-    Self.args |> Seq.iter (fun n -> print $"{n}={Env.get n |> Option.defaultValue "<unset>"}")
+    Self.args |> Seq.iter (fun n -> print $"{n}={Env.tryGet n |> Option.defaultValue "<unset>"}")
 
 let envVarsFixture = <<<
     let want = Self.args |> Seq.head
@@ -173,7 +173,7 @@ let lockFixture = <<<
     let a = Self.args |> Seq.toList
     let lf = a[0]
     let ready = a[1]
-    let secs = Str.toInt a[2]
+    let secs = Int.parse a[2]
     within lock lf
         ["held"] |> File.write ready
         Duration.sleep (Duration.s secs)
@@ -186,7 +186,7 @@ let appendFixture = <<<
 
 let serveHoldFixture = <<<
     let a = Self.args |> Seq.toList
-    let port = Str.toInt a[0]
+    let port = Int.parse a[0]
     let md = a[1]
     let h = fun req -> HttpServerResponse { status = 200; headers = []; body = Text "holder" }
     within serve srv = { port = Some port; maxConcurrent = 1; handler = h }
@@ -506,7 +506,7 @@ let conRun d mode argLine ready keys noColor =
 let conExit lines =
     lines
     |> Seq.tryPick (function
-        | Regex @"^EXIT (-?\d+)$" c -> Some (Str.toInt c)
+        | Regex @"^EXIT (-?\d+)$" c -> Some (Int.parse c)
         | _ -> None)
 
 // ============================================================================
@@ -594,7 +594,7 @@ let x8 d =
     let unsetHome = factOf "home" u
     let unsetOk =
         if isWin then
-            let prof = Env.get "USERPROFILE" |> Option.defaultValue "<unset>"
+            let prof = Env.tryGet "USERPROFILE" |> Option.defaultValue "<unset>"
             check (samePath unsetHome prof) $"Path.home with HOME unset = {unsetHome}, want the profile {prof} (exit {u.exitCode} {textOf u |> oneLine |> clip 160})"
         else
             check (Str.startsWith "/" unsetHome && unsetHome <> fake) $"Path.home with HOME unset = {unsetHome}, want the passwd home (exit {u.exitCode} {textOf u |> oneLine |> clip 160})"
@@ -610,8 +610,8 @@ let x9 d =
     let gotC = factOf "config" r
     let gotS = factOf "state" r
     if isWin then
-        let ad = Env.get "APPDATA" |> Option.defaultValue "<unset>"
-        let lad = Env.get "LOCALAPPDATA" |> Option.defaultValue "<unset>"
+        let ad = Env.tryGet "APPDATA" |> Option.defaultValue "<unset>"
+        let lad = Env.tryGet "LOCALAPPDATA" |> Option.defaultValue "<unset>"
         allOf [ check (samePath gotC ad) $"configHome = {gotC}, want %APPDATA% {ad}"; check (samePath gotS lad) $"stateHome = {gotS}, want %LOCALAPPDATA% {lad}" ]
     else
         let fake = Path.combine d "h"
@@ -653,16 +653,16 @@ let x11 d =
         ]
     withNote $"case-only move {if mv == None then "refused" else "renamed"} -> {names}" res
 
-// X12 — listings are ORDINAL on every OS (uppercase first, never the locale): Dir.list, Dir.stat, Path.glob agree (SKILL Commands: ls rows sorted)
+// X12 — listings are ORDINAL on every OS (uppercase first, never the locale): Dir.list, Dir.entries, Path.glob agree (SKILL Commands: ls rows sorted)
 let x12 d =
     ["Zeta.txt"; "alpha.txt"; "Beta.txt"] |> Seq.iter (fun n -> ["x"] |> File.write (Path.combine d n))
     let want = ["Beta.txt"; "Zeta.txt"; "alpha.txt"]
     let viaList = Dir.list d |> Seq.map Path.fileName
-    let viaStat = Dir.stat d |> Seq.map (fun r -> r.name)
+    let viaStat = Dir.entries d |> Seq.map (fun r -> r.name)
     let viaGlob = Path.glob $"{d}/*.txt" |> Seq.map Path.fileName |> Seq.toList
     allOf [
         check (Seq.equal viaList want) $"Dir.list order {show viaList}"
-        check (Seq.equal viaStat want) $"Dir.stat order {show viaStat}"
+        check (Seq.equal viaStat want) $"Dir.entries order {show viaStat}"
         check (Seq.equal viaGlob want) $"Path.glob order {show viaGlob}"
     ]
 
@@ -883,7 +883,7 @@ let x22 d =
     Dir.create td
     let _b = tool td "h3bat.bat" ["@echo off"; "echo bat-ok"; "exit /b 7"]
     let _c = tool td "h3cmd.cmd" ["@echo off"; "echo cmd-ok"]
-    let np = td + pathSep + (Env.get "PATH" |> Option.defaultValue "")
+    let np = td + pathSep + (Env.tryGet "PATH" |> Option.defaultValue "")
     if isWin then
         let fx = fixture d "bat.weir" [
             "let b = h3bat | complete"
@@ -912,7 +912,7 @@ let x22 d =
 let x23 d =
     let td = Path.combine d "bin"
     Dir.create td
-    let np = td + pathSep + (Env.get "PATH" |> Option.defaultValue "")
+    let np = td + pathSep + (Env.tryGet "PATH" |> Option.defaultValue "")
     if isWin then
         let _b = tool td "h3dup.bat" ["@echo off"; "echo from-bat"]
         let _c = tool td "h3dup.cmd" ["@echo off"; "echo from-cmd"]
@@ -942,7 +942,7 @@ let x24 d =
         if not isWin then chmod 755 $dst
         let afx = fixture d "args.weir" argsFixture
         let fx = fixture d "w.weir" ["let p = Self.args |> Seq.head"; "h3w $p hello \"two words\""]
-        let np = td + pathSep + (Env.get "PATH" |> Option.defaultValue "")
+        let np = td + pathSep + (Env.tryGet "PATH" |> Option.defaultValue "")
         let r = PATH=$np ^$bin $fx $afx | complete
         check (Seq.equal r.stdout ["{\"v\":\"hello\"}"; "{\"v\":\"two words\"}"]) $"h3w: {textOf r |> oneLine |> clip 300}"
 
@@ -1080,20 +1080,20 @@ let x31 d =
     let r = WeirH3Mixed=v ^$bin $fx WEIRH3MIXED WeirH3Mixed weirh3mixed | complete
     let want = if isWin then ["v"; "v"; "v"] else ["<unset>"; "v"; "<unset>"]
     let got = ["WEIRH3MIXED"; "WeirH3Mixed"; "weirh3mixed"] |> Seq.map (fun n -> factOf n r)
-    check (Seq.equal got want) $"Env.get WEIRH3MIXED/WeirH3Mixed/weirh3mixed = {show got}, want {show want}"
+    check (Seq.equal got want) $"Env.tryGet WEIRH3MIXED/WeirH3Mixed/weirh3mixed = {show got}, want {show want}"
 
-// X32 — a `within env` overlay reads by the platform's rule too: Env.get in-process and the child both resolve a differently-cased name on Windows only [D:env-overlay-read] [D:windows-v1]
+// X32 — a `within env` overlay reads by the platform's rule too: Env.tryGet in-process and the child both resolve a differently-cased name on Windows only [D:env-overlay-read] [D:windows-v1]
 let x32 d =
     let fx = fixture d "env.weir" envFixture
     let (inProc, child) =
         within env WeirH3Ov=v
             let r = ^$bin $fx WEIRH3OV | complete
-            (Env.get "WEIRH3OV", factOf "WEIRH3OV" r)
+            (Env.tryGet "WEIRH3OV", factOf "WEIRH3OV" r)
     let wantIn = if isWin then Some "v" else None
     let wantChild = if isWin then "v" else "<unset>"
     allOf [
-        check (inProc == wantIn) $"in-process Env.get WEIRH3OV = {show inProc}, want {show wantIn}"
-        check (child == wantChild) $"child Env.get WEIRH3OV = {child}, want {wantChild}"
+        check (inProc == wantIn) $"in-process Env.tryGet WEIRH3OV = {show inProc}, want {show wantIn}"
+        check (child == wantChild) $"child Env.tryGet WEIRH3OV = {child}, want {wantChild}"
     ]
 
 // X33 — `within env` with BOTH cases of a name: POSIX keeps two variables; Windows has one, the later word wins, in-process and in the child alike [D:windows-v1] [D:env-prefix] [D:env-overlay-read]
@@ -1107,19 +1107,19 @@ let x33 d =
                 |> Seq.where (fun e -> Str.toLower e.name == "weirh3both")
                 |> Seq.map (fun e -> $"{e.name}={e.value}")
                 |> Seq.toList
-            (mine, r.stdout, Env.get "weirh3both")
+            (mine, r.stdout, Env.tryGet "weirh3both")
     if isWin then
         allOf [
             check ((child |> Seq.length) == 1 && (child |> Seq.forall (Str.endsWith "=upper"))) $"child sees {show child}"
             check ((inProc |> Seq.length) == 1 && (inProc |> Seq.forall (Str.endsWith "=upper"))) $"Env.vars in-process sees {show inProc}"
-            check (getLower == Some "upper") $"Env.get weirh3both = {show getLower}"
+            check (getLower == Some "upper") $"Env.tryGet weirh3both = {show getLower}"
         ]
     else
         let want = ["WEIRH3BOTH=upper"; "WeirH3Both=lower"]
         allOf [
             check (Seq.equal child want) $"child sees {show child}"
             check (Seq.equal inProc want) $"Env.vars in-process sees {show inProc}"
-            check (getLower == None) $"Env.get weirh3both = {show getLower}"
+            check (getLower == None) $"Env.tryGet weirh3both = {show getLower}"
         ]
 
 // X34 — Env.vars is sorted ordinally and carries the overlay (SKILL Commands: Env.vars sorts) [D:env-overlay-read]; the note counts case-duplicate names (Windows triage data, not a claim)
@@ -1149,7 +1149,7 @@ let x36 d =
     let td = Path.combine d "pbin"
     Dir.create td
     let fx = fixture d "env.weir" envFixture
-    let np = td + pathSep + (Env.get "PATH" |> Option.defaultValue "")
+    let np = td + pathSep + (Env.tryGet "PATH" |> Option.defaultValue "")
     let r =
         within env PATH=$np
             let rr = ^$bin $fx PATH Path | complete
@@ -1225,7 +1225,7 @@ let x40 d =
         (false, $"instrument: link creation failed: {textOf r1 |> oneLine |> clip 150} / {textOf r2 |> oneLine |> clip 150}")
     else
         let fl = File.stat (Path.combine d "link.txt")
-        let dl = Dir.stat d |> Seq.find (fun r -> r.name == "sublink")
+        let dl = Dir.entries d |> Seq.find (fun r -> r.name == "sublink")
         let through = File.read (Path.combine d "link.txt")
         let viaSub = File.read (Path.combine d "sublink/inner.txt")
         let globbed = Path.glob $"{fwd d}/**/inner.txt" |> Seq.map (fun p -> fwd p |> Str.replace (fwd d) "") |> Seq.toList
@@ -1432,7 +1432,7 @@ let serveAt port mb h body =
 // the bind is the claim [D:harness-ports]: a candidate another process took between the check and the bind moves on to the next one; any other failure is the probe's
 let serveOn start mb h body =
     let attempt p =
-        if Net.portOpen p then
+        if Net.portOpen "127.0.0.1" p then
             None
         else
             match serveAt p mb h body |> try result with

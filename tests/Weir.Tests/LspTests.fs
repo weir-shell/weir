@@ -383,7 +383,7 @@ let derivedOrdTests =
             expectValue "let before a b = Some a < Some b in before 1 2" (VBool true)
 
             expectValue
-                "let before a b = Some a < Some b in before (Instant.ofEpochMs 0) (Instant.ofEpochMs 1)"
+                "let before a b = Some a < Some b in before (Instant.ofEpochMillis 0) (Instant.ofEpochMillis 1)"
                 (VBool true)
 
             Expect.equal (checkErr "\"a\" < 1").Message "expected string, got int" "a mismatch"
@@ -1249,7 +1249,7 @@ let hoverResidueTests =
             | None -> failtest "Box must answer"
         }
         test "retry and poll hover their meaning + KEYS derived from the prelude options records" {
-            let retryLines = [ "let out = retry attempts=2 delay=0ms (1 == 1)"; "print (show out)" ]
+            let retryLines = [ "let out = retry attempts=2 interval=0ms (1 == 1)"; "print (show out)" ]
 
             match Weir.Lsp.hoverType retryLines 1 12 with
             | Some hv ->
@@ -1285,7 +1285,7 @@ let hoverResidueTests =
         }
         test "until hovers the predicate segment's meaning" {
             let lines = [
-                "let out = retry attempts=2 delay=0ms"
+                "let out = retry attempts=2 interval=0ms"
                 "    let r = 1 + 1"
                 "    r"
                 "until r"
@@ -3031,7 +3031,7 @@ let semanticTokenTests =
 
             let until = [
                 "let r = 1"
-                "let out = retry attempts=3 delay=1s"
+                "let out = retry attempts=3 interval=1s"
                 "    echo hi | complete"
                 "until r"
                 "    r.exitCode == 0"
@@ -4257,7 +4257,7 @@ let blockRecoveryTests =
             match
                 only [
                     "type E = E of string"
-                    "    validate s = if Env.get s == None then fail \"unset\""
+                    "    validate s = if Env.tryGet s == None then fail \"unset\""
                     "print $\"{E.create \"HOME\"}\""
                 ]
             with

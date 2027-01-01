@@ -15,7 +15,7 @@ block matches `weir --help` exactly):
 ```text
 usage: weir                                    the REPL
        weir <script> [args...]                 run a script
-       weir --trace <script> [args...]         run it, each command shown on stderr
+       weir --xtrace <script> [args...]        run it, each command shown on stderr
        weir -e <program>                       evaluate a program; the result is its last expression
        weir -r <program>                       the same, the result as print writes it: a string or a number bare, a seq of strings one per line
 
@@ -54,12 +54,12 @@ usage: weir                                    the REPL
 - `weir script.weir args...` — run a script. A `#!/usr/bin/env weir`
   shebang works too. The script gets its arguments as `Self.args`, or
   parsed into a type you declare with `Args.load`.
-- `weir --trace script.weir args...` — run a script and show each
+- `weir --xtrace script.weir args...` — run a script and show each
   command on stderr just before it starts, with the file and line it
   was written on: `+ deploy.weir:12: rsync -av 'my file' backup:/srv`.
   Every word is one argument; a word holding a space, or nothing, is
   quoted so that shows. A `Secret` spliced into a command shows as
-  `***`. `WEIR_TRACE=1` does the same for a script run through its
+  `***`. `WEIR_XTRACE=1` does the same for a script run through its
   shebang.
 - `weir -e '<program>'` — run a program and print the value of its
   last statement with its type (`3 : int`), as the REPL echoes it with
@@ -140,7 +140,7 @@ clean. `weir test` writes its report to stdout.
 **`weir check --can script.weir`** lists what the script can run,
 read, write and connect to, with a `file:line` for each item. That's
 what the script *could* do, not what it will do, so a branch that
-never runs still counts. `--strict` exits 2 if the script contains
+never runs still counts. `--strict` exits 1 if the script contains
 anything weir can't look inside (`sh -c` and other interpreters), so
 CI can reject scripts that can't be analysed.
 
@@ -166,9 +166,9 @@ CI can reject scripts that can't be analysed.
     name, an applied plan. `sh -c "…"` is two entries, a `runs` and an
     `opaque`; count sites by `opaque`, not by `kind`.
 
-The exit code is 0, 1 when the script does not check, and 2 for
-`--strict` with an opaque site or for a usage error (which prints
-nothing on stdout).
+The exit code is 0, 1 when the script does not check or `--strict`
+finds an opaque site, and 2 for a usage error (which prints nothing on
+stdout).
 
 **`weir fmt script.weir`** formats the script in place, and several
 scripts when given several. It names each file it changed and says
@@ -1223,7 +1223,7 @@ file.
 | `finderFlags` | `["--height", "40%", "--reverse"]` | extra arguments for fzf: the `Ctrl+R` search, `#find` and Tab |
 | `tabFinder` | `false` | `true` makes Tab over several candidates open fzf, when it is installed, in place of the plain listing. `WEIR_TAB_FINDER=0` in the environment turns it off for one run |
 | `echoElems` | `100` | how many elements of a lazy seq the REPL prints ([the REPL](repl.md)) |
-| `types` | `"off"` | `"on"` shows types in the REPL echo (`2 : int`); `#types` overrides it for the session ([the REPL](repl.md#what-the-echo-shows)) |
+| `types` | `false` | `true` shows types in the REPL echo (`2 : int`); `#types` overrides it for the session ([the REPL](repl.md#what-the-echo-shows)) |
 
 An unknown key gets a warning suggesting the closest valid key, so
 a typo doesn't silently do nothing. If the file is missing or can't be

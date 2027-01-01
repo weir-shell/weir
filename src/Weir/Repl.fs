@@ -715,11 +715,11 @@ let private loadConfig () : ReplConfig =
                 Types =
                     match root.TryGetProperty "types" with
                     | false, _ -> defaultConfig.Types
-                    | true, v when v.ValueKind = System.Text.Json.JsonValueKind.String && v.GetString() = "on" -> true
-                    | true, v when v.ValueKind = System.Text.Json.JsonValueKind.String && v.GetString() = "off" -> false
+                    | true, v when v.ValueKind = System.Text.Json.JsonValueKind.True -> true
+                    | true, v when v.ValueKind = System.Text.Json.JsonValueKind.False -> false
                     | true, v ->
                         Console.Error.WriteLine
-                            $"weir: config: types takes \"on\" or \"off\"; got {v.GetRawText()} (using \"off\")"
+                            $"weir: config: types takes true or false; got {v.GetRawText()} (using false)"
 
                         defaultConfig.Types
             }
@@ -5957,7 +5957,7 @@ let private prepareSessionField
         | "env", Eval.VSeq pairs ->
             // the session's base reality, not an overlay: set the
             // process env once, before the first prompt — exactly what
-            // exec'ing weir with this environment would mean. Env.get,
+            // exec'ing weir with this environment would mean. Env.tryGet,
             // Env.vars, and every spawn see it with no new machinery;
             // within env and the sigils layer over it as they layer
             // over any inherited env. (No unset: an entry adds or
@@ -6200,8 +6200,8 @@ let private loadInit (baseState: State) : State =
                                                         "PromptStatus",
                                                         [
                                                             "ok", Eval.VBool ok
-                                                            "exit", ex
-                                                            "duration", Eval.VDur durationMs
+                                                            "exitCode", ex
+                                                            "elapsed", Eval.VDur durationMs
                                                         ]
                                                     )
 

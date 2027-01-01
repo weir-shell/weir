@@ -115,7 +115,7 @@ let s5ArmLine = <<<
     if took > 2s then exit 4
 
 let s6RetryLet = <<<
-    retry attempts=3 delay=10ms
+    retry attempts=3 interval=10ms
         let r = sh -c "exit 0" | complete
         r.ok
     within tmp d

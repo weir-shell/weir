@@ -561,7 +561,7 @@ let streamingTests =
             let infinite = Seq.initInfinite (fun i -> Weir.Builtins.file $"f{i}" i false)
 
             let result =
-                runWith [ "ls", VSeq infinite ] "ls |> where (fun f -> f.bytes > 1B) |> take 5"
+                runWith [ "ls", VSeq infinite ] "ls |> where (fun f -> f.size > 1B) |> take 5"
                 |> forceSeq
 
             Expect.equal (List.length result) 5 "exactly five rows"
@@ -681,7 +681,7 @@ let streamingTests =
                     System.Threading.Interlocked.Increment pulled |> ignore
                     Weir.Builtins.file $"f{i}" i false)
 
-            runWith [ "ls", VSeq counting ] "ls |> where (fun f -> f.bytes > 1B) |> take 2"
+            runWith [ "ls", VSeq counting ] "ls |> where (fun f -> f.size > 1B) |> take 2"
             |> forceSeq
             |> ignore
 
@@ -695,7 +695,7 @@ let streamingTests =
                     System.Threading.Interlocked.Increment pulled |> ignore
                     Weir.Builtins.file $"f{i}" i false)
 
-            runWith [ "ls", VSeq counting ] "ls |> where (fun f -> f.bytes > 1B) |> take 5"
+            runWith [ "ls", VSeq counting ] "ls |> where (fun f -> f.size > 1B) |> take 5"
             |> ignore
 
             Expect.equal pulled.Value 0 "evaluation alone must not enumerate"
@@ -749,17 +749,17 @@ let shorthandTests =
             expectValue "ls |> where _.hidden" (VSeq [ Weir.Builtins.file "b.bin" 5242880 true ])
         }
         test "map with shorthand projects" {
-            Expect.equal (checkOk "ls |> map _.bytes").Ty (TSeq TSize) ""
+            Expect.equal (checkOk "ls |> map _.size").Ty (TSeq TSize) ""
 
             Expect.equal (run "ls |> map _.name |> take 2" |> forceSeq) [ VStr "a.txt"; VStr "b.bin" ] ""
         }
         test "shorthand chains through nested records" { expectParse "map _.A.B" "(map (fun _ _.A.B))" }
         test "shorthand in a larger expression gets the targeted hint" {
-            let terr = checkErr "ls |> where (_.bytes > 9B) |> take \"x\""
+            let terr = checkErr "ls |> where (_.size > 9B) |> take \"x\""
             Expect.stringContains terr.Message "_.Field is a whole function" ""
         }
         test "byte literals filter correctly" {
-            expectValue "ls |> where (fun f -> f.bytes > 2MiB) |> map _.name" (VSeq [ VStr "b.bin"; VStr "d.iso" ])
+            expectValue "ls |> where (fun f -> f.size > 2MiB) |> map _.name" (VSeq [ VStr "b.bin"; VStr "d.iso" ])
         }
         test "bare underscore is not an expression" {
             Expect.stringContains (checkErr "_ + 1").Message "unbound variable '_'" ""
@@ -1309,26 +1309,26 @@ let stringTests =
             // the user's own pattern is what an error quotes
             Expect.stringStarts (msgOf "Str.rreplace \"[\" \"x\" \"a\"") "invalid regex:" "still the r-family's class"
         }
-        test "rsplitOnce splits at the LAST separator [D:split-once]" {
+        test "splitOnceLast splits at the LAST separator [D:split-once]" {
             // the from-the-right receipt: user@host:port, [::1]:port
-            expectValue "Str.rsplitOnce \":\" \"[::1]:8080\"" (VTuple [ VStr "[::1]"; VStr "8080" ])
-            expectValue "Str.rsplitOnce \"@\" \"a@b@host\"" (VTuple [ VStr "a@b"; VStr "host" ])
+            expectValue "Str.splitOnceLast \":\" \"[::1]:8080\"" (VTuple [ VStr "[::1]"; VStr "8080" ])
+            expectValue "Str.splitOnceLast \"@\" \"a@b@host\"" (VTuple [ VStr "a@b"; VStr "host" ])
             // multi-char, and empty edges (never absences)
-            expectValue "Str.rsplitOnce \"::\" \"a::b::c\"" (VTuple [ VStr "a::b"; VStr "c" ])
-            expectValue "Str.rsplitOnce \"/\" \"x/\"" (VTuple [ VStr "x"; VStr "" ])
+            expectValue "Str.splitOnceLast \"::\" \"a::b::c\"" (VTuple [ VStr "a::b"; VStr "c" ])
+            expectValue "Str.splitOnceLast \"/\" \"x/\"" (VTuple [ VStr "x"; VStr "" ])
 
             Expect.equal
-                (msgOf "Str.rsplitOnce \":\" \"abc\"")
-                "rsplitOnce: no \":\" in the input"
+                (msgOf "Str.splitOnceLast \":\" \"abc\"")
+                "splitOnceLast: no \":\" in the input"
                 "raises, naming the separator"
 
             Expect.equal
-                (msgOf "Str.rsplitOnce \"\" \"abc\"")
-                "rsplitOnce: the separator cannot be empty"
+                (msgOf "Str.splitOnceLast \"\" \"abc\"")
+                "splitOnceLast: the separator cannot be empty"
                 "empty separator refused"
             // the Option twin
-            expectValue "Str.tryRsplitOnce \":\" \"a:b:c\"" (VUnion("Some", Some(VTuple [ VStr "a:b"; VStr "c" ])))
-            expectValue "Str.tryRsplitOnce \":\" \"none\"" (VUnion("None", None))
+            expectValue "Str.trySplitOnceLast \":\" \"a:b:c\"" (VUnion("Some", Some(VTuple [ VStr "a:b"; VStr "c" ])))
+            expectValue "Str.trySplitOnceLast \":\" \"none\"" (VUnion("None", None))
         }
         test "Option.orElseWith runs the fallback thunk only on None [D:gap-a-remainder]" {
             // Some short-circuits — the thunk never fires
@@ -1390,28 +1390,28 @@ let stringTests =
 
             Expect.stringStarts msg "invalid regex:" "the rmatch family's raise"
         }
-        test "Str.length and toInt" {
+        test "Str.length and Int.parse" {
             expectValue "Str.length \"abc\"" (VInt 3)
-            expectValue "toInt \"42\" + 1" (VInt 43)
-            Expect.throws (fun () -> run "toInt \"nope\"" |> ignore) "toInt raises"
+            expectValue "Int.parse \"42\" + 1" (VInt 43)
+            Expect.throws (fun () -> run "Int.parse \"nope\"" |> ignore) "Int.parse raises"
 
             let raised (src: string) =
                 (Expect.throwsC (fun () -> run src |> ignore) id).Message
 
-            Expect.stringContains (raised "toInt \"nope\"") "not an integer" "text that is no number"
+            Expect.stringContains (raised "Int.parse \"nope\"") "not an integer" "text that is no number"
 
             Expect.stringContains
-                (raised "toInt \"99999999999999999999\"")
+                (raised "Int.parse \"99999999999999999999\"")
                 "out of range for a 64-bit integer"
                 "digits past the range"
 
             Expect.stringContains
-                (raised "toInt \"-99999999999999999999\"")
+                (raised "Int.parse \"-99999999999999999999\"")
                 "out of range for a 64-bit integer"
                 "signed too"
 
-            expectValue "tryToInt \"42\"" (VUnion("Some", Some(VInt 42)))
-            expectValue "tryToInt \"nope\"" (VUnion("None", None))
+            expectValue "Int.tryParse \"42\"" (VUnion("Some", Some(VInt 42)))
+            expectValue "Int.tryParse \"nope\"" (VUnion("None", None))
         }
         test "exactlyOne asserts cardinality with DISTINCT messages [D:exactly-one]" {
             expectValue "[42] |> Seq.exactlyOne" (VInt 42L)
@@ -1457,7 +1457,7 @@ let stringTests =
         }
         test "Seq.sortBy over scalar keys" {
             Expect.equal
-                (run "ls |> Seq.sortBy _.bytes |> map _.name" |> forceSeq)
+                (run "ls |> Seq.sortBy _.size |> map _.name" |> forceSeq)
                 [ VStr "a.txt"; VStr "c.log"; VStr "d.iso"; VStr "b.bin" ]
                 "by size"
 
@@ -1507,7 +1507,7 @@ let chooseTests =
             match
                 runWith
                     [ "ls", VSeq infinite ]
-                    "ls |> Seq.choose (fun f -> if f.bytes > 2B then Some (Size.toBytes f.bytes) else None) |> take 2 |> Seq.sum"
+                    "ls |> Seq.choose (fun f -> if f.size > 2B then Some (Size.toBytes f.size) else None) |> take 2 |> Seq.sum"
             with
             | VInt n -> Expect.equal n 7L "3 + 4"
             | v -> failtest $"unexpected {v}"
@@ -1628,7 +1628,7 @@ let chooseTests =
     ]
 
 let envSugarTests =
-    // Env.need / Env.getOr [D:env-need-getor] and the inline anonymous
+    // Env.get / Env.getOr [D:env-need-getor] and the inline anonymous
     // type in Env.load / Args.load [D:env-inline-type]
     let parseErr (src: string) =
         match Weir.Parser.parseStmt src with
@@ -1647,9 +1647,9 @@ let envSugarTests =
     // withinEnvPairsTests)
     testSequenced
     <| testList "env sugar" [
-        test "Env.need reads a set var and raises naming an unset one [D:env-need-getor]" {
-            withVar "WEIR_T_NEED" "tok" (fun () -> expectValue "Env.need \"WEIR_T_NEED\"" (VStr "tok"))
-            Expect.equal (msgOf "Env.need \"WEIR_T_NEED_ABSENT\"") "Env.need: WEIR_T_NEED_ABSENT is not set" ""
+        test "Env.get reads a set var and raises naming an unset one [D:env-need-getor]" {
+            withVar "WEIR_T_NEED" "tok" (fun () -> expectValue "Env.get \"WEIR_T_NEED\"" (VStr "tok"))
+            Expect.equal (msgOf "Env.get \"WEIR_T_NEED_ABSENT\"") "Env.get: WEIR_T_NEED_ABSENT is not set" ""
         }
         test "Env.getOr gives the default only when unset [D:env-need-getor]" {
             expectValue "Env.getOr \"WEIR_T_GETOR_ABSENT\" \"8080\"" (VStr "8080")
@@ -1659,23 +1659,23 @@ let envSugarTests =
             // .NET's SetEnvironmentVariable(n, "") UNSETS, so the empty
             // value rides the overlay — the same read path Session.getEnv owns
             let pin = "[Env.pair \"WEIR_T_EMPTY\" \"\"]"
-            expectValue $"within env {pin} Env.need \"WEIR_T_EMPTY\"" (VStr "")
+            expectValue $"within env {pin} Env.get \"WEIR_T_EMPTY\"" (VStr "")
             expectValue $"within env {pin} Env.getOr \"WEIR_T_EMPTY\" \"d\"" (VStr "")
         }
         test "both see the within env overlay [D:env-overlay-read]" {
             let pin = "[Env.pair \"WEIR_T_OVL2\" \"bar\"]"
-            expectValue $"within env {pin} Env.need \"WEIR_T_OVL2\"" (VStr "bar")
+            expectValue $"within env {pin} Env.get \"WEIR_T_OVL2\"" (VStr "bar")
             expectValue $"within env {pin} Env.getOr \"WEIR_T_OVL2\" \"d\"" (VStr "bar")
             expectValue "Env.getOr \"WEIR_T_OVL2\" \"d\"" (VStr "d")
         }
         test "both are string-typed and read the environment (pure refuses)" {
-            Expect.equal (checkOk "Env.need \"X\"").Ty TStr ""
+            Expect.equal (checkOk "Env.get \"X\"").Ty TStr ""
             Expect.equal (checkOk "Env.getOr \"X\" \"d\"").Ty TStr ""
 
             mustSayIn
                 "es.weir"
-                [ "let x ="; "    pure"; "        Env.need \"HOME\"" ]
-                "'Env.need' reads the environment"
+                [ "let x ="; "    pure"; "        Env.get \"HOME\"" ]
+                "'Env.get' reads the environment"
                 "purity classifies it as an env read"
         }
         test "Env.load takes an inline anonymous type [D:env-inline-type]" {
@@ -2075,7 +2075,7 @@ let optionSweepTests =
         test "Option.defaultValue closes the idiom without a match" {
             expectValue "[] |> Seq.tryHead |> Option.defaultValue 0" (VInt 0)
             expectValue "[7] |> Seq.tryHead |> Option.defaultValue 0" (VInt 7)
-            expectValue "tryToInt \"nope\" |> Option.defaultValue (0 - 1)" (VInt(-1))
+            expectValue "Int.tryParse \"nope\" |> Option.defaultValue (0 - 1)" (VInt(-1))
         }
         test "Option.map maps through Some and skips None" {
             expectValue "[3] |> Seq.tryHead |> Option.map double |> Option.defaultValue 0" (VInt 6)
@@ -2191,7 +2191,7 @@ let optionSweepTests =
             expectValue "ls |> Seq.tryFind _.hidden |> Option.map _.name |> Option.defaultValue \"none\"" (VStr "b.bin")
 
             expectValue
-                "ls |> Seq.tryFind (fun f -> f.bytes > 999999999B) |> Option.map _.name |> Option.defaultValue \"none\""
+                "ls |> Seq.tryFind (fun f -> f.size > 999999999B) |> Option.map _.name |> Option.defaultValue \"none\""
                 (VStr "none")
         }
         test "Str.tryIndexOf and Str.sub compose" {
@@ -2316,7 +2316,7 @@ let showTests =
             expectValue
                 "show (ls |> Seq.head)"
                 (VStr
-                    "{ name = \"a.txt\"; kind = Regular; target = None; bytes = 0 B; modified = 1970-01-01T00:00:00Z; hidden = false; path = \"a.txt\" }")
+                    "{ name = \"a.txt\"; kind = Regular; target = None; size = 0 B; modified = 1970-01-01T00:00:00Z; hidden = false; path = \"a.txt\" }")
         }
         test "unions, seqs, scalars" {
             expectValue "show (Some 3)" (VStr "Some 3")
@@ -2416,8 +2416,8 @@ let seqAccessTests =
             Weir.Session.ScriptArgs <- [ "-c"; "--out"; "r.txt" ]
 
             try
-                expectValue "Args.flag \"--clean\" \"-c\"" (VBool true)
-                expectValue "Args.flag \"--verbose\" \"\"" (VBool false)
+                expectValue "Args.flag \"--clean\" || Args.flag \"-c\"" (VBool true)
+                expectValue "Args.flag \"--verbose\"" (VBool false)
                 expectValue "Args.value \"--out\"" (VUnion("Some", Some(VStr "r.txt")))
                 expectValue "Args.value \"--missing\"" (VUnion("None", None))
             finally
@@ -2586,7 +2586,7 @@ let tupleTests =
             | Error terr -> failtest (formatError terr)
         }
         test "multi-payload constructors un-restricted (the corollary retires)" {
-            // Shift/Stop, not Move — Move/Copy are now prelude Op ctors
+            // Shift/Stop, not Move — Move/Copy are now prelude PlanOp ctors
             // [D:plan-apply] (like Some/Get, they occupy the bare
             // namespace, so a user union spelling one collides
             // [D:ambiguous-ctor])
@@ -2969,7 +2969,7 @@ let operatorTests =
         }
         test "common filter shape works" {
             expectValue
-                "ls |> where (fun f -> f.name <> \"a.txt\" && f.bytes <= 3MiB)"
+                "ls |> where (fun f -> f.name <> \"a.txt\" && f.size <= 3MiB)"
                 (VSeq [
                     Weir.Builtins.file "c.log" 1048576 false
                     Weir.Builtins.file "d.iso" 3145728 false
@@ -3057,7 +3057,7 @@ let fsMemberTests =
                 | v -> failtest $"unexpected {v}"
 
             Expect.equal (names $"Dir.list \"{d}\" |> Seq.map Path.fileName") [ bmp; astral ] "Dir.list"
-            Expect.equal (names $"Dir.stat \"{d}\" |> Seq.map (fun f -> f.name)") [ bmp; astral ] "Dir.stat"
+            Expect.equal (names $"Dir.entries \"{d}\" |> Seq.map (fun f -> f.name)") [ bmp; astral ] "Dir.entries"
             Expect.equal (names $"Path.glob \"{d}/*.txt\" |> Seq.map Path.fileName") [ bmp; astral ] "Path.glob"
             run $"Dir.deleteAll \"{d}\"" |> ignore
         }
@@ -3248,16 +3248,16 @@ let durationTests =
                     "1h / 0", "division by zero"
                     "(Size.bytes 2) * 9223372036854775807", "Size overflow"
                     "(Size.bytes 1) / 0", "division by zero"
-                    "Instant.ofEpochMs 9223372036854775807", "Instant.ofEpochMs: instant out of range"
-                    "(Instant.ofEpochMs 253402300799999) + 1ms", "instant out of range"
-                    "(Instant.ofEpochMs 0) - 1h * 999999999", "instant out of range"
+                    "Instant.ofEpochMillis 9223372036854775807", "Instant.ofEpochMillis: instant out of range"
+                    "(Instant.ofEpochMillis 253402300799999) + 1ms", "instant out of range"
+                    "(Instant.ofEpochMillis 0) - 1h * 999999999", "instant out of range"
                     "Str.replace \"\" \"x\" \"abc\"", "Str.replace: the text to replace is empty"
                 ] do
                 let m = msgOf src
                 Expect.stringContains m want src
                 Expect.isFalse (m.Contains "Arithmetic operation") "no raw .NET words"
 
-            expectValue "Instant.ofEpochMs 253402300799999 |> show" (VStr "9999-12-31T23:59:59.999Z")
+            expectValue "Instant.ofEpochMillis 253402300799999 |> show" (VStr "9999-12-31T23:59:59.999Z")
             expectValue "Size.bytes 9223372036854775807 |> show" (VStr "8388607.9 TiB")
         }
         test "JSON is parked: the boundary rejects Duration naming the conversion" {
@@ -3339,21 +3339,21 @@ let dupTypeTests =
     ]
 
 let fileRowSizeTests =
-    // FileRow.bytes : Size — the Size session's own argument applied to
+    // FileRow.size : Size — the Size session's own argument applied to
     // the member it missed [D:size]; File.size and ls now agree on the
     // quantity's type
-    testList "FileRow.bytes is a Size [D:size]" [
-        test "the acceptance: f.bytes > 10MiB typechecks and filters" {
-            expectValue "ls |> where (fun f -> f.bytes > 4MiB) |> map _.name" (VSeq [ VStr "b.bin" ])
+    testList "FileRow.size is a Size [D:size]" [
+        test "the acceptance: f.size > 10MiB typechecks and filters" {
+            expectValue "ls |> where (fun f -> f.size > 4MiB) |> map _.name" (VSeq [ VStr "b.bin" ])
         }
         test "show of a row renders the size in binary units" {
             expectValue
                 "show (ls |> where (fun f -> f.name == \"b.bin\") |> Seq.head)"
                 (VStr
-                    "{ name = \"b.bin\"; kind = Regular; target = None; bytes = 5 MiB; modified = 1970-01-01T00:00:00Z; hidden = true; path = \"b.bin\" }")
+                    "{ name = \"b.bin\"; kind = Regular; target = None; size = 5 MiB; modified = 1970-01-01T00:00:00Z; hidden = true; path = \"b.bin\" }")
         }
         test "sortBy crosses the class boundary: Ord admits Size" {
-            expectValue "ls |> Seq.sortByDescending _.bytes |> take 1 |> map _.name" (VSeq [ VStr "b.bin" ])
+            expectValue "ls |> Seq.sortByDescending _.size |> take 1 |> map _.name" (VSeq [ VStr "b.bin" ])
         }
     ]
 
@@ -3365,13 +3365,13 @@ let replTableTests =
         test "same-shaped scalar records tabulate: header, rule, aligned rows" {
             let rows =
                 VSeq [
-                    VRecord("FileRow", [ "name", VStr "core.dump"; "bytes", VSize 4194304L; "readOnly", VBool false ])
-                    VRecord("FileRow", [ "name", VStr "n.txt"; "bytes", VSize 7L; "readOnly", VBool true ])
+                    VRecord("FileRow", [ "name", VStr "core.dump"; "size", VSize 4194304L; "readOnly", VBool false ])
+                    VRecord("FileRow", [ "name", VStr "n.txt"; "size", VSize 7L; "readOnly", VBool true ])
                 ]
 
             match Weir.Eval.echoTable Weir.Eval.echoPipedCap None rows with
             | Some(lines, None) ->
-                Expect.equal lines[0] "name       bytes  readOnly" "declaration-order headers [D:record-order]"
+                Expect.equal lines[0] "name        size  readOnly" "declaration-order headers [D:record-order]"
                 Expect.stringContains lines[1] "─" "the rule line"
                 Expect.equal lines[2] "core.dump  4 MiB  false" "unquoted strings, show's scalar spellings"
                 Expect.equal lines[3] "n.txt        7 B  true" "numeric right-aligned"
@@ -3535,12 +3535,12 @@ let lsSortTests =
 
                 // target is absent by the hiding rule (all fixture rows
                 // carry None) [D:filerow] — its reappearance is its own pin
-                for col in [ "bytes"; "hidden"; "kind"; "modified"; "name"; "path" ] do
+                for col in [ "size"; "hidden"; "kind"; "modified"; "name"; "path" ] do
                     Expect.stringContains header col $"column present: {col}"
 
                 Expect.isTrue
-                    (header.IndexOf "name" < header.IndexOf "bytes"
-                     && header.IndexOf "bytes" < header.IndexOf "modified"
+                    (header.IndexOf "name" < header.IndexOf "size"
+                     && header.IndexOf "size" < header.IndexOf "modified"
                      && header.IndexOf "readOnly" < header.IndexOf "path")
                     "declaration order holds"
             | other -> failtest $"expected a table, got {other}"
@@ -3621,7 +3621,7 @@ let lsTruthTests =
     // parallel phase so no spawn ever sees a vanishing cwd.
     testSequenced
     <| testList "ls tells the whole truth [D:ls-truth]" [
-        test "directories join the rows: isDirectory filters, bytes is 0 B there" {
+        test "directories join the rows: kind filters, size is 0 B there" {
             let d = tempPath "weir-ls"
 
             System.IO.Directory.CreateDirectory(System.IO.Path.Combine(d, "sub")) |> ignore
@@ -3640,9 +3640,9 @@ let lsTruthTests =
                     | [ VStr "sub" ] -> ()
                     | other -> failtest $"the subdirectory must list: {other}"
 
-                    match runLive "(ls |> Seq.where (fun f -> f.kind == Directory) |> Seq.head).bytes" with
+                    match runLive "(ls |> Seq.where (fun f -> f.kind == Directory) |> Seq.head).size" with
                     | VSize 0L -> ()
-                    | other -> failtest $"a directory's bytes is 0 B, honestly: {other}"
+                    | other -> failtest $"a directory's size is 0 B, honestly: {other}"
 
                     match runLive "ls |> Seq.where _.hidden |> Seq.map _.name" |> forceSeq with
                     | [ VStr ".dot" ] -> ()
@@ -3967,8 +3967,8 @@ let dirStatTests =
     // order — is the property; the halves are implementation.
     // Sequenced: the session cwd is ambient (the fileStatTests reason)
     testSequenced
-    <| testList "Dir.stat [D:dir-stat]" [
-        test "the agreement pin: ls and Dir.stat \".\" produce identical rows in identical order" {
+    <| testList "Dir.entries [D:dir-stat]" [
+        test "the agreement pin: ls and Dir.entries \".\" produce identical rows in identical order" {
             let d = tempPath "weir-dstat"
 
             System.IO.Directory.CreateDirectory(System.IO.Path.Combine(d, "sub")) |> ignore
@@ -3980,29 +3980,29 @@ let dirStatTests =
                 inCwd d (fun () ->
                     match
                         runLive
-                            "(ls |> Seq.map show |> Str.join \"|\") == (Dir.stat \".\" |> Seq.map show |> Str.join \"|\")"
+                            "(ls |> Seq.map show |> Str.join \"|\") == (Dir.entries \".\" |> Seq.map show |> Str.join \"|\")"
                     with
                     | VBool true -> ()
                     | other -> failtest $"rows and order must agree: {other}"
 
                     // a relative argument yields absolute path fields
                     // (File.stat's pin, the seq form)
-                    match runLive "(Dir.stat \".\" |> Seq.head).path" with
+                    match runLive "(Dir.entries \".\" |> Seq.head).path" with
                     | VStr p when p.StartsWith d -> ()
                     | other -> failtest $"a relative argument must yield absolute paths: {other}")
             finally
                 System.IO.Directory.Delete(d, true)
         }
-        test "empty gives []; absent raises naming Dir.stat and the path" {
+        test "empty gives []; absent raises naming Dir.entries and the path" {
             withTempDir "weir-dstat" (fun d ->
-                match run $"Dir.stat \"{d.Replace('\\', '/')}\" |> Seq.length" with
+                match run $"Dir.entries \"{d.Replace('\\', '/')}\" |> Seq.length" with
                 | VInt 0L -> ()
                 | other -> failtest $"empty must be zero rows: {other}")
 
             let ex =
-                Expect.throwsC (fun () -> run "Dir.stat \"weir-dstat-no-such-dir-xyz\"" |> ignore) id
+                Expect.throwsC (fun () -> run "Dir.entries \"weir-dstat-no-such-dir-xyz\"" |> ignore) id
 
-            Expect.stringContains ex.Message "Dir.stat: no such directory:" "names the member"
+            Expect.stringContains ex.Message "Dir.entries: no such directory:" "names the member"
             Expect.stringContains ex.Message "weir-dstat-no-such-dir-xyz" "names the path"
         }
     ]
@@ -4545,18 +4545,18 @@ let retryPollTests =
             // Equivalence is guaranteed by both naming the same object
             // (pinned below by reference) — pin both sexpr forms:
             Expect.equal
-                (sx "retry attempts=5 delay=30s (1 == 1)")
-                "(retry {|retryDefaults with attempts = 5; delay = 30s} (== 1 1))"
+                (sx "retry attempts=5 interval=30s (1 == 1)")
+                "(retry {|retryDefaults with attempts = 5; interval = 30s} (== 1 1))"
                 "the sugar's form"
 
             Expect.equal
-                (sx "retry { Retry.defaults with attempts = 5; delay = 30s } (1 == 1)")
-                "(retry {Retry.defaults with attempts = 5; delay = 30s} (== 1 1))"
+                (sx "retry { Retry.defaults with attempts = 5; interval = 30s } (1 == 1)")
+                "(retry {Retry.defaults with attempts = 5; interval = 30s} (== 1 1))"
                 "the manual form stays writable, unchanged"
 
             // behavioral equivalence, both members
-            expectValue "retry attempts=2 delay=0ms (1 + 1) until r (r == 2)" (VInt 2L)
-            expectValue "retry { Retry.defaults with attempts = 2; delay = 0ms } (1 + 1) until r (r == 2)" (VInt 2L)
+            expectValue "retry attempts=2 interval=0ms (1 + 1) until r (r == 2)" (VInt 2L)
+            expectValue "retry { Retry.defaults with attempts = 2; interval = 0ms } (1 + 1) until r (r == 2)" (VInt 2L)
         }
         test "the public name and the internal key are the SAME OBJECT (a divergence would out-bug the bug)" {
             Expect.isTrue
@@ -4576,7 +4576,7 @@ let retryPollTests =
         test "the CAPTURE is a non-event: the showcase's original union beside the sugar [D:desugar-capture]" {
             let e = env |> declare "type CaptV = CPass of int | Retry of string * int"
 
-            match Weir.Check.typecheck e (parse "retry attempts=2 delay=0ms (1 == 1)") with
+            match Weir.Check.typecheck e (parse "retry attempts=2 interval=0ms (1 == 1)") with
             | Ok te -> Expect.equal te.Ty TUnit "the sugar survives a user constructor named Retry"
             | Error terr -> failtest $"captured: {terr.Message}"
 
@@ -4612,44 +4612,44 @@ let retryPollTests =
         }
         test "ruling 5's table, all four rows" {
             // bool body, no until: yields unit — legal as a bare statement
-            Expect.equal (checkOk "retry attempts=2 delay=0ms (1 == 1)").Ty TUnit "row 1"
+            Expect.equal (checkOk "retry attempts=2 interval=0ms (1 == 1)").Ty TUnit "row 1"
 
             // bool body with until: rejected naming the fix and the
             // alternative
-            let terr = checkErr "retry attempts=2 delay=0ms (1 == 1) until r r"
+            let terr = checkErr "retry attempts=2 interval=0ms (1 == 1) until r r"
             Expect.stringContains terr.Message "it IS the predicate — drop the until segment" "row 2 fix"
             Expect.stringContains terr.Message "a different condition belongs in the body" "row 2 alternative"
 
             // value body with until: yields 'a
-            Expect.equal (checkOk "retry attempts=2 delay=0ms (1 + 1) until r (r > 0)").Ty TInt "row 3"
+            Expect.equal (checkOk "retry attempts=2 interval=0ms (1 + 1) until r (r > 0)").Ty TInt "row 3"
 
             // value body without until: rejected for having no predicate
-            let terr2 = checkErr "retry attempts=2 delay=0ms (1 + 1)"
+            let terr2 = checkErr "retry attempts=2 interval=0ms (1 + 1)"
             Expect.stringContains terr2.Message "needs a bool body (the body IS the predicate)" "row 4"
             Expect.stringContains terr2.Message "add `until r` to bind the value" "row 4 names the fix"
         }
         test "retry yields the successful attempt's value; poll the same (they differ by BOUND)" {
-            expectValue "retry attempts=3 delay=0ms (2 + 2) until r (r == 4)" (VInt 4L)
+            expectValue "retry attempts=3 interval=0ms (2 + 2) until r (r == 4)" (VInt 4L)
             expectValue "poll timeout=2s interval=1ms (2 + 2) until r (r == 4)" (VInt 4L)
         }
-        test "poll refuses interval=0s, as it refuses timeout=0s — retry's delay=0ms stays" {
+        test "poll refuses interval=0s, as it refuses timeout=0s — retry's interval=0ms stays" {
             let ex =
                 Expect.throwsC (fun () -> run "poll timeout=1s interval=0s (1 == 2)" |> ignore) id
 
             Expect.stringContains ex.Message "poll: interval must be positive" "named"
             Expect.isFalse (ex.Message.Contains "attempt(s)") "refused up front, never looped"
-            expectValue "retry attempts=2 delay=0ms (1 == 1)" VUnit
+            expectValue "retry attempts=2 interval=0ms (1 == 1)" VUnit
         }
         test "exhaustion raises with attempts AND elapsed; poll with its timeout" {
             let ex =
-                Expect.throwsC (fun () -> run "retry attempts=3 delay=0ms (1 == 2)" |> ignore) id
+                Expect.throwsC (fun () -> run "retry attempts=3 interval=0ms (1 == 2)" |> ignore) id
 
             Expect.stringContains ex.Message "retry: exhausted 3 attempt(s) over" "attempts + elapsed"
 
             // a timeout ends it early: the attempts actually made, never the configured count
             let ex1 =
                 Expect.throwsC
-                    (fun () -> run "retry attempts=50 delay=100ms timeout=(Some 250ms) (1 == 2)" |> ignore)
+                    (fun () -> run "retry attempts=50 interval=100ms timeout=(Some 250ms) (1 == 2)" |> ignore)
                     id
 
             Expect.stringContains ex1.Message "retry: timed out after" "the timeout named"
@@ -4663,26 +4663,28 @@ let retryPollTests =
         }
         test "unbounded is UNREPRESENTABLE; the floor validates: attempts=0 raises naming it" {
             let ex =
-                Expect.throwsC (fun () -> run "retry attempts=0 delay=0ms (1 == 1)" |> ignore) id
+                Expect.throwsC (fun () -> run "retry attempts=0 interval=0ms (1 == 1)" |> ignore) id
 
             Expect.stringContains ex.Message "attempts must be at least 1, got 0" ""
 
             let ex2 =
-                Expect.throwsC (fun () -> run "retry attempts=2 delay=(0s - 1s) (1 == 1) until r (r > 9)" |> ignore) id
+                Expect.throwsC
+                    (fun () -> run "retry attempts=2 interval=(0s - 1s) (1 == 1) until r (r > 9)" |> ignore)
+                    id
 
             Expect.stringContains ex2.Message "" "negative delay raises"
         }
         test "a duplicate key is a located parse error naming the key" {
-            match Weir.Parser.parseExpr "retry attempts=2 attempts=3 delay=0ms (1 == 1)" with
+            match Weir.Parser.parseExpr "retry attempts=2 attempts=3 interval=0ms (1 == 1)" with
             | Error m -> Expect.stringContains m "duplicate key 'attempts' — each option is given once" ""
             | Ok e -> failtest $"expected rejection, got {show e}"
         }
         test "until's binder is scoped to the PREDICATE segment only" {
-            let terr = checkErr "retry attempts=2 delay=0ms (r + 1) until r (r > 0)"
+            let terr = checkErr "retry attempts=2 interval=0ms (r + 1) until r (r > 0)"
             Expect.stringContains terr.Message "unbound variable 'r'" "the body cannot see the binder"
         }
         test "computed options work: the underlying record form is writable" {
-            expectValue "let fast = { Retry.defaults with attempts = 2; delay = 0ms } in retry fast (1 == 1)" VUnit
+            expectValue "let fast = { Retry.defaults with attempts = 2; interval = 0ms } in retry fast (1 == 1)" VUnit
         }
         test "poll's timeout CANCELS a pending interval instead of waiting it out" {
             let sw = System.Diagnostics.Stopwatch.StartNew()
@@ -4701,7 +4703,7 @@ let retryPollTests =
         test "a delay/interval past Int32.MaxValue ms really waits until the timeout" {
             for src, msg in
                 [
-                    "retry attempts=2 delay=2000h timeout=(Some 300ms) (1 == 2)", "retry: timed out after"
+                    "retry attempts=2 interval=2000h timeout=(Some 300ms) (1 == 2)", "retry: timed out after"
                     "poll timeout=300ms interval=2000h (1 == 2)", "poll: timed out"
                 ] do
                 let sw = System.Diagnostics.Stopwatch.StartNew()
@@ -4713,7 +4715,7 @@ let retryPollTests =
         }
         test "a timeout past Int32.MaxValue ms is a valid ceiling" {
             expectValue "poll timeout=1440h interval=1ms (1 == 1)" VUnit
-            expectValue "retry attempts=2 delay=1ms timeout=(Some 1440h) (1 == 1)" VUnit
+            expectValue "retry attempts=2 interval=1ms timeout=(Some 1440h) (1 == 1)" VUnit
         }
     ]
 
@@ -4877,7 +4879,7 @@ let floatTests =
             Expect.equal (run "0.1 + 0.2 == 0.3") (VBool false) "exact, not within an epsilon"
             Expect.equal (run "show ([0.5; 0.5; 1.5] |> Seq.distinct)") (VStr "[0.5; 1.5]") "distinct"
             Expect.equal (run "[0.5] |> Seq.contains 0.5") (VBool true) "contains"
-            Expect.equal (run "Float.near (0.1 + 0.2) 0.3 1e-9") (VBool true) "the epsilon comparison"
+            Expect.equal (run "Float.near 1e-9 (0.1 + 0.2) 0.3") (VBool true) "the epsilon comparison"
         }
         test "a record or union holding a float is equatable" {
             for decl in
@@ -4914,7 +4916,7 @@ let floatTests =
             Expect.equal (run "show 0.1") (VStr "0.1") "shortest form"
 
             Expect.equal
-                (run "Float.near (Float.parse (show 1.5e-3)) 1.5e-3 0.0")
+                (run "Float.near 0.0 (Float.parse (show 1.5e-3)) 1.5e-3")
                 (VBool true)
                 "value -> text -> value, exact"
 
@@ -4994,9 +4996,9 @@ let floatTests =
                 true
                 "accessor unaffected"
         }
-        test "print takes floats; bare toInt is still Str's" {
+        test "print takes floats; Float and Int have no bare aliases" {
             Expect.equal (checkOk "print 0.5").Ty TUnit ""
-            Expect.equal (run "toInt \"42\"") (VInt 42L) "Float never flattens to bare aliases"
+            Expect.equal (run "Int.parse \"42\"") (VInt 42L) "Float never flattens to bare aliases"
         }
     ]
 
@@ -5061,7 +5063,7 @@ let seqGapsTests =
                 "reduce: empty sequence"
                 ""
 
-            Expect.equal (msgOf "[\"a\"] |> Seq.pick Str.tryToInt") "pick: no matching element" ""
+            Expect.equal (msgOf "[\"a\"] |> Seq.pick Int.tryParse") "pick: no matching element" ""
             Expect.equal (msgOf "[1] |> Seq.where (fun _ -> false) |> Seq.max") "max: empty sequence" ""
             Expect.equal (msgOf "[1] |> Seq.where (fun _ -> false) |> Seq.average") "average: empty sequence" ""
 
@@ -5156,7 +5158,7 @@ let seqGapsTests =
             let m = (checkErr "ls |> Seq.sort").Message
             Expect.stringContains m "cannot be ordered" "the Ord teaching"
             Expect.stringContains (checkErr "ls |> Seq.max").Message "cannot be ordered" ""
-            checkOk "ls |> Seq.maxBy (fun r -> r.bytes)" |> ignore
+            checkOk "ls |> Seq.maxBy (fun r -> r.size)" |> ignore
         }
         test "one name per operation: filter and flatMap teach theirs [D:seq-gaps]" {
             // (first joined this family by reversal [D:first-retired] —
@@ -5235,8 +5237,8 @@ let instantTests =
                 "the offset is normalized on the way in"
 
             Expect.equal
-                (run "Instant.parse \"2026-08-14\" |> Instant.epochMs")
-                (run "Instant.parse \"2026-08-14T00:00:00Z\" |> Instant.epochMs")
+                (run "Instant.parse \"2026-08-14\" |> Instant.toEpochMillis")
+                (run "Instant.parse \"2026-08-14T00:00:00Z\" |> Instant.toEpochMillis")
                 "midnight UTC"
 
             Expect.equal
@@ -5402,7 +5404,7 @@ let instantTests =
                 "%e reads ASCII digits"
         }
         test "epoch round-trip; Ord sorts; Eq holds" {
-            Expect.equal (run "Instant.ofEpochMs 1500 |> Instant.epochMs") (VInt 1500L) ""
+            Expect.equal (run "Instant.ofEpochMillis 1500 |> Instant.toEpochMillis") (VInt 1500L) ""
 
             Expect.equal
                 (run "[Instant.parse \"2027-01-01\"; Instant.parse \"2026-01-01\"] |> Seq.sort |> Seq.head |> show")
@@ -5415,7 +5417,7 @@ let instantTests =
             match Weir.Check.typecheck e (parse "[\"{}\"] |> from json TInstR") with
             | Error terr ->
                 Expect.stringContains terr.Message "not representable in JSON" ""
-                Expect.stringContains terr.Message "Instant.epochMs" "the int conversion"
+                Expect.stringContains terr.Message "Instant.toEpochMillis" "the int conversion"
                 Expect.stringContains terr.Message "show for an ISO 8601 string" "the string conversion"
             | Ok _ -> failtest "an Instant field must refuse the JSON boundary"
         }
@@ -5732,7 +5734,7 @@ let ttySanitizeTests =
             Expect.equal (run "Term.width ()") (VInt 80L) "no terminal → 80"
             Expect.equal (formatTy (checkOk "Term.width").Ty) "unit -> int" "queried live, so a function"
         }
-        test "Term.title drops controls, escapes and bidi, caps at 256 code points [D:term-title]" {
+        test "Term.setTitle drops controls, escapes and bidi, caps at 256 code points [D:term-title]" {
             let san = Weir.Builtins.sanitizeTermTitle
             Expect.equal (san "a\u001b]0;evil\u0007b") "a]0;evilb" "ESC and BEL dropped: no sequence can end or start"
             Expect.equal (san "x\u009d0;y\u009cz") "x0;yz" "C1 (8-bit OSC/ST) dropped"
@@ -5742,9 +5744,9 @@ let ttySanitizeTests =
             Expect.equal (san (System.String('x', 300))).Length 256 "capped at 256"
             let emoji = String.replicate 300 "😀"
             Expect.equal (san emoji) (String.replicate 256 "😀") "the cap counts code points, never splits a pair"
-            Expect.equal (formatTy (checkOk "Term.title").Ty) "string -> unit" "string -> unit"
+            Expect.equal (formatTy (checkOk "Term.setTitle").Ty) "string -> unit" "string -> unit"
             // the test process has no terminal: a quiet no-op, never a raise
-            Expect.equal (run "Term.title \"t\"") VUnit "no terminal → nothing"
+            Expect.equal (run "Term.setTitle \"t\"") VUnit "no terminal → nothing"
         }
     ]
 
@@ -6422,7 +6424,7 @@ let unusedBindingTests =
             clean
                 [
                     "let v ="
-                    "    retry attempts=1 delay=1ms"
+                    "    retry attempts=1 interval=1ms"
                     "        7"
                     "    until r"
                     "        true"
@@ -6902,7 +6904,7 @@ let asyncFlowTests =
         }
         test "a fold or a probe over a long command keeps one value, as the blocking form does" {
             skipOnWindows ()
-            let n = "$(sh -c \"seq 1 20000\") |> Seq.map Str.toInt"
+            let n = "$(sh -c \"seq 1 20000\") |> Seq.map Int.parse"
             Expect.equal (arm $"{n} |> Seq.sum") (VInt 200010000L) "sum across chunks"
             Expect.equal (arm $"{n} |> Seq.last") (VInt 20000L) "last"
             Expect.equal (arm $"{n} |> Seq.tryLast") (VUnion("Some", Some(VInt 20000L))) "tryLast"
@@ -6910,7 +6912,7 @@ let asyncFlowTests =
             Expect.equal (arm $"{n} |> Seq.min") (VInt 1L) "min"
             Expect.equal (arm $"{n} |> Seq.reduce (fun a b -> if b > a then b else a)") (VInt 20000L) "reduce"
             Expect.equal (arm "$(sh -c \"true\") |> Seq.tryLast") (VUnion("None", None)) "an empty source"
-            Expect.throws (fun () -> arm "$(sh -c \"true\") |> Seq.map Str.toInt |> Seq.max" |> ignore) "max of none"
+            Expect.throws (fun () -> arm "$(sh -c \"true\") |> Seq.map Int.parse |> Seq.max" |> ignore) "max of none"
             Expect.equal (arm $"{n} |> Seq.exists (fun x -> x < 0)") (VBool false) "a probe that never matches"
             Expect.equal (arm $"{n} |> Seq.forall (fun x -> x > 0)") (VBool true) "forall to the end"
             Expect.equal (arm $"{n} |> Seq.find (fun x -> x == 15000)") (VInt 15000L) "find"
@@ -7500,8 +7502,8 @@ let tryTests =
         test "Option.isSome and Option.isNone ask without comparing [D:option-is-some]" {
             Expect.equal (run "Some 1 |> Option.isSome") (VBool true) "Some"
             Expect.equal (run "Some 1 |> Option.isNone") (VBool false) "Some is not None"
-            Expect.equal (run "Env.get \"WEIR_NO_SUCH_VARIABLE\" |> Option.isNone") (VBool true) "None"
-            Expect.equal (run "Env.get \"WEIR_NO_SUCH_VARIABLE\" |> Option.isSome") (VBool false) "None is not Some"
+            Expect.equal (run "Env.tryGet \"WEIR_NO_SUCH_VARIABLE\" |> Option.isNone") (VBool true) "None"
+            Expect.equal (run "Env.tryGet \"WEIR_NO_SUCH_VARIABLE\" |> Option.isSome") (VBool false) "None is not Some"
             // a payload == refuses
             Expect.equal (run "Some [1; 2] |> Option.isSome") (VBool true) "an Option of a sequence"
 

@@ -1,4 +1,4 @@
-#weir 0.0.117
+#weir 0.0.121
 /// CI from a script, whichever CI runs it
 module Ci
 
@@ -41,9 +41,9 @@ type GitlabRun = {
 
 /// The CI this script runs under, or None on a laptop.
 pub let provider () : Option<Provider> =
-    if Env.get "GITHUB_ACTIONS" == Some "true" then Some GitHub
-    elif Env.get "GITLAB_CI" == Some "true" then Some GitLab
-    elif Env.get "CI" == Some "true" || Env.get "CI" == Some "1" then Some Other
+    if Env.tryGet "GITHUB_ACTIONS" == Some "true" then Some GitHub
+    elif Env.tryGet "GITLAB_CI" == Some "true" then Some GitLab
+    elif Env.tryGet "CI" == Some "true" || Env.tryGet "CI" == Some "1" then Some Other
     else None
 
 /// True under any CI.
@@ -54,8 +54,8 @@ pub let isCi () : bool = provider () |> Option.isSome
 /// `CI_DEBUG_TRACE=true`.
 pub let isDebug () : bool =
     match provider () with
-    | Some GitHub -> Env.get "RUNNER_DEBUG" == Some "1"
-    | Some GitLab -> Env.get "CI_DEBUG_TRACE" == Some "true"
+    | Some GitHub -> Env.tryGet "RUNNER_DEBUG" == Some "1"
+    | Some GitLab -> Env.tryGet "CI_DEBUG_TRACE" == Some "true"
     | _ -> false
 
 /// Turns the script's own debug logging on for the rest of the run
@@ -83,7 +83,7 @@ pub let context () : Option<Context> =
 
 // a variable that names a file or a directory; empty is unset
 let named variable =
-    Env.get variable |> Option.bind (fun v -> if Str.isEmpty v then None else Some v)
+    Env.tryGet variable |> Option.bind (fun v -> if Str.isEmpty v then None else Some v)
 
 let annotate level message =
     match provider () with
@@ -130,7 +130,7 @@ pub let warningAt (at: RaisedAt) (message: string) : unit = annotateAt "warning"
 /// A notice on a line of a file.
 pub let noticeAt (at: RaisedAt) (message: string) : unit = annotateAt "notice" at message
 
-let seconds () = Instant.epochMs (Instant.now ()) / 1000
+let seconds () = Instant.toEpochMillis (Instant.now ()) / 1000
 
 /// Runs `body` inside a collapsible group of the job log, where the CI
 /// has them; elsewhere it is the body.

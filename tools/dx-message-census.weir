@@ -78,7 +78,7 @@ let corpus =
       ("seq-equality", [ @"let files = git ls-files"; @"if files == [""a""] then print ""y"" else print ""n""" ])
       ("print-seq", [ @"print [1; 2]" ])
       ("print-size", [ @"print 10MiB" ])
-      ("int-parse", [ @"print (show (Int.parse ""42""))" ])
+      ("int-parse", [ @"print (show (int ""42""))" ])
       ("let-rec", [ @"let rec f x = x"; @"print (show (f 1))" ])
       ("cons-expression", [ @"let xs = 1 :: [2]"; @"print (show xs)" ])
       ("method-length", [ @"print (show (""abc"".Length))" ])

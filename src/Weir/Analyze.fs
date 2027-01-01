@@ -25,7 +25,7 @@ open Weir.Init
 /// the effect a statement runs, as the message names it, and its span
 let private firstRunEffect (isLetRhs: bool) (te: Check.TypedExpr) : (string * Span) option =
     let quiet =
-        Set [ "print"; "printerr"; "Self.prompt"; "Term.title"; "exit"; "cd"; "|print" ]
+        Set [ "print"; "printerr"; "Self.prompt"; "Term.setTitle"; "exit"; "cd"; "|print" ]
 
     let memberEffect (n: string) =
         match n with

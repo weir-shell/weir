@@ -226,8 +226,8 @@ print "declared sets beat stringly config"
 
 One variable is `$NAME`, a `string` that raises when the variable is
 unset (`let editor = $EDITOR`; the name's first letter is uppercase).
-`Env.get "NAME"` reads it as `Option<string>`, `Env.getOr "NAME" "d"`
-with a default, and `Env.need "NAME"` is the sigil spelled out.
+`Env.tryGet "NAME"` reads it as `Option<string>`, `Env.getOr "NAME" "d"`
+with a default, and `Env.get "NAME"` is the sigil spelled out.
 `Env.fromFile` reads a subset of dotenv (`KEY=VALUE`, quotes, `#`
 comments; no `export` and no `$VAR` expansion). It reads the file once,
 when it is called: the result is a snapshot, and a bad line is an error

@@ -69,9 +69,9 @@ let canSays dir name needles lines =
     let out = textOf r
     needles |> Seq.where (fun n -> not (out |> Str.contains n)) |> Seq.map (fun n -> $"{name}: the report lacks '{n}'") |> Seq.toList
 
-// `weir --trace` shows `needle` on stderr and exits 0
+// `weir --xtrace` shows `needle` on stderr and exits 0
 let traceSays dir name needle lines =
-    let r = weirIn dir ["--trace"; put dir name lines]
+    let r = weirIn dir ["--xtrace"; put dir name lines]
     let traced = r.stderr |> Seq.exists (fun l -> (l |> Str.startsWith "+ ") && (l |> Str.contains needle))
     if r.exitCode == 0 && traced then [] else [$"{name}: exit {r.exitCode}, no traced '{needle}'"]
 
@@ -195,7 +195,7 @@ let d1CutHandler = <<<
     let bin = Self.args |> Seq.head
     within proc srv = ^$bin d1srv.weir
         poll timeout=10s interval=100ms watch=srv
-            Net.portOpen 8571
+            Net.portOpen "127.0.0.1" 8571
         let pid = Proc.pid srv
         let results =
             [1; 2]
@@ -227,11 +227,11 @@ let d3StreamThreads = <<<
     let bin = Self.args |> Seq.head
     within proc srv = ^$bin d3srv.weir
         poll timeout=10s interval=100ms watch=srv
-            Net.portOpen 8572
+            Net.portOpen "127.0.0.1" 8572
         let pid = Proc.pid srv
         let threadsOf () =
             File.read $"/proc/{pid}/status"
-            |> Seq.choose (function | Regex @"^Threads:\s+(\d+)" n -> Some (Str.toInt n) | _ -> None)
+            |> Seq.choose (function | Regex @"^Threads:\s+(\d+)" n -> Some (Int.parse n) | _ -> None)
             |> Seq.exactlyOne
         let before = threadsOf ()
         within proc cli = ^$bin d3cli.weir
@@ -323,7 +323,7 @@ let probes = [
         let _cli = put d "d3cli.weir" d3Clients
         runs0With d "d3.weir" [cli.bin] d3StreamThreads }
     { id = "H5-D4"; what = "rq.path arrives percent-decoded, %2F kept"; run = fun d -> runs0 d "d4.weir" d4PathDecoded }
-    { id = "H5-E1"; what = "--trace shows the exec'd command"; run = fun d -> traceSays d "e1.weir" "after-exec" e1TraceExec }
+    { id = "H5-E1"; what = "--xtrace shows the exec'd command"; run = fun d -> traceSays d "e1.weir" "after-exec" e1TraceExec }
     { id = "H5-E2"; what = "an argv word starting with `in` parses in a block let"; run = fun d -> checkClean d "e2.weir" e2InWord }
     { id = "H5-X1"; what = "a bare cd statement writes nothing to stdout"; run = fun d -> stdoutIs d "x1.weir" ["after"] x1BareCd }
 ]

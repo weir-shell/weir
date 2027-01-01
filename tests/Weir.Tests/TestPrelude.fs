@@ -68,7 +68,7 @@ let env =
         // a record with an Option<scalar> field — the JSON-boundary fixture [D:json-option]
         |> declare "type JOpt = { name: string; age: Option<int> }"
         // the json clusters' stand-in row: FileRow-shaped but jsonable —
-        // FileRow.bytes became a Size, which the wire refuses [D:size]
+        // FileRow.size became a Size, which the wire refuses [D:size]
         |> declare "type JRow = { name: string; bytes: int; readOnly: bool }"
         |> declare "type Point = { X: int; Y: int }"
         // record-update battery: two records sharing an int field N
@@ -419,7 +419,7 @@ let skipOnWindows () =
     if System.OperatingSystem.IsWindows() then
         skiptest "POSIX fixture (sh/coreutils/absolute POSIX path)"
 
-let acceptance = "ls |> where (fun f -> f.bytes > 1MiB) |> take 5"
+let acceptance = "ls |> where (fun f -> f.size > 1MiB) |> take 5"
 
 let warningsOf input = Weir.Check.warnings (checkOk input)
 

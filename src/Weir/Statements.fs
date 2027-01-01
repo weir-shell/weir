@@ -235,11 +235,11 @@ let promptStatusDomain (dom: Ty) : bool =
         |> List.forall (fun (f, t) ->
             // an unpinned var is a field the body only forwards (show,
             // isSome) — the runtime value satisfies it; a WRONGLY pinned
-            // field (exit as Option<string>, a hole-defaulted ok) refuses
+            // field (exitCode as Option<string>, a hole-defaulted ok) refuses
             match f, t with
             | "ok", (TBool | TVar _) -> true
-            | "exit", (TNamed("Option", [ TInt ]) | TNamed("Option", [ TVar _ ]) | TVar _) -> true
-            | "duration", (TDur | TVar _) -> true
+            | "exitCode", (TNamed("Option", [ TInt ]) | TNamed("Option", [ TVar _ ]) | TVar _) -> true
+            | "elapsed", (TDur | TVar _) -> true
             | _ -> false)
     | _ -> false
 

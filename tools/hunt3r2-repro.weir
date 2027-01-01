@@ -130,7 +130,7 @@ let shPiped dir feeder secs script =
 let basePort = 21000 + (Self.pid % 25) * 300
 
 let portCandidates off =
-    [0..19] |> Seq.ofList |> Seq.map (fun i -> basePort + off * 20 + i) |> Seq.where (fun p -> not (Net.portOpen p))
+    [0..19] |> Seq.ofList |> Seq.map (fun i -> basePort + off * 20 + i) |> Seq.where (fun p -> not (Net.portOpen "127.0.0.1" p))
 
 let lostBind msg = (msg |> Str.contains "cannot listen") || (msg |> Str.contains "Address already in use")
 
@@ -282,7 +282,7 @@ let withPy dir args body =
         let v = body (reported |> Option.defaultValue "")
         v
 
-let portOf line = line |> Str.fields |> Seq.head |> Str.toInt
+let portOf line = line |> Str.fields |> Seq.head |> Int.parse
 
 let ptyRun dir secs args scenario =
     let py = put dir "ptydrive.py" ptyPy
@@ -530,11 +530,11 @@ let h3r2e2 d =
 // ---- H3R2-E3: a builtin raising inside Secret.map prints the cleartext (R2) ---
 
 let ctlToIntNamesValue d =
-    let r = runIn d "30" [put d "c.weir" ["let n = Str.toInt \"not-a-number-h3r2\""; "print n"]]
+    let r = runIn d "30" [put d "c.weir" ["let n = Int.parse \"not-a-number-h3r2\""; "print n"]]
     codeOf r == 1 && (diagOf r |> Str.contains "not-a-number-h3r2")
 
 let h3r2e3 d =
-    [("Str.fromBase64", "fromBase64"); ("Str.toInt", "toInt"); ("Bytes.fromHex", "fromHex"); ("Duration.parse", "Duration.parse")]
+    [("Str.fromBase64", "fromBase64"); ("Int.parse", "Int.parse"); ("Bytes.fromHex", "fromHex"); ("Duration.parse", "Duration.parse")]
     |> Seq.indexed
     |> Seq.map (fun (i, (f, name)) ->
         let r = runIn d "30" [put d $"e3-{i}.weir" ["let s = Secret.of \"S3CRET-h3r2!\""; $"let m = Secret.map (fun t -> show ({f} t)) s"; "print (show m)"]]
@@ -638,7 +638,7 @@ let viaProxy d pp url noProxyList =
 
 let withPair4 d body =
     withPy d ["pair4"] (fun line ->
-        match line |> Str.fields |> Seq.map Str.toInt with
+        match line |> Str.fields |> Seq.map Int.parse with
         | [pp; p4] -> body pp p4
         | _ -> fail $"pair4 server said '{line}'")
 
@@ -929,7 +929,7 @@ let underMs label limit (t, r) = ($"{label}: {t}ms (limit {limit}ms, exit {codeO
 let timedRun d secs src args = msOf (fun () -> runIn d secs (Seq.append [put d $"t{Str.sha256 src |> Str.sub 0 12}.weir" [src]] args |> Seq.toList))
 
 let d1Script = <<<
-    let n = Self.args |> Seq.head |> Str.toInt
+    let n = Self.args |> Seq.head |> Int.parse
     // the plan's writes need their directories: an op certain to fail
     // refuses at capture [D:plan-preconditions]
     for j in [0..99] do Dir.create $"w/s{j}"
@@ -940,12 +940,12 @@ let d1Script = <<<
                 if not (File.exists p) then File.write p ["x"]
     print (show (pl |> Plan.ops |> Seq.length))
 
-let d3Length = "let n = Self.args |> Seq.head |> Str.toInt\nlet xs = [1..n] |> Seq.toList\n[1..n] |> Seq.map (fun _ -> Seq.length xs) |> Seq.sum |> show |> print"
-let d3Item = "let n = Self.args |> Seq.head |> Str.toInt\nlet xs = [1..n] |> Seq.toList\n[0..(n - 1)] |> Seq.map (fun i -> xs[i]) |> Seq.sum |> show |> print"
-let d3Last = "let n = Self.args |> Seq.head |> Str.toInt\nlet xs = [1..n] |> Seq.toList\n[1..n] |> Seq.map (fun _ -> xs[^1]) |> Seq.sum |> show |> print"
-let d4Length = "let n = Self.args |> Seq.head |> Str.toInt\nlet s = Str.replicate n \"a\"\n[1..n] |> Seq.map (fun _ -> Str.length s) |> Seq.sum |> show |> print"
-let d4Sub = "let n = Self.args |> Seq.head |> Str.toInt\nlet s = Str.replicate n \"a\"\n[0..(n - 1)] |> Seq.map (fun i -> Str.sub i 1 s) |> Seq.length |> show |> print"
-let d4Slice = "let n = Self.args |> Seq.head |> Str.toInt\nlet s = Str.replicate n \"a\"\n[0..(n - 1)] |> Seq.map (fun i -> s[i..i]) |> Seq.length |> show |> print"
+let d3Length = "let n = Self.args |> Seq.head |> Int.parse\nlet xs = [1..n] |> Seq.toList\n[1..n] |> Seq.map (fun _ -> Seq.length xs) |> Seq.sum |> show |> print"
+let d3Item = "let n = Self.args |> Seq.head |> Int.parse\nlet xs = [1..n] |> Seq.toList\n[0..(n - 1)] |> Seq.map (fun i -> xs[i]) |> Seq.sum |> show |> print"
+let d3Last = "let n = Self.args |> Seq.head |> Int.parse\nlet xs = [1..n] |> Seq.toList\n[1..n] |> Seq.map (fun _ -> xs[^1]) |> Seq.sum |> show |> print"
+let d4Length = "let n = Self.args |> Seq.head |> Int.parse\nlet s = Str.replicate n \"a\"\n[1..n] |> Seq.map (fun _ -> Str.length s) |> Seq.sum |> show |> print"
+let d4Sub = "let n = Self.args |> Seq.head |> Int.parse\nlet s = Str.replicate n \"a\"\n[0..(n - 1)] |> Seq.map (fun i -> Str.sub i 1 s) |> Seq.length |> show |> print"
+let d4Slice = "let n = Self.args |> Seq.head |> Int.parse\nlet s = Str.replicate n \"a\"\n[0..(n - 1)] |> Seq.map (fun i -> s[i..i]) |> Seq.length |> show |> print"
 
 let ctlCliffsSmall d =
     let d1 = runIn d "30" [put d "c1.weir" d1Script; "300"]

@@ -41,7 +41,7 @@ let completionTests =
                 let cur = List.last lines
                 Weir.Sigs.suggestEntry Map.empty Map.empty env lines cur (Weir.Complete.wordStartAt cur cur.Length)
 
-            let fileRow = [ "bytes"; "hidden"; "kind"; "modified"; "name"; "path"; "target" ]
+            let fileRow = [ "hidden"; "kind"; "modified"; "name"; "path"; "size"; "target" ]
 
             let under (head: string) =
                 fileRow |> List.map (fun f -> head + "." + f)
@@ -83,15 +83,7 @@ let completionTests =
             Expect.equal (entry [ "for p in ls do"; "    print $\"{q." ]) [] "an unbound head still offers nothing"
         }
         test "the shorthand `_.` completes the pipeline's element [D:entry-complete]" {
-            let fileRow = [
-                "_.bytes"
-                "_.hidden"
-                "_.kind"
-                "_.modified"
-                "_.name"
-                "_.path"
-                "_.target"
-            ]
+            let fileRow = [ "_.hidden"; "_.kind"; "_.modified"; "_.name"; "_.path"; "_.size"; "_.target" ]
 
             let ask (t: string) =
                 suggest t (Weir.Complete.wordStartAt t t.Length)
@@ -1041,15 +1033,7 @@ let completionTests =
 
             Expect.equal
                 (suggest text (text.Length - 2))
-                [
-                    "f.bytes"
-                    "f.hidden"
-                    "f.kind"
-                    "f.modified"
-                    "f.name"
-                    "f.path"
-                    "f.target"
-                ]
+                [ "f.hidden"; "f.kind"; "f.modified"; "f.name"; "f.path"; "f.size"; "f.target" ]
                 ""
         }
         test "lambda param completes inside a record literal (the user receipt)" {
@@ -1057,15 +1041,7 @@ let completionTests =
 
             Expect.equal
                 (suggest text (text.Length - 2))
-                [
-                    "x.bytes"
-                    "x.hidden"
-                    "x.kind"
-                    "x.modified"
-                    "x.name"
-                    "x.path"
-                    "x.target"
-                ]
+                [ "x.hidden"; "x.kind"; "x.modified"; "x.name"; "x.path"; "x.size"; "x.target" ]
                 ""
         }
         test "mid-line cursor: callers truncate at the cursor (the contract)" {
@@ -1080,22 +1056,14 @@ let completionTests =
 
             Expect.equal
                 (suggest upto ws)
-                [
-                    "x.bytes"
-                    "x.hidden"
-                    "x.kind"
-                    "x.modified"
-                    "x.name"
-                    "x.path"
-                    "x.target"
-                ]
+                [ "x.hidden"; "x.kind"; "x.modified"; "x.name"; "x.path"; "x.size"; "x.target" ]
                 "truncated: fields"
 
             Expect.equal (suggest full ws) [] "untruncated would kill every match"
         }
         test "field prefix narrows the suggestions" {
-            let text = "ls |> where (fun f -> f.b"
-            Expect.equal (suggest text (text.Length - 3)) [ "f.bytes" ] ""
+            let text = "ls |> where (fun f -> f.s"
+            Expect.equal (suggest text (text.Length - 3)) [ "f.size" ] ""
         }
         test "bound record variable completes its fields" {
             let envWithQ = {
@@ -1118,9 +1086,9 @@ let completionTests =
                     "Env.get"
                     "Env.getOr"
                     "Env.load"
-                    "Env.need"
                     "Env.ofPairs"
                     "Env.pair"
+                    "Env.tryGet"
                     "Env.vars"
                 ]
                 "Env.load in the sorted members"
@@ -1218,7 +1186,7 @@ let completionTests =
             // constructors are subtracted from the head pool, kept in
             // expression/argument positions.
             let heads = suggest "Wr" 0
-            Expect.isFalse (List.contains "WriteFile" heads) "WriteFile (an Op ctor) is not a head"
+            Expect.isFalse (List.contains "WriteFile" heads) "WriteFile (an PlanOp ctor) is not a head"
 
             // a function bare-name still completes at a head
             Expect.contains (suggest "wh" 0) "where" "a function bare-name still heads"
@@ -2027,7 +1995,7 @@ let replColorTests =
                 "let x = 1 + 2"
                 "within cd d"
                 "xs |> from json Config"
-                "ls |> where (fun f -> f.bytes > 10B)"
+                "ls |> where (fun f -> f.size > 10B)"
                 "let s = @\"unclosed raw to eol"
                 "let t = \"\"\"triple \\ and \" inside\"\"\""
                 "git log --oneline // trailing comment"
@@ -2134,7 +2102,7 @@ let replColorTests =
         testSequenced
         <| test "redraw-cost ceiling: 1000 pathological 200-char lines" {
             let line =
-                String.replicate 5 "let ZZig = $(git log) |> where (fun f -> f.bytes > 12B) ; "
+                String.replicate 5 "let ZZig = $(git log) |> where (fun f -> f.size > 12B) ; "
                 + "@\"tail"
 
             let sw = System.Diagnostics.Stopwatch.StartNew()
@@ -2162,10 +2130,10 @@ let headSlotCompletionTests =
         test "a loop head offers its option keys — its options record's fields [D:head-key-complete]" {
             Expect.equal (sug "repeat int") [ "interval=" ] "the reported case"
             Expect.equal (sug "repeat ") [ "interval="; "timeout=" ] "Repeat's fields"
-            Expect.equal (sug "retry ") [ "attempts="; "delay="; "timeout=" ] "Retry's fields"
+            Expect.equal (sug "retry ") [ "attempts="; "interval="; "timeout=" ] "Retry's fields"
             Expect.equal (sug "poll ") [ "timeout="; "interval="; "watch=" ] "Poll's fields and the watch head key"
-            Expect.equal (sug "retry attempts=3 ") [ "delay="; "timeout=" ] "a given key is not offered again"
-            Expect.equal (sug "retry delay=(d * 2) t") [ "timeout=" ] "a parenthesized value counts as given"
+            Expect.equal (sug "retry attempts=3 ") [ "interval="; "timeout=" ] "a given key is not offered again"
+            Expect.equal (sug "retry interval=(d * 2) t") [ "timeout=" ] "a parenthesized value counts as given"
             Expect.equal (sug "let n = repeat interval=10ms ") [ "timeout=" ] "the let-RHS head"
             Expect.equal (sug "    poll timeout=5m interval=1s watch=srv ") [] "all given: a closed, empty slot"
             Expect.isFalse (sug "retrying " |> List.contains "attempts=") "a word boundary: not the head"
@@ -2467,7 +2435,7 @@ let completionTypeNameTests =
             let m = System.IO.Path.Combine(dir, "m.weir")
             System.IO.File.WriteAllText(m, "type Theme = { palette: string; glyph: string }\n")
 
-            Expect.contains (sugIn (env ()) "fun q -> q.") "q.bytes" "no record declared: the prelude's"
+            Expect.contains (sugIn (env ()) "fun q -> q.") "q.size" "no record declared: the prelude's"
 
             run $"import \"{m}\" as M" |> ignore
             Expect.isFalse (sugIn (env ()) "fun q -> q." |> List.contains "q.palette") "an import's never"
@@ -3019,7 +2987,12 @@ let sigTests =
                 let shapes = [
                     "for-body", [ "#sig ftool"; "for x in [1] do ftool --alhpa" ]
                     "within-body", [ "#sig ftool"; "within tmp w"; "    ftool --alhpa"; "print \"x\"" ]
-                    "retry-body", [ "#sig ftool"; "retry attempts=1 delay=0ms"; "    ftool --alhpa | succeeds" ]
+                    "retry-body",
+                    [
+                        "#sig ftool"
+                        "retry attempts=1 interval=0ms"
+                        "    ftool --alhpa | succeeds"
+                    ]
                     "if-group",
                     [
                         "#sig ftool"
@@ -3895,7 +3868,7 @@ let replSaveDistillTests =
             let lines, dropped =
                 distill [
                     ("base", "let base = [\"10\"; \"20\"]")
-                    ("total", "let total = base |> Seq.map Str.toInt |> Seq.sum")
+                    ("total", "let total = base |> Seq.map Int.parse |> Seq.sum")
                 ]
 
             let joined = String.concat "\n" lines
@@ -4128,12 +4101,12 @@ let aliasTests =
             let dom = Weir.Statements.promptStatusDomain
 
             Expect.isTrue
-                (dom (TRowVar("r", [ "duration", TDur ])))
-                "a provider reading duration as a Duration is accepted"
+                (dom (TRowVar("r", [ "elapsed", TDur ])))
+                "a provider reading elapsed as a Duration is accepted"
 
-            Expect.isTrue (dom (TRowVar("r", [ "ok", TBool; "duration", TVar "a" ]))) "a forwarded duration is accepted"
-            Expect.isFalse (dom (TRowVar("r", [ "duration", TInt ]))) "a duration pinned to int refuses"
-            expectValue "let st = {| duration = 2500ms |} in st.duration > 2s" (VBool true)
+            Expect.isTrue (dom (TRowVar("r", [ "ok", TBool; "elapsed", TVar "a" ]))) "a forwarded elapsed is accepted"
+            Expect.isFalse (dom (TRowVar("r", [ "elapsed", TInt ]))) "an elapsed pinned to int refuses"
+            expectValue "let st = {| elapsed = 2500ms |} in st.elapsed > 2s" (VBool true)
         }
         test "(k4) the waiting indicator is off until the REPL turns it on [D:waiting-repl-only]" {
             Expect.isFalse Weir.Types.Waiting.enabled "a script, -e or a test never draws it"
@@ -4591,7 +4564,7 @@ let helpUxTests =
                 run $"({src}).headers |> Seq.map (fun (k, v) -> k + \"=\" + v) |> Str.join \";\""
 
             Expect.equal
-                (headers "Reply.html 200 \"<p>\" |> Reply.header \"a\" \"b\"")
+                (headers "Reply.html 200 \"<p>\" |> Reply.withHeader \"a\" \"b\"")
                 (VStr "content-type=text/html; charset=utf-8;a=b")
                 "html types itself; header appends"
 

@@ -429,7 +429,7 @@ expect(labels == ["t.Name", "t.Stack"], f"row-compat must restore the edited fie
 # header's pipe completes the element's fields, while a bare `|> _.`
 # stage over a seq offers nothing — the REPL and the LSP agree (a script
 # spells `Seq.where`: bare members are the REPL session's)
-FILEROW = ["bytes", "hidden", "kind", "modified", "name", "path", "target"]
+FILEROW = ["hidden", "kind", "modified", "name", "path", "size", "target"]
 for rid, text, pos, want in [
     (73, 'for p in ls |> Seq.where (fun f -> f.kind == Directory) do\n    print $"THIS: {p.}"\n',
      {"line": 1, "character": 21}, ["p." + f for f in FILEROW]),

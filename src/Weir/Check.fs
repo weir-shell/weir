@@ -59,6 +59,23 @@ let private retiredMember (m: string) (field: string) : string option =
     | "Reply", "stream" ->
         Some
             "'Reply.lines' sends plain lines; for server-sent events use 'Reply.events' (an event with id = \"\" sends no id)"
+    // the names settled before 0.1.0 [D:surface-0-1]
+    | "Str", "rsplitOnce" ->
+        Some "renamed 'Str.splitOnceLast' — in Str a leading r means regex (rsplit, rmatch, rreplace)"
+    | "Str", "tryRsplitOnce" ->
+        Some "renamed 'Str.trySplitOnceLast' — in Str a leading r means regex (rsplit, rmatch, rreplace)"
+    | "Reply", "header" -> Some "renamed 'Reply.withHeader' — it adds a header; 'Http.header' reads one"
+    | "Term", "title" -> Some "renamed 'Term.setTitle' — it sets the title"
+    | "Map", "count" -> Some "renamed 'Map.length', as Seq.length and Str.length"
+    | "Instant", "epochMs" -> Some "renamed 'Instant.toEpochMillis' — a unit is spelled out, as in Duration.toMillis"
+    | "Instant", "ofEpochMs" -> Some "renamed 'Instant.ofEpochMillis' — a unit is spelled out, as in Duration.toMillis"
+    | "Uuid", "toString" -> Some "removed — 'show u' and an interpolation hole give the same text"
+    | "Env", "need" ->
+        Some "renamed 'Env.get' — get raises when the variable is unset, and 'Env.tryGet' gives the Option"
+    | "Str", "toInt" -> Some "renamed 'Int.parse' — text reads with a type's own parse, as Float.parse does"
+    | "Str", "tryToInt" -> Some "renamed 'Int.tryParse' — text reads with a type's own parse, as Float.tryParse does"
+    | "Dir", "stat" ->
+        Some "renamed 'Dir.entries' — it gives a row per entry of the directory; 'File.stat' gives one path's row"
     // one sum, one mean [D:seq-sum-additive]
     | ("Float" | "Size" | "Duration"), ("sum" | "average") ->
         let does = if field = "sum" then "adds" else "averages"
@@ -75,6 +92,11 @@ let private retiredField (record: string) (field: string) : string option =
     | "FileRow", "readOnly" ->
         Some
             "removed — it was one permission bit dressed as a column; File.mode p gives the whole string (rw-r--r--), None on Windows"
+    | "Retry", "delay" -> Some "renamed 'interval', the name poll and repeat give the wait between runs"
+    | "FileRow", "bytes" -> Some "renamed 'size' — it holds a Size, the value File.size gives"
+    // named as Completed's are [D:surface-0-1]
+    | "PromptStatus", "exit" -> Some "renamed 'exitCode', as on a Completed"
+    | "PromptStatus", "duration" -> Some "renamed 'elapsed', as on a Completed"
     | _ -> None
 
 let private retiredBare (name: string) : string option =
@@ -83,6 +105,12 @@ let private retiredBare (name: string) : string option =
     | "force" -> Some "renamed 'toList' (bare; qualified: Seq.toList) — the result is a list (pulls never re-run)"
     | "defaultTo" -> Some "renamed: use 'Option.defaultValue' (or 'Option.defaultWith' for a thunk)"
     | "first" -> Some "weir's first is 'Seq.take' (bare: 'take') — one name per operation"
+    // the plan operations named as their siblings are [D:surface-0-1]
+    | "Copy" -> Some "the plan operation is 'CopyFile', beside CopyDir"
+    | "Move" -> Some "the plan operation is 'MoveFile', beside MoveDir"
+    | "MakeDir" -> Some "the plan operation is 'CreateDir', as Dir.create"
+    | "toInt" -> Some "renamed 'Int.parse' — text reads with a type's own parse, as Float.parse does"
+    | "tryToInt" -> Some "renamed 'Int.tryParse' — text reads with a type's own parse, as Float.tryParse does"
     // the body case went with Reply.stream [D:reply-lines]
     | "Stream" -> Some "the body case is 'Lines' for plain lines, or 'Events' for server-sent events"
     | _ -> None
@@ -471,6 +499,9 @@ let unknownTypeMsg (env: TypeEnv) (n: string) : string =
             |> List.tryFind (fun k -> System.String.Equals(k, n, System.StringComparison.OrdinalIgnoreCase))
         with
         | Some k -> $"unknown type '{n}'. Did you mean '{quoteData k}'?"
+        // the two type names that took a prefix [D:surface-0-1]
+        | None when n = "Auth" -> "unknown type 'Auth' — the type of a request's auth is 'HttpAuth'"
+        | None when n = "Op" -> "unknown type 'Op' — the type of a plan's operations is 'PlanOp'"
         | None -> $"unknown type '{n}'{didYouMean n known}"
 
 /// a written type with every name resolved to its env key
@@ -1359,14 +1390,14 @@ let private demand (ctx: Ctx) (env: TypeEnv) (p0: Pending) (ty0: Ty) : Result<un
             | Cls.Eq, TFun _ -> false
             | Cls.Eq, TSeqK(elem, kind) -> isList kind && ok seen elem
             | Cls.Eq, TTuple ts -> ts |> List.forall (ok seen)
-            // plan/apply's Op and Plan are Eq-admitted by design
+            // plan/apply's PlanOp and Plan are Eq-admitted by design
             // [D:plan-apply]: the testing story is `plan <block> ==
-            // [WriteFile("x", c)]`, and Op carries a seq (file content)
+            // [WriteFile("x", c)]`, and PlanOp carries a seq (file content)
             // that the generic decompose would reject. The value-level Eq
             // (Value.Equals) forces the seqs and compares them; the Secret
             // in HttpSend compares via VSecret's own Eq. Explicit carve-out
             // (as Proc-Show does — a named type gets its own arm).
-            | Cls.Eq, TNamed(("Op" | "Plan"), _) -> true
+            | Cls.Eq, TNamed(("PlanOp" | "Plan"), _) -> true
             | Cls.Eq, TNamed(n, targs) -> decompose n targs
             // Show: no function anywhere; seqs render fine
             | Cls.Show, (TInt | TFloat | TStr | TBool | TUnit | TDur | TSize | TInstant | TUuid | TBytes | TSecret) ->
@@ -1497,7 +1528,9 @@ let private spliceAdmit (ctx: Ctx) (env: TypeEnv) (site: SpliceSite) (span: Span
                     span
                     "Bytes cannot splice into argv — bytes are not text; Bytes.toBase64 b for a text form, or File.writeBytes and pass the path"
             | TInstant ->
-                err span "an Instant's argv form depends on the program; pass Instant.epochMs t or show t deliberately"
+                err
+                    span
+                    "an Instant's argv form depends on the program; pass Instant.toEpochMillis t or show t deliberately"
             | TSeq TStr ->
                 err
                     span
@@ -1933,9 +1966,9 @@ let private wireStance (ty: Ty) : WireStance =
     | TUuid -> Canonical Yaml.SUuid
     | TInstant ->
         Encoded(
-            [ Iso8601; EpochMs; EpochSec ],
+            [ Iso8601; EpochMillis; EpochSeconds ],
             "an Instant",
-            "convert explicitly (Instant.epochMs into an int field, or show for an ISO 8601 string)"
+            "convert explicitly (Instant.toEpochMillis into an int field, or show for an ISO 8601 string)"
         )
     | TDur ->
         Encoded(
@@ -2638,7 +2671,7 @@ let private jsonableElem (reading: bool) (span: Span) (env: TypeEnv) (elem: Ty) 
 // leaf is a string — an element's inner text or, with [<Attr>], one of
 // its attributes. seq< > reads repeated child elements; a record reads a
 // nested element. No numbers/bools (declare string, convert with
-// Str.toInt), no Map/union (XML has no keyed-object or tag convention).
+// Int.parse), no Map/union (XML has no keyed-object or tag convention).
 let private xmlAdmittedSet =
     "XML fields are string, Option<string>, a record, or seq of a string or record — every leaf is text"
 
@@ -2689,9 +2722,7 @@ let rec private xmlAdmitted
     | TInt
     | TFloat
     | TBool ->
-        err
-            span
-            $"{at}XML values are text — declare {formatTy ty} as string (convert with Str.toInt / Str.toFloat / Str.toBool)"
+        err span $"{at}XML values are text — declare {formatTy ty} as string (convert with Int.parse or Float.parse)"
     | TNamed("Option", [ TStr ]) -> Ok()
     | TNamed("Option", [ inner ]) ->
         err
@@ -2785,7 +2816,7 @@ let private csvableRecord (reading: bool) (env: TypeEnv) (span: Span) (def: Reco
             | TInstant ->
                 err
                     span
-                    $"field '{name}': an Instant has no one CSV spelling — say which with [<Iso8601>], [<EpochMs>] or [<EpochSec>]"
+                    $"field '{name}': an Instant has no one CSV spelling — say which with [<Iso8601>], [<EpochMillis>] or [<EpochSeconds>]"
             | TDur ->
                 err
                     span
@@ -3610,10 +3641,9 @@ let private noModuleMsg (env: TypeEnv) (m: string) : string =
     else
         match m with
         // the number modules other languages have [D:fs-reflexes]
-        | "Int"
         | "Int32"
         | "Int64" ->
-            $"weir has no {m} module — text to int is `Str.toInt` (`Str.tryToInt` for an Option), int to float `Float.ofInt`, int to text `show`"
+            $"weir has no {m} module — text to int is `Int.parse` (`Int.tryParse` for an Option), int to float `Float.ofInt`, int to text `show`"
         | _ ->
             let hint = didYouMean m (Map.keys env.Modules)
             $"no module named '{m}'{hint} — a module comes from `import \"./file.weir\" as {m}` (or `weir:name` for a vendored one)"
@@ -7251,11 +7281,14 @@ let rec private infer (ctx: Ctx) (env: TypeEnv) (expr: Expr) : Result<TypedExpr,
                                     else
                                         updOne fieldSpan fieldTy rest value
                                 | None ->
-                                    let hint = didYouMean field (List.map fst def.Fields)
+                                    match retiredField typeName field with
+                                    | Some teach -> err fieldSpan $"'{field}' is retired: {teach}"
+                                    | None ->
+                                        let hint = didYouMean field (List.map fst def.Fields)
 
-                                    err
-                                        fieldSpan
-                                        $"record update cannot add fields: {typeName} has no field '{field}'{hint}"
+                                        err
+                                            fieldSpan
+                                            $"record update cannot add fields: {typeName} has no field '{field}'{hint}"
                             | Some(Union _) -> err subjectSpan $"{typeName} is a union; only records update"
                             | None when List.contains typeName deflessBuiltinNominals ->
                                 err subjectSpan (opaqueNoFields typeName)
@@ -8547,7 +8580,7 @@ and private checkSpineOn
                     match thead.Kind, args with
                     // `$NAME extra`: the sugar is one span over head and name
                     // [D:env-sigil], and the message is about what was written
-                    | TEVar "Env.need",
+                    | TEVar "Env.get",
                       ({
                            Kind = EStr variable
                            Span = nameSpan
@@ -11126,7 +11159,13 @@ let private validateAttrsAt (pos: AttrPos) (owner: string) (specs: AttrSpec list
             else
                 match Map.tryFind a.AName attrRegistry with
                 | None ->
-                    let hint = didYouMean a.AName (Map.keys attrRegistry)
+                    // the two epoch codecs spell their unit out [D:surface-0-1]
+                    let hint =
+                        match a.AName with
+                        | "EpochMs" -> " — it is [<EpochMillis>]"
+                        | "EpochSec" -> " — it is [<EpochSeconds>]"
+                        | _ -> didYouMean a.AName (Map.keys attrRegistry)
+
                     err a.ASpan $"unknown attribute '{a.AName}'{hint}"
                 | Some(validate, positions) ->
                     if not (List.contains pos positions) then
@@ -11147,8 +11186,8 @@ let private validateAttrsAt (pos: AttrPos) (owner: string) (specs: AttrSpec list
 let codecTy (c: Codec) : Ty =
     match c with
     | Iso8601
-    | EpochMs
-    | EpochSec -> TInstant
+    | EpochMillis
+    | EpochSeconds -> TInstant
     | Millis
     | Seconds -> TDur
     | ByteCount -> TSize

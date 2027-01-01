@@ -5,7 +5,7 @@ like bash, with F#-shaped expressions and a checker that reads the whole
 script — every command included — before anything runs.
 
 ```weir
-let big = ls |> Seq.where (fun f -> f.bytes > 10MiB)
+let big = ls |> Seq.where (fun f -> f.size > 10MiB)
 for f in big do print f.name
 
 git status --porcelain |> Seq.where (Str.startsWith "M ") |> Seq.iter print

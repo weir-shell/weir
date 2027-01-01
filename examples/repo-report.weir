@@ -56,9 +56,9 @@ staged
 print "largest files:"
 
 ls
-    |> Seq.sortByDescending _.bytes
+    |> Seq.sortByDescending _.size
     |> Seq.take 3
-    |> Seq.map (fun f -> $"  {f.name} ({f.bytes})")
+    |> Seq.map (fun f -> $"  {f.name} ({f.size})")
     |> print
 
 print "recent commits:"

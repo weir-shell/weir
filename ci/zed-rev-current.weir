@@ -54,10 +54,10 @@ let localSha d = git -C $d rev-parse HEAD | line
 // a 4xx is a fact and returns at once
 let fetchWithRetry url =
     let request =
-        match Env.get "GITHUB_TOKEN" with
+        match Env.tryGet "GITHUB_TOKEN" with
         | Some t when t <> "" && Str.startsWith "https://api.github.com/" url -> { Http.get url with auth = Bearer (Secret.of t) }
         | _ -> Http.get url
-    retry attempts=3 delay=5s
+    retry attempts=3 interval=5s
         Http.send request
     until r
         r.status < 500
@@ -87,7 +87,7 @@ let mainSha =
 // history is still stale, tag or not. Forward-looking runs (main, cron,
 // preflight — no GITHUB_REF_TYPE=tag) keep strict equality.
 let atTag =
-    match Env.get "GITHUB_REF_TYPE" with
+    match Env.tryGet "GITHUB_REF_TYPE" with
     | Some "tag" -> true
     | _ -> false
 
