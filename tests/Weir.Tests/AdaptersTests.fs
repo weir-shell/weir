@@ -1323,6 +1323,22 @@ let boundaryTests =
                     .Message
                 "attribute 'href' on <a> for field 'href' is spelled under more than one namespace prefix (xlink:href, o:href)"
                 "two prefixed spellings are refused, never picked by document order"
+
+            // many spellings: the first few are named, the rest counted
+            // [D:reader-scans-bounded]
+            let many (n: int) =
+                let decls = List.init n (fun i -> $"xmlns:p{i}='urn:p{i}'") |> String.concat " "
+                let attrs = List.init n (fun i -> $"p{i}:href='#{i}'") |> String.concat " "
+
+                (Expect.throwsC (fun () -> read $"<a {decls} {attrs} id='1'/>" () |> ignore) id).Message
+
+            Expect.stringContains
+                (many 9)
+                "under more than one namespace prefix (p0:href, p1:href, p2:href, p3:href and 5 more)"
+                "the message is a line whatever the document holds"
+
+            growsLinearly "an attribute under many prefixes" (fun () -> many 300 |> ignore) (fun () ->
+                many 3000 |> ignore)
         }
 
         test "from xml: check-time laws — text-only leaves, [<Attr>]/[<Elem>] fit, no wrap, read-only [D:from-xml]" {
@@ -5748,6 +5764,33 @@ let yamlSeqTests =
                 (Weir.Infer.inferShapeText Set.empty Set.empty Weir.Infer.Yaml "Root" [ "a: 1\nb: x" ])
                 "b: string"
                 "and inferShape"
+        }
+        test "a sample of many differently-keyed elements is merged in time that grows with it [D:infer-merge-linear]" {
+            let infer (sample: string) =
+                Weir.Infer.inferShapeText Set.empty Set.empty Weir.Infer.Json "Root" [ sample ]
+
+            // keys of their own at the top, in a nested object and a pooled array
+            let keyed (n: int) () =
+                "["
+                + (List.init n (fun i -> $"{{\"k{i}\": {i}, \"nest\": {{\"n{i}\": \"v\"}}, \"xs\": [{i}, \"s\"]}}")
+                   |> String.concat ",")
+                + "]"
+                |> infer
+                |> ignore
+
+            growsLinearly "an array of objects with keys of their own" (keyed 800) (keyed 8000)
+
+            let draft =
+                infer
+                    "[{\"id\": 1, \"tag\": \"a\"}, {\"id\": 2, \"note\": null}, {\"id\": \"x\", \"tag\": \"b\", \"meta\": {\"k\": 1}}]"
+
+            Expect.stringContains draft "tag: Option<string>" "a key some elements lack is optional"
+            Expect.stringContains draft "meta: Option<" "and so is one a later element brings"
+
+            Expect.stringContains
+                draft
+                "a heterogeneous array at 'Root.id'"
+                "a conflict keeps the first shape, and says so"
         }
         test "reads a top-level sequence document — the acceptance" {
             let e2 = env |> declare "type YH = { host: string }"
@@ -10635,9 +10678,25 @@ let fromTableTests =
                 "a spaced last column, text ending where the next column starts, a spaced cell and a short line all read"
 
             Expect.equal
-                (Weir.Table.straddles (Weir.Table.columns "A    B") "a\U0001F600   b\U0001F600c")
-                []
+                (Weir.Table.firstStraddle (fun _ -> true) (Weir.Table.columns "A    B") "a\U0001F600   b\U0001F600c")
+                None
                 "offsets count code points, as the cut does [D:str-code-points]"
+
+            // one run across every column: found once, for the column asked
+            // about [D:reader-scans-bounded]
+            let wide (n: int) =
+                let cols =
+                    Weir.Table.columns (String.concat "  " (List.init n (fun i -> $"C{i:D5}")))
+
+                let line = String.replicate (n * 8) "x"
+                fun () -> Weir.Table.firstStraddle (fun i -> i = n - 1) cols line
+
+            Expect.equal
+                (wide 4 () |> Option.map (fun (i, run) -> i, run.Length))
+                (Some(3, 32))
+                "the last column's start is crossed by the whole line"
+
+            growsLinearly "a run across many columns" (wide 300 >> ignore) (wide 3000 >> ignore)
         }
         test "az `-o table` dashes separator under the header is skipped, never a garbage row [D:from-table-az]" {
             // az (and tabulate-style tools) draw `----  ----` between the

@@ -4144,13 +4144,21 @@ let private xmlDoc
             | [] -> None
             | [ a ] -> Some a.Value
             | _ ->
+                // the first few say it: a prefix is looked up through every
+                // declaration in scope, and a message is read by a person
+                // [D:reader-scans-bounded]
                 let spelled =
-                    named
-                    |> List.map (fun a ->
-                        match el.GetPrefixOfNamespace a.Name.Namespace with
-                        | null -> name
-                        | p -> $"{p}:{name}")
-                    |> String.concat ", "
+                    (named
+                     |> List.truncate 4
+                     |> List.map (fun a ->
+                         match el.GetPrefixOfNamespace a.Name.Namespace with
+                         | null -> name
+                         | p -> $"{p}:{name}")
+                     |> String.concat ", ")
+                    + (if named.Length > 4 then
+                           $" and {named.Length - 4} more"
+                       else
+                           "")
 
                 failwith
                     $"{who}: attribute '{name}' on <{el.Name.LocalName}> for field '{shownName}' is spelled under more than one namespace prefix ({spelled}) and none is unprefixed — an attribute field reads one: {shown}"
@@ -4322,9 +4330,11 @@ let private tableRows (who: string) (def: RecordDef) (lines: string list) : Valu
         let readCols = fieldCols |> List.map (fun (_, _, i) -> i) |> Set.ofList
 
         let refuseStraddle (n: int) =
-            Table.straddles cols lineArr[n - 1]
-            |> List.tryFind (fun (i, _) -> readCols.Contains i || readCols.Contains(i - 1))
+            Table.firstStraddle (fun i -> readCols.Contains i || readCols.Contains(i - 1)) cols lineArr[n - 1]
             |> Option.iter (fun (i, run) ->
+                // a run is shown up to a length a reader takes in
+                let run = if run.Length > 80 then run.Substring(0, 80) + "…" else run
+
                 failwith
                     $"{who}: line {n}, col {colArr[i].Start + 1}: '{quoteData run}' runs across the start of column '{colArr[i].Header}' — columns are cut at the header's offsets, so it would be split between '{colArr[i - 1].Header}' and '{colArr[i].Header}'; this row is not aligned under its header (right-aligned or overflowing text)")
 
