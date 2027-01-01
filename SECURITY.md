@@ -290,10 +290,17 @@ It does not cover:
 
 ### Editor and REPL
 
-- **The language server reads the text your editor sends, plus files
-  those documents name:** modules reachable by `import` (from the editor
-  buffer if open, otherwise from disk) and the signature files named by
-  `#sig`. It reads nothing else and evaluates nothing.
+- **The language server reads the text your editor sends, the files
+  those documents name, and the workspace's weir files.** The named
+  files are the modules reachable by `import` (from the editor buffer
+  if open, otherwise from disk) and the signature files named by
+  `#sig`. To answer references, rename and workspace symbols it also
+  reads every `*.weir` file in the folders the editor opened (the
+  file's own directory when it opened none): a directory whose name
+  starts with a dot is skipped, a linked directory is not entered, a
+  linked file is read only when its target is inside those folders,
+  and the walk stops at 5,000 files or 32 levels. It reads nothing
+  else and evaluates nothing.
 - **The REPL saves what you type** to `$XDG_STATE_HOME/weir/history`
   (`%LOCALAPPDATA%\weir\history` on Windows). A line containing a secret
   literal is saved as typed. The file is created `0600`; on Windows it
