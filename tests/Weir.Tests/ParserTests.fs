@@ -9206,6 +9206,15 @@ let dxMessageTests =
                 ] do
                 Expect.isEmpty (diagsOf [ line ]) line
         }
+        test "an annotation mismatch prints both types read through [D:mismatch-read-through]" {
+            mustSay
+                [
+                    "let pick (c: bool) : list<int> = if c then [1; 2] else Seq.range 1 1 3"
+                    "print $\"{pick true}\""
+                ]
+                "the type written here is list<int>, but the value is seq<int>"
+                "a list that became a seq on the way"
+        }
         test "an empty stage before '|>' says so, wherever the command sits [D:empty-stage]" {
             let missing = "a pipe stage is missing"
             mustSay [ "echo a | |> Seq.iter print" ] missing "a statement"

@@ -1791,6 +1791,38 @@ let pasteLines (text: string) : string list =
     |> Array.map (String.filter (Char.IsControl >> not))
     |> List.ofArray
 
+/// a paste's lines as they land at the cursor [D:repl-paste-indent];
+/// `before` is the cursor's line up to the cursor. Every line after the
+/// first takes the indent the cursor's line has — pasted at an indented
+/// prompt, the second line used to land at column 0, outside the block
+/// the first went into. Pasted onto a blank line, the lines also lose
+/// the indentation they share, so a block copied from a file keeps its
+/// shape and nothing more
+let pasteAt (before: string) (parts: string list) : string list =
+    let widthOf (l: string) = l.Length - l.TrimStart(' ').Length
+    let wholeLines = before.Trim() = ""
+
+    let shared =
+        if wholeLines then
+            match parts |> List.filter (fun l -> l.Trim() <> "") with
+            | [] -> 0
+            | written -> written |> List.map widthOf |> List.min
+        else
+            0
+
+    let indent = String(' ', (if wholeLines then before.Length else widthOf before))
+
+    match parts with
+    | [] -> [ "" ]
+    | first :: rest ->
+        first.Substring(min shared first.Length)
+        :: (rest
+            |> List.map (fun l ->
+                if l.Trim() = "" then
+                    ""
+                else
+                    indent + l.Substring(min shared l.Length)))
+
 let rec private readKey () =
     let k =
         if typeAhead.Count > 0 then
@@ -2380,7 +2412,8 @@ let private readLineTty () : string option =
             | ConsoleKey.NoName when pasted.IsSome ->
                 // a paste is text, never keys [D:repl-bracketed-paste]: its
                 // newlines break lines and submit nothing
-                let parts = pasteLines pasted.Value
+                let before = cur().ToString().Substring(0, col)
+                let parts = pasteAt before (pasteLines pasted.Value)
                 pasted <- None
                 let tail = cur().ToString().Substring col
                 cur().Remove(col, cur().Length - col).Append(parts.Head) |> ignore

@@ -85,7 +85,9 @@ mv weir-<tag>-<rid> ~/.local/bin/weir
 ```
 
 `~/.local/bin` must be on your `PATH`. The `curl | sh` installer
-warns you when it isn't; a manual install doesn't. On Windows the
+says so when it isn't, with the `export PATH=…` line to paste; a manual
+install doesn't. `sh install.sh --help` prints the usage and installs
+nothing. On Windows the
 install directory is `%LOCALAPPDATA%\Programs\weir`, which isn't on
 `PATH` by default either.
 

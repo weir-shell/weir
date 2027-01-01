@@ -4303,6 +4303,29 @@ let contPromptTests =
             Expect.equal (lines "a\027[31mb\007") [ "a[31mb" ] "no control character survives"
             Expect.equal (lines "") [ "" ] "an empty paste inserts nothing"
         }
+        test "a paste's lines take the indent of the line they land on [D:repl-paste-indent]" {
+            let at = Weir.Repl.pasteAt
+
+            Expect.equal
+                (at "    " [ "echo one"; "echo two" ])
+                [ "echo one"; "    echo two" ]
+                "pasted at an indented prompt, the second line stays in the block"
+
+            Expect.equal
+                (at "    " [ "        if x then"; "            echo a"; ""; "        echo b" ])
+                [ "if x then"; "        echo a"; ""; "    echo b" ]
+                "a block copied with its own indentation keeps its shape, and no more"
+
+            Expect.equal (at "" [ "xs"; "    |> Seq.length" ]) [ "xs"; "    |> Seq.length" ] "at column 0 nothing moves"
+            Expect.equal (at "print \"" [ "hi" ]) [ "hi" ] "into the middle of a line"
+
+            Expect.equal
+                (at "    let s = " [ "f x"; "|> g" ])
+                [ "f x"; "    |> g" ]
+                "after text, the following lines sit at the line's own indent"
+
+            Expect.equal (at "  " [ "" ]) [ "" ] "an empty paste inserts nothing"
+        }
         test "a session's continuationPrompt is the prompt's width whatever it says [D:continuation-prompt]" {
             let vis (s: string) = Weir.Repl.visibleWidthForTest s
             let fits = Weir.Repl.deriveContPromptOfForTest (Some "\x1b[90m>> \x1b[0m") 8
