@@ -49,6 +49,11 @@
 
 ### Changed
 
+- **A full disk under weir's output is reported as that.** `weir check
+  > file` on a full disk (and `--help`, `weir doc`) printed `internal
+  error … this is a weir bug` and exited 2. It now prints `weir:
+  cannot write output: No space left on device` and exits 1.
+
 - **`weir test --only` that selects no case fails.** A filter that
   matched nothing left every file "passed" and the run at exit 0, with
   a note claiming the files "ran whole". The run now exits 1 and says
