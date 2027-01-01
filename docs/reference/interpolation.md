@@ -1,5 +1,26 @@
 # Interpolation and rendering
 
+A plain `"…"` never interpolates: `"hello $name"` is that text, dollar
+included. A value goes into a string through a hole in an interpolated
+one, `$"hello {name}"`, and into a command as its own word, `$name`,
+outside any quotes.
+
+```weir
+let name = "ada"
+print $"hello {name}"
+echo hello $name
+```
+
+`weir check` warns, with the code `string-literal-dollar`, where a
+plain string holds `$name`, `$@name` or `${name}` and `name` is a
+binding of the script in scope there: in bash that reads the variable,
+in weir it is text. A `$` word that names no binding is left alone
+(`sh -c "echo $HOME"`, a price), and so is a string that holds such a
+word in lower case beside a bound one: `"$symbol$branch in $style"` is
+a template with words of its own. To mean the text of a bound name,
+quote the word `'…'` in a command, where nothing inside is read, and
+write `@"…"` in an expression.
+
 ## Holes
 
 `$"…{expr}…"` inserts the text of `expr` into the string. A hole

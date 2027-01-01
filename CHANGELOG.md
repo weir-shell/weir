@@ -9,6 +9,16 @@
   name still works, and `weir check` and a run both warn with the
   code `deprecated`, the replacement and the release where the name
   goes. Editors strike it through. Nothing is deprecated yet.
+- **`"hello $name"` is told to be text.** A plain string never
+  interpolates, so the bash habit printed the dollar and the word,
+  and the only thing `weir check` said was that `name` is never used.
+  Where a plain `"…"` holds `$name`, `$@name` or `${name}` and `name`
+  is a binding of the script in scope, check now warns with the code
+  `string-literal-dollar` and both repairs (`$"… {name} …"`, or
+  `$name` outside the quotes), and the unused-binding error says the
+  same. A `$` word that names no binding stays quiet, and so does a
+  string that holds such a word in lower case beside a bound name: a
+  template like `"$symbol$branch in $style"` has words of its own.
 - **`Server.request` is a request to build on in a handler test.** A
   GET of `/` with no query, headers or body:
   `route { Server.request with path = "/health" }` calls a handler

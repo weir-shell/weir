@@ -334,7 +334,9 @@ let fixOf
         let m =
             Text.RegularExpressions.Regex.Match(msg, @"^'([^']+)' is bound but never used")
 
-        if m.Success then
+        // a binder a plain string names is repaired at the string, where
+        // `_name` would run the script wrong [D:string-literal-dollar]
+        if m.Success && not (msg.Contains "inside \"…\" is text") then
             one $"Rename to '_{m.Groups[1].Value}'" [ insertAt line col "_" ]
         else
             None

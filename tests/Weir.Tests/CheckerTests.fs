@@ -1700,6 +1700,100 @@ let casingTests =
             Expect.isFalse (List.contains "check" codes) "no catch-all: a refusal names its rule"
             Expect.isFalse (List.contains "warning" codes) "nor a placeholder for warnings"
         }
+        test "a $name in a plain string warns where the name is a binding [D:string-literal-dollar]" {
+            let dollars lines =
+                diagsIn "dollar.weir" lines
+                |> List.filter (fun d -> d.Code = "string-literal-dollar")
+                |> List.map (fun d -> d.Severity, d.Line, d.Col, d.Message)
+
+            Expect.equal
+                (dollars [ "let name = \"ada\""; "print \"hello $name\""; "print name" ])
+                [
+                    "warning",
+                    2,
+                    14,
+                    "'$name' inside \"…\" is text, not the value of 'name' — a plain string does not interpolate: write $\"… {name} …\", or pass $name outside the quotes (to mean the text, quote it '…' in a command, @\"…\" in an expression)"
+                ]
+                "a top-level binding, at the dollar"
+
+            Expect.equal
+                (dollars [ "let greet who = print \"hello $who\""; "greet \"ada\"" ]
+                 |> List.map (fun (_, l, c, _) -> l, c))
+                [ 1, 30 ]
+                "a parameter"
+
+            Expect.equal
+                (dollars [
+                    "let f () ="
+                    "    let who = \"ada\""
+                    "    print \"hi ${who}\""
+                    "    print who"
+                    "f ()"
+                 ]
+                 |> List.map (fun (_, l, c, m) -> l, c, m.Contains "'${who}' inside"))
+                [ 3, 15, true ]
+                "a block local in bash's brace form, on its own line"
+
+            match dollars [ "let xs = [\"a\"]"; "echo \"$@xs\""; "xs |> Seq.iter print" ] with
+            | [ _, 2, 7, m ] ->
+                Expect.stringContains m "'$@xs' inside" "the splat as written"
+                Expect.stringContains m "pass $@xs outside the quotes" "and its one repair"
+            | other -> failtest $"expected one warning, got {other}"
+
+            Expect.equal
+                (dollars [ "let name = \"ada\""; "print \"$name lives in $HOME\""; "print name" ]
+                 |> List.map (fun (_, l, c, _) -> l, c))
+                [ 2, 8 ]
+                "beside an environment word, still the binding"
+
+            Expect.equal
+                (dollars [ "let branch = \"main\""; "print (\"[$symbol$branch]\" + \" on $branch\")" ]
+                 |> List.map (fun (_, l, c, _) -> l, c))
+                [ 2, 34 ]
+                "a template is judged by the literal, not the statement"
+
+            for lines, why in
+                [
+                    [
+                        "let branch = \"main\""
+                        "print \"[$symbol$branch]($style)\""
+                        "print branch"
+                    ],
+                    "a template with words of its own"
+                    [ "print \"costs $5 and $HOME, $nope\"" ], "no binding of that name"
+                    [ "print \"hello $name\""; "let name = \"ada\""; "print name" ], "bound only below"
+                    [ "print \"run $ls and $print\"" ], "a builtin the script did not rebind"
+                    [ "let name = \"ada\""; "print @\"hello $name\""; "print name" ], "a verbatim string"
+                    [ "let name = \"ada\""; "print \"\"\"hello $name\"\"\""; "print name" ], "a triple-quoted one"
+                    [ "let name = \"ada\""; "print $\"{name} costs $name\"" ], "an interpolated one"
+                    [ "let name = \"ada\""; "echo 'hello $name'"; "print name" ], "a single-quoted word"
+                ] do
+                Expect.isEmpty (dollars lines) why
+        }
+        test "an unused binder a plain string names says so [D:string-literal-dollar]" {
+            let ds = diagsIn "dollar.weir" [ "let name = \"ada\""; "print \"hello $name\"" ]
+
+            Expect.equal
+                (ds |> List.map (fun d -> d.Severity, d.Code, d.Line, d.Col) |> List.sort)
+                [ "error", "unused-binding", 1, 5; "warning", "string-literal-dollar", 2, 14 ]
+                "the error at the binder, the warning at the dollar"
+
+            Expect.equal
+                (ds |> List.find (fun d -> d.Severity = "error")).Message
+                "'name' is bound but never used — the '$name' inside \"…\" is text, not its value: a plain string does not interpolate. Write $\"… {name} …\", or pass $name outside the quotes"
+                "the repair is the string's, not '_name'"
+
+            Expect.isNone
+                (ds |> List.find (fun d -> d.Severity = "error")).Fix
+                "and no quick fix renames the binder out of the way"
+
+            Expect.equal
+                (errorMsgsIn "dollar.weir" [ "let name = \"ada\""; "print \"hello\"" ])
+                [
+                    "'name' is bound but never used — read it, or name it '_name' to keep it deliberately"
+                ]
+                "a binder no string names keeps its message"
+        }
         test "match patterns untouched: uppercase is still a constructor" {
             expectValue "match Running 1 with | Running n -> n | Stopped -> 0" (VInt 1L)
         }

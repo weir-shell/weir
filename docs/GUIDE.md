@@ -799,9 +799,11 @@ Watch out for one trap with `sh -c`: inside the quoted line, `$w` is
 a shell variable, not your weir value. Weir passes the string through
 unchanged (a string means the same thing everywhere), so sh expands
 its own `w`, which is usually empty. You get a wrong answer and no
-error. To put a weir value into a bash line, interpolate it before sh
-sees it: `sh -c $"echo got-{w}"`. And if you don't actually need
-bash, a plain argument (`echo $w`) is what you wanted.
+error, though `weir check` warns when `w` is one of your bindings. To
+put a weir value into a bash line, interpolate it before sh sees it:
+`sh -c $"echo got-{w}"`. To mean the shell's own variable, quote the
+line `'…'`. And if you don't actually need bash, a plain argument
+(`echo $w`) is what you wanted.
 
 ```weir
 let marker = "guide"

@@ -88,6 +88,7 @@ module Codes =
     let tempDirCleanup = "temp-dir-cleanup"
     let continuedCommand = "continued-command"
     let debugAid = "debug-aid"
+    let stringLiteralDollar = "string-literal-dollar"
     let docAlign = "doc-align"
     let sessionKey = "session-key"
     let sessionNamesDeclaration = "session-names-declaration"
@@ -183,6 +184,8 @@ module Codes =
         tempDirCleanup, "a temp directory removed by hand (a warning)"
         continuedCommand, "a command line that reads as two (a warning)"
         debugAid, "a `Debug` call left in (a warning)"
+        stringLiteralDollar,
+        "`$name` inside a plain \"…\" where `name` is a binding: the string holds the text, not the value (a warning)"
         docAlign, "a `///` doc that does not sit on its declaration"
         sessionKey, "a `#session` key given twice or unknown, in an init file"
         sessionNamesDeclaration, "a `#session` value that names a declaration it cannot use"

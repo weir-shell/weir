@@ -1673,6 +1673,33 @@ out=$($BIN -e 'echo a "&&" ">x" "2>&1" "<" "&"' 2>&1) || fail "shell-leftovers: 
 expect "quoted shell glyphs are arguments" 'a && >x 2>&1 < &' "$out"
 echo "e2e ok: shell leftovers refuse at check and at run, with a code; quoted they pass [D:shell-leftovers]"
 
+# a plain string does not interpolate [D:string-literal-dollar]: `$name`
+# of a binding warns at check and at run, and the unused binder says why
+cat > "$scriptdir/dollar.weir" <<'WEOF'
+let name = "ada"
+echo "hello $name"
+WEOF
+rc=0; out=$( cd "$scriptdir" && $BIN check dollar.weir 2>&1 ) || rc=$?
+[ "$rc" -eq 1 ] || fail "string-literal-dollar: the unused binder still refuses (rc=$rc): $out"
+echo "$out" | grep -qF "dollar.weir:2:13: warning [string-literal-dollar]: '\$name' inside" || fail "string-literal-dollar: check warns at the dollar: $out"
+echo "$out" | grep -qF "dollar.weir:1:5: error [unused-binding]: 'name' is bound but never used — the '\$name' inside" || fail "string-literal-dollar: the unused binder names the string: $out"
+echo "$out" | grep -qF "_name" && fail "string-literal-dollar: the '_name' repair would run the wrong script: $out"
+printf 'print name\n' >> "$scriptdir/dollar.weir"
+rc=0; errout=$( cd "$scriptdir" && $BIN dollar.weir 2>&1 >/dev/null ) || rc=$?
+[ "$rc" -eq 0 ] || fail "string-literal-dollar: a warning does not stop the run (rc=$rc): $errout"
+echo "$errout" | grep -qF "dollar.weir:2:13: warning: '\$name' inside" || fail "string-literal-dollar: the runner prints the warning: $errout"
+out=$( cd "$scriptdir" && $BIN check --json dollar.weir 2>&1 ) || fail "string-literal-dollar: check exits 0 on a warning: $out"
+echo "$out" | grep -qF '"code":"string-literal-dollar"' || fail "string-literal-dollar: --json carries the code: $out"
+cat > "$scriptdir/dollar-quiet.weir" <<'WEOF'
+let f = "weir's own"
+sh -c "echo $HOME >/dev/null"
+sh -c 'for f in a; do echo $f >/dev/null; done'
+print $"{f} costs $f"
+WEOF
+out=$( cd "$scriptdir" && $BIN check dollar-quiet.weir 2>&1 ) || fail "string-literal-dollar: quiet forms check clean: $out"
+[ -z "$out" ] || fail "string-literal-dollar: an env read, a single-quoted word and an interpolated string are quiet: $out"
+echo "e2e ok: a \$name of a binding in a plain string warns, and the unused binder names the string [D:string-literal-dollar]"
+
 # unreachable arms are hard errors, coverage's dual (2026-07-21: the
 # casing-law footgun — a typo'd constructor becomes a catch-all binder)
 cat > "$scriptdir/dead.weir" <<'WEOF'

@@ -9,10 +9,14 @@ teaches weir from scratch; this page translates.
 
 The biggest change: `$x` always passes exactly one argument, and
 `$@xs` passes one argument per element. Nothing is ever split on
-spaces or joined back together. The quoting habits you spent years
-building (`"$x"`, `"$@"`, `IFS`) are simply how weir always behaves,
-so word splitting, and the injection bugs that come with it, can't
-happen.
+spaces or joined back together. What bash needs quotes and `IFS` for
+(`"$x"`, `"$@"`) is what a bare `$x` and `$@xs` already do, so word
+splitting, and the injection bugs that come with it, can't happen.
+
+Leave the quotes off with the habit: a plain `"…"` never interpolates,
+so `"$x"` in weir is the two characters `$x`. Pass `$x` bare, and
+build a string with a hole: `$"{x}.bak"`. `weir check` warns where a
+plain string holds the `$name` of one of your bindings.
 
 | bash | weir |
 |---|---|
@@ -356,9 +360,11 @@ misspelled field is a check error with a did-you-mean.
 - The verb-noun cmdlets, parameter sets and providers. `Seq.*`,
   `Str.*`, `Path.*` and `File.*` are plain functions, and commands are
   just commands.
-- `$x` as a variable that also gives you properties. In weir, `$`
-  only splices a value into a command or a string; expressions use the
-  bare name.
+- `$x` as a variable that also gives you properties. In weir, `$x`
+  splices a value into a command and an expression uses the bare
+  name; a string takes it in a hole, `$"{x}"`, and a plain `"$x"` is
+  text. `$NAME`, uppercase, is the environment variable, in a command
+  and in an expression alike.
 - `trap`/`try`. See the exit-code forms in
   [GUIDE.md](GUIDE.md#exit-codes-from-command-to-value).
 - On Windows, bare command names are looked up through the full

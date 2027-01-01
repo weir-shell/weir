@@ -10866,7 +10866,7 @@ let occurrenceName (n: string) : bool =
     && not (n.StartsWith "|")
     && not (System.Char.IsUpper n[0] && not (n.Contains '.'))
 
-let occurrences (te: TypedExpr) : Occurrence list =
+let private occurrencesWith (onStr: Map<string, Span> -> TypedExpr -> unit) (te: TypedExpr) : Occurrence list =
     let found = ResizeArray<Occurrence>()
 
     let site (n: string, sp: Span) =
@@ -10937,6 +10937,7 @@ let occurrences (te: TypedExpr) : Occurrence list =
                  | None -> scope)
                 b
         | TEYaml(tpl, _, _) -> walkTpl scope tpl
+        | TEStr _ -> onStr scope te
         | _ -> iterChildren (walk scope) te
 
     and walkTpl (scope: Map<string, Span>) (tpl: TypedYamlTpl) : unit =
@@ -10972,6 +10973,18 @@ let occurrences (te: TypedExpr) : Occurrence list =
 
     walk Map.empty te
     List.ofSeq found |> List.distinct
+
+let occurrences (te: TypedExpr) : Occurrence list = occurrencesWith (fun _ _ -> ()) te
+
+/// every string literal of a statement, each with the names its own
+/// statement binds around it [D:string-literal-dollar]
+let stringLiterals (te: TypedExpr) : (TypedExpr * Set<string>) list =
+    let found = ResizeArray<TypedExpr * Set<string>>()
+
+    occurrencesWith (fun scope s -> found.Add(s, scope |> Map.keys |> Set.ofSeq)) te
+    |> ignore
+
+    List.ofSeq found
 
 let typecheckWith
     (env: TypeEnv)

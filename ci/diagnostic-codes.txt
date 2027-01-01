@@ -68,6 +68,7 @@ session-type
 session-value
 shadowed-command
 sig
+string-literal-dollar
 tagged-union
 temp-dir-cleanup
 type-arity

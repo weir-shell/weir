@@ -195,6 +195,7 @@ that does not parse is `parse`.
 | `temp-dir-cleanup` | a temp directory removed by hand (a warning) |
 | `continued-command` | a command line that reads as two (a warning) |
 | `debug-aid` | a `Debug` call left in (a warning) |
+| `string-literal-dollar` | `$name` inside a plain "…" where `name` is a binding: the string holds the text, not the value (a warning) |
 | `doc-align` | a `///` doc that does not sit on its declaration |
 | `session-key` | a `#session` key given twice or unknown, in an init file |
 | `session-names-declaration` | a `#session` value that names a declaration it cannot use |
