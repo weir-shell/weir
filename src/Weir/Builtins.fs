@@ -5292,6 +5292,10 @@ let private isDangling (r: string) : bool =
     let fi = FileInfo r
 
     not (isNull fi.LinkTarget)
+    // the kernel is asked first [D:link-target-asked]: `/dev/stdin` on a
+    // pipe is a link whose target TEXT (`pipe:[…]`) is no path, while
+    // what it leads to is there and readable
+    && Session.followsTo r <> Some true
     && (try
             match fi.ResolveLinkTarget true with
             | null -> true
