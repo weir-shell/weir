@@ -2836,6 +2836,8 @@ let weirTestTests =
         ExitCode = exit
         TimedOut = false
         Output = "said this\n"
+        Stdout = "said this\n"
+        Stderr = ""
         Cases = cases
         Unread = 0
         Ms = 12L
@@ -3102,9 +3104,32 @@ let weirTestTests =
             Expect.equal
                 (Weir.TestRunner.renderJson (run [] 3))
                 [
-                    "{\"file\":\"tests/a.weir\",\"ok\":false,\"message\":\"exited 3\",\"ms\":12,\"output\":\"said this\\n\"}"
+                    "{\"file\":\"tests/a.weir\",\"ok\":false,\"message\":\"exited 3\",\"ms\":12,\"output\":\"said this\\n\",\"stdout\":\"said this\\n\"}"
                 ]
-                "a failing file with its output"
+                "a failing file with its output, and the stream it came on"
+
+            // a file that stopped says why: the first block of its stderr [D:test-only-none]
+            let stopped = {
+                run [] 1 with
+                    Output = "a.weir:1:5: type error [unbound]:\nprnt 1\n\nlater\n"
+                    Stdout = ""
+                    Stderr = "a.weir:1:5: type error [unbound]:\nprnt 1\n\nlater\n"
+            }
+
+            match Weir.TestRunner.renderJson stopped with
+            | [ line ] ->
+                Expect.stringContains
+                    line
+                    "\"message\":\"exited 1: a.weir:1:5: type error [unbound]:\\nprnt 1\""
+                    "the reason is the block up to the first blank line"
+
+                Expect.stringContains line "\"stderr\":\"a.weir:1:5" "stderr on its own"
+                Expect.isFalse (line.Contains "\"stdout\"") "an empty stream is left out"
+            | other -> failtest $"one line for the file: {other}"
+
+            match Weir.TestRunner.parseArgs [ "--only"; "x"; "--pass-with-no-tests" ] with
+            | Ok o -> Expect.isTrue o.PassWithNoTests "the opt-out parses"
+            | Error e -> failtest e
         }
     ]
 
