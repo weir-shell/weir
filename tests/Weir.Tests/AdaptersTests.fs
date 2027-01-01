@@ -1494,6 +1494,28 @@ let boundaryTests =
             Expect.isNonEmpty ok "a 50-deep value renders"
         }
 
+        test "to yaml: a block's lines are written once, however deep it sits [D:yaml-emit-linear]" {
+            // a 20,000-line block scalar under `depth` mappings
+            let nested (depth: int) =
+                "let body = [1..20000] |> Seq.map show |> Str.join \"\\n\" in "
+                + $"[1..{depth}] |> Seq.fold (fun acc _ -> DMap [(\"k\", acc)]) (DStr body) |> to yaml |> Seq.length"
+
+            let allocated (src: string) =
+                let before = System.GC.GetAllocatedBytesForCurrentThread()
+                let lines = run src
+                float (System.GC.GetAllocatedBytesForCurrentThread() - before), lines
+
+            allocated (nested 2) |> ignore
+            let shallow, few = allocated (nested 2)
+            let deep, many = allocated (nested 90)
+            Expect.equal few (VInt 20002L) "two keys and the block"
+            Expect.equal many (VInt 20090L) "ninety keys and the block"
+
+            // the lines were copied once a level: ninety levels allocated
+            // some eighty times what two did
+            Expect.isLessThan deep (8.0 * shallow) "the block is not copied at each level above it"
+        }
+
         test "yaml patch: types as YamlPatch; tombstones scoped; schema= refuses [D:yaml-nodes]" {
             let checkOf src =
                 match Weir.Parser.parseLine realResolver src with

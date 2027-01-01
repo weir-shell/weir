@@ -191,6 +191,10 @@
 
 ### Fixed
 
+- **`to yaml` writes a deep document in time that follows its size.**
+  Every line was copied again at each level above it, so a long block
+  of text far down a document cost its length times its depth. The
+  output is unchanged.
 - **The Windows installer installs exactly what it verified.**
   `install.ps1` now downloads into a directory with a random name
   that it creates itself, and writes `weir.exe` from the bytes whose
