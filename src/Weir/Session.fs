@@ -367,6 +367,10 @@ let mutable ScriptArgs: string list = []
 // leave it empty, where usage omits the program name
 let mutable EntryPath: string = ""
 
+// the same path as it was given on the command line, for the usage
+// error's last line [D:usage-as-invoked]; empty outside a script run
+let mutable EntryArg: string = ""
+
 
 // ---- the temp-dir exit hook [D:exit-hook] --------------------------
 // Registration, not scanning: the hook removes only directories this

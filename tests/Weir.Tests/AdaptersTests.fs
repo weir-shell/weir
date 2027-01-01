@@ -9028,7 +9028,7 @@ let validatedTypeTests =
                         "let c = Args.load Cli |> try result"
                         expectErr
                             "c"
-                            "\"v.weir: --recipient: not an email: x\\nv.weir: --cc: not an email: y\\n  -r, --recipient <Email>     required\\n  -c, --cc <Email>            optional\\nrun 'v.weir --help' for usage\""
+                            "\"v.weir: --recipient: not an email: x\\nv.weir: --cc: not an email: y\\n  -r, --recipient <Email>     required\\n  -c, --cc <Email>            optional\\n\" + $\"run 'weir {Self.entryPath} --help' for usage\""
                     ]
                 ]
                 "v.weir"
@@ -9044,7 +9044,7 @@ let validatedTypeTests =
                         "let c = Args.load Cli |> try result"
                         expectErr
                             "c"
-                            "\"v.weir: --sender: not an email: bad\\n  -s, --sender <Email>        default: bad\\nrun 'v.weir --help' for usage\""
+                            "\"v.weir: --sender: not an email: bad\\n  -s, --sender <Email>        default: bad\\n\" + $\"run 'weir {Self.entryPath} --help' for usage\""
                     ]
                 ]
                 "v.weir"
@@ -9160,7 +9160,7 @@ let validatedTypeTests =
                         "let c = Args.load Cli |> try result"
                         expectErr
                             "c"
-                            "\"v.weir: --port: ran on 3\\n  -p, --port <Strict>         optional\\nrun 'v.weir --help' for usage\""
+                            "\"v.weir: --port: ran on 3\\n  -p, --port <Strict>         optional\\n\" + $\"run 'weir {Self.entryPath} --help' for usage\""
                     ]
                 ]
                 "v.weir"
@@ -9213,7 +9213,7 @@ let validatedTypeTests =
                         "let c = Args.load Cli |> try result"
                         expectErr
                             "c"
-                            "\"v.weir: --port: 0 is no port\\nv.weir: --spare: not privileged: 8080\\n  -p, --port <Admin>          required\\n  -s, --spare <Admin>         optional\\nrun 'v.weir --help' for usage\""
+                            "\"v.weir: --port: 0 is no port\\nv.weir: --spare: not privileged: 8080\\n  -p, --port <Admin>          required\\n  -s, --spare <Admin>         optional\\n\" + $\"run 'weir {Self.entryPath} --help' for usage\""
                     ]
                 ]
                 "v.weir"

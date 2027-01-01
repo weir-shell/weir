@@ -49,6 +49,13 @@
 
 ### Changed
 
+- **A usage error ends with the command that shows the help, as you
+  ran the script.** `run 'tool.weir --help' for usage` only worked for
+  an executable script on your PATH. The line is now `run 'weir
+  scripts/tool.weir --help' for usage`, with the path as it was given,
+  or `run './tool.weir --help' for usage` for a script run by its `#!`
+  line.
+
 - **A full disk under weir's output is reported as that.** `weir check
   > file` on a full disk (and `--help`, `weir doc`) printed `internal
   error … this is a weir bug` and exited 2. It now prints `weir:

@@ -2518,7 +2518,7 @@ before the script does anything:
 
 That error is meant for whoever runs your script, so it looks like
 any tool's usage error: the script's name, one line per problem, the
-help lines of the flags involved, `run 'tool.weir --help' for usage`,
+help lines of the flags involved, `run 'weir tool.weir --help' for usage`,
 and exit code 2, with no weir source location. Load the arguments
 first thing: `weir check` warns about a file write, a command or a
 network call above the first `Args.load`, because it would still run
