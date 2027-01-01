@@ -261,6 +261,15 @@ CI can reject scripts that can't be analysed.
     name, an applied plan. `sh -c "…"` is two entries, a `runs` and an
     `opaque`; count sites by `opaque`, not by `kind`.
 
+A `secret-load` is every place a `Secret` comes in from outside: an
+`Env.load` or `Args.load` field (a positional `seq<Secret>` too),
+`File.readSecret`, and a `Secret` field read by `from json`, `jsonl`,
+`yaml`, `toml`, `csv` or `node`. For an
+[init file](repl.md#the-init-file) the report also lists what its
+directives do at load: the program each `#alias` names (an interpreter
+is opaque, as in a script) and the `cwd` and `env` its `#session` block
+sets.
+
 The exit code is 0, 1 when the script does not check or `--strict`
 finds an opaque site, and 2 for a usage error (which prints nothing on
 stdout).

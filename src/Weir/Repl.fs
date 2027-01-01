@@ -4385,6 +4385,11 @@ let docModule (target: string) (mem: string option) : DocAnswer =
             | None -> ""
 
         DocMiss $"weir doc: {where}{e.Message}"
+    | Ok lm when Map.containsKey lm.Alias initial.TypeEnv.Modules ->
+        // the name an import refuses [D:doc-module-name]: merged over the
+        // module weir has, the file's members would answer as that module's
+        DocMiss
+            $"weir doc: {Types.quoteData target} is the module '{lm.Alias}', and {lm.Alias} is a module weir has — its members would be shown as that module's (a script imports it under another name with 'as')"
     | Ok lm ->
         let te = Statements.mergeModule initial.TypeEnv lm
         let prefix = lm.Alias + "."

@@ -13693,6 +13693,39 @@ echo "e2e ok: a for loop adds no phantom dynamic head — 0 opaque sites, --stri
 
 rm -rf "$candir"
 echo "e2e ok: check --can (model line, opaque loud + --strict, literals, untaken branch, import transitive, secret-argv, json shape, failure suppresses)"
+# --can on an init file reports its directives [D:can-init-directives],
+# and a Secret an adapter reads is a secret-load [D:can-secret-load]
+candir=$(mkweirtmp)
+cat > "$candir/init.weir" <<'WEOF'
+#init
+#session {
+    cwd = "/"
+    env = [ "E2E_CAN", "x" ]
+}
+#alias e2erun = sh -c
+WEOF
+rc=0; out=$($BIN check --can --strict --json "$candir/init.weir" 2>&1) || rc=$?
+[ "$rc" = "1" ] || fail "can-init-directives: --strict refuses an alias of an interpreter (rc=$rc): $out"
+echo "$out" | python3 -c '
+import json, sys
+d = json.load(sys.stdin)
+kinds = {(c["kind"], c["line"]) for c in d["capabilities"]}
+assert {("runs", 6), ("opaque", 6), ("cwd", 3), ("env-write", 4)} <= kinds, kinds
+assert d["opaqueSites"] == 1, d
+' || fail "can-init-directives: the report lists the alias, the cwd and the env: $out"
+cat > "$candir/secfrom.weir" <<'WEOF'
+type Cfg = { host: string; token: Secret }
+let c = ["{}"] |> from json Cfg
+print c.host
+WEOF
+out=$($BIN check --can --json "$candir/secfrom.weir" 2>&1) || fail "can-secret-load: the script checks: $out"
+echo "$out" | python3 -c '
+import json, sys
+d = json.load(sys.stdin)
+assert [c["detail"] for c in d["capabilities"] if c["kind"] == "secret-load"] == ["token (from json Cfg)"], d
+' || fail "can-secret-load: a Secret field an adapter reads is reported: $out"
+rm -rf "$candir"
+echo "e2e ok: --can reports an init file's directives and the Secrets an adapter loads [D:can-init-directives] [D:can-secret-load]"
 
 # ---- floats, finite-only [D:floats] ----------------------------------------
 out=$($BIN -e '0.5 + 0.5')
@@ -15821,6 +15854,15 @@ wtcode=0
 wtout=$("$BIN" doc nope 2>&1 >/dev/null) || wtcode=$?
 [ "$wtcode" = "1" ] || fail "weir doc exits 1 on a miss (got $wtcode)"
 echo "$wtout" | grep -qF "weir doc: unknown name 'nope'" || fail "weir doc's miss is its own, on stderr: $wtout"
+# a file whose module has a built-in module's name is refused, as its
+# import is: its members are never shown as the built-in's [D:doc-module-name]
+wtdoc=$(mkweirtmp)
+printf '%s\n' 'module Str' '/// the file own trim' 'pub let trim (s: string) : string = s' > "$wtdoc/str.weir"
+wtcode=0
+wtout=$( cd "$wtdoc" && "$BIN" doc ./str.weir 2>&1 ) || wtcode=$?
+[ "$wtcode" = "1" ] || fail "doc-module-name: a module named as a built-in one is a miss (got $wtcode): $wtout"
+echo "$wtout" | grep -qF "is the module 'Str', and Str is a module weir has" || fail "doc-module-name: the refusal names the module: $wtout"
+echo "$wtout" | grep -qF "toBase64" && fail "doc-module-name: no built-in member is listed for the file: $wtout" || true
 echo "e2e ok: weir doc answers for members, modules, forms and keywords, searches, and gives JSON [D:weir-doc]"
 echo "e2e ok: every command answers --help, a misspelt one is named, check and fmt take several scripts, fmt says nothing when nothing changed"
 echo "e2e ok: weir test finds the test files, runs each as its own process, cuts a hang, reports cases, output on failure, colour on request [D:weir-test]"

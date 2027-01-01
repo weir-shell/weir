@@ -3459,6 +3459,75 @@ let hunt5Tests =
                 ] do
                 Expect.stringContains out needle "the sink is a write"
         }
+        test "--can reports a Secret an adapter or an operand loads [D:can-secret-load]" {
+            let cfg = "type Cfg = { host: string; token: Secret; backup: Option<Secret> }"
+
+            for adapter in [ "json"; "yaml"; "toml" ] do
+                let out = caps [ cfg; $"let c = [\"x\"] |> from {adapter} Cfg"; "print c.host" ]
+
+                Expect.stringContains out $"loads token (from {adapter} Cfg)  hunt5.weir:2:" adapter
+                Expect.stringContains out $"loads backup (from {adapter} Cfg)" $"{adapter}: an optional one"
+                Expect.isFalse (out.Contains "loads host") $"{adapter}: a field that is no Secret"
+
+            let nested =
+                caps [
+                    "type Key = { id: string; value: Secret }"
+                    "type Ring = { name: string; keys: seq<Key> }"
+                    "let r = [\"x\"] |> from json Ring"
+                    "print r.name"
+                ]
+
+            Expect.stringContains nested "loads value (from json Key)" "a record the document holds"
+
+            let rows =
+                caps [
+                    "type Row = { name: string; key: Secret }"
+                    "let rows = [\"name,key\"] |> from csv Row"
+                    "print $\"{rows |> Seq.length}\""
+                ]
+
+            Expect.stringContains rows "loads key (from csv Row)" "a csv column"
+
+            let operand =
+                caps [
+                    "type Cli = { [<Positional>] keys: seq<Secret> }"
+                    "let cli = Args.load Cli"
+                    "print $\"{cli.keys |> Seq.length}\""
+                ]
+
+            Expect.stringContains operand "loads keys (Args.load Cli)" "the operand's words"
+
+            let plain =
+                caps [
+                    "type P = { host: string }"
+                    "let p = [\"x\"] |> from json P"
+                    "print p.host"
+                ]
+
+            Expect.isFalse (plain.Contains "secrets") "no Secret, no entry"
+        }
+        test "--can reports what an init file's directives do [D:can-init-directives]" {
+            let lines = [
+                "#init"
+                "#session {"
+                "    cwd = \"/srv\""
+                "    env = [ \"EDITOR\", \"hx\" ]"
+                "}"
+                "#alias k = kubectl"
+                "#alias run = sh -c"
+                "#alias up = cd .."
+            ]
+
+            let found = Weir.Can.initCaps "init.weir" lines
+            let out = Weir.Can.renderHuman "init.weir" found
+            Expect.stringContains out "kubectl  init.weir:6:1" "an alias names the program its name runs"
+            Expect.stringContains out "sh (opaque)  init.weir:7:1" "an interpreter is opaque, as in a script"
+            Expect.equal (Weir.Can.opaqueCount found) 1 "so --strict refuses the file"
+            Expect.stringContains out "changes the working directory (#alias)  init.weir:8:1" "an alias of cd"
+            Expect.stringContains out "changes the working directory (#session cwd)  init.weir:3:5" "the session's cwd"
+            Expect.stringContains out "sets EDITOR for children (#session env)  init.weir:4:5" "and its env, by name"
+            Expect.isEmpty (Weir.Can.initCaps "s.weir" [ "print \"x\"" ]) "a script has no directives"
+        }
         test
             "--can sees an interpreter named by its path, and exit or fail used as a value [D:can-opaque-path] [D:can-report]" {
             skipOnWindows ()

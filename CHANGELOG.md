@@ -186,6 +186,18 @@
 
 ### Fixed
 
+- **`weir doc <file>` refuses a module named as one weir has.** A
+  file declaring `module Str` was shown merged with the built-in
+  `Str`: its listing held the built-in's members and its own members
+  carried the built-in's text. It is now refused with the reason, as
+  an import of it without `as` is.
+- **`weir check --can` reports what it left out.** A `Secret` read by
+  a `from json`, `yaml`, `toml` or `csv` adapter, or taken by
+  `Args.load` as a positional `seq<Secret>`, is a `secret-load`, like
+  the loaders' other Secret fields. For an init file the report lists
+  the program each `#alias` names and the `cwd` and `env` its
+  `#session` block sets; an alias of an interpreter is opaque, so
+  `--strict` refuses it.
 - **Text inside a `<<<` or `yaml` block in `init.weir` is text.** A
   line of the block that began with `#session` or `#alias` was read as
   that directive, applied, and dropped from the value. The block now
