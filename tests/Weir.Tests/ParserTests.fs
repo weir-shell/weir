@@ -5004,6 +5004,28 @@ let depthGuardTests =
 
                     growsWithin 80.0 $"a chain of `let {binder}`{label}" (parses small) (parses big)
         }
+        test "the fast parser leaves to the grammar what the grammar refuses or reads otherwise [D:fast-agrees]" {
+            // a `^` with no bound is no slice
+            for slice in [ "xs[^..3]"; "xs[1..^]"; "xs[^..]"; "xs[^..^]" ] do
+                match Weir.Parser.parseLine cmdResolver $"let ys = {slice}" with
+                | Error _ -> ()
+                | Ok s -> failtest $"{slice}: a caret with no bound after it must not parse: {s}"
+
+            for slice in [ "xs[^2..]"; "xs[..^1]"; "xs[1..3]"; "xs[^1]" ] do
+                match Weir.Parser.parseLine cmdResolver $"let ys = {slice}" with
+                | Ok(SLet _) -> ()
+                | other -> failtest $"{slice}: a bounded slice still parses: {other}"
+
+            // a tab after `pub` is white space: a declaration, never a command named pub
+            match Weir.Parser.parseLine cmdResolver "pub\ttype T = { a: int }" with
+            | Ok(SType _) -> ()
+            | other -> failtest $"pub<TAB>type is a type declaration: {other}"
+
+            match Weir.Parser.parseLine cmdResolver "pub\tlet x : int = 1" with
+            | Ok(SCmd _)
+            | Ok(SExpr _) -> failtest "pub<TAB>let is no command"
+            | _ -> ()
+        }
         test "over-ceiling parens diagnose, located, no crash" {
             match Weir.Parser.parseExpr (nestDeep "(" ")" 600) with
             | Error m -> Expect.stringContains m "nested too deeply" "located depth diagnostic"

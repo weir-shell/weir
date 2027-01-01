@@ -168,6 +168,13 @@
 
 ### Fixed
 
+- **Two texts read one way by `weir check` and another by a run are
+  read one way.** `xs[^..3]`, a slice whose `^` has no bound after
+  it, was accepted with the `^` dropped; it is the parse error it
+  always was to the grammar. `pub`, a tab, then `type` or `let` was
+  a command named `pub` to the checker and a declaration to a run;
+  it is a declaration.
+
 - **An empty path is an error, not the working directory.** `""`
   handed to a `File` or `Dir` function was joined to the working
   directory and named it: `Dir.deleteAll ""` removed the tree the

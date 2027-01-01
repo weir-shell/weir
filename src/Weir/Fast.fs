@@ -1531,6 +1531,10 @@ and private indexOrSlice (st: St) (target: Expr) : Expr =
         if not st.Ok then
             retry st save |> ignore
             Unchecked.defaultof<_>
+        // a `^` with no bound after it is not a slice the grammar reads:
+        // left to the grammar, which says so [D:fast-agrees]
+        elif (loCaret && isNull' lo) || (hiCaret && isNull' hi) then
+            refuse st
         elif peek st = ']' then
             st.I <- st.I + 1
             let endP = here st
@@ -4105,7 +4109,8 @@ let private pubAhead (st: St) (word: string) =
     keywordAhead st "pub"
     && (let mutable j = st.I + 3
 
-        while j < st.Text.Length && st.Text[j] = ' ' do
+        // a tab is white space to the grammar's `pub` too [D:fast-agrees]
+        while j < st.Text.Length && (st.Text[j] = ' ' || st.Text[j] = '\t') do
             j <- j + 1
 
         let n = word.Length
