@@ -96,6 +96,12 @@ What command lines don't do:
 | `&&` | two statements, or [`\| and` / `\| or`](#chaining) |
 | `>` / `>>` redirects | the same, for standard output: [`cmd > path` / `cmd >> path`](#bytes-and-the-redirect). Nothing else redirects: `2>`, `&>` and `<` are not weir. A weir value goes to a file with `File.write` / `File.append` |
 
+The shell's other operators are check errors when written unquoted, so
+a line never runs meaning something else than it reads: `&&` and `||`,
+a trailing `&`, `2>`, `2>&1`, `&>`, `<`, and a redirect glued to its
+file (`>out.txt`). Each error names the weir spelling. Quoted, any of
+them is an ordinary argument (`grep -E "a&&b"`, `find . -name ">*"`).
+
 The one expansion is `~`, written in the line itself. An unquoted word that is `~`
 or starts with `~/` is your home directory, resolved when the line
 runs: `cat ~/.bashrc`, `~/bin/tool`, `cd ~`. Quoted `"~/x"`,

@@ -9142,6 +9142,38 @@ let dxMessageTests =
             mustSay [ "echo a && echo b" ] "'&&' does not chain commands" "and"
             mustSay [ "echo a || echo b" ] "'||' does not chain commands" "or"
         }
+        test "shell syntax weir does not take is a check error; quoted, it is an argument [D:shell-leftovers]" {
+            for line, needle in
+                [
+                    "echo a && echo b", "'&&' does not chain commands in weir"
+                    "echo hi >out.txt", "'>out.txt' is one argument here, not a redirect"
+                    "echo hi >>log.txt", "`cmd >> log.txt`"
+                    "sh -c x 2> err.txt", "'2>' is shell redirection weir does not have"
+                    "sh -c x 2>&1", "'2>&1' is shell redirection weir does not have"
+                    "sh -c x &> all.txt", "'&>' is shell redirection weir does not have"
+                    "sh -c x >&2", "'>&2' is shell redirection weir does not have"
+                    "cat < in.txt", "'<' does not feed a command its input in weir"
+                    "cat <in.txt", "'<in.txt' does not feed a command its input in weir"
+                    "sleep 5 &", "'&' does not run a command in the background"
+                    "let n = echo a && echo b | exitCode", "'&&' does not chain commands in weir"
+                ] do
+                let diags = diagsOf [ line ]
+
+                Expect.exists
+                    diags
+                    (fun d -> d.Severity = "error" && d.Code = "foreign-form" && d.Message.Contains needle)
+                    $"{line}: {diags |> List.map (fun d -> d.Severity, d.Code, d.Message)}"
+
+            // quoted, each is a word the program gets; a `>` inside a word is data
+            for line in
+                [
+                    "echo a \"&&\" b"
+                    "echo \">out.txt\" \">>\""
+                    "echo \"2>&1\" \"<\" \"&\""
+                    "echo x>y => a<b -> 2x>"
+                ] do
+                Expect.isEmpty (diagsOf [ line ]) line
+        }
         test "an empty stage before '|>' says so, wherever the command sits [D:empty-stage]" {
             let missing = "a pipe stage is missing"
             mustSay [ "echo a | |> Seq.iter print" ] missing "a statement"

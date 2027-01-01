@@ -97,6 +97,10 @@ print (show 1)
   shaped): to sequence after an if, parenthesize it.
 - `;` does not chain commands: an unquoted `;` in a command line is a
   check error (`";"` passes one as an argument). One command per line.
+- No shell operators in a command line: unquoted `&&`, `||`, a trailing
+  `&`, `2>`, `2>&1`, `&>`, `<` and a glued `>file` are check errors too
+  (`cmd | and next`, `cmd | complete` for stderr, `value | cmd` for
+  stdin, `cmd > file` spaced). Quoted, each is an argument.
 - `print` takes string, int, float, bool, `Uuid`, or `seq<string>`. For
   records, unions, options: an interpolation hole renders any value
   but a function — `print $"{row}"` (a string hole stays unquoted).

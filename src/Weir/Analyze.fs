@@ -1178,16 +1178,21 @@ let printDiags (json: bool) (parsedAny: bool) (diags: Diagnostic list) : unit =
         // extensionless fixtures, which an extension check cannot.
         // a bare-member teaching is weir's own diagnosis of weir code —
         // the file is weir, so no preamble [D:bare-partition]
+        // nor is any error weir names by its rule: a line it can teach
+        // (`a && b`, a foreign keyword) is weir with a habit in it, and
+        // only an unrecognised first statement leaves the question open
         let notWeir =
             not parsedAny
-            && diags |> List.exists (fun d -> d.Line = 1 && d.Parse && d.Severity = "error")
+            && diags
+               |> List.exists (fun d -> d.Line = 1 && d.Parse && d.Severity = "error" && d.Code = Codes.parse)
             && not (
                 diags
                 |> List.exists (fun d ->
                     d.Line = 1
                     && (d.Message.Contains "is a bare module member"
                         // `let rec` and `let mutable` are weir with a habit in it
-                        || d.Message.Contains "is a keyword"))
+                        || d.Message.Contains "is a keyword"
+                        || (d.Parse && d.Severity = "error" && d.Code <> Codes.parse)))
             )
 
         if notWeir then

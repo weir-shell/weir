@@ -7228,11 +7228,16 @@ let private viaGrammar (r: Resolver) (input: string) : Result<Stmt, ParseFailure
     | Failure(_, _, _) when chainTeach.Value.IsSome ->
         let m, sp = chainTeach.Value.Value
 
-        // a chain the desugar refuses: a stage where it does not go
+        // a chain the desugar refuses: a stage where it does not go, or
+        // shell syntax weir does not take [D:shell-leftovers]
         Result.Error {
             Message = m
             Col = colOf sp.Start
-            Code = Codes.formPosition
+            Code =
+                (if Desugar.shellLeftoverTexts |> List.exists m.Contains then
+                     Codes.foreignForm
+                 else
+                     Codes.formPosition)
         }
     | Failure(_, err, _) when
         (match cmdRouteTeach.Value with

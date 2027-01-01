@@ -12219,36 +12219,6 @@ let warnings (te: TypedExpr) : Warning list =
                  Code = Codes.debugAid
                  Message = $"{aid} is a debugging aid — take it out before the script ships"
              }
-         | TECmd(_, args, _) ->
-             // the bash chaining glyphs pass as arguments, with a warning
-             // (a quoted literal argument is legitimate)
-             for a in args do
-                 let message =
-                     match a.Kind with
-                     // the two commonest bash chaining glyphs
-                     // (PLAN-dx-review D2): the pass-through is deliberate;
-                     // staying silent about it would be the defect
-                     | TEStr "&&" ->
-                         Some(
-                             "'&&' does not chain commands in weir — write `cmd | and next`, or put the commands on "
-                             + "separate lines (a failure stops the script; "
-                             + "if you meant a literal '&&' argument, ignore this)"
-                         )
-                     | TEStr "||" ->
-                         Some(
-                             "'||' does not chain commands in weir — write `cmd | or fallback`, or branch on the exit: "
-                             + "if cmd | succeeds then ... else ... "
-                             + "(if you meant a literal '||' argument, ignore this)"
-                         )
-                     | _ -> None
-
-                 message
-                 |> Option.iter (fun m ->
-                     acc.Add {
-                         Span = a.Span
-                         Code = Codes.foreignForm
-                         Message = m
-                     })
          // `[1, 2]` is a one-item list holding a tuple — the comma habit
          // from Python/JS. Only a lone, unparenthesized tuple: a list of
          // several pairs (`["a", 1; "b", 2]`) is the F# idiom, and
