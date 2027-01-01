@@ -10187,6 +10187,13 @@ and private withinScope
 
     match kind with
     | WithinLock ->
+        // the run-time half of plan's refusal [D:plan-unrecorded-writes]:
+        // a lock reached through a helper's parameter is one the checker
+        // cannot name
+        if PlanMode.active () then
+            failwith
+                "'within lock' is refused inside 'plan' — it creates the lock file and takes the lock for real, and a dry run changes nothing; take the lock outside the plan, around it and its apply"
+
         // advisory file lock [D:within-lock]: an explicit flock(2) on
         // POSIX [D:lock-advisory] (per-open-file-description, so pmap
         // arms exclude each other; interoperates with flock(1))

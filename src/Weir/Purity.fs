@@ -612,6 +612,12 @@ let rec private planRefusalRoot (refused: Map<string, string>) (te: TypedExpr) :
         found
             te.Span
             "'until stopped' is refused inside 'plan' — a plan's dry run cannot wait for a signal; hold the scope outside the plan"
+    // the lock file is created and taken for real, and the plan has no
+    // operation that records it [D:plan-unrecorded-writes]
+    | TEWithin(WithinLock, _, _, _, _) ->
+        found
+            te.Span
+            "'within lock' is refused inside 'plan' — it creates the lock file and takes the lock for real, and a dry run changes nothing; take the lock outside the plan, around it and its apply"
     // a helper whose body reaches a refusal refuses at the call
     // [D:plan-helper-refusal]
     | TEVar n when refused.ContainsKey n ->
@@ -667,6 +673,12 @@ let rec private planRefusalRoot (refused: Map<string, string>) (te: TypedExpr) :
             found
                 te.Span
                 "'File.writeBytes' is refused inside 'plan' — the plan records text, not bytes; write the bytes outside the plan"
+        // a directory made for real, under no operation the plan records
+        // [D:plan-unrecorded-writes]
+        | [| "Path"; "newTempDir" |] ->
+            found
+                te.Span
+                "'Path.newTempDir' is refused inside 'plan' — it creates a directory for real, and a dry run changes nothing; make the directory outside the plan"
         // it would end the script with the plan unapplied
         | [| "exit" |] ->
             found

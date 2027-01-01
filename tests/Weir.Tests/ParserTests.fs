@@ -2985,6 +2985,35 @@ let planApplyTests =
                 0
                 "the dry run raised, and stopped nothing"
         }
+        test
+            "a temp directory or a lock reached through a helper's parameter is refused inside a plan, and nothing is made [D:plan-unrecorded-writes]" {
+            let dir = td ()
+            System.IO.Directory.CreateDirectory dir |> ignore
+            let lockW = weirPath (System.IO.Path.Combine(dir, "held.lock"))
+
+            try
+                Expect.equal
+                    (runFile [
+                        "let viaHelper f ="
+                        "    plan"
+                        "        f ()"
+                        "let made () = print (Path.newTempDir ())"
+                        "let locked () ="
+                        $"    within lock \"{lockW}\""
+                        "        print \"held\""
+                        "match viaHelper made |> try result with"
+                        "| Error m when Str.contains \"'Path.newTempDir' is refused inside 'plan'\" m -> ()"
+                        "| _ -> exit 3"
+                        "match viaHelper locked |> try result with"
+                        "| Error m when Str.contains \"'within lock' is refused inside 'plan'\" m -> ()"
+                        "| _ -> exit 4"
+                        $"if File.exists \"{lockW}\" then exit 5"
+                    ])
+                    0
+                    "both dry runs raised, and the lock file was never created"
+            finally
+                System.IO.Directory.Delete(dir, true)
+        }
         test "DA-02: a helper-wrapped `| exec` inside a plan REFUSES at runtime, no image replaced [D:exec]" {
             // execvp does not funnel through Proc.spawn, so the runtime plan
             // guard is applied in Proc.exec directly; without it an indirect

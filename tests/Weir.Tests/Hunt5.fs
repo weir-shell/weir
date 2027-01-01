@@ -586,6 +586,7 @@ let hunt5Tests =
                     "File.appendText \"x.txt\" \"a\"", "'File.appendText' is refused inside 'plan'"
                     "File.append \"x.txt\" [\"a\"]", "'File.append' is refused inside 'plan'"
                     "exit 3", "'exit' is refused inside 'plan'"
+                    "print (Path.newTempDir ())", "'Path.newTempDir' is refused inside 'plan'"
                 ] do
                 Expect.stringContains
                     (errorsOf "pl.weir" [ "let _p ="; "    plan"; $"        {line}" ]
@@ -593,6 +594,20 @@ let hunt5Tests =
                      |> String.concat "\n")
                     said
                     line
+
+            // a lock is taken for real, and no operation records it
+            // [D:plan-unrecorded-writes]
+            Expect.stringContains
+                (errorsOf "pl.weir" [
+                    "let _p ="
+                    "    plan"
+                    "        within lock \"x.lock\""
+                    "            print \"held\""
+                 ]
+                 |> List.map snd
+                 |> String.concat "\n")
+                "'within lock' is refused inside 'plan'"
+                "within lock"
 
             // `function`'s own parameter is a binder, not a command
             Expect.isEmpty

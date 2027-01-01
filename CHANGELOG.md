@@ -64,6 +64,11 @@
 
 ### Changed
 
+- **`Path.newTempDir` and `within lock` are refused inside a `plan`.**
+  Both changed the disk during the dry run, and the plan recorded
+  neither. Make the directory, or take the lock, outside the plan; a
+  lock around the plan and its `apply` is the usual shape.
+
 - **`weir lock restore` and `update` fetch from public addresses
   only.** The URL they fetch is the one the lock records, and a lock
   arrives with whatever repository you cloned: one naming

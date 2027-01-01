@@ -2766,7 +2766,7 @@
       "signature": null,
       "summary": "Run an indented block as a dry run. Its reads happen; its file, directory and mutating-request changes are captured in order instead of performed, and the block\u0027s value is a \u0060Plan\u0060. \u0060Plan.preview\u0060 renders it, \u0060Plan.apply\u0060 performs it, and two plans compare with \u0060==\u0060.",
       "example": "let p =\n    plan\n        File.write \u0022out.txt\u0022 [\u0022x\u0022]\nPlan.isEmpty p",
-      "pointer": "A command, \u0060cd\u0060, \u0060exit\u0060, an append (\u0060File.append\u0060, \u0060File.appendText\u0060), \u0060File.writeBytes\u0060, \u0060within serve\u0060, \u0060repeat\u0060, \u0060until stopped\u0060, \u0060Plan.apply\u0060 and parallel work are refused inside a plan: they cannot be captured. Everything else in the block runs at once as it is written: a \u0060print\u0060 prints and a read reads while the plan is being built. \u0060within tmp\u0060 and \u0060within cd\u0060 run there. \u0060Plan.apply\u0060 is not transactional; it stops at the first change that fails."
+      "pointer": "A command, \u0060cd\u0060, \u0060exit\u0060, an append (\u0060File.append\u0060, \u0060File.appendText\u0060), \u0060File.writeBytes\u0060, \u0060Path.newTempDir\u0060, \u0060within serve\u0060, \u0060within lock\u0060, \u0060repeat\u0060, \u0060until stopped\u0060, \u0060Plan.apply\u0060 and parallel work are refused inside a plan: they cannot be captured. Everything else in the block runs at once as it is written: a \u0060print\u0060 prints and a read reads while the plan is being built. \u0060within tmp\u0060 and \u0060within cd\u0060 run there. \u0060Plan.apply\u0060 is not transactional; it stops at the first change that fails."
     },
     {
       "name": "poll",

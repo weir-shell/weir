@@ -3171,6 +3171,11 @@ Where the guarantee stops:
   never holds a change certain to fail.
 - **`within serve`, `repeat`, `until stopped` and a redirect aren't
   allowed in a plan** either.
+- **`Path.newTempDir` and `within lock` aren't allowed in a plan**:
+  each changes the disk for real (a directory, a lock file), and the
+  plan has nothing that records it. Make the directory, or take the
+  lock, outside the plan; a lock around the plan and its `apply` is
+  the usual shape.
 - **A recorded change inside a `within tmp` directory opened in the
   plan is an error**: that directory is deleted when the block ends,
   before `apply` could use it. Build the content in memory, or do the
