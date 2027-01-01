@@ -8363,7 +8363,27 @@ WEOF
             [ "$out" = "$(printf 'race=timeout\nD1,D2')" ] || fail "an abandoned FIFO read took a later writer's data: $out"
         done
         echo "e2e ok: an abandoned FIFO read closes its fd — the next reader gets every line"
+
+        # a writer that finished before the read opened its end: its lines
+        # are read, and so is their end [D:fifo-read-end]
+        printf '%s\n' 'print (File.read (Self.args |> Seq.head) |> Seq.toList |> Str.join ",")' > "$pdir/ended.weir"
+        rm -f "$pdir/ef"; mkfifo "$pdir/ef"
+        ( printf 'hello\nthere\n' > "$pdir/ef" & )
+        exec 9< "$pdir/ef"
+        sleep 0.3
+        rc=0; out=$(timeout 15 $BIN "$pdir/ended.weir" "$pdir/ef" 2>&1) || rc=$?
+        exec 9<&-
+        [ "$rc" = 0 ] || fail "File.read of a FIFO whose writer had gone never saw its end (rc=$rc; 124 is the outer timeout): $out"
+        expect "a finished writer's lines are read to their end" "hello,there" "$out"
+        echo "e2e ok: File.read of a FIFO whose writer finished first reads its lines and ends [D:fifo-read-end]"
     fi
+
+    # the image `| exec` starts dies of a closed pipe like any child
+    # [D:pipe-early-exit], also when the exec is the process's first spawn:
+    # `yes` under an ignored SIGPIPE says "Broken pipe" instead
+    errout=$( ( $BIN -e 'yes | exec' | head -1 >/dev/null ) 2>&1 ) || true
+    [ -z "$errout" ] || fail "a first-spawn exec'd image must start at the default SIGPIPE: $errout"
+    echo "e2e ok: an image started by a first-spawn | exec stops at a closed pipe without a word [D:pipe-early-exit]"
 fi
 rm -rf "$pdir"
 

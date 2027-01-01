@@ -3223,18 +3223,24 @@ module Stdin =
 type private PolledFd(fd: int) =
     inherit System.IO.Stream()
     let mutable closed = false
+    // bytes have come through this descriptor
+    let mutable got = false
 
     // wait until fd is readable (data, EOF or an error), raising when the
-    // wait is cut
+    // wait is cut. Once bytes have come, a quiet poll is a reason to look:
+    // a writer that closed before this descriptor was opened leaves no
+    // hang-up for poll to report, and only read(2) tells that its bytes
+    // were the last [D:fifo-read-end]. Before any have come the wait is
+    // for a writer, and stays one
     let await () =
         match wakeHandles () with
         | [] ->
-            while not (Libc.readable fd 1000) do
+            while not (Libc.readable fd 1000 || got) do
                 ()
         | _ ->
             raiseWoken ()
 
-            while not (Libc.readable fd 50) do
+            while not (Libc.readable fd 50 || got) do
                 raiseWoken ()
 
     override _.CanRead = true
@@ -3268,6 +3274,9 @@ type private PolledFd(fd: int) =
                     h.Free()
 
             if r >= 0 then
+                if r > 0 then
+                    got <- true
+
                 r
             else
                 match System.Runtime.InteropServices.Marshal.GetLastPInvokeError() with
