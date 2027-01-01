@@ -57,6 +57,64 @@ let hunt5Tests =
             | other -> failtest $"{other}"
         }
 
+        test "a seq that may be lazy forfeits pure, readonly and validate unless it is proven [D:certified-lazy-seq]" {
+            let refused (label: string) (lines: string list) (want: string) =
+                match errorsOf "lazy.weir" lines with
+                | (_, m) :: _ -> Expect.stringContains m want label
+                | [] -> failtest $"{label}: must refuse"
+
+            for region, word in [ "pure", "purity"; "readonly", "read-only" ] do
+                refused
+                    $"{region}: a seq parameter"
+                    [ "let _n (xs: seq<string>) ="; $"    {region}"; "        xs |> Seq.length" ]
+                    $"'xs' is a seq that may be lazy — reading it runs whatever built it, which forfeits {word}"
+
+                refused
+                    $"{region}: a seq field"
+                    [
+                        "type Cfg = { files: seq<string> }"
+                        "let _n (c: Cfg) ="
+                        $"    {region}"
+                        "        c.files |> Seq.length"
+                    ]
+                    $"the field 'files' is a seq that may be lazy"
+
+            refused
+                "readonly: a let bound to a command"
+                [
+                    "let files = git ls-files"
+                    "let _n ="
+                    "    readonly"
+                    "        files |> Seq.length"
+                ]
+                "'files' is a seq that may be lazy, built by something not proven pure"
+
+            refused
+                "validate"
+                [
+                    "type Names = Names of seq<string>"
+                    "    validate xs = if Seq.isEmpty xs then fail \"empty\""
+                ]
+                "'validate' must be pure"
+
+            // a list is data, and a seq built from pure expressions is proven
+            Expect.isEmpty
+                (errorsOf "ok.weir" [
+                    "let pure total (xs: list<int>) = xs |> Seq.sum"
+                    "let doubled = [1; 2] |> Seq.map (fun n -> n * 2)"
+                    "let _a ="
+                    "    pure"
+                    "        (doubled |> Seq.sum) + total [3]"
+                    "type Names = Names of list<string>"
+                    "    validate xs = if Seq.isEmpty xs then fail \"empty\""
+                    "let files = git ls-files |> Seq.toList"
+                    "let _b ="
+                    "    readonly"
+                    "        files |> Seq.length"
+                 ]
+                 |> List.map snd)
+                "the ways through"
+        }
         test "a function held in a record forfeits pure, readonly and validate, however it is reached [D:pure-stage1]" {
             let refused (label: string) (lines: string list) (want: string) =
                 match errorsOf "held.weir" ([ "type Cfg = { cb: string -> unit; name: string }" ] @ lines) with
@@ -612,7 +670,7 @@ let hunt5Tests =
             // `function`'s own parameter is a binder, not a command
             Expect.isEmpty
                 (errorsOf "fn.weir" [
-                    "let pure tag k = k |> Seq.map (function | Regex @\"^#(a)$\" n -> n | x -> x) |> Str.join \".\""
+                    "let pure tag (k: list<string>) = k |> Seq.map (function | Regex @\"^#(a)$\" n -> n | x -> x) |> Str.join \".\""
                     "let _p = plan (print (tag [ \"#a\" ]))"
                 ])
                 "function inside pure and plan"

@@ -94,6 +94,15 @@ let private unknownCallable (t: Ty) =
     | TFun _ -> "is an unknown callable"
     | _ -> "holds an unknown callable"
 
+// why an unproven name forfeits a claim: the callable it carries, or a
+// seq that may be lazy — reading one runs what built it
+// [D:certified-lazy-seq]
+let private unknownForfeits (claim: string) (t: Ty) =
+    if tyHasFun t then
+        $"{unknownCallable t}, and an unknown callable forfeits {claim}"
+    else
+        $"is a seq that may be lazy — reading it runs whatever built it, which forfeits {claim}; a list is data (take list<T>, or pass Seq.toList of it)"
+
 // Pattern-bound names shadow: a binder from a pattern is an unknown
 // to this judgement (data passes, an unknown callable forfeits).
 // Leaving the outer name visible through it could make the judgement
@@ -116,6 +125,40 @@ let private userBound (n: string) (env: Map<string, bool>) : bool =
 
 let dropPat (p: Pattern) (env: Map<string, bool>) =
     patBound p |> List.fold (fun e n -> shadow n e) env
+
+// A name is judged where it is bound [D:certified-lazy-seq]: a list
+// handed to a function written over `seq<T>` is typed as that seq at
+// the use, so the use cannot tell a list from a seq that may be lazy.
+// A lambda's own domain can: a parameter of inert type is inert
+let private inertParam (lambda: TypedExpr) : bool =
+    match lambda.Ty with
+    | TFun(domain, _) -> not (tyMayRun domain)
+    | _ -> false
+
+let private bindParam (lambda: TypedExpr) (p: string) (env: Map<string, bool>) =
+    let env = shadow p env
+    if inertParam lambda then Map.add p true env else env
+
+// the binders of a pattern whose value reads pure read pure: they are
+// that value's own parts
+let private bindParts (p: Pattern) (env: Map<string, bool>) =
+    patBound p |> List.fold (fun e n -> Map.add n true e) (dropPat p env)
+
+let private bindPatParam (lambda: TypedExpr) (p: Pattern) (env: Map<string, bool>) =
+    if inertParam lambda then bindParts p env else dropPat p env
+
+// whether reading a field may run something: by its type as the record
+// declares it, since the use is typed as its consumer wrote it
+let private fieldMayRun (te: TypedExpr) : bool =
+    let declared =
+        match te.Kind with
+        | TEField({ Ty = TNamed(owner, _) }, field) ->
+            match Map.tryFind owner typeDefs.Value with
+            | Some(Record d) -> d.Fields |> List.tryFind (fun (name, _) -> name = field) |> Option.map snd
+            | _ -> None
+        | _ -> None
+
+    tyHasFun te.Ty || tyMayRun (defaultArg declared te.Ty)
 
 let rec private headOf (e: TypedExpr) : TypedExpr =
     match e.Kind with
@@ -159,22 +202,25 @@ let rec isPureExpr (env: Map<string, bool>) (te: TypedExpr) : bool =
             || (Map.tryFind n env
                 |> Option.defaultWith (fun () ->
                     // a data-typed unknown is inert; an unknown callable
-                    // could do anything, so no purity claim
-                    not (tyHasFun te.Ty))))
-    // a field that holds a function is a callable nothing here has seen
-    | TEField _ when tyHasFun te.Ty -> false
+                    // could do anything, and so could the reading of a seq
+                    // that may be lazy [D:certified-lazy-seq], so no
+                    // purity claim
+                    not (tyMayRun te.Ty))))
+    // a field that holds a function, or a seq that may be lazy, is
+    // something nothing here has seen
+    | TEField _ when fieldMayRun te -> false
     | TELet(n, _, v, b) ->
         let pv = isPureExpr env v
         pv && isPureExpr (Map.add n pv env) b
-    | TELetPat(p, v, b) -> isPureExpr env v && isPureExpr (dropPat p env) b
-    | TELambda(p, _, b) -> isPureExpr (shadow p env) b
-    | TELambdaPat(p, b) -> isPureExpr (dropPat p env) b
+    | TELetPat(p, v, b) -> isPureExpr env v && isPureExpr (bindParts p env) b
+    | TELambda(p, _, b) -> isPureExpr (bindParam te p env) b
+    | TELambdaPat(p, b) -> isPureExpr (bindPatParam te p env) b
     // an arm's binders shadow as a let pattern's do
     | TEMatch(s, arms) ->
         isPureExpr env s
         && arms
            |> List.forall (fun (p, g, b) ->
-               let inArm = dropPat p env
+               let inArm = bindParts p env
                Option.forall (isPureExpr inArm) g && isPureExpr inArm b)
     | TEApp(_, _) ->
         // applying a computed function (a field's value, a match
@@ -282,24 +328,32 @@ let rec firstEffect (env: Map<string, bool>) (te: TypedExpr) : (Span * string) o
             | Some true -> None
             | Some false -> Some(te.Span, $"'{n}' reaches an effect")
             | None ->
-                if tyHasFun te.Ty then
-                    Some(te.Span, $"'{n}' {unknownCallable te.Ty}, and an unknown callable forfeits purity")
+                if tyMayRun te.Ty then
+                    Some(te.Span, $"'{n}' " + unknownForfeits "purity" te.Ty)
                 else
                     None
-    | TEField(_, field) when tyHasFun te.Ty ->
-        Some(te.Span, $"the field '{field}' holds an unknown callable, and an unknown callable forfeits purity")
+    | TEField(_, field) when fieldMayRun te ->
+        Some(
+            te.Span,
+            if tyHasFun te.Ty then
+                $"the field '{field}' holds an unknown callable, and an unknown callable forfeits purity"
+            else
+                $"the field '{field}' " + unknownForfeits "purity" te.Ty
+        )
     | TELet(n, _, v, b) ->
         firstEffect env v
         |> Option.orElseWith (fun () -> firstEffect (Map.add n true env) b)
-    | TELetPat(p, v, b) -> firstEffect env v |> Option.orElseWith (fun () -> firstEffect (dropPat p env) b)
-    | TELambda(p, _, b) -> firstEffect (shadow p env) b
-    | TELambdaPat(p, b) -> firstEffect (dropPat p env) b
+    | TELetPat(p, v, b) ->
+        firstEffect env v
+        |> Option.orElseWith (fun () -> firstEffect (bindParts p env) b)
+    | TELambda(p, _, b) -> firstEffect (bindParam te p env) b
+    | TELambdaPat(p, b) -> firstEffect (bindPatParam te p env) b
     | TEMatch(s, arms) ->
         firstEffect env s
         |> Option.orElseWith (fun () ->
             arms
             |> List.tryPick (fun (p, g, b) ->
-                let inArm = dropPat p env
+                let inArm = bindParts p env
 
                 g
                 |> Option.bind (firstEffect inArm)
@@ -493,11 +547,12 @@ let rec private firstMutationWith (captured: bool) (env: Map<string, bool>) (te:
         else if
             // a user binding: reading data is never a mutation — even
             // a value computed from an impure command holds data once
-            // bound (the command ran outside the block). Only a
-            // callable can mutate when applied: a function-typed
-            // binding proven mutation-free passes; one that is impure
-            // or unknown forfeits (an application would run it)
-            not (tyHasFun te.Ty)
+            // bound (the command ran outside the block). Only what runs
+            // when used can mutate: a function when applied, a seq that
+            // may be lazy when read [D:certified-lazy-seq]. One proven
+            // mutation-free passes; one that is impure or unknown
+            // forfeits
+            not (tyMayRun te.Ty)
         then
             None
         else
@@ -508,26 +563,38 @@ let rec private firstMutationWith (captured: bool) (env: Map<string, bool>) (te:
             // avoids tracking a second env
             match Map.tryFind n env with
             | Some true -> None // proven pure ⊂ mutation-free
-            | Some false -> Some(te.Span, $"'{n}' may reach an effect — a function not proven pure forfeits read-only")
-            | None -> Some(te.Span, $"'{n}' {unknownCallable te.Ty}, and an unknown callable forfeits read-only")
-    | TEField(_, field) when tyHasFun te.Ty ->
-        Some(te.Span, $"the field '{field}' holds an unknown callable, and an unknown callable forfeits read-only")
+            | Some false when tyHasFun te.Ty ->
+                Some(te.Span, $"'{n}' may reach an effect — a function not proven pure forfeits read-only")
+            | Some false ->
+                Some(
+                    te.Span,
+                    $"'{n}' is a seq that may be lazy, built by something not proven pure — reading it here runs that, which forfeits read-only; bind a list outside the block (Seq.toList)"
+                )
+            | None -> Some(te.Span, $"'{n}' " + unknownForfeits "read-only" te.Ty)
+    | TEField(_, field) when fieldMayRun te ->
+        Some(
+            te.Span,
+            if tyHasFun te.Ty then
+                $"the field '{field}' holds an unknown callable, and an unknown callable forfeits read-only"
+            else
+                $"the field '{field}' " + unknownForfeits "read-only" te.Ty
+        )
     | TELet(n, _, v, b) ->
         firstMutationWith captured env v
         |> Option.orElseWith (fun () -> firstMutationWith captured (Map.add n true env) b)
     | TELetPat(p, v, b) ->
         firstMutationWith captured env v
-        |> Option.orElseWith (fun () -> firstMutationWith captured (dropPat p env) b)
+        |> Option.orElseWith (fun () -> firstMutationWith captured (bindParts p env) b)
     // a function may run after the plan's block has ended, where nothing
     // is captured: its body is held to the rule outside a plan
-    | TELambda(p, _, b) -> firstMutationWith false (shadow p env) b
-    | TELambdaPat(p, b) -> firstMutationWith false (dropPat p env) b
+    | TELambda(p, _, b) -> firstMutationWith false (bindParam te p env) b
+    | TELambdaPat(p, b) -> firstMutationWith false (bindPatParam te p env) b
     | TEMatch(s, arms) ->
         firstMutationWith captured env s
         |> Option.orElseWith (fun () ->
             arms
             |> List.tryPick (fun (p, g, b) ->
-                let inArm = dropPat p env
+                let inArm = bindParts p env
 
                 g
                 |> Option.bind (firstMutationWith captured inArm)
@@ -874,15 +941,17 @@ let rec pureViolation (refused: Map<string, string>) (env: Map<string, bool>) (t
     | TELetPat(p, v, b) ->
         match pureViolation refused env v with
         | Some _ as r -> r
-        | None -> pureViolation refused (dropPat p env) b
-    | TELambda(p, _, b) -> pureViolation refused (shadow p env) b
-    | TELambdaPat(p, b) -> pureViolation refused (dropPat p env) b
+        | None -> pureViolation refused (if isPureExpr env v then bindParts p env else dropPat p env) b
+    | TELambda(p, _, b) -> pureViolation refused (bindParam te p env) b
+    | TELambdaPat(p, b) -> pureViolation refused (bindPatParam te p env) b
     | TEMatch(s, arms) ->
         pureViolation refused env s
         |> Option.orElseWith (fun () ->
+            let parts = isPureExpr env s
+
             arms
             |> List.tryPick (fun (p, g, b) ->
-                let inArm = dropPat p env
+                let inArm = if parts then bindParts p env else dropPat p env
 
                 g
                 |> Option.bind (pureViolation refused inArm)
@@ -1094,14 +1163,15 @@ let eagerRuns (env: Map<string, bool>) (te: TypedExpr) : EagerRun list =
             walk (Map.add n (readsPure env v) env) false b
         | TELetPat(p, v, b) ->
             walk env false v
-            walk (dropPat p env) false b
-        | TELambda(p, _, b) -> walk (shadow p env) false b
-        | TELambdaPat(p, b) -> walk (dropPat p env) false b
+            walk (if isPureExpr env v then bindParts p env else dropPat p env) false b
+        | TELambda(p, _, b) -> walk (bindParam te p env) false b
+        | TELambdaPat(p, b) -> walk (bindPatParam te p env) false b
         | TEMatch(s, arms) ->
             walk env false s
+            let parts = isPureExpr env s
 
             for p, g, b in arms do
-                let inArm = dropPat p env
+                let inArm = if parts then bindParts p env else dropPat p env
                 Option.iter (walk inArm false) g
                 walk inArm false b
         | _ ->

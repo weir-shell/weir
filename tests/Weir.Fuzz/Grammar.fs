@@ -1221,13 +1221,15 @@ let rec genStmt (sc: Scope) (depth: int) (inBlock: bool) : Gen<Stmt * Scope> =
 
         // a `readonly` block [D:pure-stage2]: a pure int body,
         // trivially read-only, so it checks clean under the ambient
-        // ceiling — exercises the standalone head + the enforcement
+        // ceiling — exercises the standalone head + the enforcement.
+        // Over the scalars in scope only: a seq there may be a command's
+        // lines, and reading those runs the command [D:certified-lazy-seq]
         if not inBlock then
             yield
                 2,
                 gen {
                     let v, sc = freshVal sc
-                    let! body = genExpr sc VInt 1
+                    let! body = genExpr { sc with IntSeqs = []; StrSeqs = [] } VInt 1
                     return SReadonly(v, body), { sc with Ints = v :: sc.Ints }
                 }
 

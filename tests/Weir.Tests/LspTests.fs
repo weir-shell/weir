@@ -1008,13 +1008,19 @@ let purityBadgeTests =
         test "an unknown callable forfeits the badge; an inline lambda does not" {
             let lines = [
                 "let ap f x = f x"
-                "let addOne xs = xs |> Seq.map (fun x -> x + 1)"
+                "let addOne (xs: list<int>) = xs |> Seq.map (fun x -> x + 1)"
                 "print (show (ap (fun y -> y) 1))"
                 "print (show (addOne [1] |> Seq.length))"
+                "let addAll xs = xs |> Seq.map (fun x -> x + 1)"
+                "print (show (addAll [1] |> Seq.length))"
             ]
 
             Expect.isFalse ((hoverOf lines 1 5).Contains "(pure)") "a function-typed param could do anything"
             Expect.stringContains (hoverOf lines 2 5) "(pure)" "an inline lambda is analyzable"
+
+            // a seq that may be lazy runs what built it when it is read
+            // [D:certified-lazy-seq]
+            Expect.isFalse ((hoverOf lines 5 5).Contains "(pure)") "a seq parameter could do anything when read"
         }
         test "boundary reads are effects; data bindings carry no badge" {
             let lines = [
