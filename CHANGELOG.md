@@ -168,6 +168,25 @@
 
 ### Fixed
 
+- **An empty path is an error, not the working directory.** `""`
+  handed to a `File` or `Dir` function was joined to the working
+  directory and named it: `Dir.deleteAll ""` removed the tree the
+  script stood in, `Dir.exists ""` was true. Every such call now
+  raises "no such path" and says the path is empty; `File.exists ""`
+  and `Dir.exists ""` are false. The working directory is `"."`.
+
+- **`Env.get`, `Env.need` and `Env.getOr` read the variable they are
+  asked for.** A name with a NUL in it was cut there by the platform
+  and another variable's value came back; such a name, like one with
+  `=`, is now simply not set.
+
+- **weir starts from a working directory that has been deleted.**
+  Every command, `--version` included, aborted with a .NET stack
+  trace.
+
+- **`File.size` and `File.stat` of a file deleted at that moment say
+  "no such file"**, where the race surfaced as an internal error.
+
 - **A program started with `| exec` stops quietly at a closed pipe**
   when the exec is the first thing the script runs, as it already did
   after any other command: `weir -e 'yes | exec' | head -1` printed

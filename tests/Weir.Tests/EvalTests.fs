@@ -720,6 +720,30 @@ let streamingTests =
             | Error e -> Expect.isLessThan e.Length 500 "a duplicate key is named by its start"
             | Ok _ -> failtest "a duplicate key is refused"
         }
+        test
+            "an empty path names nothing, and a name the platform cannot hold names no variable [D:empty-path] [D:env-name-whole]" {
+            for src in [ "File.read \"\""; "File.size \"\""; "Dir.list \"\"" ] do
+                let ex = Expect.throwsC (fun () -> runLive src |> forceSeq |> ignore) id
+                Expect.stringContains ex.Message "the path is empty" src
+
+            Expect.equal (runLive "File.exists \"\"") (VBool false) "nothing is there"
+            Expect.equal (runLive "Dir.exists \"\"") (VBool false) "nor a directory"
+            Expect.equal (runLive "Dir.exists \".\"") (VBool true) "the working directory has its own name"
+
+            // PATH is set; a name that only begins with it is not PATH
+            Expect.equal
+                (runLive "Env.tryGet \"PATH\\u{0}_SUFFIX\"")
+                (VUnion("None", None))
+                "a NUL does not end the name"
+
+            Expect.equal
+                (runLive "Env.getOr \"PATH\\u{0}_SUFFIX\" \"unset\"")
+                (VStr "unset")
+                "for the default form either"
+
+            Expect.equal (runLive "Env.tryGet \"PATH=x\"") (VUnion("None", None)) "nor does an equals sign"
+            Expect.isTrue ((runLive "Env.getOr \"PATH\" \"\"") <> VStr "") "the whole name still reads"
+        }
         test "catastrophic backtracking raises the named regex timeout [D:regex-timeout]" {
             let ex =
                 Expect.throwsC (fun () -> run "Str.isMatch @\"^(a+)+$\" (Str.replicate 40 \"a\" + \"!\")" |> ignore) id

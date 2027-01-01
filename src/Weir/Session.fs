@@ -53,7 +53,20 @@ let withRunHooks (hooks: RunHooks) : System.IDisposable =
 let mutable debugging = false
 
 let mutable private rootCwd: string =
-    System.IO.Path.TrimEndingDirectorySeparator(System.IO.Directory.GetCurrentDirectory())
+    // a working directory that is gone — deleted or unmounted under the
+    // shell — has no path to ask for, and asking ended every command before
+    // it began [D:cwd-gone]: the shell's own record of it stands in, so
+    // `--version` answers and a read there fails as a read
+    let here =
+        try
+            System.IO.Directory.GetCurrentDirectory()
+        with _ ->
+            match System.Environment.GetEnvironmentVariable "PWD" with
+            | null
+            | "" -> string System.IO.Path.DirectorySeparatorChar
+            | p -> p
+
+    System.IO.Path.TrimEndingDirectorySeparator here
 
 // AsyncLocal, not ThreadLocal [D:tasks-underneath]: session scopes
 // belong to the logical context (an arm's scope follows the arm across
@@ -161,7 +174,14 @@ let getEnvIn (layers: (string * string) list list) (name: string) : string optio
     layers
     |> List.tryPick (fun layer -> layer |> List.rev |> List.tryFind (fun (k, _) -> envNameCmp.Equals(k, name)))
     |> Option.map snd
-    |> Option.orElseWith (fun () -> Option.ofObj (System.Environment.GetEnvironmentVariable name))
+    |> Option.orElseWith (fun () ->
+        // a name the platform cannot hold names no variable [D:env-name-whole]:
+        // it reads a name as a C string, so one with a NUL in it was cut
+        // there and another variable answered for it
+        if name = "" || name.Contains '\000' || name.Contains '=' then
+            None
+        else
+            Option.ofObj (System.Environment.GetEnvironmentVariable name))
 
 /// one var under the live overlay
 let getEnv (name: string) : string option = getEnvIn (envOverlay ()) name
@@ -272,6 +292,13 @@ let resolve (path: string) : string =
 /// tracks logically). A path without `..` is resolved as `resolve` does;
 /// components after the last `..` stay as written
 let resolveFs (path: string) : string =
+    // an empty path names nothing [D:empty-path]: joined to the working
+    // directory it WAS the working directory, and a delete, move or copy
+    // handed an unset value took the tree the script stood in
+    if path = "" then
+        failwith
+            "no such path: \"\" — the path is empty, and an empty string names no file or directory (the working directory is \".\")"
+
     let combined =
         if path.Contains '\000' then
             resolve path // the NUL refusal
