@@ -87,7 +87,7 @@ let private startsWith (s: State) (lit: string) =
 // control characters TOML forbids outside escapes (tab is allowed)
 let private isControl (c: char) = (c < ' ' && c <> '\t') || c = '\u007f'
 
-let private quoted (k: string) = "'" + k + "'"
+let private quoted (k: string) = "'" + Weir.Types.excerpt k + "'"
 
 let private skipWs (s: State) =
     while not (eof s) && (peek s = ' ' || peek s = '\t') do
@@ -361,7 +361,7 @@ let private datetimeOrNone (s: State) (tok: string) =
         let y, mo, dy = int d.Groups[1].Value, int d.Groups[2].Value, int d.Groups[3].Value
 
         if mo < 1 || mo > 12 || dy < 1 || dy > DateTime.DaysInMonth(max y 1, mo) then
-            fail s $"'{tok}' is not a calendar date"
+            fail s $"'{Weir.Types.excerpt tok}' is not a calendar date"
 
         if d.Groups[4].Success then
             validTime s d.Groups[5].Value d.Groups[6].Value d.Groups[8].Value
@@ -390,17 +390,17 @@ let private number (s: State) (tok: string) =
             let v = Convert.ToUInt64(digits, b)
 
             if v > uint64 Int64.MaxValue then
-                fail s $"'{tok}' is outside the 64-bit integer range"
+                fail s $"'{Weir.Types.excerpt tok}' is outside the 64-bit integer range"
 
             string v
         with
         | TomlError _ -> reraise ()
-        | _ -> fail s $"'{tok}' is outside the 64-bit integer range"
+        | _ -> fail s $"'{Weir.Types.excerpt tok}' is outside the 64-bit integer range"
 
     if decInt.IsMatch tok then
         match Int64.TryParse(clean, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture) with
         | true, v -> Some(string v)
-        | _ -> fail s $"'{tok}' is outside the 64-bit integer range"
+        | _ -> fail s $"'{Weir.Types.excerpt tok}' is outside the 64-bit integer range"
     elif hexInt.IsMatch tok then
         Some(radix (clean.Substring 2) 16)
     elif octInt.IsMatch tok then
@@ -480,7 +480,7 @@ let rec private value (s: State) (depth: int) : Value =
             | None ->
                 match number s tok with
                 | Some n -> VNum(n, line)
-                | None -> fail s $"'{tok}' is not a TOML value (strings are quoted)"
+                | None -> fail s $"'{Weir.Types.excerpt tok}' is not a TOML value (strings are quoted)"
 
 and private array (s: State) (depth: int) =
     let line = s.Line
@@ -630,11 +630,13 @@ let private header (s: State) (root: Tab) : Tab =
             | Some(VTab sub), false when sub.Kind = Implicit ->
                 sub.Kind <- Header
                 sub
-            | Some(VTab sub), false when sub.Kind = Header -> fail s $"the table [{name}] is defined twice"
+            | Some(VTab sub), false when sub.Kind = Header ->
+                fail s $"the table [{Weir.Types.excerpt name}] is defined twice"
             | Some(VTab sub), false when sub.Kind = Dotted ->
-                fail s $"[{name}] is already defined by dotted keys — a header cannot redefine it"
-            | Some(VTab _), _ -> fail s $"[{name}] is an inline table, which is closed"
-            | Some(VAot _), false -> fail s $"{quoted name} is an array of tables — [[{name}]] adds an element"
+                fail s $"[{Weir.Types.excerpt name}] is already defined by dotted keys — a header cannot redefine it"
+            | Some(VTab _), _ -> fail s $"[{Weir.Types.excerpt name}] is an inline table, which is closed"
+            | Some(VAot _), false ->
+                fail s $"{quoted name} is an array of tables — [[{Weir.Types.excerpt name}]] adds an element"
             | Some(VArr _), true -> fail s $"{quoted name} is a static array — [[{name}]] cannot extend it"
             | Some _, _ -> fail s $"{quoted name} is already a value, not a table"
         | k :: rest ->

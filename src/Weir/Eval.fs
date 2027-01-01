@@ -4316,7 +4316,7 @@ let private tableRows (who: string) (def: RecordDef) (lines: string list) : Valu
                 | Some i -> fname, fty, i
                 | None ->
                     let want = if hasWire then $"'{wire}'" else $"'{fname}'"
-                    failwith $"{who}: missing column {want} for field '{fname}' — headers seen: {quoteData headers}")
+                    failwith $"{who}: missing column {want} for field '{fname}' — headers seen: {excerpt headers}")
 
         let cellValue (line: int) (col: Table.Column) (ty: Ty) (raw: string) : Value =
             let at = $"{who}: line {line}, col {col.Start + 1}: column '{col.Header}'"
@@ -4327,16 +4327,16 @@ let private tableRows (who: string) (def: RecordDef) (lines: string list) : Valu
                 | TInt ->
                     match System.Int64.TryParse s with
                     | true, n -> VInt n
-                    | _ -> failwith $"{at}: expected int, got '{quoteData s}'"
+                    | _ -> failwith $"{at}: expected int, got '{excerpt s}'"
                 | TFloat ->
                     match parseFloat s with
                     | Ok f -> VFloat f
-                    | Error _ -> failwith $"{at}: expected float, got '{quoteData s}'"
+                    | Error _ -> failwith $"{at}: expected float, got '{excerpt s}'"
                 | TBool ->
                     match s with
                     | "true" -> VBool true
                     | "false" -> VBool false
-                    | _ -> failwith $"{at}: expected bool (exactly true/false), got '{quoteData s}'"
+                    | _ -> failwith $"{at}: expected bool (exactly true/false), got '{excerpt s}'"
                 | t -> unreachable $"the checker restricts table cells to scalars: {formatTy t}"
 
             match ty with
@@ -4462,7 +4462,7 @@ let private csvRows
                     let want = if hasWire then $"'{wire}'" else $"'{fname}'"
 
                     failwith
-                        $"{who}: missing column {want} for field '{fname}' — the header has: {quoteData seen} (declare the field Option to read a file without it)"
+                        $"{who}: missing column {want} for field '{fname}' — the header has: {excerpt seen} (declare the field Option to read a file without it)"
                 | Some i, _ -> fname, fty, i)
 
         // a validated type's cell is its payload's [D:csv-hunt5]
@@ -4898,7 +4898,7 @@ let private yamlLeadingZeroRefusal (line: int) (raw: string) (asInt: bool) : Val
 
     yamlRefuse
         line
-        $"'{quoteData raw}' has a leading zero — YAML 1.2 (weir) reads decimal {n}, YAML 1.1 readers (PyYAML, kubectl) read it as {theirs}; write {octal}{n} for decimal, or quote it for a string"
+        $"'{excerpt raw}' has a leading zero — YAML 1.2 (weir) reads decimal {n}, YAML 1.1 readers (PyYAML, kubectl) read it as {theirs}; write {octal}{n} for decimal, or quote it for a string"
 
 let private yamlUnderAs (seg: string) (shown: string) (f: unit -> Value) : Value =
     let joined (seg: string) (path: string) =
@@ -4974,7 +4974,7 @@ let rec private jsonNodeValue (node: Yaml.Node) : Value =
         | _ ->
             match parseFloat raw with
             | Ok f -> yamlFloatNode raw f
-            | Error _ -> yamlRefuse line $"number {quoteData raw} is out of float range"
+            | Error _ -> yamlRefuse line $"number {excerpt raw} is out of float range"
     | Yaml.NNull _ -> VUnion("DNull", None)
     | Yaml.NBlock _ -> unreachable "a JSON document holds no block scalar"
 
@@ -5015,14 +5015,14 @@ let rec private yamlConvertWith (d: Dialect) (shape: Yaml.Shape) (node: Yaml.Nod
                 | Some None ->
                     yamlRefuse
                         line
-                        $"'{quoteData raw}' is out of int range (int64) — declare the field DNode to keep its text"
+                        $"'{excerpt raw}' is out of int range (int64) — declare the field DNode to keep its text"
                 | None when integerShaped raw ->
                     yamlRefuse
                         line
-                        $"'{quoteData raw}' is out of int range (int64) — declare the field DNode to keep its digits (a float would round them)"
+                        $"'{excerpt raw}' is out of int range (int64) — declare the field DNode to keep its digits (a float would round them)"
                 | None when (parseFloat raw).IsOk ->
-                    yamlRefuse line $"expected int, got '{quoteData raw}' — declare the field float to read a decimal"
-                | None -> yamlRefuse line $"expected int, got '{quoteData raw}'"
+                    yamlRefuse line $"expected int, got '{excerpt raw}' — declare the field float to read a decimal"
+                | None -> yamlRefuse line $"expected int, got '{excerpt raw}'"
     | Yaml.SBool, Yaml.NScalar(raw, quoted, line) ->
         // exactly true/false (Env.load's rule: `yes`/`on`/`1` are
         // data, not booleans — the Norway problem cannot fire)
@@ -5033,7 +5033,7 @@ let rec private yamlConvertWith (d: Dialect) (shape: Yaml.Shape) (node: Yaml.Nod
         elif raw = "false" then
             VBool false
         else
-            yamlRefuse line $"expected bool (exactly true/false), got '{quoteData raw}'"
+            yamlRefuse line $"expected bool (exactly true/false), got '{excerpt raw}'"
     | Yaml.SFloat, Yaml.NScalar(raw, quoted, line) ->
         if quoted then
             yamlRefuseBare line $"{d.Quoted} is a string; this field expects float"
@@ -5052,14 +5052,14 @@ let rec private yamlConvertWith (d: Dialect) (shape: Yaml.Shape) (node: Yaml.Nod
             | "-nan" ->
                 yamlRefuse
                     line
-                    $"'{quoteData raw}' is not representable — weir floats are finite (non-finite results raise; there is no value to read into)"
+                    $"'{excerpt raw}' is not representable — weir floats are finite (non-finite results raise; there is no value to read into)"
             | _ ->
                 match parseFloat raw with
                 // a float field is no way around the int refusal
                 // [D:yaml-float-text]
                 | Ok f when yamlLeadingZero raw -> yamlLeadingZeroRefusal line raw false
                 | Ok f -> VFloat f
-                | Error _ -> yamlRefuse line $"expected float, got '{quoteData raw}'"
+                | Error _ -> yamlRefuse line $"expected float, got '{excerpt raw}'"
     | (Yaml.SStr | Yaml.SSecret), Yaml.NScalar(raw, false, line) when d.Typed ->
         let got =
             if raw = "true" || raw = "false" then
@@ -5078,7 +5078,7 @@ let rec private yamlConvertWith (d: Dialect) (shape: Yaml.Shape) (node: Yaml.Nod
 
         yamlRefuse
             line
-            $"{quoteData raw} is {what} — it has no offset, so it names no instant; write an offset date-time (2024-03-01T10:00:00Z, or +02:00 for the zone), or read it into a string field"
+            $"{excerpt raw} is {what} — it has no offset, so it names no instant; write an offset date-time (2024-03-01T10:00:00Z, or +02:00 for the zone), or read it into a string field"
     // a JSON boolean is no codec's input: it takes the mismatch below
     | Yaml.SCodec c, Yaml.NScalar(raw, quoted, line) when not (d.Json && not quoted && (raw = "true" || raw = "false")) ->
         // a JSON number is its integer and no text, a JSON string its
@@ -5086,7 +5086,7 @@ let rec private yamlConvertWith (d: Dialect) (shape: Yaml.Shape) (node: Yaml.Nod
         let text, num =
             match (if quoted then (false, 0L) else System.Int64.TryParse raw) with
             | true, n -> (if d.Json then None else Some raw), Some n
-            | _ when d.Json && not quoted -> yamlRefuse line $"[<{codecName c}>] reads an integer, got {quoteData raw}"
+            | _ when d.Json && not quoted -> yamlRefuse line $"[<{codecName c}>] reads an integer, got {excerpt raw}"
             | _ -> Some raw, None
 
         let where = $"from yaml: line {line}"
@@ -6796,7 +6796,8 @@ let private argvFindCase
 let private usageProg () : string =
     match Session.EntryPath with
     | "" -> ""
-    | p -> System.IO.Path.GetFileName p + " "
+    // a file's name is data like any other [D:diagnostic-data-bounded]
+    | p -> quoteData (System.IO.Path.GetFileName p) + " "
 
 // a type's own doc, the program (or subcommand) description
 // [D:help-case-docs]: its first paragraph, kept in Docs under ""

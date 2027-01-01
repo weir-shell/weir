@@ -676,6 +676,50 @@ let streamingTests =
                 (VUnion("Some", Some(VInt 10L)))
                 "an index that is one still finds its element"
         }
+        test "a refusal shows the start of what it refuses and says its length [D:diagnostic-data-bounded]" {
+            let said (src: string) =
+                (Expect.throwsC (fun () -> runLive src |> forceSeq |> ignore) id).Message
+
+            for label, src in
+                [
+                    "Size.parse's unit", "Size.parse (\"1\" + Str.replicate 90000 \"Q\")"
+                    "Str.splitOnce's separator", "Str.splitOnce (Str.replicate 90000 \"Q\") \"abc\""
+                    "Str.rreplace's group", "Str.rreplace \"a\" (\"$\" + Str.replicate 90000 \"7\") \"a\""
+                    "an invalid pattern", "Str.isMatch (\"(\" + Str.replicate 90000 \"Q\") \"x\""
+                    "Path.under's name", "Path.under \"base\" (\"../\" + Str.replicate 90000 \"Q\")"
+                    "Env.get's name", "Env.get (Str.replicate 90000 \"Q\")"
+                    "a TOML token", "[\"a = \" + Str.replicate 90000 \"z\"] |> from toml {| a: string |}"
+                    "a JSON number", "[\"{\\\"n\\\": \" + Str.replicate 90000 \"9\" + \"}\"] |> from json {| n: int |}"
+                    "a YAML number", "[\"n: \" + Str.replicate 90000 \"9\"] |> from yaml {| n: int |}"
+                ] do
+                let m = said src
+                Expect.isLessThan m.Length 500 $"{label}: {m.Substring(0, min 160 m.Length)}"
+                Expect.stringContains m "… (9000" $"{label} names the length: {m.Substring(0, min 160 m.Length)}"
+
+            Expect.equal
+                (said "Str.isMatch \"(\" \"x\"")
+                "invalid regex: Invalid pattern '(' at offset 1. Not enough )'s."
+                "a short pattern reads as it always did"
+
+            Expect.equal
+                (Weir.Types.quoteData "a b c\nd")
+                "a\\u2028b\\u2029c\\x0ad"
+                "the line separators cannot end a line"
+
+            let key =
+                Expect.throwsC
+                    (fun () -> Weir.Proc.envKeyRefusal "Env.pair" (String.replicate 90000 "K" + "=\u001b[2J"))
+                    id
+
+            Expect.isLessThan key.Message.Length 500 "an env key is shown by its start"
+            Expect.isFalse (key.Message.Contains '\u001b') "and never raw"
+
+            match
+                Weir.Yaml.parseDocs [ 1, String.replicate 90000 "k" + ": 1"; 2, String.replicate 90000 "k" + ": 2" ]
+            with
+            | Error e -> Expect.isLessThan e.Length 500 "a duplicate key is named by its start"
+            | Ok _ -> failtest "a duplicate key is refused"
+        }
         test "catastrophic backtracking raises the named regex timeout [D:regex-timeout]" {
             let ex =
                 Expect.throwsC (fun () -> run "Str.isMatch @\"^(a+)+$\" (Str.replicate 40 \"a\" + \"!\")" |> ignore) id

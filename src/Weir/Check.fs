@@ -3540,7 +3540,20 @@ let rec compileRegex (pat: string) : Result<System.Text.RegularExpressions.Regex
                     rememberRegex pat rx
                     Ok rx
                 | Error _ -> Error(namedGroupMsg opener)
-            | None -> Error ex.Message
+            | None ->
+                // the engine's message quotes the whole pattern, as written:
+                // said again around a bounded, escaped one
+                // [D:diagnostic-data-bounded]
+                match ex with
+                | :? System.Text.RegularExpressions.RegexParseException as bad ->
+                    let mark = $"' at offset {bad.Offset}. "
+
+                    match bad.Message.LastIndexOf(mark, System.StringComparison.Ordinal) with
+                    | -1 -> Error $"Invalid pattern '{Types.excerpt pat}' at offset {bad.Offset}."
+                    | at ->
+                        Error
+                            $"Invalid pattern '{Types.excerpt pat}' at offset {bad.Offset}. {bad.Message.Substring(at + mark.Length)}"
+                | _ -> Error(Types.excerpt ex.Message)
 
 let casingError (span: Span) (name: string) : Result<'a, TypeError> =
     err
