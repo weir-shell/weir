@@ -90,6 +90,11 @@ let private interpreters =
         "weir"
     ]
 
+// a program named by its path is that program [D:can-opaque-path]:
+// `/bin/sh -c "…"` is `sh -c "…"` to the report as it is to the kernel
+let private isInterpreter (prog: string) : bool =
+    interpreters.Contains(prog.Substring(prog.LastIndexOfAny [| '/'; '\\' |] + 1))
+
 // module-member classification: what a reference to each member means
 // for the report. Pure members (Path.fileName, Http.get the
 // constructor…) are deliberately absent — building a request is not
@@ -224,7 +229,7 @@ let rec private walkExpr
         | Some p ->
             add (Runs p) slot.Span
 
-            if interpreters.Contains p then
+            if isInterpreter p then
                 add (OpaqueArg p) slot.Span
         | None ->
             // a reified dynamic head [D:dynamic-head]: the
@@ -300,7 +305,7 @@ let rec private walkExpr
           | THeadLit prog ->
               add (Runs prog) te.Span
 
-              if interpreters.Contains prog then
+              if isInterpreter prog then
                   add (OpaqueArg prog) te.Span
           | THeadDyn(display, _) -> add (RunsDyn $"^{display}") te.Span)
 
@@ -410,8 +415,10 @@ let rec private walkExpr
      // `cd` moves the process, `ls` reads where it stands
      | TEVar "cd" -> add (CwdChange "cd") te.Span
      | TEVar "ls" -> add (FsRead("ls", Some "(the working directory)")) te.Span
-     | TEApp({ Kind = TEVar "exit" }, _) -> add (Terminates "exit") te.Span
-     | TEApp({ Kind = TEVar "fail" }, _) -> add (Terminates "fail") te.Span
+     // named is enough, as it is for `cd` and `ls` [D:can-report]: `exit`
+     // or `fail` handed on as a value ends the script where it is applied
+     | TEVar "exit" -> add (Terminates "exit") te.Span
+     | TEVar "fail" -> add (Terminates "fail") te.Span
      | TEApp _ ->
          // the reifier desugar [D:exit-reifiers]: the program rides as
          // a literal argument to the internal |complete family — the
@@ -847,7 +854,7 @@ let run (json: bool) (strict: bool) (path: string) : int =
             if json then
                 System.Console.WriteLine(
                     diagnosticsObject path diags
-                    |> Eval.sanitizeIfTty System.Console.IsOutputRedirected
+                    |> Eval.sanitizeJsonIfTty System.Console.IsOutputRedirected
                 )
             else
                 printDiags json (not (List.isEmpty pairs)) (Some(path, Array.ofList rawLines)) diags
@@ -865,7 +872,10 @@ let run (json: bool) (strict: bool) (path: string) : int =
                 else
                     renderHuman path caps
 
-            System.Console.WriteLine(report |> Eval.sanitizeIfTty System.Console.IsOutputRedirected)
+            System.Console.WriteLine(
+                report
+                |> (if json then Eval.sanitizeJsonIfTty else Eval.sanitizeIfTty) System.Console.IsOutputRedirected
+            )
 
             if strict && opaqueCount caps > 0 then 1 else 0
 

@@ -1224,7 +1224,7 @@ let printDiags (json: bool) (parsedAny: bool) (source: (string * string[]) optio
         // [D:tty-bidi-sanitize]
         Console.WriteLine(
             jsonBuild (Json.arr (seq { for d in diags -> fun w -> writeDiag w d }))
-            |> Eval.sanitizeIfTty Console.IsOutputRedirected
+            |> Eval.sanitizeJsonIfTty Console.IsOutputRedirected
         )
     else
         let c = Color.onStdout.Value

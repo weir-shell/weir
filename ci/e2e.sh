@@ -18684,7 +18684,9 @@ def at_pty(args):
 for tag, args in (('CHECK', ['check', '--json', bad]), ('CAN', ['check', '--can', '--json', good]), ('CANH', ['check', '--can', good])):
     data = at_pty(args)
     raw = (b'\xe2\x80\xae' in data) or (b'\xc2\x9b' in data)
-    vis = b'r\\u202Eq\\x9b.weir' in data
+    # a JSON document keeps to the escape JSON has [D:json-tty-escape]; the
+    # human report shows a control as a message does
+    vis = (b'r\\u202Eq\\u009B.weir' if '--json' in args else b'r\\u202Eq\\x9b.weir') in data
     print('%s_RAW=%s %s_VIS=%s' % (tag, raw, tag, vis))
 PYEOF
 )

@@ -168,6 +168,20 @@
 
 ### Fixed
 
+- **`weir check --can` marks an interpreter named by its path.**
+  `/bin/sh -c "…"` was listed as an ordinary program where `sh -c`
+  is marked opaque, so `--strict` passed it.
+
+- **`weir check --can` reports `terminates` for `exit` and `fail`
+  used as values**, as in `xs |> Seq.iter fail`, not only where they
+  are applied directly.
+
+- **`--json` at a terminal is valid JSON when a path or a message
+  holds a C1 control character.** Shown on a terminal, U+0080–U+009F
+  were rendered `\xNN` like any other data, which is no JSON escape;
+  inside a JSON document they are now rendered `\u0085`-style.
+  Redirected output is unchanged: the bytes as they are.
+
 - **`Dir.copy` of a link to a directory copies the link.** Links
   inside the tree were copied as links, as documented, but a link
   named as the source itself was followed and its target's tree

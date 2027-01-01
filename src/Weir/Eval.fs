@@ -2496,6 +2496,11 @@ let sanitizeTtyEcho (s: string) : string = Weir.Types.sanitizeTtyEcho s
 let sanitizeIfTty (redirected: bool) (s: string) : string =
     if redirected then s else sanitizeTtyData s
 
+/// the same for a JSON document [D:json-tty-escape]: at a terminal it is
+/// still JSON
+let sanitizeJsonIfTty (redirected: bool) (s: string) : string =
+    if redirected then s else sanitizeTtyJson s
+
 /// the ONE echo renderer, shared by the REPL echo and the -e echo
 /// [D:tty-echo-strict] [D:echo-one-renderer]: at a tty a value's controls
 /// render visibly; redirected, the echo is the data channel and stays
