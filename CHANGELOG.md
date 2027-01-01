@@ -186,6 +186,14 @@
 
 ### Fixed
 
+- **The Windows installer installs exactly what it verified.**
+  `install.ps1` now downloads into a directory with a random name
+  that it creates itself, and writes `weir.exe` from the bytes whose
+  checksum it checked, so nothing can replace the file in between.
+- **weir.sh serves only installers the release workflow attested.**
+  The site deploy verifies the provenance of `install.sh` and
+  `install.ps1` before it serves them.
+
 - **`Path.normalize` keeps a Windows share, device or extended-length
   root.** `\\server\share\x` came back as `/server/share/x`, a path on
   the current drive, and `..` could climb out of the share. It is now

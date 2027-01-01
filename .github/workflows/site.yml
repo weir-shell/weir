@@ -16,6 +16,7 @@ on:
 
 permissions:
   contents: read
+  attestations: read
 
 jobs:
   deploy:
@@ -73,6 +74,16 @@ jobs:
           fi
           gh release download "$tag" --repo "${{ github.repository }}" \
             --pattern 'install.sh' --pattern 'install.ps1' --dir site/public
+          # a release asset is served only as the release workflow made it
+          # at this tag [D:install-attested]: whoever can change the assets
+          # cannot also sign for that workflow
+          for f in install.sh install.ps1; do
+            gh attestation verify "site/public/$f" --repo "${{ github.repository }}" \
+              --signer-workflow "${{ github.repository }}/.github/workflows/release.yml" \
+              --source-ref "refs/tags/$tag" --deny-self-hosted-runners \
+              || { echo "$f from $tag carries no attestation by this repository's release workflow at $tag — refusing to deploy it" >&2; exit 1; }
+          done
+          (cd site/public && sha256sum install.sh install.ps1) > "$RUNNER_TEMP/installers.sha256"
           sh -n site/public/install.sh
           grep -q "TAG=\"$tag\"" site/public/install.sh \
             || { echo "installer from $tag does not pin $tag — refusing to deploy" >&2; exit 1; }
@@ -100,11 +111,20 @@ jobs:
         run: cd site && npm run build
 
       - name: anchors unique in the built site
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           tag="${{ steps.rel.outputs.tag }}"
           if [ -z "$tag" ]; then echo "no release yet — skipping the anchor gate (no weir binary to fetch)"; exit 0; fi
-          curl -fsSL "https://github.com/${{ github.repository }}/releases/download/$tag/install.sh" | sh
-          ~/.local/bin/weir ci/site-anchors.weir
+          # the attested binary itself, never an installer run on this
+          # runner [D:install-attested]
+          asset="weir-$tag-linux-x64"
+          gh release download "$tag" --repo "${{ github.repository }}" --pattern "$asset" --dir "$RUNNER_TEMP/weir-bin"
+          gh attestation verify "$RUNNER_TEMP/weir-bin/$asset" --repo "${{ github.repository }}" \
+            --signer-workflow "${{ github.repository }}/.github/workflows/release.yml" \
+            --source-ref "refs/tags/$tag" --deny-self-hosted-runners
+          chmod +x "$RUNNER_TEMP/weir-bin/$asset"
+          "$RUNNER_TEMP/weir-bin/$asset" ci/site-anchors.weir
 
       - name: verify the artifact before it ships
         run: |
@@ -113,13 +133,17 @@ jobs:
           sh -n site/dist/install.sh
           grep -q "TAG=\"$tag\"" site/dist/install.sh \
             || { echo "built site would serve an installer not pinned to $tag" >&2; exit 1; }
+          (cd site/dist && sha256sum -c "$RUNNER_TEMP/installers.sha256") \
+            || { echo "the built site's installers are not the attested ones" >&2; exit 1; }
 
       - name: deploy (Cloudflare Pages, direct upload)
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: |
-          npx wrangler@4 pages deploy site/dist \
+          # the lockfile's wrangler, installed by `npm ci` above; nothing is
+          # resolved from the registry with the token in reach
+          cd site && ./node_modules/.bin/wrangler pages deploy dist \
             --project-name weir-sh \
             --branch "${{ steps.rel.outputs.branch }}"
 
@@ -127,10 +151,11 @@ jobs:
         if: github.event_name == 'release' && github.event.release.prerelease == false
         run: |
           tag="${{ steps.rel.outputs.tag }}"
+          want=$(grep ' install.sh$' "$RUNNER_TEMP/installers.sha256" | cut -d' ' -f1)
           for i in $(seq 1 24); do
-            served=$(curl -fsSL https://weir.sh/install.sh 2>/dev/null | grep -m1 '^    TAG=' | cut -d'"' -f2 || true)
-            [ "$served" = "$tag" ] && { echo "served installer pins $tag (after ${i}0s)"; exit 0; }
+            served=$(curl -fsSL https://weir.sh/install.sh 2>/dev/null | sha256sum | cut -d' ' -f1 || true)
+            [ "$served" = "$want" ] && { echo "the served installer is the attested one for $tag (after ${i}0s)"; exit 0; }
             sleep 5
           done
-          echo "weir.sh/install.sh serves '$served', released '$tag' — users are getting an older weir" >&2
+          echo "weir.sh/install.sh (sha256 $served) is not the installer released as '$tag' ($want) — users are getting another weir" >&2
           exit 1

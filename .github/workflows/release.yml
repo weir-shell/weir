@@ -241,6 +241,10 @@ jobs:
   publish:
     needs: build
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
     steps:
       - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8
@@ -256,6 +260,13 @@ jobs:
           "$BIN" ci/gen-install.weir --template install.sh  --sums dist/SHA256SUMS --tag "${{ github.ref_name }}" --out dist/install.sh
           "$BIN" ci/gen-install.weir --template install.ps1 --sums dist/SHA256SUMS --tag "${{ github.ref_name }}" --out dist/install.ps1
           sh -n dist/install.sh
+      # attested like the binaries [D:install-attested]: the site deploy
+      # serves an installer only when this workflow, at this tag, made it
+      - uses: actions/attest-build-provenance@v3
+        with:
+          subject-path: |
+            dist/install.sh
+            dist/install.ps1
       - name: extract the release body from CHANGELOG.md
         run: |
           awk -v tag="## ${{ github.ref_name }}" '
