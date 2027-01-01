@@ -621,7 +621,7 @@ let h3r2e5 d =
             let add = runIn proj "30" ["schema"; "add"; $"http://127.0.0.1:{p}/file/s.json"; "--as"; "s"]
             ["http://localhost:1/s.json"] |> File.write $"{d}/files/s.json.to"
             if File.exists $"{proj}/.weir/schemas/s.json" then File.delete $"{proj}/.weir/schemas/s.json"
-            let rst = runIn proj "30" ["lock"; "restore"]
+            let rst = runIn proj "30" ["lock"; "restore"; "--allow-private"]
             let names r = codeOf r == 1 && (diagOf r |> Str.contains "localhost")
             failing [
                 ($"a refused redirect target (exit {codeOf rRef}: {diagOf rRef |> Str.trim})", names rRef)

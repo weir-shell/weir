@@ -150,7 +150,10 @@ stop it. That is deliberate.
   something it should not. Contracts are therefore pinned by sha256 in a
   checked-in lockfile, vendored as readable source, and fetched only by
   an explicit `weir module|sig|schema add` or `weir lock restore`,
-  never during check, completion or a run.
+  never during check, completion or a run. What `restore` and `update`
+  fetch is named by the lock, which a cloned repository brings with
+  it, so those fetches connect to public addresses only unless you
+  pass `--allow-private` or list the host in `WEIR_FETCH_PRIVATE`.
 - **A `.weir/` is taken from whoever owns the place you work in.** On
   Linux and macOS, weir uses the first `.weir/` above a script only if
   it belongs to you, to root, or to the owner of the directory the

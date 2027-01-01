@@ -1618,6 +1618,52 @@ let vendorClosureTests =
                 | Ok d -> failtest $"no such path can be held, got {d}"
                 | Error msg -> Expect.stringContains msg "is not a path this platform takes" msg)
         }
+        test "a lock's fetch is refused a non-public address, and says how to allow it [D:lock-fetch-public]" {
+            for url in
+                [
+                    "http://127.0.0.1:9/x"
+                    "http://[::1]:9/x"
+                    "http://169.254.169.254/latest"
+                    "http://10.0.0.8/x"
+                ] do
+                Expect.throws
+                    (fun () -> Weir.Http.guardFetchHop Weir.Http.nonPublic url |> ignore)
+                    $"{url} is judged as written"
+
+            Weir.Http.guardFetchHop Weir.Http.nonPublic "http://93.184.216.34/x" |> ignore
+
+            let saved = System.Environment.GetEnvironmentVariable "WEIR_FETCH_PRIVATE"
+
+            try
+                System.Environment.SetEnvironmentVariable("WEIR_FETCH_PRIVATE", null)
+
+                match Weir.Contracts.fromLock false (fun () -> Weir.Contracts.fetchBytes "http://127.0.0.1:9/x") with
+                | Ok _ -> failtest "nothing listens there"
+                | Error e ->
+                    Expect.stringContains e "127.0.0.1 is a loopback address" "refused before a connection"
+                    Expect.stringContains e "--allow-private" "the way in is named"
+                    Expect.stringContains e "WEIR_FETCH_PRIVATE" "both of them"
+
+                for allowed, why in
+                    [
+                        (fun () ->
+                            Weir.Contracts.fromLock true (fun () -> Weir.Contracts.fetchBytes "http://127.0.0.1:9/x")),
+                        "the flag"
+                        (fun () -> Weir.Contracts.fetchBytes "http://127.0.0.1:9/x"), "a fetch that is not a lock's"
+                    ] do
+                    match allowed () with
+                    | Ok _ -> failtest "nothing listens there"
+                    | Error e -> Expect.isFalse (e.Contains "--allow-private") $"{why}: the connection is tried ({e})"
+
+                System.Environment.SetEnvironmentVariable("WEIR_FETCH_PRIVATE", "example.test, 127.0.0.1")
+
+                match Weir.Contracts.fromLock false (fun () -> Weir.Contracts.fetchBytes "http://127.0.0.1:9/x") with
+                | Ok _ -> failtest "nothing listens there"
+                | Error e ->
+                    Expect.isFalse (e.Contains "--allow-private") $"a listed host: the connection is tried ({e})"
+            finally
+                System.Environment.SetEnvironmentVariable("WEIR_FETCH_PRIVATE", saved)
+        }
         test "a closure file is fetched under its entry's url, as the client reads the url [D:closure-url-under]" {
             let under = Weir.Contracts.urlUnder "http://h/lib/"
 

@@ -461,6 +461,10 @@ case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*) pysep=';' ;; *) pysep=':' ;; esac
 export PYTHONPATH="$pyfix${PYTHONPATH:+$pysep$PYTHONPATH}"
 # Tab lists its candidates here, wherever fzf is installed [D:tab-finder]
 export WEIR_TAB_FINDER=0
+# the cells' servers are on loopback, and a lock's fetch connects to public
+# addresses unless its host is listed [D:lock-fetch-public]; the cell that
+# pins the refusal unsets it
+export WEIR_FETCH_PRIVATE=127.0.0.1,localhost
 
 # macOS ships no GNU timeout — a background-watchdog polyfill (same
 # contract: run the command, kill it after N seconds, nonzero on kill).
@@ -12301,6 +12305,51 @@ else
     echo "e2e skip: DA-05 contract-redirect (python3 absent)"
 fi
 
+# a lock's fetch connects to public addresses only, at every hop
+# [D:lock-fetch-public]: restore and update refuse a loopback URL the lock
+# names, the flag or WEIR_FETCH_PRIVATE admits it, and a redirect from an
+# admitted host to one that is not is judged on its own. An add fetches
+# the URL its user typed
+if command -v python3 >/dev/null 2>&1; then
+    lfa=$((24000 + RANDOM % 100))
+    lfb=$((24100 + RANDOM % 100))
+    printf '{ "type": "string" }\n' > "$ctdir/lf.json"
+    cat > "$ctdir/lf.py" <<LFEOF
+import http.server, threading
+BODY = open("$ctdir/lf.json", 'rb').read()
+class A(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        if self.path == '/hop.json':
+            self.send_response(302); self.send_header('Location', 'http://localhost:$lfb/lf.json'); self.end_headers(); return
+        self.send_response(200); self.end_headers(); self.wfile.write(BODY)
+    def log_message(self, *a): pass
+threading.Thread(target=http.server.HTTPServer(('localhost', $lfb), A).serve_forever, daemon=True).start()
+http.server.HTTPServer(('127.0.0.1', $lfa), A).serve_forever()
+LFEOF
+    python3 "$ctdir/lf.py" & lfs=$!
+    awaitTcp $lfa || { kill $lfs 2>/dev/null || true; fail "lock-fetch: the server never came up on $lfa"; }
+    mkdir -p "$ctdir/lfrepo" && ( cd "$ctdir/lfrepo" && git init -q . )
+    out=$( cd "$ctdir/lfrepo" && env -u WEIR_FETCH_PRIVATE $BIN schema add "http://127.0.0.1:$lfa/lf.json" --as lf 2>&1 && env -u WEIR_FETCH_PRIVATE $BIN schema add "http://127.0.0.1:$lfa/hop.json" --as hop 2>&1 ) || { kill $lfs 2>/dev/null || true; fail "lock-fetch: an add fetches the URL it is given, loopback or not: $out"; }
+    rm -f "$ctdir/lfrepo/.weir/schemas/lf.json" "$ctdir/lfrepo/.weir/schemas/hop.json"
+    out=$( cd "$ctdir/lfrepo" && env -u WEIR_FETCH_PRIVATE $BIN lock restore 2>&1 ) && { kill $lfs 2>/dev/null || true; fail "lock-fetch: a loopback URL the lock names is refused: $out"; }
+    echo "$out" | grep -qF "127.0.0.1 is a loopback address" || { kill $lfs 2>/dev/null || true; fail "lock-fetch: the refusal names the address and its kind: $out"; }
+    echo "$out" | grep -qF -- "--allow-private" || { kill $lfs 2>/dev/null || true; fail "lock-fetch: the refusal names the way in: $out"; }
+    [ ! -e "$ctdir/lfrepo/.weir/schemas/lf.json" ] || { kill $lfs 2>/dev/null || true; fail "lock-fetch: a refused fetch writes nothing"; }
+    out=$( cd "$ctdir/lfrepo" && WEIR_FETCH_PRIVATE=127.0.0.1 $BIN lock restore 2>&1 ) && { kill $lfs 2>/dev/null || true; fail "lock-fetch: a redirect to a host that is not listed is refused: $out"; }
+    echo "$out" | grep -qF "localhost resolves to" || { kill $lfs 2>/dev/null || true; fail "lock-fetch: the hop is judged by its own host: $out"; }
+    [ -e "$ctdir/lfrepo/.weir/schemas/lf.json" ] && [ ! -e "$ctdir/lfrepo/.weir/schemas/hop.json" ] || { kill $lfs 2>/dev/null || true; fail "lock-fetch: the listed host's entry restores, the redirected one does not"; }
+    out=$( cd "$ctdir/lfrepo" && env -u WEIR_FETCH_PRIVATE $BIN lock restore --allow-private 2>&1 ) || { kill $lfs 2>/dev/null || true; fail "lock-fetch: --allow-private restores: $out"; }
+    [ -e "$ctdir/lfrepo/.weir/schemas/hop.json" ] || { kill $lfs 2>/dev/null || true; fail "lock-fetch: --allow-private follows the hop: $out"; }
+    out=$( cd "$ctdir/lfrepo" && env -u WEIR_FETCH_PRIVATE $BIN schema update lf 2>&1 ) && { kill $lfs 2>/dev/null || true; fail "lock-fetch: an update is the lock's fetch too: $out"; }
+    echo "$out" | grep -qF "loopback address" || { kill $lfs 2>/dev/null || true; fail "lock-fetch: update names the refusal: $out"; }
+    out=$( cd "$ctdir/lfrepo" && env -u WEIR_FETCH_PRIVATE $BIN schema update --allow-private lf 2>&1 ) || { kill $lfs 2>/dev/null || true; fail "lock-fetch: update --allow-private fetches: $out"; }
+    kill $lfs 2>/dev/null || true
+    wait $lfs 2>/dev/null || true
+    echo "e2e ok: restore and update refuse a non-public address the lock names, at the URL and at a redirect; --allow-private and WEIR_FETCH_PRIVATE admit it; add is the user's URL [D:lock-fetch-public]"
+else
+    echo "e2e skip: lock-fetch-public (python3 absent)"
+fi
+
 kill $ctsrv 2>/dev/null || true
 
 # ---- Fix 1: HTTP diagnostics redact a URL's userinfo [D:url-redact] --------
@@ -13608,7 +13657,7 @@ badjson=$($BIN check --can --json "$candir/bad.weir" 2>&1) || true
 echo "$badjson" | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["ok"] is False and d["diagnostics"] and "capabilities" not in d, d' || fail "--can --json keeps one shape when the check fails: $badjson"
 [ "$($BIN skill | head -2 | tail -1)" = "name: weir" ] || fail "weir skill prints the skill with its front matter"
 $BIN skill | grep -qF "https://github.com/weir-shell/weir/blob/" || fail "weir skill prints a repo path as a URL"
-$BIN module --help | grep -qF "update [--check]" || fail "weir module --help prints the command's whole usage"
+$BIN module --help | grep -qF "update [--allow-private] [--check]" || fail "weir module --help prints the command's whole usage"
 $BIN fmt --help | grep -qF "exit 0" || fail "weir fmt --help states its exit codes"
 
 # F7 [D:desugar-namespace]: a `for` loop (the |seqIter desugar) must add

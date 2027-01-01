@@ -452,7 +452,7 @@ let h5 d =
         let r =
             within serve srv = { port = Some port; maxConcurrent = 4; handler = handler }
                 within cd w
-                    let x = timeout 30 $cli.bin lock restore | complete
+                    let x = timeout 30 $cli.bin lock restore --allow-private | complete
                     x
         let after = File.read lockPath |> Str.join "\n"
         failing [ ($"an entry with path lock.json (exit {codeOf r})", after == (lock |> Str.join "\n") && codeOf r == 1) ])
@@ -636,7 +636,7 @@ let h13 d =
             within serve srv = { port = Some port; maxConcurrent = 4; handler = handler }
                 within cd w
                     within env WEIR_TOKEN_127_0_0_1=tok-h13
-                        let x = timeout 30 $cli.bin lock restore | complete
+                        let x = timeout 30 $cli.bin lock restore --allow-private | complete
                         x)
 
     failing [ ($"a private module restores with WEIR_TOKEN_<host> (exit {codeOf r})", codeOf r == 0 && File.exists $"{w}/.weir/modules/h.weir") ]
@@ -1137,7 +1137,7 @@ let h56 d =
             let _l = put $"{w}/.weir" "lock.json" lock
             within serve srv = { port = Some port; maxConcurrent = 4; handler = handler }
                 within cd w
-                    let x = timeout 30 $cli.bin lock restore | complete
+                    let x = timeout 30 $cli.bin lock restore --allow-private | complete
                     x)
 
     failing [
@@ -1234,7 +1234,7 @@ let ctlRestorePlain d =
             let _l = put $"{w}/.weir" "lock.json" lock
             within serve srv = { port = Some port; maxConcurrent = 4; handler = handler }
                 within cd w
-                    let x = timeout 30 $cli.bin lock restore | complete
+                    let x = timeout 30 $cli.bin lock restore --allow-private | complete
                     x)
     codeOf r == 0 && File.exists $"{w}/.weir/schemas/a.json"
 

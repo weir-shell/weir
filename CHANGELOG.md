@@ -64,6 +64,16 @@
 
 ### Changed
 
+- **`weir lock restore` and `update` fetch from public addresses
+  only.** The URL they fetch is the one the lock records, and a lock
+  arrives with whatever repository you cloned: one naming
+  `http://127.0.0.1:…`, a private-network host or a cloud metadata
+  address made weir connect there. Such an address is now refused, at
+  the URL and at every redirect, and the error names it. For a module
+  host on your own network pass `--allow-private`, or list its host
+  names in `WEIR_FETCH_PRIVATE` (comma-separated). `add` is unchanged:
+  it fetches the URL you typed.
+
 - **`WriteFile` and `WriteFileAtomic` hold a `list<string>`.** A plan
   operation is data that `==` compares, and its lines were typed
   `seq<string>`: one built by hand from a lazy sequence made the

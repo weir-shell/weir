@@ -41,7 +41,7 @@ usage: weir                                    the REPL
        weir schema types <name>                generate weir types from a locked schema
        weir schema list | update [<name>...] | remove <name>
        weir lock list                          everything vendored, and what each was added as
-       weir lock restore                       re-create vendored files from the lock
+       weir lock restore [--allow-private]     re-create vendored files from the lock
        weir lock verify [--probe-paths]        vendored files vs the lock
 
        weir --version                          the build stamp
@@ -437,6 +437,18 @@ release, and any other module needs adding once more.
   downloaded again. A missing signature can't be restored, because it
   was generated rather than downloaded; `restore` reports it and tells
   you to run `weir sig add` again.
+- The URLs `restore` and `update` fetch are the ones the lock records,
+  so they connect to public addresses only: a loopback, private,
+  link-local or cloud-metadata address is refused, at the URL and at
+  every redirect, and the error names the address. For a module host
+  on your own network, pass `--allow-private` (`weir lock restore
+  --allow-private`, `weir module update --allow-private`, `weir schema
+  update --allow-private`) or list its host names in
+  `WEIR_FETCH_PRIVATE`, separated by commas. An `add` fetches the URL
+  you typed and is not restricted. Behind a proxy weir cannot see the
+  address the proxy connects to: it judges an address written in the
+  URL and a name it can resolve itself, and leaves the rest to the
+  proxy.
 - `weir lock verify` compares the vendored files against the lock. It
   reports every missing or modified file, and for signatures a tool
   version mismatch or a missing tool; it exits 1 if there are any.
