@@ -1719,6 +1719,29 @@ if [ "$IS_WINDOWS" = "0" ]; then
     echo "e2e ok: weir starts from a working directory that no longer exists [D:cwd-gone]"
 fi
 
+# a declared type beats a program of its name on PATH [D:type-beats-path]:
+# the named literal builds the record, and the program is not run
+tbp="$scriptdir/type-beats-path"
+mkdir -p "$tbp/bin"
+printf '#!/bin/sh\ntouch "%s/ran"\necho from-the-program\n' "$tbp" > "$tbp/bin/Foo"
+chmod +x "$tbp/bin/Foo"
+cat > "$tbp/lit.weir" <<'WEOF'
+type Foo = { a: int }
+let x = Foo { a = 41 }
+print $"{x.a + 1}"
+WEOF
+out=$( PATH="$tbp/bin:$PATH" $BIN "$tbp/lit.weir" 2>&1 ) || fail "type-beats-path: the literal runs as a literal: $out"
+expect "a named literal is the record, whatever PATH holds" "42" "$out"
+[ ! -e "$tbp/ran" ] || fail "type-beats-path: the program named like the type was run"
+out=$( PATH="$tbp/bin:$PATH" $BIN check "$tbp/lit.weir" 2>&1 ) || fail "type-beats-path: check agrees: $out"
+# the program is a shell script: Windows runs no file of that name
+if [ "$IS_WINDOWS" = "0" ]; then
+    printf 'type Foo = { a: int }\n^Foo\n' > "$tbp/run.weir"
+    out=$( PATH="$tbp/bin:$PATH" $BIN "$tbp/run.weir" 2>&1 ) || fail "type-beats-path: ^Foo still runs the program: $out"
+    expect "the caret names the program" "from-the-program" "$out"
+fi
+echo "e2e ok: a declared type's name heads its literal even when PATH holds a program of that name [D:type-beats-path]"
+
 # unreachable arms are hard errors, coverage's dual (2026-07-21: the
 # casing-law footgun — a typo'd constructor becomes a catch-all binder)
 cat > "$scriptdir/dead.weir" <<'WEOF'

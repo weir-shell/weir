@@ -1489,6 +1489,18 @@ let private tabFinderReady () =
     && not Console.IsInputRedirected
     && (Contracts.locateTool "fzf").IsSome
 
+// one word of the command line fzf hands to a shell for its preview
+// [D:fzf-preview-quoted]: the path weir runs from and the temporary
+// file's are data, and in double quotes a shell still reads `$(…)` and
+// backticks out of a directory's name. Single-quoted whole on POSIX,
+// where nothing inside is read; cmd reads the line on Windows, and the
+// double quotes it had stay
+let previewWord (v: string) : string =
+    if OperatingSystem.IsWindows() then
+        "\"" + v + "\""
+    else
+        "'" + v.Replace("'", "'\\''") + "'"
+
 let private completionFzf (candidates: string list) : string option =
     let previews = completionPreviewLines.Value candidates
     let file = Path.GetTempFileName()
@@ -1510,7 +1522,7 @@ let private completionFzf (candidates: string list) : string option =
                 | p -> p
 
             psi.ArgumentList.Add "--preview"
-            psi.ArgumentList.Add("\"" + exe + "\" --repl-preview \"" + file + "\" {n}")
+            psi.ArgumentList.Add(previewWord exe + " --repl-preview " + previewWord file + " {n}")
 
             for f in config.FinderFlags do
                 psi.ArgumentList.Add f
@@ -4236,7 +4248,7 @@ let private findFzf (te: TypeEnv) (query: string) : string option =
             | p -> p
 
         psi.ArgumentList.Add "--preview"
-        psi.ArgumentList.Add("\"" + exe + "\" --repl-doc {1}")
+        psi.ArgumentList.Add(previewWord exe + " --repl-doc {1}")
 
         for f in config.FinderFlags do
             psi.ArgumentList.Add f

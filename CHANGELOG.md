@@ -168,6 +168,19 @@
 
 ### Fixed
 
+- **A record literal is built even when PATH holds a program named
+  like its type.** After `type Foo = { a: int }`, `Foo { a = 1 }`
+  checked as the literal and then, on a machine with an executable
+  called `Foo`, ran that program with the braces and fields as its
+  arguments. A declared type's name is the type; `^Foo` runs the
+  program.
+
+- **The REPL's fzf preview quotes the paths it is built from.** The
+  command fzf runs to show a doc held weir's own path, and for Tab
+  completion a temporary file's, in double quotes; a directory named
+  with `$(…)` or backticks was read by the shell when the finder
+  opened.
+
 - **`weir check --can` marks an interpreter named by its path.**
   `/bin/sh -c "…"` was listed as an ordinary program where `sh -c`
   is marked opaque, so `--strict` passed it.
