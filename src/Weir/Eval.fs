@@ -374,7 +374,20 @@ type Value =
             | VInstant n -> hash ("instant", n)
             | VUuid g -> hash ("uuid", g)
             | VSize b -> hash ("size", b)
-            | VBytes b -> hash ("bytes", b.Length)
+            // by content, as Equals compares them: the length alone put
+            // every digest of a size in one bucket. The two ends speak for a
+            // long value
+            | VBytes b ->
+                let mutable h = hash ("bytes", b.Length)
+                let head = min b.Length 128
+
+                for i in 0 .. head - 1 do
+                    h <- mix h (int b[i])
+
+                for i in max head (b.Length - 128) .. b.Length - 1 do
+                    h <- mix h (int b[i])
+
+                h
             | VStr s -> hash s
             | VSecret s -> hash ("secret", s)
             | VBool b -> hash b
@@ -384,7 +397,10 @@ type Value =
             | VRecord(n, fields) -> fields |> List.fold (fun h (k, x) -> h + mix (hash k) (child x)) (hash n)
             | VUnion(c, Some x) -> mix (hash c) (child x)
             | VUnion(c, None) -> hash c
-            | VSeq _ -> 0
+            // its first elements speak for a seq, as its first levels speak
+            // for a deep value: a constant put every list in one bucket. A
+            // seq not yet read is read that far, as Equals would read it
+            | VSeq items -> items |> Seq.truncate 8 |> Seq.fold (fun h x -> mix h (child x)) 7919
             | VMap m -> m |> Map.fold (fun h k x -> h + mix (hash k) (child x)) (hash ("map", m.Count))
             | VTuple items -> items |> List.fold (fun h x -> mix h (child x)) (List.length items)
             | VClosure(p, _, _) -> hash p

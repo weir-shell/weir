@@ -628,6 +628,54 @@ let streamingTests =
             // lazy over matches: first 2 of many yields exactly 2
             expectValue "Str.rmatchAll @\"(\\d)\" \"12345\" |> take 2 |> Seq.length" (VInt 2L)
         }
+        test "the matches of one enumeration share a time budget [D:seq-str-bounded]" {
+            let compiled (pat: string) =
+                match Weir.Check.compileRegex pat with
+                | Ok re -> re
+                | Error e -> failtest e
+
+            // every match of `a+b|a` over a run of a rescans what is left:
+            // each is quick, and the whole grows with the run squared
+            let pat, input = "a+b|a", String.replicate 50000 "a"
+            let re = compiled pat
+            let budget = Weir.Check.RegexBudget(pat, input, 0.05)
+
+            let ex =
+                Expect.throwsC
+                    (fun () ->
+                        let mutable m = budget.Run(fun () -> re.Match input)
+
+                        while m.Success do
+                            m <- budget.Run m.NextMatch)
+                    id
+
+            Expect.stringContains ex.Message "regex timeout: matching @\"a+b|a\"" "the named error"
+            Expect.stringContains ex.Message "over all its matches on a 50000-char input" "and what ran long"
+
+            // what the consumer does between two matches is not the pattern's time
+            let quick = Weir.Check.RegexBudget("a", "aaa", 0.05)
+            let mutable m = quick.Run(fun () -> (compiled "a").Match "aaa")
+            let mutable seen = 0
+
+            while m.Success do
+                seen <- seen + 1
+                System.Threading.Thread.Sleep 40
+                m <- quick.Run m.NextMatch
+
+            Expect.equal seen 3 "a slow reader of quick matches is left alone"
+        }
+        test "Seq.tryItem has no element at an index no seq is counted to [D:seq-str-bounded]" {
+            for index in [ "(0 - 1)"; "(0 - 9000000000)"; "3000000000" ] do
+                Expect.equal
+                    (runLive $"Seq.initInfinite (fun i -> i) |> Seq.tryItem {index}")
+                    (VUnion("None", None))
+                    $"{index}: said at once, over a seq with no end"
+
+            Expect.equal
+                (runLive "Seq.initInfinite (fun i -> i * 2) |> Seq.tryItem 5")
+                (VUnion("Some", Some(VInt 10L)))
+                "an index that is one still finds its element"
+        }
         test "catastrophic backtracking raises the named regex timeout [D:regex-timeout]" {
             let ex =
                 Expect.throwsC (fun () -> run "Str.isMatch @\"^(a+)+$\" (Str.replicate 40 \"a\" + \"!\")" |> ignore) id
@@ -8561,6 +8609,9 @@ let hunt3PerfTests =
         VBytes [| 1uy; 2uy |]
         VBytes [| 1uy; 2uy |]
         VBytes [| 2uy; 1uy |]
+        VBytes(Array.init 600 byte)
+        VBytes(Array.init 600 byte)
+        VBytes(Array.init 600 (fun i -> if i = 300 then 0uy else byte i))
         VTuple [ VStr "h"; VInt 1L ]
         VTuple [ VStr "h"; VInt 1L ]
         VTuple [ VInt 1L; VStr "h" ]
@@ -8588,6 +8639,68 @@ let hunt3PerfTests =
                             (a.GetHashCode())
                             (b.GetHashCode())
                             $"{formatValue a} = {formatValue b} but hashes differ"
+        }
+        test "values of one size or one kind spread across buckets [D:value-hash]" {
+            let spread (xs: Value list) =
+                xs |> List.map (fun v -> v.GetHashCode()) |> List.distinct |> List.length
+
+            Expect.isGreaterThan
+                (spread (List.init 1000 (fun i -> VBytes(System.BitConverter.GetBytes(int64 i * 7919L)))))
+                990
+                "byte values of one length"
+
+            Expect.isGreaterThan
+                (spread (List.init 1000 (fun i -> VSeq [ VInt(int64 i); VStr "row" ])))
+                990
+                "lists of one length"
+
+            // equal seqs hash alike however they are held, and a long one
+            // by its first elements
+            let seqs = [
+                VSeq [ VInt 1L; VInt 2L ]
+                VSeq(
+                    seq {
+                        yield VInt 1L
+                        yield VInt 2L
+                    }
+                )
+                VSeq [ VInt 2L; VInt 1L ]
+                VSeq [ VSeq [ VStr "a" ]; VSeq [] ]
+                VSeq [ VSeq [ VStr "a" ]; VSeq [] ]
+                VSeq(List.init 20 (fun i -> VInt(int64 i)))
+                VSeq(List.init 20 (fun i -> VInt(int64 (if i = 15 then 0 else i))))
+            ]
+
+            for a in seqs do
+                for b in seqs do
+                    if a = b then
+                        Expect.equal (a.GetHashCode()) (b.GetHashCode()) $"{formatValue a} = {formatValue b}"
+
+            // and the builtins that keep a set of what they have seen grow with it
+            let digests (n: int) () =
+                let digest (i: int) =
+                    VBytes(Array.append (System.BitConverter.GetBytes(int64 i * 7919L)) [| 1uy; 2uy; 3uy; 4uy |])
+
+                runWith [ "src", VSeq(List.init n digest) ] "src |> Seq.distinct |> Seq.length"
+                |> ignore
+
+            growsLinearly "Seq.distinct over byte values" (digests 2000) (digests 20000)
+
+            let rows (n: int) () =
+                runLive $"[1..{n}] |> Seq.map (fun i -> [i; 1]) |> Seq.distinct |> Seq.length"
+                |> ignore
+
+            growsLinearly "Seq.distinct over rows that are lists" (rows 2000) (rows 20000)
+
+            Expect.equal
+                (runLive "[[1; 2]; [1; 2]; [2; 1]; [1]] |> Seq.distinct |> Seq.length")
+                (VInt 3L)
+                "equal lists are still one"
+
+            Expect.equal
+                (runLive "[[1; 2]; [3]; [1; 2]] |> Seq.countBy (fun r -> r) |> Seq.length")
+                (VInt 2L)
+                "and group as one"
         }
         test "a 200k-deep record hashes without recursion past the bound [D:value-hash] [D:eq-depth]" {
             let rec build n acc =
