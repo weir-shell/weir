@@ -32,6 +32,8 @@ type FileRun = {
     Cases: Case list
     // report lines that were not a case
     Unread: int
+    // why the report was not read at all [D:test-capture-bound]
+    ReportFault: string option
     Ms: int64
 }
 
@@ -191,8 +193,9 @@ let discover (paths: string list) : Result<string list, string> =
     try
         collect [] roots
     with
+    // the platform's message holds the path as it is on disk
     | :? UnauthorizedAccessException
-    | :? IO.IOException as ex -> Error ex.Message
+    | :? IO.IOException as ex -> Error(quoteData ex.Message)
 
 /// one case per line of the report file: `{"name": …, "ok": …}` with an
 /// optional `message`, `file`, `line`, `col` and `ms`. A line that is
@@ -248,6 +251,53 @@ let readCases (lines: string seq) : Case list * int =
 // printed last, never for a process it left running [D:weir-test]
 let private drainGraceMs = 1000
 
+// what one file may leave in the runner's memory [D:test-capture-bound]:
+// its two streams together up to the first, a single line up to the
+// second. The rest is read, so the file never blocks on a full pipe,
+// and counted
+let captureCap = 8 * 1024 * 1024
+let lineCap = 64 * 1024
+
+/// a stream read to its end as lines (`\n`, `\r\n` or `\r`, as ReadLine
+/// ends them), each handed over as its first `lineCap` characters and the
+/// count of those cut: a line is never held whole to be measured
+let private pumpLines (r: IO.StreamReader) (line: string -> int64 -> unit) : unit =
+    let buf = Array.zeroCreate<char> 8192
+    let cur = Text.StringBuilder()
+    let cut = ref 0L
+    let any = ref false
+    let mutable afterCr = false
+
+    let flush () =
+        line (cur.ToString()) cut.Value
+        cur.Clear() |> ignore
+        cut.Value <- 0L
+        any.Value <- false
+
+    let mutable n = r.Read(buf, 0, buf.Length)
+
+    while n > 0 do
+        for i in 0 .. n - 1 do
+            match buf[i] with
+            | '\n' when afterCr -> afterCr <- false
+            | '\n' -> flush ()
+            | '\r' ->
+                flush ()
+                afterCr <- true
+            | c ->
+                afterCr <- false
+                any.Value <- true
+
+                if cur.Length < lineCap then
+                    cur.Append c |> ignore
+                else
+                    cut.Value <- cut.Value + 1L
+
+        n <- r.Read(buf, 0, buf.Length)
+
+    if any.Value then
+        flush ()
+
 /// run one file under this same binary: its output captured, its stdin
 /// closed, killed with its children past the timeout. The timeout is on
 /// the file's own process; a process it detached is not waited for
@@ -270,12 +320,22 @@ let runFile (weir: string) (o: Options) (file: string) : FileRun =
     let output = Text.StringBuilder()
     let out = Text.StringBuilder()
     let err = Text.StringBuilder()
+    let kept = ref 0L
+    let dropped = ref 0L
+    // what is kept is the output's start, whole: after the first line that
+    // did not fit, a shorter one that would is not kept either
+    let full = ref false
 
-    let keep (own: Text.StringBuilder) (line: string) =
-        if not (isNull line) then
-            lock output (fun () ->
+    let keep (own: Text.StringBuilder) (line: string) (cut: int64) =
+        lock output (fun () ->
+            if not full.Value && kept.Value + int64 line.Length < int64 captureCap then
+                kept.Value <- kept.Value + int64 line.Length + 1L
+                dropped.Value <- dropped.Value + cut
                 output.AppendLine line |> ignore
-                own.AppendLine line |> ignore)
+                own.AppendLine line |> ignore
+            else
+                full.Value <- true
+                dropped.Value <- dropped.Value + int64 line.Length + 1L + cut)
 
     let clock = Diagnostics.Stopwatch.StartNew()
 
@@ -292,11 +352,7 @@ let runFile (weir: string) (o: Options) (file: string) : FileRun =
             let pump (own: Text.StringBuilder) (r: IO.StreamReader) =
                 Threading.Tasks.Task.Run(fun () ->
                     try
-                        let mutable line = r.ReadLine()
-
-                        while not (isNull line) do
-                            keep own line
-                            line <- r.ReadLine()
+                        pumpLines r (keep own)
                     with _ ->
                         ())
 
@@ -318,11 +374,31 @@ let runFile (weir: string) (o: Options) (file: string) : FileRun =
             // long as something keeps them open
             Threading.Tasks.Task.WaitAll(pumps, drainGraceMs) |> ignore
 
-            let cases, unread =
-                if IO.File.Exists report then
-                    readCases (IO.File.ReadAllLines report)
+            // the report is the file's to write, so it is read as any file a
+            // script names: a regular one, within the loader's bounds
+            // [D:test-capture-bound]. A pipe put at its path would be waited
+            // on for a writer the timeout cannot end
+            let cases, unread, reportFault =
+                if Contracts.pipeLike report then
+                    [], 0, Some "its report file is a pipe, not a file — nothing was read from it"
+                elif IO.File.Exists report then
+                    match ModuleLoader.readSourceFile report with
+                    | Ok lines ->
+                        let cases, unread = readCases lines
+                        cases, unread, None
+                    | Error _ -> [], 0, Some "its report file could not be read as text within 64 MiB"
                 else
-                    [], 0
+                    [], 0, None
+
+            // said where the output ends, on the stream a reader of the
+            // failure sees
+            lock output (fun () ->
+                if dropped.Value > 0L then
+                    let note =
+                        $"weir test: {dropped.Value} more characters of output were not kept — a file's output is held up to {captureCap / 1024 / 1024} MiB, a line up to {lineCap / 1024} KiB"
+
+                    output.AppendLine note |> ignore
+                    err.AppendLine note |> ignore)
 
             {
                 File = file
@@ -333,6 +409,7 @@ let runFile (weir: string) (o: Options) (file: string) : FileRun =
                 Stderr = lock output (fun () -> err.ToString())
                 Cases = cases
                 Unread = unread
+                ReportFault = reportFault
                 Ms = ms
             }
         with ex -> {
@@ -344,6 +421,7 @@ let runFile (weir: string) (o: Options) (file: string) : FileRun =
             Stderr = $"weir test: could not run the file: {ex.Message}"
             Cases = []
             Unread = 0
+            ReportFault = None
             Ms = clock.ElapsedMilliseconds
         }
     finally
@@ -358,6 +436,8 @@ let private fileFault (r: FileRun) : string option =
         Some "timed out"
     elif r.ExitCode <> 0 then
         Some $"exited {r.ExitCode}"
+    elif r.ReportFault.IsSome then
+        r.ReportFault
     elif r.Unread > 0 then
         Some $"{r.Unread} report line(s) that are not a case"
     else

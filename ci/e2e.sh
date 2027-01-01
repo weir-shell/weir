@@ -15612,6 +15612,38 @@ echo "$wtout" | grep -qF "a.test.weir  (timed out after 1.00s)" || fail "the hel
 echo "$wtout" | grep -qE "^ok +b.test.weir" || fail "the file beside it is reported: $wtout"
 echo "$wtout" | grep -qF "2 files: 1 failed, 1 passed (" || fail "and the summary is printed: $wtout"
 echo "e2e ok: weir test's timeout holds when a detached process keeps the pipes, and the other files are reported [D:weir-test]"
+# what one file leaves in the runner is bounded, and a pipe at the report's
+# path is not waited on [D:test-capture-bound]
+if [ "$IS_WINDOWS" = "0" ]; then
+    wtcap=$(mkweirtmp)
+    mkdir -p "$wtcap/big" "$wtcap/pipe" "$wtcap/tmp"
+    cat > "$wtcap/big/big.test.weir" <<'WEOF'
+^sh -c "printf '%01048576d\\n' 0; yes 0123456789012345678901234567890123456789 | head -c 12582912; exit 3"
+WEOF
+    wtcode=0
+    (cd "$wtcap/big" && timeout 120 "$BIN" test --no-color > "$wtcap/big.txt" 2>&1) || wtcode=$?
+    [ "$wtcode" = "1" ] || fail "test-capture-bound: a file that prints 13 MiB and fails is one failed file and nothing else (rc=$wtcode): $(head -c 300 "$wtcap/big.txt")"
+    [ "$(wc -c < "$wtcap/big.txt")" -lt 12582912 ] || fail "test-capture-bound: more than the bound of a file's output was kept: $(wc -c < "$wtcap/big.txt") bytes"
+    [ "$(awk 'length($0) > 70000 { n++ } END { print n + 0 }' "$wtcap/big.txt")" = "0" ] || fail "test-capture-bound: a line was kept past its bound"
+    grep -qE "weir test: [0-9]+ more characters of output were not kept — a file's output is held up to 8 MiB, a line up to 64 KiB" "$wtcap/big.txt" || fail "test-capture-bound: what was dropped is counted: $(tail -c 400 "$wtcap/big.txt")"
+    grep -qF "big.test.weir  (exited 1)" "$wtcap/big.txt" || fail "test-capture-bound: the file's own verdict stands: $(tail -c 400 "$wtcap/big.txt")"
+    cat > "$wtcap/pipe/pipe.test.weir" <<'WEOF'
+^sh -c "mkfifo \"$WEIR_TEST_REPORT\""
+print "a pipe stands where the report goes"
+WEOF
+    printf '%s\n' 'print "second file ran"' > "$wtcap/pipe/b.test.weir"
+    wtstart=$(date +%s)
+    wtcode=0
+    (cd "$wtcap/pipe" && TMPDIR="$wtcap/tmp" timeout 60 "$BIN" test --jobs 1 --no-color > "$wtcap/pipe.txt" 2>&1) || wtcode=$?
+    wttook=$(( $(date +%s) - wtstart ))
+    wtout=$(cat "$wtcap/pipe.txt")
+    [ "$wtcode" = "1" ] || fail "test-capture-bound: a pipe at the report's path fails its file (rc=$wtcode; 124 is the outer timeout): $wtout"
+    [ "$wttook" -lt 30 ] || fail "test-capture-bound: weir test waited ${wttook}s on the pipe: $wtout"
+    echo "$wtout" | grep -qF "its report file is a pipe, not a file" || fail "test-capture-bound: the file says why: $wtout"
+    echo "$wtout" | grep -qE "^ok +b.test.weir" || fail "test-capture-bound: the file beside it is reported: $wtout"
+    [ -z "$(ls "$wtcap/tmp")" ] || fail "test-capture-bound: the pipe is removed with the report: $(ls "$wtcap/tmp")"
+    echo "e2e ok: weir test keeps a bounded part of a file's output and counts the rest, and a pipe at the report's path fails the file without a wait [D:test-capture-bound]"
+fi
 
 # ---- the lexical keyword table renders the gated manifest -----------------
 # docs/reference/lexical.md's keyword region is generated from

@@ -2863,6 +2863,7 @@ let weirTestTests =
         Stderr = ""
         Cases = cases
         Unread = 0
+        ReportFault = None
         Ms = 12L
     }
 
@@ -3030,6 +3031,14 @@ let weirTestTests =
                 })
                 (1, 1)
                 "an unread line fails the file"
+
+            Expect.equal
+                (Weir.TestRunner.tally {
+                    run [] 0 with
+                        ReportFault = Some "its report file is a pipe"
+                })
+                (0, 1)
+                "and so does a report that was not read [D:test-capture-bound]"
         }
         test "the report keeps a file's failures apart, for the end of the run" {
             let passes, failures =
