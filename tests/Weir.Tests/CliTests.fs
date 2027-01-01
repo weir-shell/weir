@@ -1443,6 +1443,12 @@ let vendorClosureTests =
                     | Ok _ -> ()
                     | Error msg -> failtest msg)
         }
+        test "a path the platform cannot hold is refused by the walk, never thrown [D:lock-path-bounds]" {
+            withTempDir "weir-nopath" (fun wd ->
+                match Weir.Contracts.confineRealUnder wd (System.IO.Path.Combine(wd, "a\000b", "x")) with
+                | Ok d -> failtest $"no such path can be held, got {d}"
+                | Error msg -> Expect.stringContains msg "is not a path this platform takes" msg)
+        }
         test "a closure file is fetched under its entry's url, as the client reads the url [D:closure-url-under]" {
             let under = Weir.Contracts.urlUnder "http://h/lib/"
 

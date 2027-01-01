@@ -138,7 +138,19 @@ let private resolveExistingPrefix (path: string) : Result<string, string> =
                     // nothing is here, so no link is below it; a `..` a link
                     // left pending folds as if the missing names were made
                     let rest = Array.append [| next |] (pending.ToArray())
-                    result <- Some(Ok(Path.GetFullPath(String.Join(string Path.DirectorySeparatorChar, rest))))
+
+                    // a join the platform cannot hold (Windows: past its
+                    // length limit) names no file [D:lock-path-bounds]
+                    result <-
+                        Some(
+                            try
+                                Ok(Path.GetFullPath(String.Join(string Path.DirectorySeparatorChar, rest)))
+                            with
+                            | :? IOException
+                            | :? ArgumentException
+                            | :? NotSupportedException ->
+                                Error $"'{Weir.Types.quoteData path}' is not a path this platform takes"
+                        )
 
     result.Value
 
