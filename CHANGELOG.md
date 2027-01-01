@@ -191,6 +191,11 @@
 
 ### Fixed
 
+- **A long statement piped to `weir` is read in time that follows
+  its length.** The REPL asked whether the statement was complete
+  after every line, reading all of it again each time, so a few
+  thousand indented lines took minutes. An indented line now joins the
+  statement above it unasked, as it does in a script.
 - **`to yaml` writes a deep document in time that follows its size.**
   Every line was copied again at each level above it, so a long block
   of text far down a document cost its length times its depth. The
