@@ -2089,6 +2089,45 @@ let planApplyTests =
 
             Expect.isFalse (System.IO.File.Exists path) "the plan wrote nothing"
         }
+        test "a plan operation compares as data: its lines are a list, its request holds nothing lazy [D:planop-finite]" {
+            let errors lines =
+                diagsIn "op.weir" lines
+                |> List.filter (fun d -> d.Severity = "error")
+                |> List.map (fun d -> d.Message)
+
+            match
+                errors [
+                    "let op = WriteFile(\"x\", Seq.initInfinite (fun i -> show i))"
+                    "print (show (op == op))"
+                ]
+            with
+            | [ m ] -> Expect.stringContains m "list<string>" "a lazy seq is no operation's lines"
+            | other -> failtest $"expected one type error, got {other}"
+
+            Expect.isEmpty
+                (errors [
+                    "let op = WriteFileAtomic(\"x\", [\"a\"] |> Seq.map Str.trim |> Seq.toList)"
+                    "print (show (op == op))"
+                ])
+                "a list made from a seq is"
+
+            let lazyRequest =
+                "HttpSend { Http.post \"http://127.0.0.1:9/\" with body = Lines (Seq.initInfinite (fun i -> show i)) }"
+
+            let ex =
+                Expect.throwsC (fun () -> runLive $"{lazyRequest} == {lazyRequest}" |> ignore) id
+
+            Expect.stringContains
+                ex.Message
+                "holds a sequence that is still lazy"
+                "the comparison refuses, it does not run the body"
+
+            Expect.equal
+                (runLive
+                    "HttpSend { Http.post \"http://127.0.0.1:9/\" with body = Lines [\"a\"] } == HttpSend { Http.post \"http://127.0.0.1:9/\" with body = Lines [\"a\"] }")
+                (VBool true)
+                "a request built from lists compares"
+        }
         test "Plan equality is content-sensitive; isEmpty reads the ops" {
             // multi-line plan bodies go through the real assembler (a
             // temp file); the program self-checks and exits nonzero on

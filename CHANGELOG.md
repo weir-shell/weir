@@ -64,6 +64,14 @@
 
 ### Changed
 
+- **`WriteFile` and `WriteFileAtomic` hold a `list<string>`.** A plan
+  operation is data that `==` compares, and its lines were typed
+  `seq<string>`: one built by hand from a lazy sequence made the
+  comparison run it, without end if it had none. Build the operation
+  from a list (`Seq.toList`); the operations a `plan` records always
+  were. Comparing an `HttpSend` whose request still holds a lazy body
+  or lazy headers now raises instead of running them.
+
 - **`weir fmt` writes three spellings as the documentation does.** A
   `;` between two expressions is spaced on both sides (`e1 ; e2`; inside
   a list or a record it stays `[1; 2]`), an operator section stays whole

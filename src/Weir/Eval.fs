@@ -257,6 +257,24 @@ type Value =
     // within-serve scope owns the lifetime, closing it on every exit
     | VServer of handle: Serve.Handle
 
+    /// does the value hold a sequence that is not in memory — looked for
+    /// through records, cases and tuples, never inside a sequence
+    static member private HoldsLazy(v: Value) : bool =
+        match v with
+        | VSeq items -> not (ListView.InMemory items)
+        | VRecord(_, fields) -> fields |> List.exists (fun (_, x) -> Value.HoldsLazy x)
+        | VUnion(_, Some p) -> Value.HoldsLazy p
+        | VTuple xs -> xs |> List.exists Value.HoldsLazy
+        | _ -> false
+
+    /// a plan's request is compared as data [D:planop-finite]: a sequence
+    /// of it that is still lazy would be run by the comparison, without
+    /// end when it has none
+    static member private RefuseLazyRequest(case: string, a: Value, b: Value) : unit =
+        if case = "HttpSend" && (Value.HoldsLazy a || Value.HoldsLazy b) then
+            failwith
+                "cannot compare this HttpSend: its request holds a sequence that is still lazy (a body or headers built from a seq) — a plan operation is compared as data, so build the request from lists (Seq.toList)"
+
     override this.Equals(other) =
         match other with
         | :? Value as top ->
@@ -305,7 +323,9 @@ type Value =
                 | VUnion(c1, p1), VUnion(c2, p2) ->
                     if c1 = c2 then
                         match p1, p2 with
-                        | Some x, Some y -> pending.Push(x, y)
+                        | Some x, Some y ->
+                            Value.RefuseLazyRequest(c1, x, y)
+                            pending.Push(x, y)
                         | None, None -> ()
                         | _ -> eq <- false
                     else
@@ -509,7 +529,9 @@ type Value =
 
                         if result = 0 then
                             match p1, p2 with
-                            | Some x, Some y -> pending.Push(x, y)
+                            | Some x, Some y ->
+                                Value.RefuseLazyRequest(c1, x, y)
+                                pending.Push(x, y)
                             | None, None -> ()
                             | None, Some _ -> result <- -1
                             | Some _, None -> result <- 1

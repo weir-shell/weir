@@ -3444,11 +3444,11 @@
       "cases": [
         {
           "name": "WriteFile",
-          "payload": "string * seq\u003Cstring\u003E"
+          "payload": "string * list\u003Cstring\u003E"
         },
         {
           "name": "WriteFileAtomic",
-          "payload": "string * seq\u003Cstring\u003E"
+          "payload": "string * list\u003Cstring\u003E"
         },
         {
           "name": "WriteText",

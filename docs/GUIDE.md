@@ -3103,7 +3103,8 @@ That means you can test code without mocks.
 operation, with the plan bound as `p`,
 `(p |> Plan.ops |> Seq.exactlyOne) == WriteFile(Path.combine pwd "out.json", rendered)`
 checks it (the parentheses are needed, and a recorded operation holds
-the absolute path). Preview and diff come for free.
+the absolute path). The lines of a `WriteFile` are a list, so a seq
+goes through `Seq.toList` first. Preview and diff come for free.
 
 These are the operations a plan can hold (the `PlanOp` union):
 
