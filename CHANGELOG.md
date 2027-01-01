@@ -168,6 +168,12 @@
 
 ### Fixed
 
+- **`File.read "/dev/stdin"` works when stdin is a pipe.** On Linux
+  it, `/proc/self/fd/0` and `/dev/fd/0` were refused as dangling
+  symlinks, because the link's target text (`pipe:[…]`) is not a
+  path. `File.readBytes`, `File.readSecret`, `File.size` and
+  `File.sha256` were refused the same way.
+
 - **A record literal is built even when PATH holds a program named
   like its type.** After `type Foo = { a: int }`, `Foo { a = 1 }`
   checked as the literal and then, on a machine with an executable

@@ -8416,6 +8416,19 @@ WEOF
         echo "e2e ok: File.read of a FIFO whose writer finished first reads its lines and ends [D:fifo-read-end]"
     fi
 
+    # /dev/stdin on a pipe is a link to something that is there
+    # [D:link-target-asked]: read, not refused as a dangling link
+    if [ "$(uname -s)" = Linux ]; then
+        out=$(printf 'one\ntwo\n' | timeout 20 $BIN -e 'File.read "/dev/stdin" |> Seq.iter print' 2>&1) || fail "File.read of /dev/stdin on a pipe: $out"
+        expect "a piped /dev/stdin is read" "$(printf 'one\ntwo')" "$out"
+        out=$(printf 'abc\n' | timeout 20 $BIN -e 'print (show (File.read "/proc/self/fd/0" |> Seq.length))' 2>&1) || fail "File.read of /proc/self/fd/0 on a pipe: $out"
+        expect "and so is its /proc spelling" "1" "$out"
+        ln -sfn "$pdir/nothing-here" "$pdir/dangle"
+        out=$($BIN -e "File.read \"$pdir/dangle\" |> Seq.iter print" 2>&1) && fail "a link to nothing is still refused: $out" || true
+        echo "$out" | grep -qF "dangling symlink" || fail "a dangling link keeps its own message: $out"
+        echo "e2e ok: File.read of /dev/stdin and /proc/self/fd/0 on a pipe reads the pipe; a link to nothing is still dangling [D:link-target-asked]"
+    fi
+
     # the image `| exec` starts dies of a closed pipe like any child
     # [D:pipe-early-exit], also when the exec is the process's first spawn:
     # `yes` under an ignored SIGPIPE says "Broken pipe" instead

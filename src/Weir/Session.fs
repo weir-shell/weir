@@ -3350,6 +3350,21 @@ let isFifo (path: string) : bool =
         with :? System.EntryPointNotFoundException ->
             false)
 
+/// does the path lead to something, its links followed — the kernel's
+/// own answer (Linux statx) [D:link-target-asked]; None where it cannot
+/// be asked
+let followsTo (path: string) : bool option =
+    if System.OperatingSystem.IsLinux() then
+        let buf = Array.zeroCreate<byte> 256
+        let AT_FDCWD, STATX_TYPE = -100, 1u
+
+        try
+            Some(Libc.statx (AT_FDCWD, path, 0, STATX_TYPE, buf) = 0)
+        with :? System.EntryPointNotFoundException ->
+            None
+    else
+        None
+
 /// a FIFO, socket or device, not followed through a link: its mode (type
 /// and permission bits) and its device number; None for a regular file,
 /// a directory, a link, off POSIX [D:dircopy-special], or on a libc with
