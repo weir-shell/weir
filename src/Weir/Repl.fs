@@ -3915,7 +3915,8 @@ let rec private helpDirective (color: bool) (te: TypeEnv) (arg: string) : string
              | Some doc -> (doc |> String.concat "\n") + "\n"
              | None -> "")
             + (match Map.tryFind name importPaths with
-               | Some path when not (Map.containsKey name Builtins.typeEnv.Modules) -> $"imported from {path}\n\n"
+               | Some path when not (Map.containsKey name Builtins.typeEnv.Modules) ->
+                   $"imported from {quoteData path}\n\n"
                | _ -> "")
 
         lead
@@ -3967,7 +3968,7 @@ let rec private helpDirective (color: bool) (te: TypeEnv) (arg: string) : string
                 | _ when Builtins.primitiveDocs.ContainsKey name -> Builtins.primitiveDocs[name]
                 | _ when Builtins.attrDocs.ContainsKey name -> Builtins.attrDocs[name]
                 | [| m; mem |] when Map.containsKey m te.Modules ->
-                    $"#help: {m} has no member '{mem}'{didYouMean mem (te.Modules[m] |> Map.keys)}"
+                    $"#help: {m} has no member '{excerpt mem}'{didYouMean mem (te.Modules[m] |> Map.keys)}"
                 | _ when Builtins.bareTwoHome.Contains name ->
                     // a two-home name is qualified-only [D:bare-partition] —
                     // not unknown: name its homes, as the checker does
@@ -4003,11 +4004,11 @@ let rec private helpDirective (color: bool) (te: TypeEnv) (arg: string) : string
                             else
                                 ". #help operators lists the operators"
 
-                        $"#help: unknown name '{name}'{hint}"
+                        $"#help: unknown name '{excerpt name}'{hint}"
                     | [ home ] -> helpDirective color te home
                     | homes ->
                         let listed = homes |> String.concat ", "
-                        $"#help: unknown name '{name}' — it is a member: {listed}"
+                        $"#help: unknown name '{excerpt name}' — it is a member: {listed}"
 
 /// the headless doc render [D:help-find]: `weir --repl-doc <name>`
 /// prints the exact `#help <name>` text for weir's own builtin surface
@@ -4098,7 +4099,10 @@ let replPreviewText (file: string) (index: string) : string =
 // the tty help render lives above the eval path (the function-value
 // echo shares it) [D:help-tint] [D:repl-fn-echo]
 let private renderHelp (s: string) : string =
+    // the text holds docs an imported module's author wrote: colour
+    // passes, what drives a terminal is shown [D:diagnostic-data-bounded]
     renderHelpText Types.Color.onStdout.Value s
+    |> Eval.sanitizeIfTty Console.IsOutputRedirected
 
 /// the one tty #help pipeline — composition-time tint (signature,
 /// example) and the prose span pass share a single colour gate
@@ -4204,7 +4208,7 @@ let private findFallback (te: TypeEnv) (query: string) : string =
             if Console.IsOutputRedirected then l else clipTo w l
 
         if List.isEmpty hits then
-            $"#find: no matches for '{query}'"
+            $"#find: no matches for '{excerpt query}'"
         else
             hits |> List.map shown |> String.concat "\n"
 

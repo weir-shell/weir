@@ -1262,7 +1262,7 @@ let private parseReplacement (groups: int) (rep: string) : ReplPart list =
 
             match System.Int32.TryParse digits with
             | true, g -> group g $"${digits}"
-            | _ -> group System.Int32.MaxValue $"${digits}"
+            | _ -> group System.Int32.MaxValue $"${excerpt digits}"
 
             i <- j
         elif rep[i + 1] = '{' then
@@ -1277,7 +1277,7 @@ let private parseReplacement (groups: int) (rep: string) : ReplPart list =
                     | _ -> group System.Int32.MaxValue $"${{{name}}}"
                 else
                     failwith
-                        $"rreplace: '${{{quoteData name}}}' names a group, and weir reads groups by position only — refer to it by position, ${{1}} for the first"
+                        $"rreplace: '${{{excerpt name}}}' names a group, and weir reads groups by position only — refer to it by position, ${{1}} for the first"
 
                 i <- close + 1
         else
@@ -1879,7 +1879,7 @@ let private splitOnceWith
             | _ -> unreachable $"the checker rejects '{name}' on these arguments"))
 
 let private noSep (name: string) (sep: string) : Value =
-    failwith $"{name}: no \"{quoteData sep}\" in the input"
+    failwith $"{name}: no \"{excerpt sep}\" in the input"
 
 let private splitOnceImpl: Value =
     splitOnceWith "splitOnce" (fun (s: string) (sep: string) -> s.IndexOf sep) (noSep "splitOnce") id
@@ -4623,7 +4623,7 @@ let private pathUnderImpl: Value =
 
                 let escape () : Value =
                     failwith
-                        $"Path.under: '{quoteData name}' escapes '{quoteData root}' — under confines a path to its base; Path.combine is the unconfined join"
+                        $"Path.under: '{excerpt name}' escapes '{excerpt root}' — under confines a path to its base; Path.combine is the unconfined join"
 
                 if absoluteShaped name then
                     escape ()
@@ -4632,7 +4632,17 @@ let private pathUnderImpl: Value =
                     // neither sufficient (separators and encodings get past a
                     // textual scan) nor necessary (`a/b/../c` is legitimately
                     // inside). GetFullPath is lexical — it never touches disk.
-                    let joined = Path.GetFullPath(Path.Combine(root, name))
+                    // A path the platform cannot hold is refused here: its own
+                    // message quotes the path whole [D:diagnostic-data-bounded]
+                    let joined =
+                        try
+                            Path.GetFullPath(Path.Combine(root, name))
+                        with
+                        | :? System.IO.PathTooLongException
+                        | :? System.ArgumentException
+                        | :? System.NotSupportedException ->
+                            failwith $"Path.under: '{excerpt name}' is not a path this platform takes"
+
                     let sep = string Path.DirectorySeparatorChar
                     let prefix = if root.EndsWith sep then root else root + sep
 
@@ -5104,7 +5114,7 @@ let private parseDotenvLine (path: string) (lineNo: int) (raw: string) : (string
                 && key |> Seq.forall (fun c -> System.Char.IsLetterOrDigit c || c = '_')
 
             if not keyOk then
-                bad $"invalid key '{key}'"
+                bad $"invalid key '{excerpt key}'"
 
             let rest = line.Substring(eq + 1).TrimStart()
 
@@ -5255,7 +5265,7 @@ let private envMembers: (string * Ty * Value) list = [
         | VStr name ->
             match Session.getEnv name with
             | Some value -> VStr value
-            | None -> failwith $"Env.get: {quoteData name} is not set"
+            | None -> failwith $"Env.get: {excerpt name} is not set"
         | v -> unreachable $"the checker rejects 'Env.get' on {formatValue v}")
     "getOr",
     TFun(TStr, TFun(TStr, TStr)),
@@ -8375,8 +8385,8 @@ let private mapMembers: (string * Ty * Value) list = [
                 // a string key keeps its quotes; any other renders as
                 // show does (a Secret masks) [D:map-keys]
                 match k with
-                | VStr key -> failwith $"Map.get: no key \"{quoteData key}\""
-                | k -> failwith $"Map.get: no key {quoteData (formatValue k)}"))
+                | VStr key -> failwith $"Map.get: no key \"{excerpt key}\""
+                | k -> failwith $"Map.get: no key {excerpt (formatValue k)}"))
     "tryGet",
     TFun(tK, TFun(mapTy tA, TNamed("Option", [ tA ]))),
     VBuiltin(fun k -> VBuiltin(fun mv -> vOpt (Map.tryFind k (asMap "Map.tryGet" mv))))

@@ -168,6 +168,24 @@
 
 ### Fixed
 
+- **An error shows the start of the input it refuses, not all of
+  it.** Several messages still echoed a value whole, so one bad
+  megabyte of input was a megabyte of error: an unknown `Size.parse`
+  unit, a `Str.splitOnce` separator, an `rreplace` group, an invalid
+  regex, a missing `Map.get` key or `Env.need` name, a `Path.under`
+  escape, and the data readers' complaints about a header, a cell, a
+  number, a key or a token (`from csv`, `table`, `toml`, `yaml`,
+  `json`). Each now shows 64 characters and the true length, as the
+  other parse errors already did.
+
+- **A few messages printed data as it came.** An `Env.fromFile` key,
+  an env key holding `=`, the text an `Instant.parseWith` format did
+  not match, a script's file name in `Args.load` usage, and the name
+  asked of `weir doc` or `#help` are now escaped like all other data
+  in a message. The Unicode line and paragraph separators are escaped
+  too, and a module's doc shown by `weir doc` or `#help` at a
+  terminal can colour its text but no longer drive the terminal.
+
 - **`Path.glob` and `Path.globPattern` no longer take forever on two
   shapes of pattern.** Several `**` in one pattern walked a directory
   once for every way the blocks could share the levels above it —
