@@ -379,7 +379,8 @@ prompt (runs immediately).
 | `#keys` | the editor's key bindings | REPL prompt, runs now |
 | `#save` | distill the session to a runnable script | REPL prompt, runs now |
 | `#history` | show history (`#history` all, `#history N` last N); prints the file path | REPL prompt, runs now |
-| `#quit` | leave the REPL | REPL prompt, runs now |
+| `#reload` | read the init file again, over the session as it is | REPL prompt, runs now |
+| `#quit` | leave the REPL (`quit` alone does too) | REPL prompt, runs now |
 
 A directive outside its context is an error, at check and at run.
 `weir -e` takes none; an init file takes only `#init`, `#session` and

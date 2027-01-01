@@ -414,6 +414,7 @@ let completionTests =
                     "infer"
                     "keys"
                     "quit"
+                    "reload"
                     "save"
                     "types"
                 ]

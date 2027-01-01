@@ -3,7 +3,7 @@
 `weir` with no arguments starts the REPL. There you can use short
 unqualified names like `map` and `where` (scripts need the qualified
 names), every value is echoed back, and Tab completion and history
-work as you'd expect. `Ctrl+D` or `#quit` exits.
+work as you'd expect. `Ctrl+D`, `#quit` or `quit` exits.
 
 For a tour, see the [guide](GUIDE.md#the-repl). This page covers the
 details, and the [FAQ](FAQ.md) answers the common questions about
@@ -777,6 +777,27 @@ stays applied, whichever part failed.
   file. Only failures are reported.
 - `#help` on a name from the init file shows its `///` doc.
 
+### `#reload`: read the init file again
+
+After editing the init file, `#reload` reads it again without leaving
+the session:
+
+```text
+> #reload
+init: reloaded (/home/ada/.config/weir/init.weir)
+```
+
+The file loads over the session as it is. Its names are bound again, so
+a name you also bound at the prompt now has the file's value; its
+aliases and `#session` settings apply. Whatever the file no longer
+holds stays as it was: a name, an alias or a setting is not taken
+back. `cwd` is where a session starts, so a reload leaves the working
+directory alone.
+
+A reload is all-or-nothing too. If the file has an error, the REPL
+prints it with its location plus `init: not reloaded`, and the session
+keeps every binding and setting it had.
+
 ### `prompt`: your own prompt
 
 `prompt` takes a string, or the name of a `unit -> string` or
@@ -1079,9 +1100,9 @@ submitted or added to history).
 | <kbd>Up</kbd> / <kbd>Down</kbd> | move between lines; <kbd>Up</kbd> on the first line recalls history |
 | <kbd>Tab</kbd> | complete the word under the cursor (see [Tab completion](#tab-completion)); in the leading spaces of a line after the first, go on one indent level (to the next multiple of 4) |
 | <kbd>Ctrl+R</kbd> | history search (uses fzf when installed; each entry is shown on one line, joined with ⏎) |
-| <kbd>Ctrl+W</kbd> / <kbd>Ctrl+U</kbd> / <kbd>Ctrl+K</kbd> | cut the previous word / to the start of the line / to the end of the line, saving it for <kbd>Ctrl+Y</kbd> |
-| <kbd>Ctrl+Y</kbd> | paste the last cut text at the cursor. Cut text is kept for the whole session, so you can cut on one line and paste into a later one. (To copy from *elsewhere*, use your terminal's mouse selection; weir does not read the OS clipboard.) |
-| <kbd>Esc</kbd> / <kbd>Ctrl+C</kbd> | abandon the whole buffer |
+| <kbd>Ctrl+W</kbd> / <kbd>Ctrl+U</kbd> / <kbd>Ctrl+K</kbd> | cut back to the last space / to the start of the line / to the end of the line, saving it for <kbd>Ctrl+Y</kbd>. <kbd>Ctrl+W</kbd> takes a whole path or flag, as a shell's does |
+| <kbd>Ctrl+Y</kbd> | paste the last cut text at the cursor, or the buffer you last abandoned. Cut text is kept for the whole session, so you can cut on one line and paste into a later one. (To copy from *elsewhere*, use your terminal's mouse selection; weir does not read the OS clipboard.) |
+| <kbd>Esc</kbd> / <kbd>Ctrl+C</kbd> | abandon the whole buffer; <kbd>Ctrl+Y</kbd> brings it back, every line of it |
 | <kbd>Ctrl+D</kbd> | EOF on an empty buffer; delete/join otherwise |
 | <kbd>F1</kbd> | print these bindings below the buffer, then redraw the buffer unchanged |
 

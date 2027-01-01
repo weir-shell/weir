@@ -16267,11 +16267,36 @@ printf '#session {\n    cwd = "/tmp"\n}\nprint "x"\n' > "$initcfg/s.weir"
 sout=$("$BIN" "$initcfg/s.weir" 2>&1 || true)
 echo "$sout" | grep -qF "#session lives in the REPL init file" || fail "script #session teach missing: $sout"
 pout=$(printf '#session\n#quit\n' | XDG_CONFIG_HOME="$initcfg" XDG_STATE_HOME="$initcfg/state" "$BIN" 2>&1)
-echo "$pout" | grep -qF "#session is read from the init file at startup" || fail "prompt #session teach missing"
+echo "$pout" | grep -qF "#session is read from the init file (config dir, weir/init.weir) — edit it, then #reload" || fail "prompt #session teach missing"
 # the login-shell convention: a leading-dash argv[0] changes nothing
 lout=$(bash -c "exec -a -weir \"$BIN\" --version" 2>&1) || fail "dash argv[0] broke weir"
 rm -f "$INITHOME/weir/init.weir"
 echo "e2e ok: repl init file (example loads with docs+settings, all-or-nothing failure, raising values fail located with no trace, silent missing, both #session teaches, dash-argv0)"
+
+# #reload reads the init file again, over the session as it is
+# [D:repl-reload]: its names and settings apply anew and the session's
+# own stay, a refused file changes nothing, a missing one says so; and
+# `quit` alone leaves [D:repl-quit-word] unless the session binds it
+printf '#init\n#session {\n    echoCap = 11\n}\nlet greet = "one"\n' > "$INITHOME/weir/init.weir"
+printf '#init\n#session {\n    echoCap = 12\n}\nlet greet = "two"\n' > "$INITHOME/weir/init.v2"
+printf '#init\n#session {\n    echoCap = 13\n}\nlet greet = 1 + "x"\n' > "$INITHOME/weir/init.bad"
+iout=$( cd "$INITHOME/weir" && printf 'let mine = "kept"\nprint greet\nFile.read "init.v2" |> File.write "init.weir"\n#reload\nprint greet\nprint mine\n#echo\nFile.read "init.bad" |> File.write "init.weir"\n#reload\nprint greet\n#echo\nFile.delete "init.weir"\n#reload\n#reload now\nquit\nprint "after-quit"\n' \
+    | XDG_CONFIG_HOME="$initcfg" XDG_STATE_HOME="$initcfg/state" "$BIN" 2>&1 ) || fail "repl-reload: the session must end clean: $iout"
+echo "$iout" | grep -qxF "weir> one" || fail "repl-reload: the init loads at startup: $iout"
+echo "$iout" | grep -qF "init: reloaded (" || fail "repl-reload: a reload says it loaded: $iout"
+[ "$(grep -cxF "weir> two" <<<"$iout")" = 2 ] || fail "repl-reload: the file's name is rebound, and a refused reload keeps it: $iout"
+echo "$iout" | grep -qxF "weir> kept" || fail "repl-reload: the session's own binding stays: $iout"
+[ "$(grep -cF "echo cap: 12" <<<"$iout")" = 2 ] || fail "repl-reload: a setting applies anew, and a refused reload leaves it: $iout"
+echo "$iout" | grep -qF "init.weir:5:" || fail "repl-reload: a refused reload is located: $iout"
+echo "$iout" | grep -qF "init: not reloaded (" || fail "repl-reload: a refused reload says so: $iout"
+echo "$iout" | grep -qF "the session keeps its bindings and settings" || fail "repl-reload: a refused reload says what stays: $iout"
+echo "$iout" | grep -qF "init: no init file to reload (" || fail "repl-reload: a missing init file is named: $iout"
+echo "$iout" | grep -qF "#reload takes no argument" || fail "repl-reload: an argument is refused: $iout"
+echo "$iout" | grep -qF "after-quit" && fail "repl-quit-word: quit alone leaves the session: $iout" || true
+iout=$(printf 'let quit = 5\nquit\nprint "still-here"\n' | XDG_CONFIG_HOME="$initcfg" XDG_STATE_HOME="$initcfg/state" "$BIN" 2>&1) || fail "repl-quit-word: a bound quit is a value: $iout"
+echo "$iout" | grep -qF "still-here" || fail "repl-quit-word: a session that binds quit keeps its meaning: $iout"
+rm -f "$INITHOME/weir/init.weir" "$INITHOME/weir/init.v2" "$INITHOME/weir/init.bad"
+echo "e2e ok: #reload reads the init file again, all or nothing, over the session as it is; quit alone leaves [D:repl-reload] [D:repl-quit-word]"
 
 # ---- weir module add [D:add-module] ---------------------------------------
 # the acceptance battery: vendor from a local server (deterministic),

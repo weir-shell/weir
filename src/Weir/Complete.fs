@@ -132,7 +132,8 @@ let sessionDirectiveHelp: (string * string list) list = [
     [
         "#alias [name = cmd …] // bare lists; a command-head alias (init.weir is canonical)"
     ]
-    "quit", [ "#quit                 // leave the REPL (Ctrl+D works too)" ]
+    "reload", [ "#reload               // read init.weir again, over the session as it is" ]
+    "quit", [ "#quit                 // leave the REPL (Ctrl+D or quit works too)" ]
 ]
 
 let sessionDirectives = sessionDirectiveHelp |> List.map fst

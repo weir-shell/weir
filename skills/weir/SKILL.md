@@ -1307,7 +1307,7 @@ print $"{Map.ofPairs [((2, "b"), 1); ((1, "z"), 2)] |> Map.keys}"
   "weir:<name>" as X`); docs/tooling.md, "Types from a schema".
 - Repl-only surface — never in a script or `-e`: bare member names,
   the directives `#infer`, `#save`, `#alias`, `#help`, `#find`,
-  `#history`, `#keys`, `#echo`, `#types`, `#quit`, and `from … as
+  `#history`, `#keys`, `#echo`, `#types`, `#reload`, `#quit`, and `from … as
   <Name>`. See docs/repl.md.
 
 ```weir
