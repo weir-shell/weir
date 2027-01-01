@@ -129,8 +129,17 @@ fields, which yaml refuses both ways. Use a seq of pairs,
 - Indentation is spaces only. A tab where indentation is read is an
   error naming the line; a tab before `#` starts a comment, like a
   space.
+- A tab separates a key from its value as a space does
+  (`key:<TAB>value`).
 - A plain value trims only spaces and tabs, so a no-break space or
   U+3000 stays in the value.
+- A quote starts a quoted value only where a value starts. Inside a
+  plain value it is a character like any other: `who: it's me # note`
+  reads `it's me`.
+- A block scalar's header, or a quoted value, may start on the line
+  below its key or dash (`key:` then `|` on the next line). It is read
+  as if it sat on the key's line: its content, and an indentation
+  indicator, are measured from the key.
 - A block sequence may be indented under its key or sit at the key's
   column (kubectl's `items:` then `- apiVersion: v1`).
 - Sequences may nest on the dash line (`- - x`, any depth), read as
@@ -140,6 +149,15 @@ fields, which yaml refuses both ways. Use a seq of pairs,
   reader. Quote it.
 - Of the flow collections only the empty ones, `{}` and `[]`, are
   read. Populated flow (`{a: 1}`, `[1, 2]`) and anchors are errors.
+- A merge key (a plain `<<:`) is an error: weir does not merge, and
+  another reader would. Quote it (`"<<":`) for a key of that name.
+- `---` and `...` stand on a line of their own. Content after one on
+  the same line (`--- {a: 1}`) is an error.
+- A document with no content is skipped: two markers in a row, a
+  trailing `---`, or a document of comments only. It is not counted by
+  `from yaml stream` and is not read as null.
+- A byte order mark at the start of the input, or of a document, is
+  skipped.
 - `bool` is exactly `true` or `false`.
 - An input element that holds line breaks counts as several lines, as
   for json and toml.

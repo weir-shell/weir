@@ -153,6 +153,33 @@
   plain program names. Such names could previously end the string or
   comment they were completed into.
 
+- **`from yaml` and `Yaml.parse` read these as other YAML readers
+  do:**
+  - a quote inside a plain value is a character, so `who: it's me #
+    note` reads `it's me` and the comment is a comment. The value used
+    to include the comment;
+  - a tab after a key's colon separates like a space. `key:<TAB>value`
+    used to read as one string, or to refuse the document;
+  - a block scalar's header or a quoted value on the line below its
+    key (`key:` then `|2`) is that key's value, measured from the key.
+    Its content could lose leading spaces or be refused;
+  - a comment after the closing quote of a quoted value that spans
+    lines is a comment. It used to be an error;
+  - a byte order mark at the start of the text, or of a document, is
+    skipped. It used to become part of the first key.
+
+- **`from yaml` refuses two shapes it used to misread.** A plain `<<`
+  key, which other readers treat as a merge, is an error; quote it
+  (`"<<":`) for a key of that name, and `to yaml` now always writes
+  that key quoted. Content after `---` on the same line (`--- {a:
+  1}`) is an error; it used to be read as a key of the document
+  above, so `from yaml stream` counted one document where there were
+  two.
+
+- **A YAML document with many block scalars or multi-line quoted
+  values parses in time proportional to its size.** 80,000 block
+  scalars took half a minute.
+
 - **An inlay hint no longer lands inside `{| x with field = v |}`.**
   The editor showed the type of `x` a second time, in the middle of
   the first field's name: `{| x with hos: {| workspace: string |}t =

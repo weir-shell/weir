@@ -153,10 +153,14 @@ let indentOf (s: string) =
 // holes, whose interior is weir expression text (weir string rules:
 // double with backslash escapes, single raw). A `#` inside a hole or
 // inside quotes is data; a whitespace-preceded `#` outside both is a
-// comment.
+// comment. A quote opens a quoted scalar only where a scalar starts — at
+// the line's first character, after a `- ` or after a key's `: `; inside a
+// plain scalar it is a character like any other (`it's # a comment`)
+// [D:yaml-plain-quote]
 let private commentCutAt (holes: bool) (s: string) : int =
     let mutable inD = false // yaml double quote (backslash escapes)
     let mutable inS = false // yaml single quote
+    let mutable start = true // the next non-blank character starts a scalar
     let mutable holeDepth = 0 // $(...) nesting, district face only
     let mutable wD = false // weir double-quoted string inside a hole
     let mutable wS = false // weir single-quoted raw inside a hole
@@ -189,17 +193,30 @@ let private commentCutAt (holes: bool) (s: string) : int =
             elif c = '"' then
                 inD <- false
         elif inS then
+            // `''` is the escaped quote, not the closing one
             if c = '\'' then
-                inS <- false
+                if i + 1 < s.Length && s[i + 1] = '\'' then
+                    i <- i + 1
+                else
+                    inS <- false
         elif holes && c = '$' && i + 1 < s.Length && s[i + 1] = '(' then
             holeDepth <- 1
+            start <- false
             i <- i + 1
-        elif c = '"' then
+        elif c = '"' && start then
             inD <- true
-        elif c = '\'' then
+            start <- false
+        elif c = '\'' && start then
             inS <- true
+            start <- false
         elif c = '#' && i > 0 && (s[i - 1] = ' ' || s[i - 1] = '\t') then
             cut <- i
+        elif c = ' ' || c = '\t' then
+            ()
+        else
+            let blankNext = i + 1 = s.Length || s[i + 1] = ' ' || s[i + 1] = '\t'
+            // past a sequence dash or a key's colon the next scalar starts
+            start <- blankNext && (c = ':' || (c = '-' && start))
 
         i <- i + 1
 
@@ -579,7 +596,8 @@ let splitKeyR (s: string) : Result<(string * string) option, string> =
             inD <- true
         elif c = '\'' && i = lead then
             inS <- true
-        elif c = ':' && (i + 1 = s.Length || s[i + 1] = ' ') then
+        // a tab separates as a space does [D:yaml-ws]
+        elif c = ':' && (i + 1 = s.Length || s[i + 1] = ' ' || s[i + 1] = '\t') then
             found <- i
 
         i <- i + 1
@@ -621,6 +639,20 @@ let private isQuotedKey (line: string) =
 
 // ---- multi-line quoted flow scalars [D:quoted-fold] ------------------------
 
+// the index of the first raw line past line `no`: numbers ascend, so the
+// place is found by halving — a scalar does not walk the document to
+// reach itself [D:yaml-scalar-start]
+let private indexAfter (raw: (int * string)[]) (no: int) : int =
+    let mutable lo = 0
+    let mutable hi = raw.Length
+
+    while lo < hi do
+        let mid = (lo + hi) / 2
+
+        if fst raw[mid] <= no then lo <- mid + 1 else hi <- mid
+
+    lo
+
 /// A quoted scalar whose closing quote sits on a later line
 /// [D:quoted-fold]. Continuation lines come from the raw source (blank
 /// lines and `#`-shaped lines are bytes inside the quotes, exactly the
@@ -647,10 +679,7 @@ let private multilineQuoted
             $"line {openNo}: unclosed {kind}-quoted scalar — the closing {q} must appear before the block dedents to the key's column"
 
     let segs = ResizeArray<string>()
-    let mutable i = 0
-
-    while i < raw.Length && fst raw[i] <= openNo do
-        i <- i + 1
+    let mutable i = indexAfter raw openNo
 
     let mutable frag = afterQuote
     let mutable fragNo = openNo
@@ -662,7 +691,11 @@ let private multilineQuoted
             // content before the quote is verbatim (trailing space kept);
             // the closing quote ends the value — anything after it on
             // the line is an error, not a second value
-            if frag.Substring(idx + 1).Trim yamlWs <> "" then
+            let after = frag.Substring(idx + 1)
+            let rest = after.TrimStart yamlWs
+
+            // a comment may follow, set off by a blank as anywhere
+            if rest <> "" && not (rest.StartsWith "#" && rest.Length < after.Length) then
                 result <-
                     Some(
                         Error
@@ -784,10 +817,7 @@ let private blockScalar
     (indicator: int option)
     : Result<Node, string> =
     let content = ResizeArray<int * string>()
-    let mutable i = 0
-
-    while i < raw.Length && fst raw[i] <= headerNo do
-        i <- i + 1
+    let mutable i = indexAfter raw headerNo
 
     let mutable stop = false
 
@@ -846,10 +876,7 @@ let private blockScalar
 /// The last content line's number, for the extent-consistency guard
 let private blockLastNo (raw: (int * string)[]) (headerNo: int) (parentIndent: int) : int =
     let mutable last = headerNo
-    let mutable i = 0
-
-    while i < raw.Length && fst raw[i] <= headerNo do
-        i <- i + 1
+    let mutable i = indexAfter raw headerNo
 
     let mutable stop = false
 
@@ -957,6 +984,19 @@ let rec private parseBlock
                             )
                         | None -> Some(Ok node)
 
+        // a scalar that starts on the line below its key or dash is still
+        // that key's value [D:yaml-indent-indicator]: a block scalar's
+        // content and its indentation indicator are measured from the
+        // owner's column, not the header's, and a quoted scalar's
+        // continuation lines sit right of the owner. None = a nested block
+        let below (i: int) (j: int) (ownerIndent: int) : Result<Node, string> option =
+            let no, line = lines[i + 1]
+
+            match blockHeaderIndicated line with
+            | Some(Error msg) -> Some(Error $"line {no}: {msg}")
+            | Some(Ok header) -> Some(blockValue no ownerIndent header (i + 1) j)
+            | None -> quotedValue no ownerIndent (i + 1) j line
+
         // is the (content) line at `k` a block-sequence item at exactly
         // `col`? kubectl's zero-indent form puts a sequence at the same
         // column as its parent mapping key
@@ -1049,15 +1089,18 @@ let rec private parseBlock
                                 | None ->
 
                                     if inline'.Trim yamlWs = "" then
-                                        // the item is the nested block below, at
-                                        // its own column (or null)
-                                        let col =
-                                            if j > i + 1 then
-                                                indentOf (snd lines[i + 1])
-                                            else
-                                                indent + 2
+                                        match (if j > i + 1 then below i j indent else None) with
+                                        | Some r -> r
+                                        | None ->
+                                            // the item is the nested block below, at
+                                            // its own column (or null)
+                                            let col =
+                                                if j > i + 1 then
+                                                    indentOf (snd lines[i + 1])
+                                                else
+                                                    indent + 2
 
-                                        parseBlock written rawSrc lines (i + 1) j col (depth + 1)
+                                            parseBlock written rawSrc lines (i + 1) j col (depth + 1)
                                     else
                                         let inlineT = inline'.TrimStart(yamlWs)
 
@@ -1166,10 +1209,18 @@ let rec private parseBlock
                                 | Error msg -> Error $"line {no}: {msg}"
                                 | Ok None -> Error $"line {no}: expected 'key: value' in this mapping"
                                 | Ok(Some(key, rest)) ->
-                                    if not (isQuotedKey (raw.Substring indent)) then
+                                    let plain = not (isQuotedKey (raw.Substring indent))
+
+                                    if plain then
                                         markPlainKey key
 
-                                    if seen.Contains key then
+                                    if plain && key = "<<" then
+                                        // another reader merges the value into
+                                        // this mapping; weir would keep it as one
+                                        // entry [D:yaml-merge-key]
+                                        Error
+                                            $"line {no}: a merge key (<<) is outside the yaml subset — weir does not merge: write the keys out, or quote it (\"<<\") for a key of that name"
+                                    elif seen.Contains key then
                                         Error $"line {no}: duplicate key '{key}'"
                                     else
                                         // the comment lines above the entry are
@@ -1202,10 +1253,13 @@ let rec private parseBlock
                                                     |> Result.map (sitsAt written 0)
                                                 elif rest.Trim yamlWs = "" then
                                                     if j > i + 1 then
-                                                        let col = indentOf (snd lines[i + 1])
+                                                        match below i j indent with
+                                                        | Some r -> r
+                                                        | None ->
+                                                            let col = indentOf (snd lines[i + 1])
 
-                                                        parseBlock written rawSrc lines (i + 1) j col (depth + 1)
-                                                        |> Result.map (sitsAt written (col - indent))
+                                                            parseBlock written rawSrc lines (i + 1) j col (depth + 1)
+                                                            |> Result.map (sitsAt written (col - indent))
                                                     else
                                                         Ok(NNull no)
                                                 else
@@ -1254,6 +1308,21 @@ let rec private parseBlock
 /// Parse numbered raw lines into documents (`---` separated, indent-0
 /// separators only; a leading `---` is allowed, a `...` ends a document)
 let private parseDocsRaw (written: Written option) (numbered: (int * string) list) : Result<Node list, string> =
+    // a byte order mark is the stream's encoding signature, and may open
+    // each document: it is no character of the first key [D:yaml-bom]
+    let numbered =
+        let bom = "\uFEFF"
+
+        let rec go (first: bool) (acc: (int * string) list) (rest: (int * string) list) =
+            match rest with
+            | [] -> List.rev acc
+            | (no, raw: string) :: tail ->
+                let raw = if first && raw.StartsWith bom then raw.Substring 1 else raw
+                let marker = let t = raw.TrimEnd yamlWs in t = "---" || t = "..."
+                go marker ((no, raw) :: acc) tail
+
+        go true [] numbered
+
     let content =
         numbered
         |> List.filter (fun (no, raw) ->
@@ -1291,6 +1360,17 @@ let private parseDocsRaw (written: Written option) (numbered: (int * string) lis
             // split into docs on indent-0 `---`
             let docs = ResizeArray<ResizeArray<int * string>>()
             docs.Add(ResizeArray())
+
+            // content on a marker's own line starts a document in YAML; read
+            // as a key of the document above, that document would hold what
+            // another reader sees as the next one [D:yaml-marker-line]
+            let onMarker =
+                content
+                |> List.tryFind (fun (_, raw) ->
+                    (raw.StartsWith "---" || raw.StartsWith "...")
+                    && raw.Length > 3
+                    && (raw[3] = ' ' || raw[3] = '\t')
+                    && raw.TrimEnd(yamlWs).Length > 3)
 
             for (no, raw) in content do
                 // `...` is the spec's document-end marker: it closes the
@@ -1345,7 +1425,11 @@ let private parseDocsRaw (written: Written option) (numbered: (int * string) lis
 
                             build (node :: acc) rest
 
-            build [] (docs |> Seq.map (fun d -> d.ToArray()) |> List.ofSeq)
+            match onMarker with
+            | Some(no, raw) ->
+                Error
+                    $"line {no}: content after the document marker '{raw.Substring(0, 3)}' is outside the yaml subset — start the document on the next line"
+            | None -> build [] (docs |> Seq.map (fun d -> d.ToArray()) |> List.ofSeq)
 
 /// a document's elements as numbered physical lines: an element holding
 /// newlines (a joined string — json and toml read those too) is several
@@ -1598,5 +1682,7 @@ let renderScalar (s: string) : string =
 /// renderScalar's law
 let renderKey (k: string) : string =
     match plainKeys.TryGetValue k with
-    | true, _ when not (structuralQuote k) -> k
+    // the merge and value keys are structure to a YAML 1.1 reader: quoted
+    // whatever the document spelled [D:yaml-merge-key]
+    | true, _ when not (structuralQuote k) && k <> "<<" && k <> "=" -> k
     | _ -> renderScalar k
