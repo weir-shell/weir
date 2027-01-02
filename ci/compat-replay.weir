@@ -1,0 +1,141 @@
+#!/usr/bin/env weir
+// The compatibility replay [D:compat-replay]: what ran on the release
+// before must run on this binary. Three corpora, each one a set of
+// scripts that passed on that release: the doc examples as that
+// release's own tree wrote them, the library's test suites, the ports.
+// A failure here is a breaking change, whatever the change meant to do.
+//
+//   ci/compat-replay.weir --bin ./weir                      list what broke
+//   ci/compat-replay.weir --bin ./weir --strict             and exit 1 on any (a patch release)
+//   ci/compat-replay.weir --bin ./weir --lib ../lib --ports ../ports
+//
+// Run from the repo root. The release replayed is the newest v* tag
+// below HEAD unless --against names one.
+
+type Cli = {
+    /// the weir binary to try, by path
+    bin: string
+    /// the release whose examples are replayed (default: the newest v* tag below HEAD)
+    against: Option<string>
+    /// a checkout of the module library, whose test suites are run
+    lib: Option<string>
+    /// a checkout of the ports, whose scripts are checked
+    ports: Option<string>
+    /// exit 1 when anything broke
+    strict: bool
+}
+
+type Broke = { corpus: string; what: string; said: string }
+type Blocks = { inside: bool; cur: list<string>; found: list<string> }
+
+let cli = Args.load Cli
+
+let prev =
+    match cli.against with
+    | Some tag -> tag
+    | None -> git describe --tags --abbrev=0 --match "v[0-9]*" HEAD | line
+
+let binPath = realpath $cli.bin | line
+
+// the first line that says what went wrong
+let saidOf r =
+    r.stderr
+    |> Seq.append r.stdout
+    |> Seq.where (fun l -> Str.contains "error" l || Str.contains "FAIL" l || Str.contains "fail" l)
+    |> Seq.tryHead
+    |> Option.defaultValue $"exit {r.exitCode}"
+
+// the fenced `weir` blocks of a doc, each as one text
+let blocksOf path =
+    let step st l =
+        if l == "```weir" then { st with inside = true; cur = [] }
+        elif l == "```" && st.inside then { inside = false; cur = []; found = Seq.append st.found [Str.join "\n" st.cur] }
+        elif st.inside then { st with cur = Seq.append st.cur [l] }
+        else st
+    (File.read path |> Seq.fold step { inside = false; cur = []; found = [] }).found
+
+// ---- the doc examples of the release before ---------------------------------
+let docBroke =
+    within tmp d
+        mkdir -p $"{d}/tree" $"{d}/work" $"{d}/bin"
+        git archive --format=tar --output $"{d}/tree.tar" $prev skills docs
+        tar -xf $"{d}/tree.tar" -C $"{d}/tree"
+        ln -s $binPath $"{d}/bin/weir"
+        // the examples run in a repository with one commit, as the doc gate runs them
+        within cd $"{d}/work"
+            git init -q
+            File.write "seed.txt" ["seed"]
+            git add -A
+            git -c user.email=ci@ci -c user.name=ci commit -qm seed
+        let docs =
+            [ $"{d}/tree/skills/weir/SKILL.md"; $"{d}/tree/docs/GUIDE.md"; $"{d}/tree/docs/COMING-FROM.md"; $"{d}/tree/docs/FAQ.md" ]
+            |> Seq.append (Path.glob $"{d}/tree/docs/reference/*.md" |> Seq.sort)
+            |> Seq.where File.exists
+            |> Seq.toList
+        let path = $"{d}/bin:{Env.get "PATH"}"
+        let runBlock doc (i, text) =
+            File.writeText $"{d}/block.weir" $"{text}\n"
+            let r =
+                within cd $"{d}/work"
+                    within env PATH=$path
+                        ^$binPath $"{d}/block.weir" | complete
+            if r.ok then
+                []
+            else
+                [{ corpus = $"docs at {prev}"; what = $"{Path.relativeTo $"{d}/tree" doc} block {i + 1}"; said = saidOf r }]
+        docs |> Seq.collect (fun doc -> blocksOf doc |> Seq.indexed |> Seq.collect (runBlock doc))
+
+// ---- the library's test suites ------------------------------------------------
+let libBroke =
+    match cli.lib with
+    | None -> []
+    | Some dir ->
+        within tmp d
+            ln -s $binPath $"{d}/weir"
+            let path = $"{d}:{Env.get "PATH"}"
+            let r =
+                within cd dir
+                    within env PATH=$path
+                        ^$binPath tools/test.weir | complete
+            if r.ok then
+                []
+            else
+                r.stdout
+                |> Seq.append r.stderr
+                |> Seq.where (fun l -> not (Str.startsWith "ok" l) && Str.trim l <> "")
+                |> Seq.map (fun l -> { corpus = "lib"; what = "tools/test.weir"; said = l })
+
+// ---- the ports' scripts ----------------------------------------------------------
+let portsBroke =
+    match cli.ports with
+    | None -> []
+    | Some dir ->
+        let scripts =
+            within cd dir
+                git ls-files "*.weir" |> Seq.where (fun f -> not (Str.contains ".weir/" f)) |> Seq.toList
+        let checkOne f =
+            let r =
+                within cd dir
+                    ^$binPath check $f | complete
+            if r.ok then [] else [{ corpus = "ports"; what = f; said = saidOf r }]
+        scripts |> Seq.collect checkOne
+
+let broke = docBroke |> Seq.append libBroke |> Seq.append portsBroke
+
+for b in broke do
+    print $"BROKE {b.corpus}: {b.what} — {b.said}"
+
+let skipped =
+    [ (cli.lib, "the library (--lib)"); (cli.ports, "the ports (--ports)") ]
+    |> Seq.where (fun (given, _) -> Option.isNone given)
+    |> Seq.map snd
+
+if not (Seq.isEmpty skipped) then
+    print $"not replayed: {Str.join ", " skipped}"
+
+if Seq.isEmpty broke then
+    print $"compat replay ok: what ran on {prev} runs on this binary"
+elif cli.strict then
+    fail $"{Seq.length broke} script(s) that ran on {prev} do not run on this binary — a patch release breaks nothing (docs/INSTALL.md#versioning)"
+else
+    print $"{Seq.length broke} script(s) that ran on {prev} do not run on this binary — each is a breaking change and belongs under '### Breaking'"
