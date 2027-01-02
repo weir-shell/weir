@@ -107,6 +107,12 @@
   [continued-command]: …`, as `weir check` prints it; a run printed
   `warning:` alone, and so did `weir -e`.
 
+- **A suggestion keeps most of the name.** `Did you mean` took any
+  name within two edits, so a short name was offered names it shares
+  nothing with (`$_X`: `cd`; `bat`: `Get`), and the quick fix applied
+  them. A guess is now one edit away, two in a name of five letters or
+  more, or a swap of two letters.
+
 - **`Ctrl+W` in the REPL cuts back to the last space.** It stopped at
   a `/` or a `.`, so `echo /tmp/foo/bar` lost only `bar`. It now takes
   the whole path or flag, as a shell's does. `Ctrl+Left` and
@@ -263,6 +269,10 @@
   true or its `until` holds; a prompt function may match on
   `st.exitCode`, and what does not check is `st.exitCode == 0`.
   `weir doc <file.weir>` is documented, with its exit codes.
+- **A quick fix no longer rewrites a function for one caller.** For
+  `let f r = r.name` called with a record that has `age`, the fix
+  replaced `name` in `f`'s body and broke its other callers. The
+  message still names the near field; no fix is offered.
 - **A long statement piped to `weir` is read in time that follows
   its length.** The REPL asked whether the statement was complete
   after every line, reading all of it again each time, so a few
