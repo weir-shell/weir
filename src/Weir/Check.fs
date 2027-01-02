@@ -6249,6 +6249,24 @@ let rec private infer (ctx: Ctx) (env: TypeEnv) (expr: Expr) : Result<TypedExpr,
 
                 let wrapItHint =
                     match head.Kind with
+                    // another language's string prefix [D:head-reading]: a
+                    // letter glued to a string is no application of it
+                    | EVar("f" | "r" | "b" | "u" | "rb" | "br" | "fr" | "rf" as prefix) when
+                        not (Map.containsKey prefix env.Values)
+                        && (match args with
+                            | { Kind = EStr _ | EInterp _; Span = s } :: _ ->
+                                s.Start.Line = head.Span.End.Line && s.Start.Col = head.Span.End.Col
+                            | _ -> false)
+                        ->
+                        let said =
+                            if prefix.Contains 'f' then
+                                "a string that holds values is written $\"…{name}…\""
+                            elif prefix.Contains 'r' then
+                                "text taken as it is written is @\"…\""
+                            else
+                                "text is \"…\", with values $\"…{name}…\", as it is written @\"…\""
+
+                        err Codes.foreignForm head.Span $"weir has no {prefix}\"…\" string — {said}"
                     | EVar n when
                         not (Map.containsKey n env.Values)
                         && n.Length > 0
@@ -6261,6 +6279,9 @@ let rec private infer (ctx: Ctx) (env: TypeEnv) (expr: Expr) : Result<TypedExpr,
 
                         match Types.foreignReflex n with
                         | Some said -> err Codes.unbound head.Span $"unbound variable '{n}' — {said}"
+                        // a name misspelt is that name: the wrapper is for a
+                        // command nothing here resembles [D:head-reading]
+                        | None when hint <> "" -> err Codes.unbound head.Span $"unbound variable '{n}'{hint}"
                         | None ->
                             err
                                 Codes.unbound

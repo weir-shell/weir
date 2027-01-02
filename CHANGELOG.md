@@ -84,6 +84,20 @@
 
 ### Changed
 
+- **A misspelt binding is an error at `weir check`, as it is at run.**
+  Check reads a word that is no program as a missing command and only
+  warns, so `let y = totl + 1` beside `let total` passed check and
+  failed at run as an unbound variable. A word that misspells a
+  binding of the script, on a line that checks with the binding's name
+  in its place, is now that name in both:
+  `unbound variable 'totl'. Did you mean 'total'?`.
+  Any other word that is no program is the missing command in both,
+  with the same guess: a run said `unbound variable 'prnt'` and
+  advised `$(prnt …)` where check said `command not found`; both now
+  say the command is not found and offer `print`. A bare `map` names
+  `Seq.map` at run as at check, and `f"{name}"` is taught as
+  `$"{name}"` by both. The REPL is unchanged.
+
 - **`weir check --json` always prints its array.** A script that
   could not be read printed nothing on stdout, so a reader got an
   empty document, or an array silent about that script. It is now one

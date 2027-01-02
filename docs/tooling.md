@@ -88,7 +88,16 @@ causes them, so they wait for it to be fixed. A command that isn't on
 PATH is only a warning here (running the script makes it an error), so
 you can work on scripts for tools you haven't installed. Give it
 several scripts and it checks each: the exit code is 1 if any has an
-error, and `--json` prints one array for all of them.
+error, and `--json` prints one array for all of them. A script named
+`-` is read from standard input and called `<stdin>` in its
+diagnostics; its imports resolve from the current directory.
+
+A word that is no program and misspells a binding of the script
+(`totl` beside `let total`) is not taken for a missing command when
+the line checks with the binding's name in its place
+(`let y = totl + 1`): it is that name unbound, an error here as when
+the script runs. A program that only resembles a binding (`file -b x`
+beside `let files`) stays a missing command.
 
 Each diagnostic is one line, `file:line:col: error [code]: message`,
 and that line is all a pipe or a file gets. At a terminal the line is

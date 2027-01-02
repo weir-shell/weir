@@ -19720,6 +19720,47 @@ for o in "$chk" "$run"; do
     echo "$o" | grep -qF "'contains' is module-qualified here; use Seq.contains or Str.contains" || fail "port: check and run agree on contains: $o"
 done
 echo "e2e ok: a bare or two-home member after |> teaches its qualified spelling, check and run alike, no not-weir preamble [D:bare-partition]"
+# check and run read a head that is no program the same way [D:head-reading]:
+# the script's own binding misspelt is that name unbound, in both; any other
+# word is the missing program, with one guess; a bare member names its home
+printf 'let total = 5\nprint $"{total}"\nlet y = totl + 1\nprint $"{y}"\n' > "$pfdir/own.weir"
+chk=$(cd "$pfdir" && $BIN check own.weir 2>&1) && fail "head-reading: a misspelt binding must not check clean: $chk"
+run=$(cd "$pfdir" && $BIN own.weir 2>&1) && fail "head-reading: a misspelt binding must not run"
+for o in "$chk" "$run"; do
+    echo "$o" | grep -qF "[unbound]" || fail "head-reading: a misspelt binding is unbound, check and run alike: $o"
+    echo "$o" | grep -qF "unbound variable 'totl'. Did you mean 'total'?" || fail "head-reading: the binding is named: $o"
+    echo "$o" | grep -qF "cmd-not-found" && fail "head-reading: a misspelt binding is no missing program: $o"
+done
+# a program beside a binding it resembles is no typo of it: the line does
+# not check with the binding in the program's place
+printf 'let weirtools = ["a"]\nprint $"{weirtools}"\nweirtool -b x\nlet n = weirtool -e "x" |> Seq.length\nprint $"{n}"\n' > "$pfdir/near.weir"
+chk=$(cd "$pfdir" && $BIN check near.weir 2>&1) || fail "head-reading: a program that resembles a binding is a warning at check: $chk"
+run=$(cd "$pfdir" && $BIN near.weir 2>&1) && fail "head-reading: a missing program does not run"
+for o in "$chk" "$run"; do
+    echo "$o" | grep -qF "[cmd-not-found]" || fail "head-reading: a program that resembles a binding is the missing program, check and run alike: $o"
+    echo "$o" | grep -qF "unbound variable" && fail "head-reading: a program that resembles a binding is not that binding unbound: $o"
+done
+printf 'prnt "hello"\n' > "$pfdir/word.weir"
+chk=$(cd "$pfdir" && $BIN check word.weir 2>&1) || fail "head-reading: a missing program is a warning at check: $chk"
+run=$(cd "$pfdir" && $BIN word.weir 2>&1) && fail "head-reading: a missing program does not run"
+for o in "$chk" "$run"; do
+    echo "$o" | grep -qF "[cmd-not-found]" || fail "head-reading: a word that is no binding is the missing program, check and run alike: $o"
+    echo "$o" | grep -qF "Did you mean 'print'?" || fail "head-reading: both guess print: $o"
+    echo "$o" | grep -qE 'unbound variable|\$\(prnt' && fail "head-reading: neither says unbound or offers the wrapper: $o"
+done
+printf 'let xs = [1; 2] |> map (fun n -> n)\nprint $"{xs}"\n' > "$pfdir/bare.weir"
+chk=$(cd "$pfdir" && $BIN check bare.weir 2>&1) && fail "head-reading: a bare member must not check clean"
+run=$(cd "$pfdir" && $BIN bare.weir 2>&1) && fail "head-reading: a bare member must not run"
+for o in "$chk" "$run"; do
+    echo "$o" | grep -qF "'map' is a bare module member — spell it 'Seq.map'" || fail "head-reading: check and run name the one home: $o"
+done
+printf 'let name = "ada"\nlet s = f"{name}"\nprint s\n' > "$pfdir/fstr.weir"
+chk=$(cd "$pfdir" && $BIN check fstr.weir 2>&1) && fail "head-reading: an f-string must not check clean"
+run=$(cd "$pfdir" && $BIN fstr.weir 2>&1) && fail "head-reading: an f-string must not run"
+for o in "$chk" "$run"; do
+    echo "$o" | grep -qF 'weir has no f"…" string' || fail "head-reading: check and run teach the string that holds values: $o"
+done
+echo "e2e ok: check and run read a head that is no program the same way [D:head-reading]"
 rm -rf "$pfdir"
 
 # ---- repeat and the stop request [D:repeat] [D:stop-request] ---------------

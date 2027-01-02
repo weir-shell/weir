@@ -580,25 +580,14 @@ let private analyzeLinesUnder
             let warnMissingHead (prog: string) (startCol: int) =
                 let wl, wc = translate ll startCol
 
-                // a near-miss binding bridges the check/run
-                // verdict split: the runner reads this head in
-                // expression mode and errors "unbound 'xx' —
-                // did you mean 'xr'?"; check's command reading
-                // must surface the same candidate
-                // a missing program suggests programs — externals and
-                // lowercase user bindings; a constructor (DMap) is never
+                // the guess the runner's error carries [D:head-reading]:
+                // a missing program suggests programs — lowercase names in
+                // scope and externals; a constructor (DMap) is never
                 // a plausible command (PLAN-dx-review D5)
                 // the name never suggests itself: a forced head that is a
                 // binding's own name (`^tool` beside `let tool = …`) is
                 // no typo of it
-                let hint =
-                    didYouMean
-                        prog
-                        (Seq.append
-                            (Extern.names () :> seq<string>)
-                            (Map.keys tenv.Values
-                             |> Seq.filter Types.isUserName
-                             |> Seq.filter (fun n -> n <> prog && n.Length > 0 && System.Char.IsLower n[0])))
+                let hint = missingHeadHint tenv prog
 
                 // a string binding of that name is what the dynamic
                 // spelling runs [D:dynamic-head]
@@ -799,6 +788,8 @@ let private analyzeLinesUnder
                          | SModule _
                          | SImport _ -> []
 
+                     // a head this statement's error names as a binding
+                     // misspelt is no missing program [D:head-reading]
                      for prog, span in exprs |> List.collect eheads do
                          if not (d.Code = Codes.unbound && d.Message.StartsWith $"unbound variable '{prog}'") then
                              warnMissingHead prog span.Start.Col

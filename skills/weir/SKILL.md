@@ -1530,7 +1530,9 @@ for { names = n } in [{ names = "a"; size = 1 }] do print n
   `weir check --json file.weir` (structured: file/line/col/code/
   severity) before running — no evaluation happens, by construction.
   check warns on commands missing from PATH (cmd-not-found, exit 0)
-  where run errors — scripts for uninstalled tools stay editable. An
+  where run errors — scripts for uninstalled tools stay editable; a
+  word that misspells one of the script's own bindings is an
+  `unbound` error in both. An
   optional tool is tested for in the statement that runs it: `if
   Path.has "apt-get" then` + an indented `apt-get …` line (or `match
   Path.which "brew" with | Some _ -> brew …`) starts on a machine
