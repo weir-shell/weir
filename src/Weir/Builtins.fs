@@ -4967,6 +4967,13 @@ let private pathMembers: (string * Ty * Value) list = [
     "newTempDir",
     TFun(TUnit, TStr),
     VBuiltin(fun _ ->
+        // the run-time half of plan's refusal [D:plan-unrecorded-writes]:
+        // a call reached through a helper's parameter is one the checker
+        // cannot name
+        if PlanMode.active () then
+            failwith
+                "'Path.newTempDir' is refused inside 'plan' — it creates a directory for real, and a dry run changes nothing; make the directory outside the plan"
+
         let dir =
             System.IO.Path.Combine(System.IO.Path.GetTempPath(), $"weir-tmp-{System.Guid.NewGuid():N}")
 
@@ -9386,7 +9393,7 @@ let builtinDocs: Lazy<Map<string, BuiltinDoc>> =
                 "Run an indented block as a dry run. Its reads happen; its file, directory and mutating-request changes are captured in order instead of performed, and the block's value is a `Plan`. `Plan.preview` renders it, `Plan.apply` performs it, and two plans compare with `==`."
                 (Some "let p =\n    plan\n        File.write \"out.txt\" [\"x\"]\nPlan.isEmpty p")
                 (Some
-                    "A command, `cd`, `exit`, an append (`File.append`, `File.appendText`), `File.writeBytes`, `within serve`, `repeat`, `until stopped`, `Plan.apply` and parallel work are refused inside a plan: they cannot be captured. Everything else in the block runs at once as it is written: a `print` prints and a read reads while the plan is being built. `within tmp` and `within cd` run there. `Plan.apply` is not transactional; it stops at the first change that fails.")
+                    "A command, `cd`, `exit`, an append (`File.append`, `File.appendText`), `File.writeBytes`, `Path.newTempDir`, `within serve`, `within lock`, `repeat`, `until stopped`, `Plan.apply` and parallel work are refused inside a plan: they cannot be captured. Everything else in the block runs at once as it is written: a `print` prints and a read reads while the plan is being built. `within tmp` and `within cd` run there. `Plan.apply` is not transactional; it stops at the first change that fails.")
             "readonly",
             bd
                 "Assert that an indented block changes nothing outside the program: no file writes, commands, `cd`, console output, mutating requests or `within` resources. Reads are allowed: files, the environment, the clock, query requests. `weir check` reports a reachable change as an error naming it."

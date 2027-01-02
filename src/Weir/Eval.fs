@@ -5750,6 +5750,15 @@ and private jsonFromRaw (fmt: string) (seqOf: bool) (mapOf: bool) (top: JsonTop)
 // existing rule — same as to json); DMap preserves its own order (the
 // user-controlled escape). A None field omits its key; a None element
 // renders `null` (both per the json-option split).
+// the emitter's lines [D:yaml-emit-linear]: a block is indented and
+// joined without copying what it holds, and its lines are written once,
+// at the end, each with the shifts of the blocks around it
+type private YLines =
+    | YNone
+    | YList of string list
+    | YShift of int * YLines
+    | YCat of YLines list
+
 // A block carries the place its node was read at, when it has one
 // [D:yaml-layout]: its owner indents it there.
 type private Rendered =
@@ -5758,7 +5767,7 @@ type private Rendered =
     // line is a block scalar's content, and this is the column of that
     // scalar's key — a line after it and right of that column would be
     // read as more of the scalar [D:yaml-comments]
-    | Block of lines: string list * isSeq: bool * sits: int option * ends: int option
+    | Block of lines: YLines * isSeq: bool * sits: int option * ends: int option
     // a literal block scalar [D:block-scalars]: the header rides the
     // key/item line, content lines indent one level under it
     | BlockScalar of header: string * content: string list * sits: int option
@@ -5834,29 +5843,86 @@ let private yamlOutdented (line: string) : (int * string) option =
     else
         None
 
-let private indentBy (n: int) (lines: string list) =
-    let pad = String.replicate n " "
+// one line moved right: a blank stays blank, and a comment still left
+// of its block's edge moves toward it [D:yaml-comments]
+let private yamlShiftLine (n: int) (l: string) : string =
+    if n = 0 || l = "" then
+        l
+    elif l[0] <> '\uFFFF' then
+        String.replicate n " " + l
+    else
+        match yamlOutdented l with
+        | Some(column, text) -> yamlOutdent (column + n) text
+        | None -> String.replicate n " " + l
 
-    lines
-    |> List.map (fun l ->
-        if l = "" then
-            ""
-        elif l[0] <> '\uFFFF' then
-            pad + l
-        else
-            match yamlOutdented l with
-            | Some(column, text) -> yamlOutdent (column + n) text
-            | None -> pad + l)
+let private yOf (lines: string list) : YLines =
+    if lines.IsEmpty then YNone else YList lines
+
+let private yCat (parts: YLines list) : YLines =
+    match parts |> List.filter (fun part -> not part.IsYNone) with
+    | [] -> YNone
+    | [ one ] -> one
+    | many -> YCat many
+
+let private indentBy (n: int) (lines: YLines) : YLines =
+    if n = 0 || lines.IsYNone then lines else YShift(n, lines)
+
+// the first line as it stands, and the lines after it
+let rec private yUncons (lines: YLines) : (string * YLines) option =
+    match lines with
+    | YNone
+    | YList []
+    | YCat [] -> None
+    | YList(first :: rest) -> Some(first, yOf rest)
+    | YShift(n, inner) ->
+        yUncons inner
+        |> Option.map (fun (first, rest) -> yamlShiftLine n first, indentBy n rest)
+    | YCat(head :: tail) ->
+        match yUncons head with
+        | Some(first, YNone) ->
+            Some(
+                first,
+                match tail with
+                | [] -> YNone
+                | [ one ] -> one
+                | _ -> YCat tail
+            )
+        | Some(first, rest) -> Some(first, YCat(rest :: tail))
+        | None -> yUncons (YCat tail)
+
+// every line, written once, its shifts summed
+let private yFlatten (lines: YLines) : string list =
+    let out = ResizeArray<string>()
+    let pending = System.Collections.Generic.Stack<struct (int * YLines)>()
+    pending.Push(struct (0, lines))
+
+    while pending.Count > 0 do
+        let struct (shift, node) = pending.Pop()
+
+        match node with
+        | YNone -> ()
+        | YList ls ->
+            for l in ls do
+                out.Add(yamlShiftLine shift l)
+        | YShift(n, inner) -> pending.Push(struct (shift + n, inner))
+        | YCat parts ->
+            for part in List.rev parts do
+                pending.Push(struct (shift, part))
+
+    List.ofSeq out
 
 // an entry's or an item's lines with the comments it owns: the lines
 // above it, the comment ending its first line, the lines trailing it —
 // those no further right than the key of a block scalar it ends in,
 // where a deeper line would be read as content [D:yaml-comments]
-let private yamlWithTrivia (trivia: Yaml.Trivia option) (ends: int option) (lines: string list) : string list =
-    match trivia, lines with
-    | None, _
-    | _, [] -> lines
-    | Some t, first :: rest ->
+let private yamlWithTrivia (trivia: Yaml.Trivia option) (ends: int option) (lines: YLines) : YLines =
+    // the first line is taken out only where there is trivia to put on it
+    match
+        trivia
+        |> Option.bind (fun t -> yUncons lines |> Option.map (fun parts -> t, parts))
+    with
+    | None -> lines
+    | Some(t, (first, rest)) ->
         let above =
             t.Before
             |> List.map (fun (column, text) -> if text = "" then "" else yamlOutdent column text)
@@ -5874,22 +5940,23 @@ let private yamlWithTrivia (trivia: Yaml.Trivia option) (ends: int option) (line
 
                     String.replicate (max 0 column) " " + text)
 
-        above @ ((first + t.Tail) :: rest) @ below
+        yCat [ yOf above; YList [ first + t.Tail ]; rest; yOf below ]
 
 // the comment and blank lines a block opens with: an item's first
 // entry's, to be written above the dash, not after it
-let private yamlLeadingTrivia (lines: string list) : string list * string list =
+let private yamlLeadingTrivia (lines: YLines) : string list * YLines =
     let isTrivia (l: string) =
         l = ""
         || l[0] = '\uFFFF'
         || l = "---"
         || ((l[0] = '#' || l[0] = ' ') && l.TrimStart().StartsWith "#")
 
-    match lines with
-    | first :: _ when not (isTrivia first) -> [], lines
-    | _ ->
-        let lead = lines |> List.takeWhile isTrivia
-        lead, lines |> List.skip lead.Length
+    let rec split (lead: string list) (rest: YLines) =
+        match yUncons rest with
+        | Some(first, after) when isTrivia first -> split (first :: lead) after
+        | _ -> List.rev lead, rest
+
+    split [] lines
 
 // how far right a block sits when its node remembers no place: a
 // mapping and a sequence under their key, an item's content after its
@@ -5980,7 +6047,7 @@ let rec private yamlRender
     // a None record field omits its key [D:json-option]'s yaml face; a
     // None pair value is the entry's data and writes null, as to json
     // does [D:yaml-pair-none]
-    let renderMapWith (omitNone: bool) (entries: (string * Value * Yaml.Shape option) list) : string list * int option =
+    let renderMapWith (omitNone: bool) (entries: (string * Value * Yaml.Shape option) list) : YLines * int option =
         let sibling (case: string) (least: int) (step: int) =
             entries
             |> List.tryPick (fun (_, v, _) ->
@@ -6001,9 +6068,9 @@ let rec private yamlRender
 
         let lines =
             entries
-            |> List.collect (fun (k, v, g) ->
+            |> List.map (fun (k, v, g) ->
                 match v with
-                | VUnion("None", None) when omitNone -> []
+                | VUnion("None", None) when omitNone -> YNone
                 | _ ->
                     let key = Yaml.renderKey k
 
@@ -6022,17 +6089,19 @@ let rec private yamlRender
 
                     let lines, ends =
                         match yamlRender renames unions (depth + 1) inside g v with
-                        | Inline "" -> [ $"{key}:" ], None
-                        | Inline s -> [ $"{key}: {s}" ], None
+                        | Inline "" -> YList [ $"{key}:" ], None
+                        | Inline s -> YList [ $"{key}: {s}" ], None
                         | Block(lines, true, sits, ends) ->
                             let n = yamlHeld 0 sits |> Option.defaultValue steps.Sequence
-                            $"{key}:" :: indentBy n lines, ends |> Option.map ((+) n)
+                            yCat [ YList [ $"{key}:" ]; indentBy n lines ], ends |> Option.map ((+) n)
                         | Block(lines, false, sits, ends) ->
                             let n = yamlHeld 1 sits |> Option.defaultValue steps.Mapping
-                            $"{key}:" :: indentBy n lines, ends |> Option.map ((+) n)
+                            yCat [ YList [ $"{key}:" ]; indentBy n lines ], ends |> Option.map ((+) n)
                         | BlockScalar(h, content, sits) ->
-                            $"{key}: {h}"
-                            :: indentBy (yamlHeld 1 sits |> Option.defaultValue steps.Mapping) content,
+                            yCat [
+                                YList [ $"{key}: {h}" ]
+                                indentBy (yamlHeld 1 sits |> Option.defaultValue steps.Mapping) (yOf content)
+                            ],
                             Some 0
 
                     // an entry's comments ride its key [D:yaml-comments]
@@ -6044,11 +6113,11 @@ let rec private yamlRender
                         last.Value <- (if t.After.IsEmpty then ends else None)
                         yamlWithTrivia (Some t) ends lines)
 
-        lines, last.Value
+        yCat lines, last.Value
 
     let renderMap = renderMapWith true
 
-    let renderSeq (g: Yaml.Shape option) (items: Value list) : string list * int option =
+    let renderSeq (g: Yaml.Shape option) (items: Value list) : YLines * int option =
         let steps = {
             steps with
                 Item =
@@ -6064,7 +6133,7 @@ let rec private yamlRender
 
         let lines =
             items
-            |> List.collect (fun item ->
+            |> List.map (fun item ->
                 let inside =
                     match item with
                     | VUnion(("DMap" | "DSeq"), Some _) ->
@@ -6075,27 +6144,34 @@ let rec private yamlRender
 
                 let lines, ends =
                     match yamlRender renames unions (depth + 1) inside g item with
-                    | Inline "" -> [ "- null" ], None
-                    | Inline s -> [ $"- {s}" ], None
+                    | Inline "" -> YList [ "- null" ], None
+                    | Inline s -> YList [ $"- {s}" ], None
                     | BlockScalar(h, content, sits) ->
-                        ($"- {h}")
-                        :: indentBy (yamlHeld 1 sits |> Option.defaultValue steps.Item) content,
+                        yCat [
+                            YList [ $"- {h}" ]
+                            indentBy (yamlHeld 1 sits |> Option.defaultValue steps.Item) (yOf content)
+                        ],
                         Some 0
                     // a sequence no document placed on its dash's line nests
                     // block-wise under a bare `-` [D:yaml-empty-typed], two
                     // columns in
                     | Block(lines, true, sits, ends) when (yamlHeld 2 sits).IsNone ->
-                        "-" :: indentBy 2 lines, ends |> Option.map ((+) 2)
+                        yCat [ YList [ "-" ]; indentBy 2 lines ], ends |> Option.map ((+) 2)
                     | Block(lines, _, sits, ends) ->
                         let n = yamlHeld 2 sits |> Option.defaultValue steps.Item
 
                         // the comments its first entry owns go above the dash
-                        match yamlLeadingTrivia lines with
-                        | lead, first :: rest ->
-                            indentBy n lead
-                            @ (("-" + String.replicate (n - 1) " " + first) :: indentBy n rest),
+                        let lead, entries = yamlLeadingTrivia lines
+
+                        match yUncons entries with
+                        | Some(first, rest) ->
+                            yCat [
+                                indentBy n (yOf lead)
+                                YList [ "-" + String.replicate (n - 1) " " + first ]
+                                indentBy n rest
+                            ],
                             ends |> Option.map ((+) n)
-                        | lead, [] -> indentBy n lead @ [ "-" ], None
+                        | None -> yCat [ indentBy n (yOf lead); YList [ "-" ] ], None
 
                 // an item's comments ride its node [D:yaml-comments]
                 match yamlNodeTriviaOf item with
@@ -6106,13 +6182,13 @@ let rec private yamlRender
                     last.Value <- (if t.After.IsEmpty then ends else None)
                     yamlWithTrivia (Some t) ends lines)
 
-        lines, last.Value
+        yCat lines, last.Value
 
     // a mapping whose every entry is omitted (an all-None record) is the
     // empty flow mapping — never no text at all, which reads back as
     // null and drops a stream document [D:yaml-empty-doc]
-    let mapping (lines: string list, ends: int option) =
-        if lines.IsEmpty then
+    let mapping (lines: YLines, ends: int option) =
+        if lines.IsYNone then
             Inline "{}"
         else
             Block(lines, false, None, ends)
@@ -6263,15 +6339,20 @@ let private yamlToLines
             match yamlRender renames unions 0 steps guide v with
             // a null document is the word, never empty text [D:yaml-empty-doc] —
             // the bare inline is a mapping value's form (`key:`), not a document's
-            | Inline "" -> [ "null" ], None
-            | Inline s -> [ s ], None
+            | Inline "" -> YList [ "null" ], None
+            | Inline s -> YList [ s ], None
             | Block(lines, _, _, ends) -> lines, ends
             | BlockScalar(h, content, sits) ->
-                h :: indentBy (yamlHeld 1 sits |> Option.defaultValue steps.Mapping) content, Some 0
+                yCat [
+                    YList [ h ]
+                    indentBy (yamlHeld 1 sits |> Option.defaultValue steps.Mapping) (yOf content)
+                ],
+                Some 0
 
         // a document that is one scalar owns its comments by its node; a
         // comment left of the document's edge sits at it [D:yaml-comments]
         yamlWithTrivia (yamlNodeTriviaOf v) ends lines
+        |> yFlatten
         |> List.map (fun l ->
             match yamlOutdented l with
             | Some(_, text) -> text
@@ -10187,6 +10268,13 @@ and private withinScope
 
     match kind with
     | WithinLock ->
+        // the run-time half of plan's refusal [D:plan-unrecorded-writes]:
+        // a lock reached through a helper's parameter is one the checker
+        // cannot name
+        if PlanMode.active () then
+            failwith
+                "'within lock' is refused inside 'plan' — it creates the lock file and takes the lock for real, and a dry run changes nothing; take the lock outside the plan, around it and its apply"
+
         // advisory file lock [D:within-lock]: an explicit flock(2) on
         // POSIX [D:lock-advisory] (per-open-file-description, so pmap
         // arms exclude each other; interoperates with flock(1))

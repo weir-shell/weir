@@ -64,6 +64,11 @@
 
 ### Changed
 
+- **`Path.newTempDir` and `within lock` are refused inside a `plan`.**
+  Both changed the disk during the dry run, and the plan recorded
+  neither. Make the directory, or take the lock, outside the plan; a
+  lock around the plan and its `apply` is the usual shape.
+
 - **`weir lock restore` and `update` fetch from public addresses
   only.** The URL they fetch is the one the lock records, and a lock
   arrives with whatever repository you cloned: one naming
@@ -186,6 +191,15 @@
 
 ### Fixed
 
+- **A long statement piped to `weir` is read in time that follows
+  its length.** The REPL asked whether the statement was complete
+  after every line, reading all of it again each time, so a few
+  thousand indented lines took minutes. An indented line now joins the
+  statement above it unasked, as it does in a script.
+- **`to yaml` writes a deep document in time that follows its size.**
+  Every line was copied again at each level above it, so a long block
+  of text far down a document cost its length times its depth. The
+  output is unchanged.
 - **The Windows installer installs exactly what it verified.**
   `install.ps1` now downloads into a directory with a random name
   that it creates itself, and writes `weir.exe` from the bytes whose

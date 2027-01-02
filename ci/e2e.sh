@@ -2411,6 +2411,20 @@ out=$(printf 'let y = 1 +\n  2\ny\n' | $BIN 2>&1) || true
 expect "piped: an indented line continues the statement" "y : int = 3" "$out"
 echo "e2e ok: piped REPL assembles multi-line statements; single-line lines each still echo"
 
+# a long piped entry is read in time that follows its length
+# [D:piped-entry-linear]: its indented lines join it unasked, and it ends
+# where it always did. Judged line by line, 8000 lines took over a minute
+pel=$(mkweirtmp)
+{ echo 'let note = <<<'; seq 1 8000 | sed 's/^/    line /'; echo 'print $"{note |> Seq.length} lines"'; } > "$pel/long.txt"
+out=$(timeout 60 $BIN < "$pel/long.txt" 2>&1) || fail "piped-entry-linear: 8000 indented lines must not cost their square (60s): $(echo "$out" | tail -2)"
+echo "$out" | grep -qxF "weir> 8000 lines" || fail "piped-entry-linear: the long entry is one statement, and the next line its own: $(echo "$out" | tail -2)"
+out=$(printf 'let f x =\n    let y = x + 1\n    y * 2\nprint $"{f 20}"\n[1; 2; 3]\n    |> Seq.map (fun n -> n * 2)\n    |> Seq.sum\nprint "a"\n    // a comment ends a finished statement\nprint "b"\n' | $BIN 2>&1) || fail "piped-entry-linear: the session runs: $out"
+echo "$out" | grep -qxF "weir> 42" || fail "piped-entry-linear: a body's indented lines join its head: $out"
+echo "$out" | grep -qF "12 : int" || fail "piped-entry-linear: an indented pipe tail joins a finished statement: $out"
+echo "$out" | grep -qxF "weir> a" && echo "$out" | grep -qxF "weir> weir> b" || fail "piped-entry-linear: a comment line still ends a finished statement, and is an entry of its own: $out"
+rm -rf "$pel"
+echo "e2e ok: a piped entry's indented lines join it unasked, and a long one is read in time that follows its length [D:piped-entry-linear]"
+
 stmtdir=$(mkweirtmp)
 cat > "$stmtdir/discard.weir" <<'WEOF'
 sh -c "touch discard-proof"

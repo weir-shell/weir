@@ -3046,7 +3046,20 @@ let private readRedirected () : string =
         emitPrompts buf
         String.Join("\n", buf)
 
-    let rec go (acc: string list) =
+    // an indented line of code belongs to the entry above it, finished
+    // or not, when that entry began at column 0: a statement ends at
+    // column 0, as in a script [D:piped-entry-linear]
+    let joins (acc: string list) (flush: bool) (line: string) =
+        flush
+        && not (List.isEmpty acc)
+        && line.Length > 0
+        && (line[0] = ' ' || line[0] = '\t')
+        && Assemble.classifyLine line = Assemble.LineKind.Code
+
+    // `flush`: the entry's first line stands at column 0. `unjudged`:
+    // lines have joined since the entry was last asked whether it is
+    // complete
+    let rec go (acc: string list) (flush: bool) (unjudged: bool) =
         match readLine () with
         | null ->
             match acc with
@@ -3056,14 +3069,35 @@ let private readRedirected () : string =
                 Console.Write prompt
                 null
             | _ -> ret (List.rev acc)
-        | line -> step line acc
+        | line -> step line acc flush unjudged
+
+    // such a line joins unasked: asking the assembler and the parser
+    // about the whole entry at every line made a long one cost its
+    // length squared. The question waits for a line that could end the
+    // entry, and is then answered as it would have been
+    // [D:piped-entry-linear]
+    and step (line: string) (acc: string list) (flush: bool) (unjudged: bool) =
+        if joins acc flush line then
+            go (line :: acc) flush true
+        elif unjudged then
+            let buf = List.rev acc
+
+            // complete, this line is the one peeked after it; unfinished,
+            // it is the next one read
+            if not (bufferComplete buf) || Assemble.pipedAttaches buf line then
+                judge line acc flush
+            else
+                pushBack line
+                ret buf
+        else
+            judge line acc flush
 
     // one physical line joins the entry — a line read or a peeked line
     // that attaches: an attached peek is judged like any other line (is
     // the entry complete now? then peek again), never followed by an
     // unconditional read that would swallow the next statement's line
     // [D:repl-lookahead-unread]
-    and step (line: string) (acc: string list) =
+    and judge (line: string) (acc: string list) (flush: bool) =
         match line with
         // a column-0 directive never continues an open statement: it
         // ends the entry and is read next as its own line
@@ -3088,6 +3122,13 @@ let private readRedirected () : string =
                 && (line.TrimStart().StartsWith "#"
                     || Assemble.classifyLine line <> Assemble.LineKind.Code)
 
+            // where the entry begins: its first line's own column
+            let flush =
+                if List.isEmpty acc then
+                    line.Length > 0 && line[0] <> ' ' && line[0] <> '\t'
+                else
+                    flush
+
             if firstLineComplete then
                 ret buf
             elif line.Trim() = "" then
@@ -3096,17 +3137,18 @@ let private readRedirected () : string =
                 // instead of swallowing the rest of stdin
                 ret (List.rev acc)
             elif not (bufferComplete buf) then
-                go acc' // structurally incomplete — read the body
+                go acc' flush false // structurally incomplete — read the body
             else
                 // complete as-is; peek whether the next line continues it
                 match readLine () with
                 | null -> ret buf
-                | next when Assemble.pipedAttaches buf next -> step next acc'
+                | next when joins acc' flush next -> go (next :: acc') flush true
+                | next when Assemble.pipedAttaches buf next -> step next acc' flush false
                 | next ->
                     pushBack next
                     ret buf
 
-    go []
+    go [] false false
 
 let private readInput () =
     // the prompt for this entry [D:session-prompt]: computed once here
