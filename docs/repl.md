@@ -830,10 +830,12 @@ Write the parameter without a type and read its fields (`st.ok`,
 function's type is inferred from the fields it uses, and it's accepted
 as long as `PromptStatus` has every field it reads.
 
-One catch: `match st.exitCode with` doesn't check here, because the type
-of `st.exitCode` isn't known yet and matching on `Some`/`None` needs it.
-Use the `Option` functions instead
-(`st.exitCode |> Option.map show |> Option.defaultValue ""`).
+One catch: `exitCode` is an `Option<int>`, so `st.exitCode == 0`
+doesn't check here: it asks for a status whose `exitCode` is an `int`.
+Match on it (`match st.exitCode with | Some n -> … | None -> …`), use
+the `Option` functions
+(`st.exitCode |> Option.map show |> Option.defaultValue ""`), or read
+`st.ok`.
 
 The function may run commands. It is called once each time the REPL
 reads an entry (never on every keystroke), after the previous entry

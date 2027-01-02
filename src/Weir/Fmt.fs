@@ -1314,6 +1314,30 @@ let desugarAliasHeads (r: Parser.Resolver) (aliasOf: string -> (string * string 
             heads
             line
 
+/// the script on standard input [D:stdin-script]: its canonical text goes
+/// to stdout, and with --check nothing is written
+let formatStdin (checkOnly: bool) : int =
+    let name = ModuleLoader.stdinName
+
+    match ModuleLoader.readStdinScript () with
+    | Error msg ->
+        System.Console.Error.WriteLine $"weir: {msg}"
+        2
+    | Ok(text, _) ->
+        match formatSource name text with
+        | Error msg ->
+            System.Console.Error.WriteLine $"weir fmt: {msg}"
+            3
+        | Ok(_, changed) when checkOnly ->
+            if changed then
+                System.Console.Error.WriteLine $"weir fmt: {name} would be reformatted"
+                1
+            else
+                0
+        | Ok(result, changed) ->
+            System.Console.Out.Write(if changed then formattedText text result else text)
+            0
+
 let formatFile (checkOnly: bool) (path: string) : int =
     match ModuleLoader.readEntryScript path with
     | Error msg ->

@@ -316,7 +316,7 @@ jout=$($BIN check --json "$ccdir/pasted.weir" 2>&1) || fail "check --json: $jout
 echo "$jout" | grep -qF '"line":2,"col":5,"endLine":2,"endCol":9,"severity":"warning","code":"continued-command"' || fail "the --json shape: $jout"
 rout=$($BIN "$ccdir/pasted.weir" 2>"$ccdir/err") || fail "the run is not refused: $rout"
 [ "$(echo "$rout" | head -1)" = "one echo two" ] || fail "the run keeps its meaning: $rout"
-grep -qF "pasted.weir:2:5: warning: this indented line continues" "$ccdir/err" || fail "the run prints the warning: $(cat "$ccdir/err")"
+grep -qF "pasted.weir:2:5: warning [continued-command]: this indented line continues" "$ccdir/err" || fail "the run prints the warning: $(cat "$ccdir/err")"
 rpl=$(printf 'echo one\n    echo two\n' | $BIN 2>&1) || true
 echo "$rpl" | grep -qF "error: this indented line continues \`echo one …\`" || fail "the REPL refuses the entry: $rpl"
 echo "$rpl" | grep -qF "one echo two" && fail "the refused entry must not run: $rpl" || true
@@ -1692,7 +1692,7 @@ echo "$out" | grep -qF "_name" && fail "string-literal-dollar: the '_name' repai
 printf 'print name\n' >> "$scriptdir/dollar.weir"
 rc=0; errout=$( cd "$scriptdir" && $BIN dollar.weir 2>&1 >/dev/null ) || rc=$?
 [ "$rc" -eq 0 ] || fail "string-literal-dollar: a warning does not stop the run (rc=$rc): $errout"
-echo "$errout" | grep -qF "dollar.weir:2:13: warning: '\$name' inside" || fail "string-literal-dollar: the runner prints the warning: $errout"
+echo "$errout" | grep -qF "dollar.weir:2:13: warning [string-literal-dollar]: '\$name' inside" || fail "string-literal-dollar: the runner prints the warning: $errout"
 out=$( cd "$scriptdir" && $BIN check --json dollar.weir 2>&1 ) || fail "string-literal-dollar: check exits 0 on a warning: $out"
 echo "$out" | grep -qF '"code":"string-literal-dollar"' || fail "string-literal-dollar: --json carries the code: $out"
 cat > "$scriptdir/dollar-quiet.weir" <<'WEOF'
@@ -9800,7 +9800,7 @@ out=$(cd "$jdir" && XDG_STATE_HOME="$jdir/state" $BIN j3.weir pub --help 2>/dev/
 errout=$(cd "$jdir" && XDG_STATE_HOME="$jdir/state" $BIN j3.weir 2>&1 >/dev/null) && rc=0 || rc=$?
 [ "$rc" -eq 2 ] || fail "j3 with no command exits 2 (got $rc)"
 want=$(printf '%s\n' \
-    "j3.weir:15:1: warning: 'Dir.create' runs before 'Args.load Cli' (line 18) — on --help or a bad argument it still runs; load the arguments first" \
+    "j3.weir:15:1: warning [effect-before-args]: 'Dir.create' runs before 'Args.load Cli' (line 18) — on --help or a bad argument it still runs; load the arguments first" \
     "j3.weir: missing command — one of:" \
     "  pub   publishes a single message from prompt" \
     "  sub   subcribes with a handler" \
@@ -12566,7 +12566,7 @@ H7EOF
     out=$( cd "$h7dir/ms" && $BIN schema types "$E" 2>&1 ) && fail "message-sinks: schema types must refuse"; noraw "schema types --schema" "$out"
     out=$( cd "$h7dir/ms" && $BIN fmt "--$E" 2>&1 ) && fail "message-sinks: fmt must refuse"; noraw "fmt flag" "$out"
     out=$( cd "$h7dir/ms" && $BIN check "--$E" 2>&1 ) && fail "message-sinks: check must refuse"; noraw "check flag" "$out"
-    echo "$out" | grep -qF 'unknown flag --Q\x1b]52;c;QQ==\x07\x0dZ' || fail "message-sinks: the check flag must render visibly: $out"
+    echo "$out" | grep -qF "unknown flag '--Q\x1b]52;c;QQ==\x07\x0dZ'" || fail "message-sinks: the check flag must render visibly: $out"
     printf '#sig grep\ngrep --co\033c x\n' > "$h7dir/ms/sig.weir"; mkdir -p "$h7dir/ms/.weir/sigs"
     printf 'module Grep\ntype Cmd = {\n    color: bool\n}\n' > "$h7dir/ms/.weir/sigs/grep.weir"
     out=$( cd "$h7dir/ms" && $BIN check sig.weir 2>&1 ) || true; noraw "the sig warning" "$out"
@@ -13493,6 +13493,68 @@ echo "e2e ok: Uuid (v7 journal order holds in file/uuid/text, v5 matches RFC 956
 rc=0; uout=$($BIN check 2>&1) || rc=$?
 [ "$rc" = "2" ] || fail "weir check with no script must exit 2 (got $rc): $uout"
 echo "$uout" | grep -qF "which script?" || fail "the missing-script usage: $uout"
+# a usage error says why, then shows the command's whole help [D:usage-errors]
+echo "$uout" | grep -qF "exit 0 no error" || fail "usage-errors: check's usage error prints its whole help: $uout"
+usage_error() { # <why> <args...>: exit 2, the reason, then "usage: "
+    local why="$1"; shift
+    local rc=0 o
+    o=$($BIN "$@" 2>&1) || rc=$?
+    [ "$rc" = "2" ] || fail "usage-errors: weir $* exits 2 (got $rc): $o"
+    echo "$o" | head -1 | grep -qF -- "$why" || fail "usage-errors: weir $* says why ($why): $o"
+    echo "$o" | grep -qF "usage: weir" || fail "usage-errors: weir $* shows the help: $o"
+}
+usage_error "weir fmt: which script?" fmt
+usage_error "weir check: unknown flag '-json'. Did you mean '--json'?" check -json tools/fuzz.weir
+usage_error "weir module: unknown subcommand 'ad'. Did you mean 'add'?" module ad foo
+usage_error "weir module: which subcommand?" module
+usage_error "weir sig: unknown flag '--globl'. Did you mean '--global'?" sig add --globl jq
+usage_error "weir lock: unknown subcommand 'frob'" lock frob
+usage_error "weir lock: unknown flag '--probe'" lock verify --probe
+usage_error "weir doc: unknown flag '--bogus'" doc --bogus
+usage_error "weir lsp: unknown argument '--foo'" lsp --foo
+usage_error "weir dap: unknown argument '--foo'" dap --foo
+rc=0; uout=$($BIN check -json tools/fuzz.weir 2>/dev/null) || rc=$?
+[ -z "$uout" ] || fail "usage-errors: a flag misspelt checks nothing first: $uout"
+for pair in "-v|Did you mean '--version'?" "--vers|Did you mean '--version'?" "--chek|'check' is a command, written without a dash: weir check" "--e|Did you mean '-e'?"; do
+    rc=0; uout=$($BIN "${pair%%|*}" 2>&1) || rc=$?
+    [ "$rc" = "2" ] || fail "usage-errors: weir ${pair%%|*} exits 2 (got $rc)"
+    echo "$uout" | grep -qF -- "${pair#*|}" || fail "usage-errors: weir ${pair%%|*} hints ${pair#*|}: $uout"
+done
+rc=0; uout=$($BIN -q 2>&1) || rc=$?
+echo "$uout" | grep -qF "Did you mean" && fail "usage-errors: a lone letter that begins no option gets no guess: $uout"
+hdir=$(mkweirtmp)
+rc=0; uout=$(cd "$hdir" && $BIN help check 2>&1) || rc=$?
+[ "$rc" = "2" ] || fail "usage-errors: weir help exits 2 (got $rc): $uout"
+echo "$uout" | grep -qF "the help is a flag: weir check --help" || fail "usage-errors: weir help names the flag: $uout"
+rc=0; uout=$(cd "$hdir" && $BIN help 2>&1) || rc=$?
+echo "$uout" | grep -qF "the help is a flag: weir --help" || fail "usage-errors: weir help alone names weir --help: $uout"
+printf 'print "a script called help"\n' > "$hdir/help"
+[ "$(cd "$hdir" && $BIN help)" = "a script called help" ] || fail "usage-errors: a file called help still runs"
+jout=$($BIN doc from json --json) || fail "usage-errors: doc --json takes its flag after a name of two words"
+echo "$jout" | grep -qF '"name":"from json"' || fail "usage-errors: doc from json --json answers for the form: $jout"
+echo "e2e ok: a usage error says why and shows the command's help; weir help points at the flag"
+# `-` is standard input to check and fmt [D:stdin-script]
+sout=$(printf 'print "a"\nlet Foo = 1\n' | $BIN check - 2>&1) && fail "stdin-script: check - must report the error" || true
+echo "$sout" | grep -qF "<stdin>:2:5: error [lowercase-binding]" || fail "stdin-script: check - names <stdin> and the place: $sout"
+sout=$(printf 'print "ok"\n' | $BIN check -) || fail "stdin-script: a clean script on stdin checks: $sout"
+sout=$(printf 'let Foo = 1\n' | $BIN check --json - 2>/dev/null) || true
+echo "$sout" | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d and all(x["file"] == "<stdin>" for x in d) and d[0]["code"] == "lowercase-binding", d' || fail "stdin-script: check --json - names the file <stdin>: $sout"
+sout=$(printf 'git status\n' | $BIN check --can --json - 2>/dev/null) || fail "stdin-script: check --can --json - reports"
+echo "$sout" | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["ok"] and d["script"] == "<stdin>" and d["capabilities"][0]["kind"] == "runs", d' || fail "stdin-script: the capability report of stdin: $sout"
+usage_error "weir check: standard input is one script" check - -
+sout=$(printf 'if true then\n  print "x"\n' | $BIN fmt - 2>"$hdir/err") || fail "stdin-script: fmt - formats: $(cat "$hdir/err")"
+[ "$sout" = "$(printf 'if true then\n    print "x"')" ] || fail "stdin-script: fmt - writes the canonical text to stdout: $sout"
+[ ! -s "$hdir/err" ] || fail "stdin-script: fmt - says nothing on stderr: $(cat "$hdir/err")"
+rc=0; sout=$(printf 'if true then\n  print "x"\n' | $BIN fmt --check - 2>&1) || rc=$?
+[ "$rc" = "1" ] || fail "stdin-script: fmt --check - exits 1 on text that would change (got $rc)"
+echo "$sout" | grep -qF "<stdin> would be reformatted" || fail "stdin-script: fmt --check - says so: $sout"
+rc=0; sout=$(printf 'print "x"\n' | $BIN fmt --check - 2>&1) || rc=$?
+[ "$rc" = "0" ] && [ -z "$sout" ] || fail "stdin-script: fmt --check - is quiet on canonical text (rc $rc): $sout"
+rc=0; sout=$(printf 'let x = (\n' | $BIN fmt - 2>/dev/null) || rc=$?
+[ "$rc" = "3" ] && [ -z "$sout" ] || fail "stdin-script: fmt - of text that does not parse exits 3 with stdout empty (rc $rc): $sout"
+usage_error "weir fmt: standard input is formatted alone" fmt - tools/fuzz.weir
+rm -rf "$hdir"
+echo "e2e ok: - is standard input to check and fmt"
 echo "$uout" | grep -qF "no such script" && fail "check must not run a script named check: $uout"
 rc=0; uout=$($BIN check --strict tools/fuzz.weir 2>&1) || rc=$?
 [ "$rc" = "2" ] && echo "$uout" | grep -qF "add --can" || fail "--strict without --can teaches: $rc $uout"
@@ -13679,7 +13741,22 @@ echo "$out" | grep -qE "error" || fail "the check's own diagnostics print: $out"
 echo "$out" | grep -qF "capability" && fail "no report for a script that cannot run: $out" || true
 # and in --json it is the report's object, not a bare array
 badjson=$($BIN check --can --json "$candir/bad.weir" 2>&1) || true
-echo "$badjson" | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["ok"] is False and d["diagnostics"] and "capabilities" not in d, d' || fail "--can --json keeps one shape when the check fails: $badjson"
+echo "$badjson" | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["ok"] is False and d["diagnostics"] and d["capabilities"] == [] and d["opaqueSites"] == 0 and d["model"], d' || fail "--can --json keeps one shape when the check fails: $badjson"
+# a script that cannot be read is in the JSON too [D:check-json-unread]:
+# check's array (alone, and beside one that was read), --can's object
+cjdir=$(mkweirtmp)
+printf 'print "hi"\n' > "$cjdir/ok.weir"
+rc=0; cjout=$($BIN check --json "$cjdir/gone.weir" 2>"$cjdir/err") || rc=$?
+[ "$rc" = "2" ] || fail "check --json of a missing script exits 2, got $rc"
+grep -qF "no such script" "$cjdir/err" || fail "check --json of a missing script says so on stderr: $(cat "$cjdir/err")"
+echo "$cjout" | python3 -c 'import json,sys; d=json.load(sys.stdin); assert len(d) == 1 and d[0]["code"] == "io" and d[0]["severity"] == "error" and d[0]["line"] == 1 and "no such script" in d[0]["message"], d' || fail "check --json of a missing script is an array holding it: $cjout"
+rc=0; cjout=$($BIN check --json "$cjdir/ok.weir" "$cjdir/gone.weir" 2>/dev/null) || rc=$?
+[ "$rc" = "2" ] || fail "check --json beside a missing script exits 2, got $rc"
+echo "$cjout" | python3 -c 'import json,sys; d=json.load(sys.stdin); assert [x["code"] for x in d] == ["io"], d' || fail "check --json beside a missing script names it: $cjout"
+rc=0; cjout=$($BIN check --can --json "$cjdir/gone.weir" 2>/dev/null) || rc=$?
+[ "$rc" = "2" ] || fail "check --can --json of a missing script exits 2, got $rc"
+echo "$cjout" | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["ok"] is False and d["diagnostics"][0]["code"] == "io" and d["capabilities"] == [] and d["opaqueSites"] == 0, d' || fail "check --can --json of a missing script is the report's object: $cjout"
+echo "e2e ok: a script that cannot be read is in check's JSON"
 [ "$($BIN skill | head -2 | tail -1)" = "name: weir" ] || fail "weir skill prints the skill with its front matter"
 $BIN skill | grep -qF "https://github.com/weir-shell/weir/blob/" || fail "weir skill prints a repo path as a URL"
 $BIN module --help | grep -qF "update [--allow-private] [--check]" || fail "weir module --help prints the command's whole usage"
@@ -16731,7 +16808,7 @@ print $"{Log.level ()}"
 Log.warn "silent"
 print $"{Debug.peek 3}"
 WEOF
-lsout=$(env -u WEIR_LOG NO_COLOR=1 LEVEL=off $BIN "$lsdir/l.weir" 2>&1 | grep -v ': warning: ') || fail "Log.setLevel script failed: $lsout"
+lsout=$(env -u WEIR_LOG NO_COLOR=1 LEVEL=off $BIN "$lsdir/l.weir" 2>&1 | grep -v ': warning \[') || fail "Log.setLevel script failed: $lsout"
 [ "$lsout" = "Info
 DEBUG shown
 true
@@ -19643,6 +19720,47 @@ for o in "$chk" "$run"; do
     echo "$o" | grep -qF "'contains' is module-qualified here; use Seq.contains or Str.contains" || fail "port: check and run agree on contains: $o"
 done
 echo "e2e ok: a bare or two-home member after |> teaches its qualified spelling, check and run alike, no not-weir preamble [D:bare-partition]"
+# check and run read a head that is no program the same way [D:head-reading]:
+# the script's own binding misspelt is that name unbound, in both; any other
+# word is the missing program, with one guess; a bare member names its home
+printf 'let total = 5\nprint $"{total}"\nlet y = totl + 1\nprint $"{y}"\n' > "$pfdir/own.weir"
+chk=$(cd "$pfdir" && $BIN check own.weir 2>&1) && fail "head-reading: a misspelt binding must not check clean: $chk"
+run=$(cd "$pfdir" && $BIN own.weir 2>&1) && fail "head-reading: a misspelt binding must not run"
+for o in "$chk" "$run"; do
+    echo "$o" | grep -qF "[unbound]" || fail "head-reading: a misspelt binding is unbound, check and run alike: $o"
+    echo "$o" | grep -qF "unbound variable 'totl'. Did you mean 'total'?" || fail "head-reading: the binding is named: $o"
+    echo "$o" | grep -qF "cmd-not-found" && fail "head-reading: a misspelt binding is no missing program: $o"
+done
+# a program beside a binding it resembles is no typo of it: the line does
+# not check with the binding in the program's place
+printf 'let weirtools = ["a"]\nprint $"{weirtools}"\nweirtool -b x\nlet n = weirtool -e "x" |> Seq.length\nprint $"{n}"\n' > "$pfdir/near.weir"
+chk=$(cd "$pfdir" && $BIN check near.weir 2>&1) || fail "head-reading: a program that resembles a binding is a warning at check: $chk"
+run=$(cd "$pfdir" && $BIN near.weir 2>&1) && fail "head-reading: a missing program does not run"
+for o in "$chk" "$run"; do
+    echo "$o" | grep -qF "[cmd-not-found]" || fail "head-reading: a program that resembles a binding is the missing program, check and run alike: $o"
+    echo "$o" | grep -qF "unbound variable" && fail "head-reading: a program that resembles a binding is not that binding unbound: $o"
+done
+printf 'prnt "hello"\n' > "$pfdir/word.weir"
+chk=$(cd "$pfdir" && $BIN check word.weir 2>&1) || fail "head-reading: a missing program is a warning at check: $chk"
+run=$(cd "$pfdir" && $BIN word.weir 2>&1) && fail "head-reading: a missing program does not run"
+for o in "$chk" "$run"; do
+    echo "$o" | grep -qF "[cmd-not-found]" || fail "head-reading: a word that is no binding is the missing program, check and run alike: $o"
+    echo "$o" | grep -qF "Did you mean 'print'?" || fail "head-reading: both guess print: $o"
+    echo "$o" | grep -qE 'unbound variable|\$\(prnt' && fail "head-reading: neither says unbound or offers the wrapper: $o"
+done
+printf 'let xs = [1; 2] |> map (fun n -> n)\nprint $"{xs}"\n' > "$pfdir/bare.weir"
+chk=$(cd "$pfdir" && $BIN check bare.weir 2>&1) && fail "head-reading: a bare member must not check clean"
+run=$(cd "$pfdir" && $BIN bare.weir 2>&1) && fail "head-reading: a bare member must not run"
+for o in "$chk" "$run"; do
+    echo "$o" | grep -qF "'map' is a bare module member — spell it 'Seq.map'" || fail "head-reading: check and run name the one home: $o"
+done
+printf 'let name = "ada"\nlet s = f"{name}"\nprint s\n' > "$pfdir/fstr.weir"
+chk=$(cd "$pfdir" && $BIN check fstr.weir 2>&1) && fail "head-reading: an f-string must not check clean"
+run=$(cd "$pfdir" && $BIN fstr.weir 2>&1) && fail "head-reading: an f-string must not run"
+for o in "$chk" "$run"; do
+    echo "$o" | grep -qF 'weir has no f"…" string' || fail "head-reading: check and run teach the string that holds values: $o"
+done
+echo "e2e ok: check and run read a head that is no program the same way [D:head-reading]"
 rm -rf "$pfdir"
 
 # ---- repeat and the stop request [D:repeat] [D:stop-request] ---------------

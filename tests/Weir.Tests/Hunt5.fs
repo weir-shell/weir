@@ -712,10 +712,21 @@ let hunt5Tests =
                     "Default", "[<Default v>]"
                     "within tmp", "Each kind's head"
                     "Self", "scriptPath"
+                    "<<<", "starts a text block"
+                    "heredoc", "starts a text block"
+                    "from yaml stream", "`lines |> from yaml stream Deployment`"
+                    "try located", "a `Raised` record"
                 ] do
                 Expect.stringContains (text name) said name
 
             Expect.stringContains (miss "Seq.filter") "'Seq.where'" "a retired name teaches as the checker does"
+            Expect.stringContains (miss "into") "with '>'" "the redirect's former spelling names what replaced it"
+            Expect.stringContains (miss "+++") "weir doc operators" "a miss speaks of weir doc"
+
+            match Weir.Repl.docJson "from" with
+            | Weir.Repl.DocText t -> Expect.isFalse (t.Contains "#help") "a summary as data speaks of weir doc"
+            | Weir.Repl.DocMiss m -> failtest m
+
             Expect.stringContains (text "apply") "Plan.apply (plan: Plan)" "a bare member with one home answers as it"
 
             Expect.stringContains

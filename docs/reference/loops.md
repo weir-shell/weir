@@ -9,7 +9,7 @@ has its own builtins, [below](#walking-trees-and-graphs). The loops:
 | `pfor`, `Seq.pmap`, `Seq.piter` | once per item, in parallel | when every item is done |
 | `retry` | until success | after a number of attempts |
 | `poll` | until ready | after a time limit |
-| `repeat` | every interval | when the program is asked to stop; the iteration in hand finishes and the code after the loop runs |
+| `repeat` | every interval | when its block returns `true`, its `until` holds, or the program is asked to stop; the iteration in hand finishes and the code after the loop runs |
 
 A `for` over `Seq.initInfinite` also runs until a signal, but the
 signal ends it by teardown: the iteration is cut wherever it is. For
@@ -67,8 +67,9 @@ release.
 ## `repeat`
 
 `repeat interval=1s` runs its block, waits the interval, and runs it
-again until the program is asked to stop. It's the loop for a watcher,
-a publisher or a subscriber.
+again until the program is asked to stop or the block ends the loop
+(the other ways out are below). It's the loop for a watcher, a
+publisher or a subscriber.
 
 ```weir-demo
 let sub handle =
@@ -150,6 +151,12 @@ print $"counted to {n}"
 - A `repeat` with no `until` runs until it is stopped and is a
   statement; the state is the loop's own.
 - A `retry` or a `poll` that carries state needs an `until`.
+- `from` belongs to `repeat`, `retry` and `poll`. A `for` has no
+  `from`: it carries state with `Seq.fold`.
+
+There is no `break` and no `continue`. A loop that ends early runs
+over a bounded sequence (`xs |> Seq.takeWhile (fun x -> …)`), and one
+that skips items runs over a filtered one (`xs |> Seq.where …`).
 - The state can be any value: a tuple or a record carries several
   things at once.
 - The first value is an atom, like a key's value: parenthesize

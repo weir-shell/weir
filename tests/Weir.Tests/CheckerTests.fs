@@ -2884,7 +2884,9 @@ let recordPatternRowTests =
             Expect.stringContains missing.Message "no field 'ag'" "a record missing one is refused"
             // the becomes-a note needs the ambient physical translator
             // (script-only), so its half is an e2e pin [D:row-provenance]
-            Expect.stringContains missing.Message "Did you mean 'nm'" "with the field did-you-mean"
+            Expect.isFalse
+                (missing.Message.Contains "Did you mean")
+                "and a field it shares no letter with is not offered [D:suggestion-keeps-name]"
         }
         test "a single-owner constructor types the scrutinee [D:match-scrutinee-infer]" {
             // `Some` names exactly one union (Option), so an unresolved

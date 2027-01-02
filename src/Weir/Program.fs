@@ -180,11 +180,11 @@ let private evalOnce (raw: bool) (input: string) : int =
                     1
                 | None ->
                     for _, chk in checked' do
-                        for wl, wc, _, wm in chk.Warnings do
+                        for wl, wc, code, wm in chk.Warnings do
                             if List.length lls > 1 then
-                                Console.Error.WriteLine $"{wl}:{wc}: warning: {wm}"
+                                Console.Error.WriteLine $"{wl}:{wc}: warning [{code}]: {wm}"
                             else
-                                Console.Error.WriteLine $"warning: {wm}"
+                                Console.Error.WriteLine $"warning [{code}]: {wm}"
 
                     let lastIdx = List.length checked' - 1
 
@@ -917,7 +917,7 @@ let main argv =
         + "       weir check --can [--strict] [--json] <script>  the static capability report\n"
         + "       weir fmt [--check] <script>...          canonical formatter\n"
         + "       weir test [paths...]                    run the *.test.weir files, one process each\n"
-        + "       weir doc [<name>]                       the docs for a module, member, type or form; alone, the modules\n"
+        + "       weir doc [<name>]                       the docs for a module, member, type or form; alone, the modules and the forms\n"
         + "       weir doc --find <text>                  search names and summaries\n"
         + "       weir doc --json <name>                  one name's docs as JSON\n"
         + "       weir skill                              the agent skill file (SKILL.md) this build was made with\n"
@@ -962,7 +962,7 @@ let main argv =
             "check",
             "usage: weir check [--json] <script>...\n"
             + "       weir check --can [--strict] [--json] <script>\n"
-            + "       typechecks each script and resolves its commands; nothing runs.\n"
+            + "       typechecks each script and resolves its commands; nothing runs. A script named - is standard input.\n"
             + "       --json     the diagnostics as one JSON array (file, line, col, endLine, endCol, severity, code, message, fix, related)\n"
             + "       --can      what the script can do: the files, commands, network and environment it reaches (one script)\n"
             + "       --strict   with --can: exit 1 when a site cannot be seen into (sh -c, a computed command)\n"
@@ -971,6 +971,7 @@ let main argv =
             "fmt",
             "usage: weir fmt [--check] <script>...\n"
             + "       rewrites each script in the canonical layout (4 spaces a block); a file with a type error still formats.\n"
+            + "       weir fmt [--check] -   formats standard input to stdout, and writes no file\n"
             + "       --check    change nothing; say which files would change\n"
             + "       every message goes to stderr, a 'formatted <file>' notice included.\n"
             + "       exit 0 nothing to do or formatted, 1 --check found a file to reformat, 2 an unreadable file, 3 a file that does not parse"
@@ -994,7 +995,7 @@ let main argv =
             "schema",
             "usage: weir schema add <url> --as <name>   fetch a JSON schema into .weir/schemas/, lock it\n       weir schema list                   the schemas in the lock\n       weir schema update [--allow-private] [<name>...]     fetch them again\n       weir schema remove <name>          drop a schema and its lock entry\n       weir schema types <name> [--as <TypeName>] [--out <path>|-]   generate weir types from a locked schema"
             "lock",
-            "usage: weir lock list                    everything the lock holds\n       weir lock verify [--probe-paths]   vendored files against the lock\n       weir lock restore [--allow-private]   re-create vendored files from the lock (a non-public address only with the flag, or its host in WEIR_FETCH_PRIVATE)"
+            "usage: weir lock list                    everything the lock holds\n       weir lock verify [--probe-paths]   vendored files against the lock: a file absent or modified is a finding, exit 1 (--probe-paths also runs a tool the lock names by path, for its version)\n       weir lock restore [--allow-private]   re-create vendored files from the lock, each verified against its hash (a non-public address only with the flag, or its host in WEIR_FETCH_PRIVATE)"
         ]
 
     let commandUsage (cmd: string) =
@@ -1005,6 +1006,26 @@ let main argv =
             |> Array.filter (fun l -> l.Contains $"weir {cmd} " || l.Contains $"weir {cmd}\t")
             |> Array.mapi (fun i l -> (if i = 0 then "usage: " else "       ") + l.Substring 7)
             |> String.concat "\n")
+
+    // a usage error [D:usage-errors]: why, then the command's whole help
+    // [D:usage-contracts], exit 2
+    let usageError (cmd: string) (why: string) : int =
+        Console.Error.WriteLine $"weir {cmd}: {why}\n{commandUsage cmd}"
+        2
+
+    // why a group's arguments fit none of its forms
+    let groupWhy (verbs: string list) (flags: string list) (args: string list) : string =
+        match args with
+        | [] ->
+            let listed = String.concat ", " verbs
+            $"which subcommand? — {listed}"
+        | verb :: _ when not (List.contains verb verbs) ->
+            $"unknown subcommand '{quoteData verb}'{didYouMean verb verbs}"
+        | verb :: rest ->
+            match rest |> List.tryFind (fun a -> a.StartsWith "-" && not (List.contains a flags)) with
+            | Some f -> $"unknown flag '{quoteData f}'{didYouMean f flags}"
+            | None when rest.IsEmpty -> $"'{verb}' is missing an argument — its forms are below"
+            | None -> $"these arguments fit no form of '{verb}' — its forms are below"
 
     // a word that is no file and reads as a command misspelt
     let misspeltCommand (word: string) =
@@ -1109,14 +1130,32 @@ let main argv =
             | [ name ] when Weir.Builtins.operatorDocs.ContainsKey name -> say (Weir.Repl.docAnswer name)
             | "--find" :: (_ :: _ as query) when query |> List.forall (fun q -> not (q.StartsWith "--")) ->
                 say (Weir.Repl.docFind (String.concat " " query))
-            | [ "--json"; name ]
-            | [ name; "--json" ] when not (name.StartsWith "-") -> say (Weir.Repl.docJson name)
+            | [ "--json"; target ]
+            | [ target; "--json" ] when target.EndsWith ".weir" || target.StartsWith "weir:" ->
+                Console.Error.WriteLine
+                    $"weir doc: --json answers for the names weir has — a module file is shown as text: weir doc {quoteData target}"
+
+                2
+            // the flag before the name or after it, the name one word or several
+            | args when
+                (args |> List.filter ((=) "--json") |> List.length) = 1
+                && (match args |> List.filter ((<>) "--json") with
+                    | [] -> false
+                    | names -> names |> List.forall (fun n -> not (n.StartsWith "-")))
+                ->
+                say (Weir.Repl.docJson (args |> List.filter ((<>) "--json") |> String.concat " "))
             // a form of two words unquoted: `weir doc from json`
             | names when names |> List.forall (fun n -> not (n.StartsWith "-")) ->
                 say (Weir.Repl.docAnswer (String.concat " " names))
-            | _ ->
-                Console.Error.WriteLine(commandUsage "doc")
-                2
+            | args ->
+                let flags = [ "--find"; "--json" ]
+
+                usageError
+                    "doc"
+                    (match args |> List.tryFind (fun a -> a.StartsWith "-" && not (List.contains a flags)) with
+                     | Some f -> $"unknown flag '{quoteData f}'{didYouMean f flags}"
+                     | None when List.contains "--find" args -> "--find takes the text to search for, and no other flag"
+                     | None -> "--json takes one name")
         | [ "--repl-doc"; name ] ->
             Console.WriteLine(Weir.Repl.replDocText name)
             0
@@ -1139,10 +1178,12 @@ let main argv =
             |> List.forall (fun a -> a = "--stdio" || a = "--debug" || a.StartsWith "--clientProcessId")
             ->
             Lsp.run (List.contains "--debug" rest)
-        | "lsp" :: _ ->
-            Console.Error.WriteLine(commandUsage "lsp")
+        | "lsp" :: rest ->
+            let odd =
+                rest
+                |> List.find (fun a -> not (a = "--stdio" || a = "--debug" || a.StartsWith "--clientProcessId"))
 
-            2
+            usageError "lsp" $"unknown argument '{quoteData odd}'"
         // check's flags in any order [D:can-report]: --can
         // implies the check; --strict (with --can) exits 1 on any opaque
         // site (CI's choice, not a default); --json for either report
@@ -1150,18 +1191,17 @@ let main argv =
         // as `weir ./test`
         | "test" :: rest -> TestRunner.run rest
         | "check" :: rest ->
-            let flags, paths = rest |> List.partition (fun a -> a.StartsWith "--")
+            // a flag is never read as a script's path; `-` alone is standard
+            // input [D:stdin-script]
+            let flags, paths = rest |> List.partition (fun a -> a.StartsWith "-" && a <> "-")
             let known = set [ "--json"; "--can"; "--strict" ]
-
-            let usage (why: string) =
-                Console.Error.WriteLine
-                    $"weir check: {why}\nusage: weir check [--json] <script>...\n       weir check --can [--strict] [--json] <script>"
-
-                2
+            let usage = usageError "check"
 
             match flags |> List.tryFind (fun f -> not (known.Contains f)), paths with
-            | Some f, _ -> usage $"unknown flag {quoteData f}{didYouMean f known}"
-            | None, [] -> usage "which script? — give its path"
+            | Some f, _ -> usage $"unknown flag '{quoteData f}'{didYouMean f known}"
+            | None, [] -> usage "which script? — give its path, or - for standard input"
+            | None, _ when (paths |> List.filter ((=) "-") |> List.length) > 1 ->
+                usage "standard input is one script — name - once"
             | None, _ ->
                 let has f = List.contains f flags
 
@@ -1180,14 +1220,14 @@ let main argv =
         // never read as a script path, as check does
         | "fmt" :: rest ->
             let flags, paths = rest |> List.partition (fun a -> a.StartsWith "-" && a <> "-")
-
-            let usage (why: string) =
-                Console.Error.WriteLine $"weir fmt: {why}\nusage: weir fmt [--check] <script>..."
-                2
+            let usage = usageError "fmt"
 
             match flags |> List.tryFind (fun f -> f <> "--check"), paths with
-            | Some f, _ -> usage $"""unknown flag {quoteData f}{didYouMean f [ "--check" ]}"""
-            | None, [] -> usage "which script? — give its path"
+            | Some f, _ -> usage $"""unknown flag '{quoteData f}'{didYouMean f [ "--check" ]}"""
+            | None, [] -> usage "which script? — give its path, or - for standard input"
+            // standard input in, the formatted text out [D:stdin-script]
+            | None, [ "-" ] -> Fmt.formatStdin (List.contains "--check" flags)
+            | None, _ when List.contains "-" paths -> usage "standard input is formatted alone — name - by itself"
             | None, _ -> paths |> List.map (Fmt.formatFile (List.contains "--check" flags)) |> List.max
         // external contracts [D:contracts-spine]: `add <kind>` is
         // kind-aware (acquiring differs per kind); `restore`/`verify`
@@ -1301,10 +1341,7 @@ let main argv =
              | Error e ->
                  Console.Error.WriteLine $"weir sig add: {lockText e}"
                  1)
-        | "sig" :: _ ->
-            Console.Error.WriteLine(commandUsage "sig")
-
-            2
+        | "sig" :: rest -> usageError "sig" (groupWhy [ "add"; "list"; "update"; "remove" ] [ "--global" ] rest)
         | "module" :: "add" :: spec :: flags when
             (match flags with
              // a bare name derives --as [D:lib-short-name]; the long form
@@ -1317,10 +1354,13 @@ let main argv =
              | _ -> false)
             ->
             moduleAdd spec flags
-        | "module" :: _ ->
-            Console.Error.WriteLine(commandUsage "module")
-
-            2
+        | "module" :: rest ->
+            usageError
+                "module"
+                (groupWhy
+                    [ "add"; "list"; "available"; "update"; "remove" ]
+                    [ "--as"; "--path"; "--check"; "--allow-private" ]
+                    rest)
         | "lock" :: "restore" :: ([] | [ "--allow-private" ] as flags) ->
             (match Contracts.findWeirDir "." with
              | Error e ->
@@ -1335,11 +1375,8 @@ let main argv =
                  | Error e ->
                      Console.Error.WriteLine $"weir lock restore: {lockText e}"
                      1)
-        | "lock" :: "restore" :: _ ->
-            Console.Error.WriteLine
-                "usage: weir lock restore [--allow-private] — re-materialize everything the lock records (hash-verified)"
-
-            2
+        | "lock" :: "restore" :: rest ->
+            usageError "lock" (groupWhy [ "restore" ] [ "--allow-private" ] ("restore" :: rest))
         | "lock" :: "verify" :: ([] | [ "--probe-paths" ] as flags) ->
             (match Contracts.findWeirDir "." with
              | Error e ->
@@ -1354,11 +1391,7 @@ let main argv =
                      lines |> List.iter (fun l -> Console.WriteLine(lockText l))
 
                      if List.isEmpty findings then 0 else 1)
-        | "lock" :: "verify" :: _ ->
-            Console.Error.WriteLine
-                "usage: weir lock verify [--probe-paths] — vendored contracts against the lock (absent/modified are findings; exit 1); --probe-paths also runs a tool the lock names by path, for its version"
-
-            2
+        | "lock" :: "verify" :: rest -> usageError "lock" (groupWhy [ "verify" ] [ "--probe-paths" ] ("verify" :: rest))
         // the schema→types generator [D:schema-types]: locked schema →
         // a decl-only weir module the user owns. `gen`, not `add`: add's
         // invariant is artifact-plus-lock-entry together, and the generated
@@ -1571,14 +1604,12 @@ let main argv =
                                                                      $"read with:  from json {gen.ModuleName}.{gen.TopType} / from yaml {gen.ModuleName}.{gen.TopType}  (or the bare name, while no other import declares it)"
 
                                                                  0)
-        | "schema" :: _ ->
-            Console.Error.WriteLine(commandUsage "schema")
-
-            2
-        | "lock" :: _ ->
-            Console.Error.WriteLine(commandUsage "lock")
-
-            2
+        | "schema" :: rest ->
+            usageError
+                "schema"
+                (groupWhy [ "add"; "list"; "update"; "remove"; "types" ] [ "--as"; "--out"; "--allow-private" ] rest)
+        | "lock" :: rest ->
+            usageError "lock" (groupWhy [ "list"; "verify"; "restore" ] [ "--probe-paths"; "--allow-private" ] rest)
         // the commands this grouping replaced [D:cli-groups]: each names
         // its new spelling
         | ("add" | "gen" | "restore" | "verify" as old) :: rest ->
@@ -1597,10 +1628,15 @@ let main argv =
 
             2
         | [ "dap" ] -> Debugger.runAdapter ()
-        | "dap" :: _ ->
-            Console.Error.WriteLine
-                "usage: weir dap — the debug adapter an editor starts (the Debug Adapter Protocol on stdio)"
+        | "dap" :: odd :: _ -> usageError "dap" $"unknown argument '{quoteData odd}' — weir dap takes none"
+        // the help is a flag [D:usage-errors]; a file called `help` still runs
+        | "help" :: rest when not (IO.File.Exists "help") ->
+            let flag =
+                match rest with
+                | cmd :: _ when List.contains cmd commands -> $"weir {cmd} --help"
+                | _ -> "weir --help"
 
+            Console.Error.WriteLine $"weir: there is no 'help' command — the help is a flag: {flag}"
             2
         | word :: _ when not (word.StartsWith "-") && (misspeltCommand word).IsSome ->
             Console.Error.WriteLine
@@ -1642,25 +1678,24 @@ let main argv =
             Console.Error.WriteLine "weir --version takes no arguments"
             2
         | opt :: _ when opt.StartsWith "-" && opt <> "--help" && opt <> "-h" ->
-            let spellings = [
-                "-e"
-                "-r"
-                "--help"
-                "--version"
-                "--xtrace"
-                "check"
-                "fmt"
-                "lsp"
-                "dap"
-                "module"
-                "sig"
-                "schema"
-                "lock"
-                "test"
-            ]
+            let bare = opt.TrimStart '-'
+            let longs = [ "--help"; "--version"; "--xtrace" ]
 
-            Console.Error.WriteLine
-                $"weir: unknown option '{quoteData opt}'{didYouMean opt spellings} (weir --help for usage)"
+            // a command is written without a dash; an option started is the
+            // one it starts; a lone letter is near every other letter
+            let hint =
+                match
+                    commands
+                    |> List.tryFind (fun c -> c = bare || (bare.Length >= 4 && Types.editDistance bare c <= 1))
+                with
+                | Some c -> $". '{c}' is a command, written without a dash: weir {c}"
+                | None ->
+                    match longs |> List.filter (fun l -> bare <> "" && l.StartsWith("--" + bare)) with
+                    | [ one ] -> $". Did you mean '{one}'?"
+                    | _ when opt.Length = 2 -> ""
+                    | _ -> didYouMean opt ([ "-e"; "-r" ] @ longs)
+
+            Console.Error.WriteLine $"weir: unknown option '{quoteData opt}'{hint} (weir --help for usage)"
 
             2
         | args ->

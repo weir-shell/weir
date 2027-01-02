@@ -9208,6 +9208,15 @@ let keywordHeads: Map<string, string> =
         "false", "true"
     ]
 
+/// a word for what weir writes as a symbol answers as the symbol
+let symbolWords: Map<string, string> = Map [ "heredoc", "<<<" ]
+
+/// the name a doc lookup is answered under [D:weir-doc-file]
+let docHead (word: string) : string =
+    Map.tryFind word keywordHeads
+    |> Option.orElse (Map.tryFind word symbolWords)
+    |> Option.defaultValue word
+
 /// the keywords documented as forms: a name spelled like one (`from`,
 /// `to`, a `true` literal) is not the form, so hover does not answer
 /// with it
@@ -9286,7 +9295,7 @@ let builtinDocs: Lazy<Map<string, BuiltinDoc>> =
             // answer like any member — the docs live here, one source
             "try",
             bd
-                "Turn a failure into a value: `<expr> |> try` gives Some value, or None if evaluating the expression raised (a failed command, a parse error, a fail, a missing file). `<expr> |> try result` gives Ok value or Error message instead. Everything to the left of `|> try` is captured, and its value is fully evaluated inside, so a lazy sequence cannot fail later. `exit` still exits, and effects that happened before the failure are not undone."
+                "Turn a failure into a value: `<expr> |> try` gives Some value, or None if evaluating the expression raised (a failed command, a parse error, a fail, a missing file). `<expr> |> try result` gives Ok value or Error message instead, and `<expr> |> try located` gives Ok value or Error with a `Raised` record: the message, where it was raised (`at`: file, line, col) and the calls that led there (`callers`). Everything to the left of `|> try` is captured, and its value is fully evaluated inside, so a lazy sequence cannot fail later. `exit` still exits, and effects that happened before the failure are not undone."
                 (Some "File.read \"Cargo.toml\" |> from toml {| package: {| version: string |} |} |> try")
                 (Some "Commands have their own form: `<command> | complete` gives the exit code and output as a record.")
             "retry",
@@ -9337,7 +9346,7 @@ let builtinDocs: Lazy<Map<string, BuiltinDoc>> =
             // run as a statement
             "let",
             bd
-                "Bind a name: `let x = 1` a value, `let f a b = a + b` a function, `let (a, b) = pair` and `let { name = n } = r` by pattern. A binding does not change; a later `let` of the same name is a new binding that hides the old one. The body may be an indented block, whose last expression is the value. A lowercase type annotation is an annotation: `let n: int = …`."
+                "Bind a name: `let x = 1` a value, `let f a b = a + b` a function, `let (a, b) = pair` and `let { name = n } = r` by pattern. A binding does not change; a later `let` of the same name is a new binding that hides the old one. The body may be an indented block, whose last expression is the value. The name may carry its type: `let n: int = …`, `let p: Port = …`."
                 (Some "let double n = n * 2\ndouble 21")
                 (Some
                     "There is no `let rec` and no `let mutable`: iterate with `Seq.fold`, a `for`, or the `Tree` and `Graph` walks.")
@@ -9374,7 +9383,7 @@ let builtinDocs: Lazy<Map<string, BuiltinDoc>> =
                 (Some "For results in order use `Seq.pmap`; `Seq.piterWith n` caps how many run at once.")
             "type",
             bd
-                "Declare a type. A record: `type Port = { name: string; port: int }`. A union: `type Shape = | Circle of float | Square`. An alias: `type Ports = seq<Port>`. A single case with an indented `validate v = if … then fail \"…\"` block is a validated type, built only through its `create`; the block returns unit and refuses by raising. In a module, `pub type` exports it."
+                "Declare a type. A record: `type Port = { name: string; port: int }`. A union: `type Shape = | Circle of float | Square`. There is no alias form: a name for `seq<Port>` is not a type, so write `seq<Port>` where it is meant. A single case with an indented `validate v = if … then fail \"…\"` block is a validated type, built only through its `create`; the block returns unit and refuses by raising. In a module, `pub type` exports it."
                 None
                 (Some
                     "Field attributes such as `[<Wire \"type\">]` and `[<Default v>]` go before the field. `#help from json` shows how a type reads data.")
@@ -9438,7 +9447,7 @@ let builtinDocs: Lazy<Map<string, BuiltinDoc>> =
                 None
             "while",
             bd
-                "Reserved for a helpful error: weir has no `while`. `for` runs over a sequence, `retry` repeats by attempts, `poll` by time, and `repeat` runs until the program is stopped."
+                "Reserved for a helpful error: weir has no `while`. `for` runs over a sequence, `retry` repeats by attempts, `poll` by time, and `repeat` runs until its block returns true, its `until` holds or the program is stopped. There is no `break`: a loop that ends early runs over `Seq.takeWhile`."
                 None
                 None
             "return",
@@ -9554,7 +9563,7 @@ let builtinDocs: Lazy<Map<string, BuiltinDoc>> =
             // ---- Map: any equatable key [D:map-keys] ----
             "Map.ofPairs",
             bd
-                "Build a map from (key, value) pairs. A key is any type with equality (not float). If a key repeats, the last value wins, as when reading JSON."
+                "Build a map from (key, value) pairs. A key is any type `==` compares: a scalar (a float too), or a list, tuple, record or union of such — not a seq that may be lazy, a function or a Map. If a key repeats, the last value wins, as when reading JSON."
                 (Some "Map.ofPairs [(\"a\", 1); (\"b\", 2)]")
                 None
             |> named [ "pairs" ]
@@ -10184,13 +10193,13 @@ let builtinDocs: Lazy<Map<string, BuiltinDoc>> =
             // ---- bare / hot-path ----
             "print",
             (bd
-                "Write a value and a trailing newline to stdout. Takes a string, int, float, bool, or seq<string> (one line per element); for anything else, render through an interpolation hole ($\"{row}\") or show."
+                "Write a value and a trailing newline to stdout. Takes a string, int, float, bool, Uuid, or seq<string> (one line per element); for anything else, render through an interpolation hole ($\"{row}\") or show."
                 (Some "print \"hi\"")
                 None
              |> named [ "value" ])
             "printerr",
             (bd
-                "Write a value and a newline to stderr. Use it for diagnostics and keep stdout for data. Accepts the same types as print: string, int, float, bool, or seq<string>."
+                "Write a value and a newline to stderr. Use it for diagnostics and keep stdout for data. Accepts the same types as print: string, int, float, bool, Uuid, or seq<string>."
                 (Some "printerr \"oops\"")
                 None
              |> named [ "value" ])
@@ -11241,8 +11250,8 @@ let builtinDocs: Lazy<Map<string, BuiltinDoc>> =
             // ---- boundary forms: adapters between text and typed data ----
             "from json",
             bd
-                "Parse one JSON document, which may span several lines (so a pretty-printed HTTP body can be piped straight in), into a declared record. Fields can be int, string, bool, float, or an Option of one of those; a missing key or null becomes None, and a missing or null seq, mapping or Map field reads as empty. A value that does not fit is refused naming its line and field path."
-                None
+                "Parse one JSON document, which may span several lines (so a pretty-printed HTTP body can be piped straight in), into the type named after it: a declared record, an inline one (`{| n: int |}`), a `Map<string, T>`, or `list<T>` of those for a document that is an array. A field can be a scalar, a record, a seq or a list, a `Map<string, T>`, a tagged union, a `DNode`, or an Option of one; a missing key or null becomes None, and a missing or null seq, mapping or Map field reads as empty. A value that does not fit is refused naming its line and field path."
+                (Some "[\"[{\\\"n\\\": 1}, {\\\"n\\\": 2}]\"] |> from json list<{| n: int |}>")
                 (Some "Use it as a pipe stage: `resp.body |> from json Config`.")
             "from jsonl",
             bd
@@ -11261,10 +11270,10 @@ let builtinDocs: Lazy<Map<string, BuiltinDoc>> =
                 (Some "Use it as a pipe stage: `xs |> to jsonl`.")
             "from yaml",
             bd
-                "Parse YAML into declared records. Supports a strict subset: block mappings and sequences, scalars, # comments, and multiple documents separated by ---. Fields can be nested records, seqs, seq<string * _> for mappings, and Option (a missing key or null becomes None). Anchors, tags and flow style are rejected."
+                "Parse one YAML document into a declared record, or into `list<T>` when the document is a sequence. Supports a strict subset: block mappings and sequences, scalars and # comments. Fields can be scalars, nested records, seqs and lists, seq<string * _> for mappings, and Option (a missing key or null becomes None). Anchors, tags and flow style are rejected; an empty `[]` or `{}` is read."
                 None
                 (Some
-                    "Use it as a pipe stage: `lines |> from yaml Deployment` gives a seq<Deployment>, one per YAML document.")
+                    "Use it as a pipe stage: `lines |> from yaml Deployment` gives one Deployment. `lines |> from yaml stream Deployment` reads every document of a stream separated by `---` and gives a seq<Deployment>.")
             "to yaml",
             bd
                 "Write one value as a YAML document. A record becomes a mapping, a seq a sequence, and a seq of pairs a mapping. `to yaml stream` writes one document per element, separated by `---`. A None field is left out; strings that YAML could misread as another type (no, 007, 1e5) are quoted."
@@ -11303,7 +11312,7 @@ let builtinDocs: Lazy<Map<string, BuiltinDoc>> =
                 (Some "Use it as a pipe stage: `orders |> to csv |> File.write \"orders.csv\"`.")
             "Yaml.parse",
             (bd
-                "Parse one YAML document (the same strict subset) into DNodes without a declared type. Every key is kept, including ones `from yaml T` would drop. Scalar types follow the same rules as in a `yaml` block: unquoted true/3/1.5 become DBool/DInt/DFloat, quoted or block scalars become DStr, and empty values become DNull."
+                "Parse one YAML document (the same strict subset) into a DNode without a declared type. Every key is kept, including ones `from yaml T` would drop. Scalar types follow the same rules as in a `yaml` block: unquoted true/3/1.5 become DBool/DInt/DFloat, quoted or block scalars become DStr, and empty values become DNull."
                 (Some "[\"replicas: 3\"] |> Yaml.parse")
                 None
              |> named [ "lines" ])
@@ -11604,6 +11613,8 @@ let operatorDocs: Map<string, string> =
         "!", "`!` is not weir: negation is the word `not`."
         "|",
         "`|` is the command pipe: `git log | grep x` feeds a program, and the reifiers end a command (`cmd | text`, `cmd | complete`). To apply a weir function, pipe with `|>`."
+        "<<<",
+        "`<<<` at the end of a line starts a text block (a heredoc): the indented lines below it are the text, a `list<string>` with one element per line, and everything in them is literal. `$<<<` fills `{expr}` holes as `$\"…\"` does; `$$<<<` fills `$name` and `${expr}` and leaves braces alone."
     ]
 
 /// the types a script writes without declaring them [D:weir-doc]

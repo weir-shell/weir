@@ -3946,7 +3946,7 @@ let private bareAliasHome (te: TypeEnv) (name: string) : string option =
     | _ -> None
 
 let rec private helpDirective (color: bool) (te: TypeEnv) (arg: string) : string =
-    match (let word = arg.Trim() in Map.tryFind word Builtins.keywordHeads |> Option.defaultValue word) with
+    match Builtins.docHead (arg.Trim()) with
     | "" ->
         // the directives alone, so the list stays on one screen; the
         // modules are #help modules [D:help-modules]
@@ -4050,6 +4050,9 @@ let rec private helpDirective (color: bool) (te: TypeEnv) (arg: string) : string
                 match name.Split '.' with
                 | _ when (Check.retiredTeach name).IsSome ->
                     $"#help: '{name}' is retired: {(Check.retiredTeach name).Value}"
+                // the redirect's former spelling [D:redirect]
+                | _ when name = "into" ->
+                    "#help: 'into' is retired: a command's output goes to a file with '>' (`cmd > out.txt` replaces it, `cmd >> out.txt` adds to it), a weir value with `|> File.write \"out.txt\"`"
                 | _ when Builtins.operatorDocs.ContainsKey name -> Builtins.operatorDocs[name]
                 | _ when Builtins.primitiveDocs.ContainsKey name -> Builtins.primitiveDocs[name]
                 | _ when Builtins.attrDocs.ContainsKey name -> Builtins.attrDocs[name]
@@ -4401,10 +4404,10 @@ type DocAnswer =
     | DocText of string
     | DocMiss of string
 
-let private docMiss (prefix: string) (text: string) =
-    DocMiss("weir doc: " + text.Substring prefix.Length)
-
 let private forDoc (text: string) = text.Replace("#help ", "weir doc ")
+
+let private docMiss (prefix: string) (text: string) =
+    DocMiss("weir doc: " + forDoc (text.Substring prefix.Length))
 
 let docForms () : string list =
     Builtins.builtinDocs.Value
@@ -4434,7 +4437,16 @@ let docAnswer (name: string) : DocAnswer =
 
         match answer name with
         | DocMiss _ as miss when words.Length > 1 ->
-            match words |> Array.tryFind (fun w -> List.contains w forms) with
+            // `from yaml stream` is `from yaml`'s before it is `from`'s
+            let headed =
+                [ words.Length - 1 .. -1 .. 2 ]
+                |> List.map (fun n -> String.concat " " (Array.take n words))
+                |> List.tryFind (fun head -> List.contains head forms)
+
+            match
+                headed
+                |> Option.orElse (words |> Array.tryFind (fun w -> List.contains w forms))
+            with
             | Some form -> answer form
             | None -> miss
         | a -> a
@@ -4516,14 +4528,13 @@ let docFind (query: string) : DocAnswer =
 /// one name as data: what it is, and the fields its kind has
 let docJson (name: string) : DocAnswer =
     let te = initial.TypeEnv
-    let name = name.Trim()
-    let name = Map.tryFind name Builtins.keywordHeads |> Option.defaultValue name
+    let name = Builtins.docHead (name.Trim())
 
     let docFields (d: Builtins.BuiltinDoc option) =
         Json.jfields {
-            "summary", d |> Option.map _.Summary
+            "summary", d |> Option.map (fun d -> forDoc d.Summary)
             "example", d |> Option.bind _.Example
-            "pointer", d |> Option.bind _.Pointer
+            "pointer", d |> Option.bind (fun d -> d.Pointer |> Option.map forDoc)
         }
 
     let build (obj: System.Text.Json.Utf8JsonWriter -> unit) =

@@ -855,7 +855,7 @@ script or just some lines, use a `<<<` heredoc. Everything in the
 indented block below the marker is taken literally, `$` and `{`
 included. Blank lines inside the block and relative indentation are
 kept; blank lines at the end are dropped. The value is a
-`seq<string>` with one element per line, ready for `File.write`, a
+`list<string>` with one element per line, ready for `File.write`, a
 pipe, or the `Seq` module.
 
 `$<<<` is the same thing with interpolation, using the same rules as
@@ -869,7 +869,7 @@ interpolated strings:
 The marker is a symbol rather than a keyword, so it doesn't take any
 name away from you, and it can't be mistaken for a splice. It can go
 at the end of a `let` line, or on its own indented line below. The
-block is an ordinary `seq<string>`, so you can pipe it or bind it
+block is an ordinary `list<string>`, so you can pipe it or bind it
 like any value. A `|>` on the line right after the block applies to
 the whole block:
 
@@ -1848,9 +1848,10 @@ one place, write its type inline as an **anonymous record type**:
 
 ```weir-demo
 let ip = Http.get "https://api.ipify.org?format=json" |> Http.expect |> from json {| ip: string |} |> _.ip
+print ip
 ```
 
-If the response is a JSON array, use `seq<{| ... |}>`. The same
+If the response is a JSON array, use `list<{| ... |}>`. The same
 syntax also **builds** values: an anonymous record literal lets you
 write a one-off value without declaring a type. Unlike a `Map`, its
 fields can have different types:
@@ -3471,8 +3472,8 @@ and checked against the real F# compiler. In short, weir has:
 
 - no mutation
 - no `while` and no recursion. `retry` and `poll` are loops with a
-  limit; `repeat` runs until the program is asked to stop and then
-  finishes its iteration; a `for` over `Seq.initInfinite` also runs
+  limit; `repeat` runs until its block ends it or the program is asked
+  to stop, and then finishes its iteration; a `for` over `Seq.initInfinite` also runs
   forever, but a signal cuts it mid-iteration; `Graph.reach` and
   `Frontier.fold` walk a graph safely even with cycles, `Tree.walk`
   walks a tree for its effects, and `Tree.fold` computes a value over

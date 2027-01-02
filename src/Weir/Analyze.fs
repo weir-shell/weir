@@ -580,25 +580,14 @@ let private analyzeLinesUnder
             let warnMissingHead (prog: string) (startCol: int) =
                 let wl, wc = translate ll startCol
 
-                // a near-miss binding bridges the check/run
-                // verdict split: the runner reads this head in
-                // expression mode and errors "unbound 'xx' —
-                // did you mean 'xr'?"; check's command reading
-                // must surface the same candidate
-                // a missing program suggests programs — externals and
-                // lowercase user bindings; a constructor (DMap) is never
+                // the guess the runner's error carries [D:head-reading]:
+                // a missing program suggests programs — lowercase names in
+                // scope and externals; a constructor (DMap) is never
                 // a plausible command (PLAN-dx-review D5)
                 // the name never suggests itself: a forced head that is a
                 // binding's own name (`^tool` beside `let tool = …`) is
                 // no typo of it
-                let hint =
-                    didYouMean
-                        prog
-                        (Seq.append
-                            (Extern.names () :> seq<string>)
-                            (Map.keys tenv.Values
-                             |> Seq.filter Types.isUserName
-                             |> Seq.filter (fun n -> n <> prog && n.Length > 0 && System.Char.IsLower n[0])))
+                let hint = missingHeadHint tenv prog
 
                 // a string binding of that name is what the dynamic
                 // spelling runs [D:dynamic-head]
@@ -799,8 +788,11 @@ let private analyzeLinesUnder
                          | SModule _
                          | SImport _ -> []
 
+                     // a head this statement's error names as a binding
+                     // misspelt is no missing program [D:head-reading]
                      for prog, span in exprs |> List.collect eheads do
-                         warnMissingHead prog span.Start.Col
+                         if not (d.Code = Codes.unbound && d.Message.StartsWith $"unbound variable '{prog}'") then
+                             warnMissingHead prog span.Start.Col
 
                      let rec patVars (p: Pattern) =
                          match p.PKind with
@@ -1153,12 +1145,35 @@ let analyzeLines (path: string) (rawLines: string list) = analyzeLinesAs false p
 /// first line would be told it is not weir at all.
 /// `check --can --json` for a script that does not check: the report's
 /// object, with no capabilities to list
+/// a script that could not be read, as a diagnostic: what a tool reading
+/// stdout gets for it [D:check-json-unread]
+let unreadDiag (path: string) (message: string) : Diagnostic = {
+    File = path
+    Line = 1
+    Col = 1
+    EndLine = None
+    EndCol = None
+    Severity = "error"
+    Parse = false
+    Code = Codes.io
+    Message = message
+    Related = []
+    Fix = None
+}
+
+/// the capability report of a script nothing was analysed for: every key
+/// of the report, empty [D:check-json-unread]
 let diagnosticsObject (script: string) (diags: Diagnostic list) : string =
+    let none: (System.Text.Json.Utf8JsonWriter -> unit) list = []
+
     jsonBuild (
         Json.jobj {
             "script", script
             "ok", false
             "diagnostics", [ for d in diags -> fun w -> writeDiag w d ]
+            "model", "capability, not behaviour"
+            "opaqueSites", 0
+            "capabilities", none
         }
     )
 
@@ -1302,11 +1317,11 @@ let checkOnly (json: bool) (paths: string list) : int =
     let results =
         paths
         |> List.map (fun path ->
-            match readEntryScript path with
-            | Error msg ->
+            match readNamedScript path with
+            | path, Error msg ->
                 Console.Error.WriteLine $"weir: {msg}"
-                2, None
-            | Ok rawLines ->
+                2, (if json then Some [ unreadDiag path msg ] else None)
+            | path, Ok rawLines ->
                 // the stray directive lines report as run reports them, and the
                 // rest of the file still checks with those lines blanked (line
                 // numbers kept) — never an expected-token dump at the `#`. An
@@ -1328,8 +1343,8 @@ let checkOnly (json: bool) (paths: string list) : int =
                      0),
                 Some diags)
 
-    // one array for every script read
-    if json && results |> List.exists (snd >> Option.isSome) then
+    // one array for every script named [D:check-json-unread]
+    if json then
         printDiags true true None (results |> List.collect (snd >> Option.defaultValue []))
 
     results |> List.map fst |> List.max

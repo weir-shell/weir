@@ -205,10 +205,10 @@ let run (path: string) (scriptArgs: string list) : int =
                 + Color.red c label
                 + $":\n{src}\n{under}\n{msg}"
 
-            let warn (line: int) (col: int) (msg: string) : unit =
+            let warn (line: int) (col: int) (code: string) (msg: string) : unit =
                 Console.Error.WriteLine(
                     $"{quoteData path}:{line}:{col}: "
-                    + Color.yellow Color.onStderr.Value "warning"
+                    + Color.yellow Color.onStderr.Value $"warning [{code}]"
                     + $": {msg}"
                 )
 
@@ -336,8 +336,8 @@ let run (path: string) (scriptArgs: string list) : int =
                                 | Error d ->
                                     let c = Color.onStderr.Value
 
-                                    for wl, wc, _, wm in d.Warnings do
-                                        warn wl wc wm
+                                    for wl, wc, code, wm in d.Warnings do
+                                        warn wl wc code wm
 
                                     let sameFileMsg =
                                         let width =
@@ -404,8 +404,8 @@ let run (path: string) (scriptArgs: string list) : int =
 
                                     Error locatedMsg
                                 | Ok chk ->
-                                    for wl, wc, _, wm in chk.Warnings do
-                                        warn wl wc wm
+                                    for wl, wc, code, wm in chk.Warnings do
+                                        warn wl wc code wm
 
                                     runKinds.Add(ll, chk.Kind)
 
@@ -419,7 +419,7 @@ let run (path: string) (scriptArgs: string list) : int =
                                     for d in
                                         (sigDs |> List.filter (fun d -> d.Severity = "warning"))
                                         @ continuedCommandDiagnostics path runSigInfos [ (ll, chk) ] do
-                                        warn d.Line d.Col d.Message
+                                        warn d.Line d.Col d.Code d.Message
 
                                     // schema contracts gate the run too — check
                                     // before effects [D:yaml-schemas]
@@ -572,7 +572,7 @@ let run (path: string) (scriptArgs: string list) : int =
 
                     // advisory, before any line runs [D:effect-before-args]
                     for d in effectBeforeArgs path (List.ofSeq runKinds) do
-                        warn d.Line d.Col d.Message
+                        warn d.Line d.Col d.Code d.Message
 
                     // a runtime error's position [D:runtime-position]: the
                     // blamed node (a command at its own column, any other

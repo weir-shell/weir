@@ -184,7 +184,9 @@ try:
     r.send("Q")
     if r.wait_for(r"hang Q", start, timeout=5) is None:
         failures.append(f"a key pressed while waiting is kept: {r.out[-300:]!r}")
-    while time.time() - t0 < 5 and got and any(alive(p) for p in got):
+    # its own bound: the waits above may have used the first one up
+    t1 = time.time()
+    while time.time() - t1 < 5 and got and any(alive(p) for p in got):
         r._read(0.01)
     if not got or any(alive(p) for p in got):
         failures.append(f"a key kills the waiting tool: {got}")

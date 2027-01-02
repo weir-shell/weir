@@ -255,7 +255,14 @@ let private replaceEdit (line: int) (col: int) (len: int) (text: string) : FixEd
 // message, located inside the span's own text; a span that does not
 // carry the typo verbatim gets no fix
 let internal replaceWithFix (spanText: string) (msg: string) (line: int) (col: int) : Fix option =
-    didYouMeanTarget msg
+    // a field a function reads of its parameter is its contract with every
+    // caller: the near field of one caller's record, met in another
+    // statement [D:row-provenance], is no repair of the function
+    // [D:suggestion-keeps-name]
+    (if msg.Contains "(the value becomes a " then
+         None
+     else
+         didYouMeanTarget msg)
     |> Option.bind (fun (typo, suggestion) ->
         let m =
             Text.RegularExpressions.Regex.Match(
@@ -530,11 +537,15 @@ let jsonBuild (build: System.Text.Json.Utf8JsonWriter -> unit) : string =
     Text.Encoding.UTF8.GetString(ms.ToArray())
 
 let writeDiag (w: System.Text.Json.Utf8JsonWriter) (d: Diagnostic) =
+    // standard input has no path [D:stdin-script]
     let full (f: string) =
-        try
-            IO.Path.GetFullPath f
-        with _ ->
+        if f = ModuleLoader.stdinName then
             f
+        else
+            try
+                IO.Path.GetFullPath f
+            with _ ->
+                f
 
     (Json.jobj {
         // one file identity per document [D:ci-matrix-triage round 26]: an

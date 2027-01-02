@@ -709,6 +709,39 @@ let private caseNameSet =
                 | Record _ -> [])
             |> Set.ofSeq)
 
+/// the binding of the script's own a head that is no program misspells
+/// [D:head-reading]: lowercase, in scope and near. A head of two letters
+/// names none — every short program is one edit from another
+let nearOwnBinding (tenv: TypeEnv) (head: string) : string option =
+    if head.Length < 3 || head.Length > 64 then
+        None
+    else
+        tenv.Values
+        |> Map.keys
+        |> Seq.filter (fun n ->
+            n <> head
+            && n.Length > 0
+            && System.Char.IsLower n[0]
+            && abs (n.Length - head.Length) <= 2
+            && ownBinding tenv n)
+        |> Seq.map (fun n -> n, editDistance head n)
+        |> Seq.filter (fun (n, d) -> nearGuess head n d)
+        |> Seq.sortBy snd
+        |> Seq.tryHead
+        |> Option.map fst
+
+/// the nearest name to a head that is no program here [D:head-reading]:
+/// a lowercase name in scope before a program on PATH, the same for
+/// check and for run
+let missingHeadHint (tenv: TypeEnv) (prog: string) : string =
+    didYouMean
+        prog
+        (Seq.append
+            (Map.keys tenv.Values
+             |> Seq.filter Types.isUserName
+             |> Seq.filter (fun n -> n <> prog && n.Length > 0 && System.Char.IsLower n[0]))
+            (Extern.names () :> seq<string>))
+
 let assumeResolver (tenv: TypeEnv) : Parser.Resolver =
     // a union case of any known type (an ambiguous imported one
     // included) is an expression head, never a program — so check
@@ -1362,6 +1395,29 @@ let rec private checkStatementCore
     let r = mkR tenv
 
     let typed (tag: StmtTag) (terr: Check.TypeError) =
+        // a bare member the session aliases has one home to name, as the
+        // parser names it where check reads the word as a program
+        // [D:head-reading]
+        let terr =
+            let m =
+                System.Text.RegularExpressions.Regex.Match(terr.Message, "^'(\\w+)' is module-qualified here; use ")
+
+            match
+                (if terr.Code = Codes.moduleQualified && m.Success then
+                     Map.tryFind m.Groups[1].Value Builtins.bareAliasHomes
+                 else
+                     None)
+            with
+            | Some home ->
+                let n = m.Groups[1].Value
+
+                {
+                    terr with
+                        Message =
+                            $"'{n}' is a bare module member — spell it '{home}.{n}' (bare names live in the REPL session)"
+                }
+            | None -> terr
+
         // an Origin is already physical, recorded by the statement that
         // owned the access [D:row-provenance] — it bypasses translate
         let physLine, physCol, physEnd =
@@ -1415,38 +1471,62 @@ let rec private checkStatementCore
     // a command head not on PATH, named precisely: the parse path's dump
     // and the runner's "unbound variable" for an unknown statement head both
     // come down to a missing program [D:missing-command-diagnosis]
+    // the command heads of a statement that are no program here
+    let missingHeadsOf (stmt: Stmt) : (string * Span) list =
+        let e =
+            match stmt with
+            | SLet(_, e)
+            | SLetPat(_, e)
+            | SExpr e
+            | SCmd e -> Some e
+            | SType _
+            | SSig _
+            | SModule _
+            | SImport _ -> None
+
+        let rec heads (e: Expr) =
+            (match e.Kind with
+             | ECmd(HeadLit prog, _, _) when not (Extern.exists prog) -> [ prog, e.Span ]
+             | _ -> [])
+            @ (chainStageHeads e |> List.filter (fst >> Extern.exists >> not))
+            @ (reifiedHead e |> Option.filter (fst >> Extern.exists >> not) |> Option.toList)
+            @ (exprChildren e |> List.collect heads)
+
+        e |> Option.map heads |> Option.defaultValue []
+
+    // a head is the script's own binding misspelt [D:head-reading] when it
+    // is near one and the line checks with that name in its place: a
+    // program beside a binding it resembles (`file`, `let files`) is no typo
+    let misspelt (head: string, span: Span) : bool =
+        match nearOwnBinding tenv head with
+        | None -> false
+        | Some name ->
+            let at = span.Start.Col - 1
+
+            at >= 0
+            && at + head.Length <= ll.Text.Length
+            && ll.Text.Substring(at, head.Length) = head
+            && (let text = ll.Text.Substring(0, at) + name + ll.Text.Substring(at + head.Length)
+                let kept = Check.toPhys.Value
+
+                try
+                    checkStatementCore gateExprs sigCtx resolver loadImport tenv { ll with Text = text }
+                    |> Result.isOk
+                finally
+                    Check.toPhys.Value <- kept)
+
     let missingCommandDiagWith (exact: bool) (onlyName: (string * bool) option) : StmtDiag option =
         let missingHeads =
             match Parser.parseLineFull (assumeResolver tenv) ll.Text with
             | Error _ -> []
-            | Ok stmt ->
-                let e =
-                    match stmt with
-                    | SLet(_, e)
-                    | SLetPat(_, e)
-                    | SExpr e
-                    | SCmd e -> Some e
-                    | SType _
-                    | SSig _
-                    | SModule _
-                    | SImport _ -> None
-
-                let rec heads (e: Expr) =
-                    (match e.Kind with
-                     | ECmd(HeadLit prog, _, _) when not (Extern.exists prog) -> [ prog, e.Span ]
-                     | _ -> [])
-                    @ (chainStageHeads e |> List.filter (fst >> Extern.exists >> not))
-                    @ (reifiedHead e |> Option.filter (fst >> Extern.exists >> not) |> Option.toList)
-                    @ (exprChildren e |> List.collect heads)
-
-                e |> Option.map heads |> Option.defaultValue []
+            | Ok stmt -> missingHeadsOf stmt
 
         // the runner reads a dashed head as subtraction (`no-such-tool` as
         // `no - …`) and reports its first segment unbound — no weir name has
         // a dash, so it is the program even past a near-miss suggestion
         // [D:missing-command-diagnosis]
-        let namesHead (n: string, suggested: bool) (prog: string) =
-            (n = prog && not suggested) || (not exact && prog.StartsWith(n + "-"))
+        let namesHead (n: string, ownTypo: bool) (prog: string) =
+            (n = prog && not ownTypo) || (not exact && prog.StartsWith(n + "-"))
 
         match missingHeads with
         | (prog, span) :: rest when
@@ -1495,8 +1575,14 @@ let rec private checkStatementCore
                          Codes.cmdNotFound,
                          $"no executable at {prog}{others} — weir resolves command names before running; if the script creates it, name it at run time — `let tool = \"{prog}\"` then `^$tool`"
                      | _ ->
+                         // the guess check's warning carries [D:head-reading]
+                         let hint =
+                             match missingHeadHint tenv prog with
+                             | "" -> "."
+                             | guess -> guess
+
                          Codes.cmdNotFound,
-                         $"unknown command '{prog}' — not found on PATH{others}. weir resolves command names before running: install the tool, or, if it only exists when the script runs, name it at run time — `let tool = \"{prog}\"` then `^$tool`")
+                         $"unknown command '{prog}' — not found on PATH{others}{hint} weir resolves command names before running: install the tool, or, if it only exists when the script runs, name it at run time — `let tool = \"{prog}\"` then `^$tool`")
 
             Some {
                 PhysLine = physLine
@@ -1523,9 +1609,24 @@ let rec private checkStatementCore
     // name must be the whole head, so `let y = lenth-1` stays arithmetic
     // [D:missing-command-diagnosis]
     let orMissing (exact: bool) (tag: StmtTag) (terr: Check.TypeError) =
+        // in a script a head that misspells its own binding stays that name
+        // unbound, and any other is the program it would be [D:head-reading];
+        // at the prompt every name in scope is the session's, so a word
+        // within two edits of one stays a name — whether or not it is near
+        // enough to be offered as a guess [D:suggestion-keeps-name]
         let unboundName =
             if terr.Message.StartsWith "unbound variable '" then
-                Some(terr.Message.Substring(18).Split('\'').[0], terr.Message.Contains "Did you mean")
+                let name = terr.Message.Substring(18).Split('\'').[0]
+
+                let staysName =
+                    if gateExprs then
+                        misspelt (name, terr.Span)
+                    else
+                        name.Length >= 2
+                        && (Map.keys tenv.Values
+                            |> Seq.exists (fun n -> Types.isUserName n && editDistance name n <= 2))
+
+                Some(name, staysName)
             else
                 None
 
@@ -1538,7 +1639,18 @@ let rec private checkStatementCore
     let typedOrMissing (tag: StmtTag) (terr: Check.TypeError) = orMissing true tag terr
 
     try
-        match Parser.parseLineFull r ll.Text with
+        // a head check assumes is a program, and that misspells a binding of
+        // the script's own, is that name wherever the line reads as an
+        // expression — the runner's reading [D:head-reading]
+        let parsed =
+            match Parser.parseLineFull r ll.Text with
+            | Ok stmt as assumed when missingHeadsOf stmt |> List.exists misspelt ->
+                match Parser.parseLineFull (resolver tenv) ll.Text with
+                | Ok _ as read -> read
+                | Error _ -> assumed
+            | other -> other
+
+        match parsed with
         | Error f ->
             // FParsec's primary error is often irrelevant when the real cause
             // is an unresolvable command head (the backtrack note buries it).
@@ -1550,14 +1662,13 @@ let rec private checkStatementCore
             // the runner's verdict instead, so check and run agree
             // (`xs |> contains x` is module-qualified, not a program)
             // [D:assume-resolver]
+            // and so is a teaching the runner has for the text as an
+            // expression (`f"{name}"`) [D:head-reading]
             let runnersVerdict =
-                if
-                    f.Message.StartsWith "'|>' applies functions"
-                    && Result.isOk (Parser.parseLineFull (resolver tenv) ll.Text)
-                then
+                if Result.isOk (Parser.parseLineFull (resolver tenv) ll.Text) then
                     match checkStatementCore gateExprs sigCtx resolver loadImport tenv ll with
-                    | Error d -> Some d
-                    | Ok _ -> None
+                    | Error d when f.Message.StartsWith "'|>' applies functions" || d.Code = Codes.foreignForm -> Some d
+                    | _ -> None
                 else
                     None
 

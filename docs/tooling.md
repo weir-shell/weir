@@ -23,7 +23,7 @@ usage: weir                                    the REPL
        weir check --can [--strict] [--json] <script>  the static capability report
        weir fmt [--check] <script>...          canonical formatter
        weir test [paths...]                    run the *.test.weir files, one process each
-       weir doc [<name>]                       the docs for a module, member, type or form; alone, the modules
+       weir doc [<name>]                       the docs for a module, member, type or form; alone, the modules and the forms
        weir doc --find <text>                  search names and summaries
        weir doc --json <name>                  one name's docs as JSON
        weir skill                              the agent skill file (SKILL.md) this build was made with
@@ -88,7 +88,16 @@ causes them, so they wait for it to be fixed. A command that isn't on
 PATH is only a warning here (running the script makes it an error), so
 you can work on scripts for tools you haven't installed. Give it
 several scripts and it checks each: the exit code is 1 if any has an
-error, and `--json` prints one array for all of them.
+error, and `--json` prints one array for all of them. A script named
+`-` is read from standard input and called `<stdin>` in its
+diagnostics; its imports resolve from the current directory.
+
+A word that is no program and misspells a binding of the script
+(`totl` beside `let total`) is not taken for a missing command when
+the line checks with the binding's name in its place
+(`let y = totl + 1`): it is that name unbound, an error here as when
+the script runs. A program that only resembles a binding (`file -b x`
+beside `let files`) stays a missing command.
 
 Each diagnostic is one line, `file:line:col: error [code]: message`,
 and that line is all a pipe or a file gets. At a terminal the line is
@@ -118,8 +127,13 @@ agents:
   applies. Each edit has `line`, `col`, `endLine`, `endCol` (1-based,
   end-exclusive, all against the unedited file) and `newText`.
 - Every diagnostic has `file` (absolute), `line`, `col`, `severity`
-  (`error` or `warning`), `code` and `message`. `endLine` and `endCol`
-  are there when the span is known; a parse error has only its start.
+  (`error`, `warning`, or `note` for the import an imported error came
+  through), `code` and `message`. `endLine` and `endCol` are there when
+  the span is known; a parse error has only its start.
+- A script that cannot be read (missing, a directory, not UTF-8) is in
+  the array too, as one `io` error at line 1, so stdout is one array
+  for every script you named. The message also goes to stderr, and the
+  exit code is 2.
 - **Columns count UTF-16 code units**, 1-based, as an editor counts
   them. `Str.length` and `Str.sub` count code points, so a character
   outside the basic plane (an emoji) before the span shifts one against
@@ -224,6 +238,7 @@ that does not parse is `parse`.
 | `module-declares-only` | a module whose top level does more than declare |
 | `imported-here` | the import a module's error came through (a note) |
 | `budget` | a statement too large or too deeply nested to check |
+| `io` | a script that cannot be read: missing, a directory, unreadable, or not UTF-8 text |
 | `internal` | a fault in weir itself |
 <!-- codes:end -->
 
@@ -244,6 +259,9 @@ CI can reject scripts that can't be analysed.
 - `script`, the path as given; `ok`, false when the script does not
   check; `diagnostics`, in `check --json`'s shape (the errors when
   `ok` is false, the warnings otherwise).
+- When `ok` is false nothing was analysed: `opaqueSites` is 0 and
+  `capabilities` is empty, so read `ok` first. A script that cannot be
+  read is the same object, its diagnostic an `io` error.
 - `model` is the reminder that the report lists capability, not
   behaviour; `opaqueSites` is how many entries weir cannot see into.
 - `capabilities` is the list. Each entry has `kind`, `detail`,
@@ -271,14 +289,18 @@ is opaque, as in a script) and the `cwd` and `env` its `#session` block
 sets.
 
 The exit code is 0, 1 when the script does not check or `--strict`
-finds an opaque site, and 2 for a usage error (which prints nothing on
-stdout).
+finds an opaque site, and 2 for a script that cannot be read or a
+usage error (a usage error prints nothing on stdout).
 
 **`weir fmt script.weir`** formats the script in place, and several
 scripts when given several. It names each file it changed and says
 nothing about a file that was already formatted. `--check` writes
 nothing and exits 1 if a file isn't formatted, which is what you want
 in CI.
+
+`weir fmt -` formats standard input and writes the result to stdout,
+for an editor that formats a buffer; it touches no file, and with
+`--check` it writes nothing. `-` is formatted alone.
 
 | Exit code | Meaning |
 |---|---|
@@ -331,19 +353,31 @@ Str.trim "  x  "
 - A form or a keyword (`within`, `plan`, `match`, `from json`) gives
   how it is written. A word that lives inside a form answers as the
   form: `weir doc else` is `weir doc if`.
+- An operator (`'|>'`; `weir doc operators` lists them), a type that
+  needs no declaration (`list`, `seq`, `float`) or an attribute
+  (`Wire`) gives what it means.
 - `weir doc` alone lists the modules and the forms.
+
+**`weir doc <file.weir> [<name>]`** answers for a module of your
+project, and `weir doc weir:<name> [<name>]` for a vendored one: the
+module's doc and its members, or one member or type of it. The file is
+read and typechecked as an import is, and nothing in it runs. A module
+that does not check is a miss that shows its first error.
 
 `weir doc --find <text>` lists every name whose name or summary
 contains the text. `weir doc --json <name>` prints one JSON object with
-`name`, `kind` (`member`, `module`, `form`, `record` or `union`) and
-the fields that kind has: `signature`, `summary`, `example` and
-`pointer`; a module's `members`; a type's `fields` or `cases`. A
-module's listing shortens long summaries to the terminal's width, and
-the JSON never does.
+`name`, `kind` (`member`, `module`, `form`, `record`, `union`, `type`,
+`operator` or `attribute`) and the fields that kind has: `signature`,
+`summary`, `example` and `pointer`; a module's `members`; a record's
+`fields` or a union's `cases`. A module's listing shortens long
+summaries to the terminal's width, and the JSON never does. A module
+file has no JSON form.
 
-The exit code is 0 for an answer and 1 when nothing has that name; the
-miss goes to stderr with the closest name. It reads no files, so a
-script's own bindings and imports are not in it.
+The exit code is 0 for an answer, 1 for a miss and 2 for a usage
+error. A miss is a name nothing has, or a module file that is missing,
+is not a module or does not check; it goes to stderr, with the closest
+name when there is one. Apart from a module file you name, `weir doc`
+reads no files, so a script's own bindings and imports are not in it.
 
 ### Requiring a weir version: `#weir`
 
@@ -470,18 +504,21 @@ stops with a line naming the new one.
 
 - `weir --help` prints usage on stdout and exits 0 when asked for, and
   so does `--help` after a command (`weir fmt --help`), with that
-  command's lines. Any unrecognized invocation exits 2 with a message on stderr: the
-  usage (of the subcommand, if one was named), or for an unknown
-  option a pointer to `weir --help`.
+  command's lines. Any unrecognized invocation exits 2 with a message
+  on stderr: for a command, why (`weir module: unknown subcommand
+  'ad'. Did you mean 'add'?`) and then that command's help; for an
+  unknown option, a pointer to `weir --help`. There is no `help`
+  command: `weir help` says the help is the flag.
 - An argument that cannot be what its place takes also exits 2, with
   the reason alone: a `module add` source that is not a spec
   (`semver@0.1.0` for `semver@v0.1.0`, a shorthand without `//` or
   `@ref`), an `--as` that is not a plain name, a `schema add` source
   that is not an http(s) URL. Exit 1 is for what was tried and failed:
   a host that does not answer, a file that does not check.
-- If you mistype an option, weir suggests the closest one. A mistyped
-  command (`weir chek x.weir`) is named too, when no file has that
-  name.
+- If you mistype an option, weir suggests the one it begins
+  (`--vers`) or the closest one. A command written as an option
+  (`--check`) is named as the command, and a mistyped command
+  (`weir chek x.weir`) is named too, when no file has that name.
 - `weir dap` is the debug adapter: the Debug Adapter Protocol over
   stdio, for an editor's debugger. It starts the script as a child
   process and relays its output, so nothing but the protocol is on its

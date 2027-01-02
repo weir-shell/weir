@@ -28,6 +28,7 @@ init-alias
 init-decl
 init-marker
 internal
+io
 layout
 list-early-exit
 literal

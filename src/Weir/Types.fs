@@ -101,6 +101,7 @@ module Codes =
     let moduleDeclaresOnly = "module-declares-only"
     let importedHere = "imported-here"
     let budget = "budget"
+    let io = "io"
     let internalFault = "internal"
 
     /// every code with what it marks, in the order the reference lists them
@@ -198,6 +199,7 @@ module Codes =
         moduleDeclaresOnly, "a module whose top level does more than declare"
         importedHere, "the import a module's error came through (a note)"
         budget, "a statement too large or too deeply nested to check"
+        io, "a script that cannot be read: missing, a directory, unreadable, or not UTF-8 text"
         internalFault, "a fault in weir itself"
     ]
 
@@ -2389,6 +2391,15 @@ module HintBudget =
 // the longest name a suggestion is looked up for [D:hint-bounds]
 let private hintNameMax = 256
 
+/// is a candidate `d` edits away a guess for `name`
+/// [D:suggestion-keeps-name]: one edit, two in a name long enough to
+/// survive them, or two that only swap its letters
+let nearGuess (name: string) (candidate: string) (d: int) : bool =
+    d <= 1
+    || (d = 2
+        && (name.Length >= 5
+            || Seq.sort name |> Seq.toList = (Seq.sort candidate |> Seq.toList)))
+
 let didYouMean (name: string) (candidates: seq<string>) : string =
     // a one-letter name is two edits from every short name: `f` is not
     // `Off`, and saying so sends the reader the wrong way
@@ -2401,18 +2412,20 @@ let didYouMean (name: string) (candidates: seq<string>) : string =
         let mutable bestD = 3
         use e = candidates.GetEnumerator()
 
-        // the first of the nearest, as a stable sort by distance gives
+        // the first of the nearest that is a guess, as a stable sort by
+        // distance gives: a name two edits off that is none must not hide
+        // the swap beside it
         while (not bounded || budget.Value > 0) && e.MoveNext() do
             if bounded then
                 budget.Value <- budget.Value - 1
 
             let d = editDistance name e.Current
 
-            if d < bestD then
+            if d < bestD && nearGuess name e.Current d then
                 best <- e.Current
                 bestD <- d
 
-        if bestD <= 2 then
+        if not (isNull best) then
             $". Did you mean '{quoteData best}'?"
         else
             ""

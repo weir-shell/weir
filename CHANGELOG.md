@@ -42,6 +42,12 @@
   GET of `/` with no query, headers or body:
   `route { Server.request with path = "/health" }` calls a handler
   with no server running.
+- **`weir check -` and `weir fmt -` read the script from standard
+  input**, as an editor hands it over. `check -` names the script
+  `<stdin>` in every diagnostic, `--json` and `--can` included, and
+  resolves its imports from the current directory. `fmt -` writes the
+  formatted text to stdout and touches no file; `fmt --check -` writes
+  nothing and exits 1 when the text would change.
 
 ### Removed
 
@@ -77,6 +83,49 @@
   `to json` of an `ls` row writes `"size"` where it wrote `"bytes"`.
 
 ### Changed
+
+- **A misspelt binding is an error at `weir check`, as it is at run.**
+  Check reads a word that is no program as a missing command and only
+  warns, so `let y = totl + 1` beside `let total` passed check and
+  failed at run as an unbound variable. A word that misspells a
+  binding of the script, on a line that checks with the binding's name
+  in its place, is now that name in both:
+  `unbound variable 'totl'. Did you mean 'total'?`.
+  Any other word that is no program is the missing command in both,
+  with the same guess: a run said `unbound variable 'prnt'` and
+  advised `$(prnt …)` where check said `command not found`; both now
+  say the command is not found and offer `print`. A bare `map` names
+  `Seq.map` at run as at check, and `f"{name}"` is taught as
+  `$"{name}"` by both. The REPL is unchanged.
+
+- **`weir check --json` always prints its array.** A script that
+  could not be read printed nothing on stdout, so a reader got an
+  empty document, or an array silent about that script. It is now one
+  entry with the code `io`; the message on stderr and exit 2 are as
+  before. `--can --json` on a script that does not check now carries
+  every key of the report, with `opaqueSites` 0 and `capabilities`
+  empty, where it dropped `model`, `opaqueSites` and `capabilities`.
+
+- **A usage error says why, then shows the command's help.** `weir
+  check` and `weir fmt` printed a two-line synopsis, and `weir module
+  ad foo` printed the help with no reason. Each now prints
+  `weir <command>: <why>` and the text `--help` prints, and still
+  exits 2: an unknown subcommand or flag is named with the nearest
+  one. `weir check -json x.weir` is an unknown flag, where it checked
+  `x.weir` and then looked for a script called `-json`. `weir -v`
+  offers `--version`, `weir --chek` says `check` is a command, and
+  `weir help` says the help is a flag (`weir --help`,
+  `weir check --help`).
+
+- **A warning on a run shows its code.** `deploy.weir:2:5: warning
+  [continued-command]: …`, as `weir check` prints it; a run printed
+  `warning:` alone, and so did `weir -e`.
+
+- **A suggestion keeps most of the name.** `Did you mean` took any
+  name within two edits, so a short name was offered names it shares
+  nothing with (`$_X`: `cd`; `bat`: `Get`), and the quick fix applied
+  them. A guess is now one edit away, two in a name of five letters or
+  more, or a swap of two letters.
 
 - **`Ctrl+W` in the REPL cuts back to the last space.** It stopped at
   a `/` or a `.`, so `echo /tmp/foo/bar` lost only `bar`. It now takes
@@ -218,6 +267,26 @@
 
 ### Fixed
 
+- **`weir doc` says what weir does.** `type` no longer teaches an
+  alias form weir does not have. `from yaml` reads one document into
+  one record, and `from yaml stream` a seq of them. `from json` lists
+  the slots it takes (an inline record, `list<T>`, a `Map`) and shows
+  an example. `try` covers `try located`. `Map.ofPairs` takes a float
+  key. `print` takes a `Uuid`. `weir doc '<<<'` and `weir doc heredoc`
+  answer with the text block, `weir doc into` with the `>` that
+  replaced it, and `weir doc from yaml stream` with `from yaml`. A miss
+  and a `--json` summary point at `weir doc`, where they said `#help`.
+  `weir doc --json` takes its flag after a name of several words.
+- **The docs say what weir does.** A `Map` key may be a float or a
+  list; a text block is a `list<string>`; a JSON array is read with
+  `list<…>` in the slot; `repeat` also ends when its block returns
+  true or its `until` holds; a prompt function may match on
+  `st.exitCode`, and what does not check is `st.exitCode == 0`.
+  `weir doc <file.weir>` is documented, with its exit codes.
+- **A quick fix no longer rewrites a function for one caller.** For
+  `let f r = r.name` called with a record that has `age`, the fix
+  replaced `name` in `f`'s body and broke its other callers. The
+  message still names the near field; no fix is offered.
 - **A long statement piped to `weir` is read in time that follows
   its length.** The REPL asked whether the statement was complete
   after every line, reading all of it again each time, so a few

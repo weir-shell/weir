@@ -28,8 +28,9 @@ stops being true fails the build.
   `--json` is data. This file states the rules and
   names every member (Surface inventory); read a member's doc before
   first use. Never guess a name.
-- `weir check` and `weir fmt` take several files. `weir <command>
-  --help` prints that command's usage.
+- `weir check` and `weir fmt` take several files, and `-` for standard
+  input (`weir fmt -` writes the formatted text to stdout). `weir
+  <command> --help` prints that command's usage.
 - `weir fmt file.weir` canonicalizes indentation (4 per block depth);
   `--check` for CI (exit 1: would change; 3: does not parse). Silent
   when nothing changed. `weir lsp` is the language server (stdio), `weir
@@ -1246,8 +1247,8 @@ Deploy { replicas = 2 } |> to json |> Seq.iter print
   (`from json: line 4: inner.n: …`). `to json` omits a `None`
   field. `Duration`/`Size`/`Instant` fields need their encoding
   attribute. A self-referential record is refused.
-- `Map<K, V>` takes any key with equality (not float, seq, function
-  or Map); at the wire keys are strings only (`from json Map<string,
+- `Map<K, V>` takes any key with equality (a float and a list too; not
+  a seq, function or Map); at the wire keys are strings only (`from json Map<string,
   T>`; yaml takes no Map — use `seq<string * T>`). Surface:
   `Map.ofPairs` (last wins) / `pairs` / `keys` / `values`
   (key-sorted) / `get` (raises) / `tryGet` / `has` / `add` / `remove`
@@ -1396,7 +1397,7 @@ print $"{pods |> Seq.head |> _.node}"
 - `<<<` heredoc blocks: a line-end `<<<` opens the plain multiline
   literal — every byte of the indented block below is content (`$`,
   `{` and `//` included; indentation relative to the first line,
-  spaces only), and the value is `seq<string>`, one element per line.
+  spaces only), and the value is `list<string>`, one element per line.
   `$<<<` is the interpolated twin (`{expr}` holes, `{{`/`}}` literal
   braces, `$` still a byte). `$$<<<` is the splice twin for
   brace-heavy text: `$name`/`${expr}` substitute, `$$` is a literal
@@ -1529,7 +1530,9 @@ for { names = n } in [{ names = "a"; size = 1 }] do print n
   `weir check --json file.weir` (structured: file/line/col/code/
   severity) before running — no evaluation happens, by construction.
   check warns on commands missing from PATH (cmd-not-found, exit 0)
-  where run errors — scripts for uninstalled tools stay editable. An
+  where run errors — scripts for uninstalled tools stay editable; a
+  word that misspells one of the script's own bindings is an
+  `unbound` error in both. An
   optional tool is tested for in the statement that runs it: `if
   Path.has "apt-get" then` + an indented `apt-get …` line (or `match
   Path.which "brew" with | Some _ -> brew …`) starts on a machine

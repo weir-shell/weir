@@ -648,7 +648,7 @@ let checkInit (mkR: TypeEnv -> Parser.Resolver) (file: string) (lines: string li
                                         (valCol ll.Head "prompt")
                                         None
                                         "session-type"
-                                        $"prompt expects a string, a unit -> string, or a PromptStatus -> string function (ok, exitCode for a bare command's exit code, elapsed for how long the entry took), got {formatTy ty}{renamed}"
+                                        $"prompt expects a string, a unit -> string, or a PromptStatus -> string function (ok: bool, exitCode: Option<int> for a bare command's exit code, elapsed: Duration for how long the entry took), got {formatTy ty}{renamed}"
                                 )
                         | _ -> keyValueOnly ll.Head)
 

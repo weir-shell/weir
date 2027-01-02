@@ -4620,6 +4620,39 @@ let quickFixTests =
 
             Expect.equal (Weir.Types.didYouMeanTarget "unbound variable 'cont'") None "no tail, no target"
         }
+        test "a guess keeps most of the name, and no fix rewrites a function for one caller [D:suggestion-keeps-name]" {
+            for name, pool, said in
+                [
+                    "_X", [ "cd" ], ""
+                    "ab", [ "cd" ], ""
+                    "bat", [ "Get" ], ""
+                    "ech", [ "cd" ], ""
+                    "weir", [ "pair" ], ""
+                    "ecoh", [ "each"; "echo" ], ". Did you mean 'echo'?"
+                    "fd", [ "cd" ], ". Did you mean 'cd'?"
+                    "Sqe", [ "Seq" ], ". Did you mean 'Seq'?"
+                    "prnt", [ "print" ], ". Did you mean 'print'?"
+                    "cont", [ "count" ], ". Did you mean 'count'?"
+                    "nmae", [ "name" ], ". Did you mean 'name'?"
+                ] do
+                Expect.equal (Weir.Types.didYouMean name pool) said $"{name} among {pool}"
+
+            let unknown =
+                diagsOf "q.weir" [ "let f r = r.name"; "let x = f {| nam = 1 |}"; "print $\"{x}\"" ]
+                |> List.filter (fun d -> d.Code = "unknown-field")
+
+            match unknown with
+            | [ d ] ->
+                Expect.stringContains d.Message "Did you mean 'nam'?" "the near field is still named"
+                Expect.stringContains d.Message "the value becomes a" "with where the record came from"
+                Expect.equal d.Fix None "and nothing rewrites f's body"
+            | other -> failtest $"one unknown-field diagnostic, got {other}"
+
+            let f =
+                fixes "q.weir" [ "let r = {| age = 1 |}"; "print $\"{r.agee}\"" ] "unknown-field"
+
+            Expect.equal f.Title "Replace with 'age'" "a field misspelt where the record is known is still repaired"
+        }
         test "Qualify: the bare-name teaching, family 'qualify'" {
             let lines = [
                 "let xs = [1; 2]"
