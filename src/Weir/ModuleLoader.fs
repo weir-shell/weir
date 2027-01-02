@@ -81,6 +81,9 @@ let private vendoredDirEntry (weirDir: string) (name: string) : Result<string, s
                 $"'{quoteData dir}' is a vendored module directory the lock has no entry for, so its entry file is unknown — re-add it (weir module add <host>/<org>/<repo>//<file>@<ref> --as {Contracts.shellWord name}) or remove the directory"
 
 let private resolveImportPathRaw (importingAbsPath: string) (path: string) : string =
+    // a NUL names no file and the path calls refuse one [D:import-path-nul]:
+    // it resolves made visible, to a file that is not there
+    let path = path.Replace("\000", "\\0")
     let dir = IO.Path.GetDirectoryName importingAbsPath
 
     if path.StartsWith "weir:" then
@@ -122,18 +125,9 @@ let private resolveImportPathRaw (importingAbsPath: string) (path: string) : str
 
 // a module's identity is its real path [D:module-once]: every symlinked
 // component resolved, so two links to one file import one module
-let rec internal realPath (full: string) : string =
-    match IO.Path.GetDirectoryName full with
-    | null -> full
-    | parent ->
-        let here = IO.Path.Combine(realPath parent, IO.Path.GetFileName full)
-
-        try
-            match IO.FileInfo(here).ResolveLinkTarget true with
-            | null -> here
-            | target -> realPath target.FullName
-        with _ ->
-            here
+// One walk from the root [D:path-walk-linear]: a path of many segments
+// costs their count, and no segment is resolved twice
+let internal realPath (full: string) : string = Contracts.realPath full
 
 
 // one `weir:` name, two vendored homes: a module under .weir/modules and a
@@ -340,6 +334,8 @@ let readSourceFile (path: string) : Result<string list, SourceFault> =
         with
         | :? IO.FileNotFoundException
         | :? IO.DirectoryNotFoundException -> Error NotFound
+        // an empty path, or one with a NUL in it: no file has such a name
+        | :? ArgumentException -> Error NotFound
         | :? UnauthorizedAccessException -> Error PermissionDenied
         | :? IO.InvalidDataException -> Error NotRegular
         | SourceTooLarge -> Error(IoFault "the file is larger than 64 MiB, and no weir source is")
@@ -359,9 +355,10 @@ let readEntryScript (path: string) : Result<string list, string> =
             $"{quoteData path}:{l}:{c}: invalid UTF-8 — a source file must be UTF-8; this byte is not")
 
 // buffer-over-disk [D:modules-v1]: when the LSP sets this, an imported file's
-// content is read through it (open editor buffers first, then disk) so an
-// unsaved dependency checks against what the user sees; None -> CLI, plain
-// disk (decision 14).
+// content is asked of it first, so an unsaved dependency checks against what
+// the user sees (decision 14). It answers for text it HOLDS — an open
+// buffer, a rename's edited lines — and None sends the read to the disk,
+// which is read one way whoever asks [D:lsp-disk-read-bound].
 let importSourceOverride: (string -> string list option) option ref = ref None
 
 // the import read, once into a Result [D:lockfile-confinement]: an
@@ -369,8 +366,8 @@ let importSourceOverride: (string -> string list option) option ref = ref None
 // (mode 000), and the two-call shape (isNone then get) races a file
 // deleted between them. Absent -> None (the "no file at …" message);
 // present-but-unreadable -> Error naming the path (a located
-// diagnostic, never a crash). The buffer override (LSP) is absent-or-present
-// by its own contract, so it maps to Ok.
+// diagnostic, never a crash). A buffer the override holds is its text;
+// anything else is the disk's bounded read [D:lsp-disk-read-bound].
 type internal ImportRead =
     | ISource of string list
     | IAbsent
@@ -384,8 +381,8 @@ let internal readImportSource (absPath: string) : ImportRead =
         IUnreadable "not a regular file — a module is a text file"
     else
 
-        match importSourceOverride.Value with
-        | Some f -> f absPath |> Option.map ISource |> Option.defaultValue IAbsent
+        match importSourceOverride.Value |> Option.bind (fun held -> held absPath) with
+        | Some lines -> ISource lines
         | None ->
             // present but unreadable — permission denied, a directory, a
             // device, an IO fault; name the path and the reason, located
@@ -457,6 +454,7 @@ type ModuleLoads() =
 
     let sources = Collections.Generic.Dictionary<string, PreparedSource>()
     let parentCwd = Session.Cwd()
+    let parentEnv = Session.envOverlay ()
     let mutable active = 0
 
     let isDone key =
@@ -464,13 +462,18 @@ type ModuleLoads() =
         | true, LDone _ -> true
         | _ -> false
 
-    let pickable () =
-        plan
-        |> Seq.filter (fun (key, _, deps, _) ->
-            (match states.TryGetValue key with
-             | true, LPending -> true
-             | _ -> false)
-            && deps |> List.forall isDone)
+    // A module is looked at when it is planned and when its last
+    // dependency finishes, never by a walk of the plan
+    // [D:module-ready-queue]: its place in the plan, how many of its
+    // dependencies are not yet done, who waits on whom, and `ready` —
+    // the places of the pending modules whose dependencies are all done,
+    // in plan order
+    let placeOf = Collections.Generic.Dictionary<string, int>()
+    let waiting = Collections.Generic.Dictionary<string, int>()
+
+    let dependents = Collections.Generic.Dictionary<string, ResizeArray<string>>()
+
+    let ready = Collections.Generic.SortedSet<int>()
 
     let me () =
         Threading.Thread.CurrentThread.ManagedThreadId
@@ -480,6 +483,22 @@ type ModuleLoads() =
         match states.TryGetValue key with
         | true, LRunning(ev, _) ->
             states[key] <- LDone(result, absPath)
+
+            // whoever waited on this one alone is ready now
+            match dependents.TryGetValue key with
+            | true, waiters ->
+                dependents.Remove key |> ignore
+
+                for w in waiters do
+                    let left = waiting[w] - 1
+                    waiting[w] <- left
+
+                    if left = 0 then
+                        match states.TryGetValue w with
+                        | true, LPending -> ready.Add placeOf[w] |> ignore
+                        | _ -> ()
+            | _ -> ()
+
             ev.Set()
         | _ -> ()
 
@@ -499,7 +518,7 @@ type ModuleLoads() =
     // computes. A load that returns without passing Run (none does, by
     // discovery's filter) is finished here all the same
     member private this.Worker() =
-        Session.enterWorker parentCwd
+        Session.enterWorker parentCwd parentEnv
 
         try
             let mutable go = true
@@ -507,11 +526,13 @@ type ModuleLoads() =
             while go do
                 let next =
                     lock gate (fun () ->
-                        match pickable () |> Seq.tryHead with
-                        | Some(key, absPath, _, run) ->
+                        if ready.Count > 0 then
+                            let place = ready.Min
+                            ready.Remove place |> ignore
+                            let key, absPath, _, run = plan[place]
                             states[key] <- LRunning(new Threading.ManualResetEventSlim(false), me ())
                             Some(key, absPath, run)
-                        | None ->
+                        else
                             active <- active - 1
                             None)
 
@@ -530,10 +551,9 @@ type ModuleLoads() =
     // outnumber them. The reserved stack is the main thread's
     // [D:block-width]; a refused thread leaves the rest to the askers
     member private this.Pump() =
-        let ready = pickable () |> Seq.length
         let mutable spawning = true
 
-        while spawning && active < min importWorkerBound ready do
+        while spawning && active < min importWorkerBound ready.Count do
             let t = Threading.Thread((fun () -> this.Worker()), 256 * 1024 * 1024)
             t.IsBackground <- true
 
@@ -568,10 +588,29 @@ type ModuleLoads() =
 
     member this.Schedule(nodes: (string * string * string list * (unit -> Result<LoadedModule, ImportError>)) list) =
         lock gate (fun () ->
-            for (key, _, _, _) as node in nodes do
+            for (key, _, deps, _) as node in nodes do
                 if not (states.ContainsKey key) then
                     states[key] <- LPending
+                    placeOf[key] <- plan.Count
                     plan.Add node
+
+                    let mutable left = 0
+
+                    for d in deps do
+                        if not (isDone d) then
+                            left <- left + 1
+
+                            match dependents.TryGetValue d with
+                            | true, waiters -> waiters.Add key
+                            | _ ->
+                                let waiters = ResizeArray<string>()
+                                waiters.Add key
+                                dependents[d] <- waiters
+
+                    waiting[key] <- left
+
+                    if left = 0 then
+                        ready.Add placeOf[key] |> ignore
 
             this.Pump())
 
@@ -597,6 +636,12 @@ type ModuleLoads() =
                 | _ ->
                     let ev = new Threading.ManualResetEventSlim(false)
                     states[key] <- LRunning(ev, me ())
+
+                    // taken by its asker: no worker picks it
+                    match placeOf.TryGetValue key with
+                    | true, place -> ready.Remove place |> ignore
+                    | _ -> ()
+
                     Choice3Of3 ev)
 
         match claim with
@@ -846,7 +891,9 @@ let rec loadModuleCachedWith
     let notAModule =
         stmt $"{quoteData absPath} is not a module; add `module` at the top, or invoke it as a command"
 
-    if vendoredNameFault path then
+    if path.Contains '\000' then
+        stmt "an import path holds a NUL character — no file's name does"
+    elif vendoredNameFault path then
         stmt "a weir: import names a vendored module, never a path — weir:<name>, no separators"
     elif (vendoredFault importingAbsPath path).IsSome then
         stmt (vendoredFault importingAbsPath path).Value

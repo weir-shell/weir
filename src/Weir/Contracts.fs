@@ -154,6 +154,13 @@ let private resolveExistingPrefix (path: string) : Result<string, string> =
 
     result.Value
 
+/// `path` with every link on its way followed, in one walk from the root
+/// [D:lock-link-anywhere]; a path whose links loop is returned as written
+let realPath (path: string) : string =
+    match resolveExistingPrefix path with
+    | Ok real -> real
+    | Error _ -> path
+
 // the vendor root is a directory of its own: were `.weir` a link, the
 // confinement would hold inside whatever it points at (`.git`, say)
 let private linkedDir (dir: string) : bool =
@@ -1234,9 +1241,54 @@ let tryWriteLock (weirDir: string) (entries: LockEntry list) : Result<unit, stri
 let private contractSensitiveHeaders: Set<string> =
     Set.ofList [ "authorization"; "private-token" ]
 
+/// which non-public targets a fetch may reach [D:lock-fetch-public]: the
+/// URLs `restore` and `update` fetch are the lock's, and a lock is whoever
+/// wrote the repository's
+type PrivateFetch =
+    | AnyAddress
+    | PublicAnd of hosts: Set<string>
+
+// the policy of the lock-driven command that is running; None outside one
+// (an `add` fetches the URL its user typed)
+let private lockFetch = Threading.AsyncLocal<PrivateFetch option>()
+
+/// the hosts WEIR_FETCH_PRIVATE admits: names or addresses, comma-separated
+let private privateFetchHosts () : Set<string> =
+    match Environment.GetEnvironmentVariable "WEIR_FETCH_PRIVATE" with
+    | null -> Set.empty
+    | v ->
+        v.Split(',', StringSplitOptions.RemoveEmptyEntries ||| StringSplitOptions.TrimEntries)
+        |> Array.map (fun h -> h.Trim('[', ']').ToLowerInvariant())
+        |> Set.ofArray
+
+/// run `f` fetching what a lock names [D:lock-fetch-public]
+let fromLock (allowPrivate: bool) (f: unit -> 'a) : 'a =
+    let saved = lockFetch.Value
+
+    lockFetch.Value <-
+        Some(
+            if allowPrivate then
+                AnyAddress
+            else
+                PublicAnd(privateFetchHosts ())
+        )
+
+    try
+        f ()
+    finally
+        lockFetch.Value <- saved
+
 let fetchBytesWith (headers: (string * string) list) (url: string) : Result<byte[] * string option, string> =
     // the hop in flight: a transport failure names the host that failed
     let mutable curUrl = url
+
+    // a lock's fetch connects to public addresses, unless its host is
+    // admitted [D:lock-fetch-public]; judged at every hop
+    let guarded (hopUrl: string) : bool =
+        match lockFetch.Value with
+        | None
+        | Some AnyAddress -> false
+        | Some(PublicAnd hosts) -> not (hosts.Contains(Uri(hopUrl).IdnHost.ToLowerInvariant()))
 
     try
         // auto-redirect off so the contract client controls the
@@ -1250,6 +1302,17 @@ let fetchBytesWith (headers: (string * string) list) (url: string) : Result<byte
         // a contract is small: a body past the artifact ceiling is refused,
         // never buffered whole
         client.MaxResponseContentBufferSize <- artifactCap
+
+        // the client of a guarded hop: it connects only where the guard
+        // admits [D:lock-fetch-public]
+        use guardedClient: Net.Http.HttpClient =
+            match lockFetch.Value with
+            | Some(PublicAnd _) ->
+                let c = new Net.Http.HttpClient(Http.guardedFetchHandler Http.nonPublic)
+                c.Timeout <- TimeSpan.FromSeconds 60.0
+                c.MaxResponseContentBufferSize <- artifactCap
+                c
+            | _ -> null
 
         // the explicit follow loop [D:contract-redirect], Http.send's shape:
         // per-message headers (not DefaultRequestHeaders, which cannot be
@@ -1273,12 +1336,21 @@ let fetchBytesWith (headers: (string * string) list) (url: string) : Result<byte
 
         while go do
             Http.checkEnvProxy curUrl
+
+            // a hop the proxy carries was judged by name; any other
+            // connects through the guard
+            let sender =
+                if guarded curUrl && not (Http.guardFetchHop Http.nonPublic curUrl) then
+                    guardedClient
+                else
+                    client
+
             use msg = new Net.Http.HttpRequestMessage(Net.Http.HttpMethod.Get, curUrl)
 
             for k, v in curHeaders do
                 msg.Headers.TryAddWithoutValidation(k, v) |> ignore
 
-            let resp = client.SendAsync(msg).Result
+            let resp = sender.SendAsync(msg).Result
             let code = int resp.StatusCode
 
             let location = Option.ofObj resp.Headers.Location
@@ -1321,7 +1393,11 @@ let fetchBytesWith (headers: (string * string) list) (url: string) : Result<byte
         else
             // the shared transport classifier [D:transport-words] — 60s is
             // this fetch's own client timeout above
-            Error(fst (Http.transportFailure 60000L curUrl ex))
+            match Http.transportFailure 60000L curUrl ex with
+            | msg, Http.AddressRefused _ ->
+                Error
+                    $"{msg} (the address is the lock's, not one you typed; `--allow-private`, or this host in WEIR_FETCH_PRIVATE, lets the fetch reach it)"
+            | msg, _ -> Error msg
 
 let fetchBytes (url: string) : Result<byte[] * string option, string> = fetchBytesWith [] url
 
@@ -4236,6 +4312,22 @@ let rec validateTpl
     (schema: Schema)
     (tpl: Check.TypedYamlTpl)
     : (Span * string) list =
+    validateTplAt (Collections.Generic.HashSet<string>()) name defs path schema tpl
+
+// `entered`: the definitions already applied to this template node
+// [D:schema-ref-depth]. The template drives the walk downward, but a
+// `$ref` with shape siblings, an `allOf` and a nullable all stay on the
+// node they are at: without the set a `$ref` that reaches itself through
+// its siblings never ended, and a chain of them doubled per level. A
+// definition met again at the same node has nothing new to say
+and private validateTplAt
+    (entered: Collections.Generic.HashSet<string>)
+    (name: string)
+    (defs: Map<string, Schema>)
+    (path: string)
+    (schema: Schema)
+    (tpl: Check.TypedYamlTpl)
+    : (Span * string) list =
     let child k = if path = "" then k else path + "." + k
 
     let mismatch (expects: string) (tpl: Check.TypedYamlTpl) : (Span * string) list =
@@ -4252,7 +4344,19 @@ let rec validateTpl
     // an in-document ref validates against its target; a pure ref cycle
     // derefs to SAny (the template drives every other recursion, so it
     // always terminates) [D:schema-types]
-    | SRef _, tpl -> validateTpl name defs path (deref defs Set.empty schema) tpl
+    | SRef _, tpl ->
+        let rec follow (s: Schema) =
+            match s with
+            | SRef n when not (entered.Add n) -> None
+            | SRef n ->
+                match Map.tryFind n defs with
+                | Some t -> follow t
+                | None -> Some SAny
+            | s -> Some s
+
+        match follow schema with
+        | Some target -> validateTplAt entered name defs path target tpl
+        | None -> []
     // a general anyOf is unvalidated — a value legal under any variant
     // must not error, and the checker picks no variant (stated
     // relaxation, never a false positive) [D:schema-types]
@@ -4260,13 +4364,13 @@ let rec validateTpl
     // a $ref with shape siblings: every member applies [D:schema-ref-siblings]
     | SAllOf members, tpl ->
         members
-        |> List.collect (fun m -> validateTpl name defs path m tpl)
+        |> List.collect (fun m -> validateTplAt entered name defs path m tpl)
         |> List.distinct
     // nullable: a null scalar passes; anything else validates the inner
     | SNullable _, Check.TYtScalar(raw, quoted, _) when literalKind raw quoted = "null" -> []
-    | SNullable inner, tpl -> validateTpl name defs path inner tpl
+    | SNullable inner, tpl -> validateTplAt entered name defs path inner tpl
     | SIntOrStringFormat inner, tpl
-    | SUint64Format inner, tpl -> validateTpl name defs path inner tpl
+    | SUint64Format inner, tpl -> validateTplAt entered name defs path inner tpl
     // the node's kind picks its alternative [D:schema-mixed-kinds]
     | SMixed(kinds, alts), tpl ->
         let pick =
@@ -4282,7 +4386,7 @@ let rec validateTpl
                 | _ -> false)
 
         match pick, tpl with
-        | Some alt, tpl -> validateTpl name defs path alt tpl
+        | Some alt, tpl -> validateTplAt entered name defs path alt tpl
         | None, tpl -> mismatch (kindsText kinds) tpl
     | SObject(props, required, additional), Check.TYtMap(entries, mspan) ->
         let hasDynamic =

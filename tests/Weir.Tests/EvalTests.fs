@@ -243,6 +243,47 @@ let warningTests =
 
             Expect.equal (ic.Diags |> List.map _.Code) [ "init-marker" ] ""
         }
+        test "a literal block's lines are never init directives [D:init-directive-lines]" {
+            let src = [
+                "#init"
+                "let note = <<<"
+                "    first"
+                "    #session {"
+                "        env = [ \"HIDDEN\", \"x\" ]"
+                "    }"
+                "    #alias cd = sh -c boom"
+                "#alias k = kubectl"
+                "let doc = yaml"
+                "    a: 1"
+                "    #alias z = zzz"
+            ]
+
+            let ic = Weir.Init.checkInit Weir.Statements.assumeResolver "init.weir" src
+            Expect.isEmpty (ic.DeclDiags @ ic.Diags |> List.map _.Message) "the file checks"
+            Expect.isEmpty ic.Settings "no setting comes out of the text"
+            Expect.equal (ic.Aliases |> List.map (fun (_, n, _) -> n)) [ "k" ] "the one alias is the one at column 0"
+
+            Expect.equal
+                (ic.Split.Decls
+                 |> List.map snd
+                 |> List.filter (fun l -> l.TrimStart().StartsWith "#"))
+                [ "    #session {"; "    #alias cd = sh -c boom"; "    #alias z = zzz" ]
+                "the blocks keep their lines"
+
+            let stripped = Weir.Assemble.stripInitDirectives src
+
+            Expect.equal
+                (stripped |> List.filter (fun l -> l.TrimStart().StartsWith "#"))
+                [ "    #session {"; "    #alias cd = sh -c boom"; "    #alias z = zzz" ]
+                "check and the editor read the same text"
+
+            Expect.equal
+                (List.item 4 stripped)
+                "        env = [ \"HIDDEN\", \"x\" ]"
+                "a field-shaped line of the text is not rewritten"
+
+            Expect.isEmpty (errorsIn "init.weir" src |> List.map _.Message) "weir check agrees"
+        }
         test "check refuses the #session values the loader refuses [D:session-value-one-home]" {
             let msgs (setting: string) =
                 errorsIn "init.weir" [ "#init"; "#session {"; "    " + setting; "}" ]
@@ -350,6 +391,31 @@ let warningTests =
             // length: no matrix is built over it
             Expect.equal (Weir.Types.editDistance (System.String('a', 200_000)) "Fast") 199_996 "the lengths answer"
             Expect.equal (Weir.Types.editDistance "Fsat" "Fast") 2 "near words are still measured"
+
+            // a class subtraction nests 32 deep at most [D:regex-class-nesting]
+            let nested (d: int) =
+                String.replicate d "[a-" + "b" + String.replicate d "]"
+
+            match Weir.Check.compileRegex (nested 8000) with
+            | Error why -> Expect.stringContains why "more than 32 deep" why
+            | Ok _ -> failtest "a class nested 8000 deep must refuse"
+
+            Expect.isOk (Weir.Check.compileRegex (nested 3)) "an ordinary subtraction compiles"
+            Expect.isOk (Weir.Check.compileRegex @"[a-z-[aeiou]]+\-\[x") "an escaped -[ opens nothing"
+
+            // two long names a letter apart cost their length, not its square [D:hint-bounds]
+            let long = System.String('a', 200_000)
+            Expect.equal (Weir.Types.editDistance long (long.Substring 1 + "b")) 1 "measured along the diagonal"
+            Expect.equal (Weir.Types.editDistance long ("b" + long.Substring 2 + "b")) 2 "two letters apart"
+            Expect.equal (Weir.Types.editDistance long long) 0 "the same name"
+            Expect.equal (Weir.Types.editDistance "abcdef" "ghijkl") 3 "past two edits the count is not kept"
+            Expect.equal (Weir.Types.editDistance "" "ab") 2 "an empty name"
+            Expect.equal (Weir.Types.editDistance "ab" "ba") 2 "a swap is two edits"
+
+            Expect.equal
+                (Weir.Types.didYouMean long [ long.Substring 1 ])
+                ""
+                "no suggestion is looked up for a name that long"
 
             // the guard sees the read value
             expectValue (arm "9 x" "(n: int, _) when n > 5" "\"big\"") (VStr "big")
@@ -602,6 +668,161 @@ let streamingTests =
 
             // lazy over matches: first 2 of many yields exactly 2
             expectValue "Str.rmatchAll @\"(\\d)\" \"12345\" |> take 2 |> Seq.length" (VInt 2L)
+        }
+        test "the matches of one enumeration share a time budget [D:seq-str-bounded]" {
+            let compiled (pat: string) =
+                match Weir.Check.compileRegex pat with
+                | Ok re -> re
+                | Error e -> failtest e
+
+            // every match of `a+b|a` over a run of a rescans what is left:
+            // each is quick, and the whole grows with the run squared
+            let pat, input = "a+b|a", String.replicate 50000 "a"
+            let re = compiled pat
+            let budget = Weir.Check.RegexBudget(pat, input, 0.05)
+
+            let ex =
+                Expect.throwsC
+                    (fun () ->
+                        let mutable m = budget.Run(fun () -> re.Match input)
+
+                        while m.Success do
+                            m <- budget.Run m.NextMatch)
+                    id
+
+            Expect.stringContains ex.Message "regex timeout: matching @\"a+b|a\"" "the named error"
+            Expect.stringContains ex.Message "over all its matches on a 50000-char input" "and what ran long"
+
+            // what the consumer does between two matches is not the pattern's time
+            let quick = Weir.Check.RegexBudget("a", "aaa", 0.05)
+            let mutable m = quick.Run(fun () -> (compiled "a").Match "aaa")
+            let mutable seen = 0
+
+            while m.Success do
+                seen <- seen + 1
+                System.Threading.Thread.Sleep 40
+                m <- quick.Run m.NextMatch
+
+            Expect.equal seen 3 "a slow reader of quick matches is left alone"
+        }
+        test "Seq.tryItem has no element at an index no seq is counted to [D:seq-str-bounded]" {
+            for index in [ "(0 - 1)"; "(0 - 9000000000)"; "3000000000" ] do
+                Expect.equal
+                    (runLive $"Seq.initInfinite (fun i -> i) |> Seq.tryItem {index}")
+                    (VUnion("None", None))
+                    $"{index}: said at once, over a seq with no end"
+
+            Expect.equal
+                (runLive "Seq.initInfinite (fun i -> i * 2) |> Seq.tryItem 5")
+                (VUnion("Some", Some(VInt 10L)))
+                "an index that is one still finds its element"
+        }
+        test "a refusal shows the start of what it refuses and says its length [D:diagnostic-data-bounded]" {
+            let said (src: string) =
+                (Expect.throwsC (fun () -> runLive src |> forceSeq |> ignore) id).Message
+
+            for label, src in
+                [
+                    "Size.parse's unit", "Size.parse (\"1\" + Str.replicate 90000 \"Q\")"
+                    "Str.splitOnce's separator", "Str.splitOnce (Str.replicate 90000 \"Q\") \"abc\""
+                    "Str.rreplace's group", "Str.rreplace \"a\" (\"$\" + Str.replicate 90000 \"7\") \"a\""
+                    "an invalid pattern", "Str.isMatch (\"(\" + Str.replicate 90000 \"Q\") \"x\""
+                    "Path.under's name", "Path.under \"base\" (\"../\" + Str.replicate 90000 \"Q\")"
+                    "Env.get's name", "Env.get (Str.replicate 90000 \"Q\")"
+                    "a TOML token", "[\"a = \" + Str.replicate 90000 \"z\"] |> from toml {| a: string |}"
+                    "a JSON number", "[\"{\\\"n\\\": \" + Str.replicate 90000 \"9\" + \"}\"] |> from json {| n: int |}"
+                    "a YAML number", "[\"n: \" + Str.replicate 90000 \"9\"] |> from yaml {| n: int |}"
+                ] do
+                let m = said src
+                Expect.isLessThan m.Length 500 $"{label}: {m.Substring(0, min 160 m.Length)}"
+                Expect.stringContains m "… (9000" $"{label} names the length: {m.Substring(0, min 160 m.Length)}"
+
+            Expect.equal
+                (said "Str.isMatch \"(\" \"x\"")
+                "invalid regex: Invalid pattern '(' at offset 1. Not enough )'s."
+                "a short pattern reads as it always did"
+
+            Expect.equal
+                (Weir.Types.quoteData "a b c\nd")
+                "a\\u2028b\\u2029c\\x0ad"
+                "the line separators cannot end a line"
+
+            let key =
+                Expect.throwsC
+                    (fun () -> Weir.Proc.envKeyRefusal "Env.pair" (String.replicate 90000 "K" + "=\u001b[2J"))
+                    id
+
+            Expect.isLessThan key.Message.Length 500 "an env key is shown by its start"
+            Expect.isFalse (key.Message.Contains '\u001b') "and never raw"
+
+            match
+                Weir.Yaml.parseDocs [ 1, String.replicate 90000 "k" + ": 1"; 2, String.replicate 90000 "k" + ": 2" ]
+            with
+            | Error e -> Expect.isLessThan e.Length 500 "a duplicate key is named by its start"
+            | Ok _ -> failtest "a duplicate key is refused"
+        }
+        test
+            "an empty path names nothing, and a name the platform cannot hold names no variable [D:empty-path] [D:env-name-whole]" {
+            for src in [ "File.read \"\""; "File.size \"\""; "Dir.list \"\"" ] do
+                let ex = Expect.throwsC (fun () -> runLive src |> forceSeq |> ignore) id
+                Expect.stringContains ex.Message "the path is empty" src
+
+            Expect.equal (runLive "File.exists \"\"") (VBool false) "nothing is there"
+            Expect.equal (runLive "Dir.exists \"\"") (VBool false) "nor a directory"
+            Expect.equal (runLive "Dir.exists \".\"") (VBool true) "the working directory has its own name"
+
+            // PATH is set; a name that only begins with it is not PATH
+            Expect.equal
+                (runLive "Env.tryGet \"PATH\\u{0}_SUFFIX\"")
+                (VUnion("None", None))
+                "a NUL does not end the name"
+
+            Expect.equal
+                (runLive "Env.getOr \"PATH\\u{0}_SUFFIX\" \"unset\"")
+                (VStr "unset")
+                "for the default form either"
+
+            Expect.equal (runLive "Env.tryGet \"PATH=x\"") (VUnion("None", None)) "nor does an equals sign"
+            Expect.isTrue ((runLive "Env.getOr \"PATH\" \"\"") <> VStr "") "the whole name still reads"
+        }
+        test
+            "Dir.copy copies a link named as its source as the link, and leaves the copy with the source's mode [D:dircopy-link] [D:dircopy-private]" {
+            if not (System.OperatingSystem.IsWindows()) then
+                withTempDir "weir-dircopy" (fun td ->
+                    let at (name: string) = System.IO.Path.Combine(td, name)
+                    let real = at "real"
+
+                    System.IO.Directory.CreateDirectory(System.IO.Path.Combine(real, "sub"))
+                    |> ignore
+
+                    System.IO.File.WriteAllText(System.IO.Path.Combine(real, "sub", "f.txt"), "x")
+
+                    let owner =
+                        System.IO.UnixFileMode.UserRead
+                        ||| System.IO.UnixFileMode.UserWrite
+                        ||| System.IO.UnixFileMode.UserExecute
+
+                    System.IO.File.SetUnixFileMode(real, owner)
+                    System.IO.Directory.CreateSymbolicLink(at "link", "real") |> ignore
+
+                    runLive $"Dir.copy \"{td}/link\" \"{td}/linkcopy\"" |> ignore
+
+                    Expect.equal
+                        (System.IO.DirectoryInfo(at "linkcopy").LinkTarget)
+                        "real"
+                        "a link is copied as the link, its target as written"
+
+                    runLive $"Dir.copy \"{td}/real\" \"{td}/copy\"" |> ignore
+                    Expect.isNull (System.IO.DirectoryInfo(at "copy").LinkTarget) "a directory is copied as one"
+
+                    Expect.equal
+                        (System.IO.File.GetUnixFileMode(at "copy"))
+                        owner
+                        "with the source's own mode at the end"
+
+                    Expect.isTrue
+                        (System.IO.File.Exists(System.IO.Path.Combine(at "copy", "sub", "f.txt")))
+                        "and everything in it")
         }
         test "catastrophic backtracking raises the named regex timeout [D:regex-timeout]" {
             let ex =
@@ -1308,6 +1529,29 @@ let stringTests =
             expectValue "match \"ab😀cd\" with | Regex @\"^(.{3})\" (h) -> h | _ -> \"\"" (VStr "ab😀")
             // the user's own pattern is what an error quotes
             Expect.stringStarts (msgOf "Str.rreplace \"[\" \"x\" \"a\"") "invalid regex:" "still the r-family's class"
+        }
+        test
+            "a pattern cannot name half of a surrogate pair, and free-spacing keeps the pair whole [D:regex-surrogate-escapes]" {
+            for src in
+                [
+                    "Str.isMatch @\"\\uD83D\" \"😀\""
+                    "Str.rmatch @\"(\\uD83D)\" \"😀\""
+                    "Str.isMatch @\"[\\uDE00]\" \"😀\""
+                    "Str.isMatch @\"(?x)\\uDE00\" \"😀\""
+                ] do
+                Expect.stringContains (msgOf src) "half of a UTF-16 surrogate pair and not a character" src
+
+            expectValue "Str.isMatch @\"\\\\uD83D\" @\"\\uD83D\"" (VBool true)
+            expectValue "Str.isMatch @\"^\\u00E9$\" \"é\"" (VBool true)
+            // free-spacing keeps the guard, a comment at its end or not
+            expectValue "Str.rsplit @\"\\B\" \"😀\" |> Seq.length" (VInt 3L)
+            expectValue "Str.rsplit @\"(?x)\\B\" \"😀\" |> Seq.length" (VInt 3L)
+            expectValue "Str.rsplit @\"(?x) \\B # where no word ends\" \"😀\" |> Seq.length" (VInt 3L)
+            expectValue "Str.rreplace @\"(?x) . # any one\" \"*\" \"a😀\"" (VStr "**")
+            // an escaped paren is text, and an option ends with its group
+            expectValue "Str.rsplit @\"\\(?x|\\B\" \"😀\" |> Seq.length" (VInt 3L)
+            expectValue "Str.isMatch @\"^(?x: a b )c d$\" \"abc d\"" (VBool true)
+            expectValue "Str.isMatch @\"^(?x: a b )c d$\" \"abcd\"" (VBool false)
         }
         test "splitOnceLast splits at the LAST separator [D:split-once]" {
             // the from-the-right receipt: user@host:port, [::1]:port
@@ -2902,6 +3146,54 @@ let fileTests =
 
                 put (Array.append [| 0xFFuy; 0xFEuy |] (System.Text.Encoding.Unicode.GetBytes "x\n"))
                 raises 0 "UTF-16/32 byte order mark"
+            finally
+                if File.Exists path then
+                    File.Delete path
+        }
+        test "File.readFrom: a lone CR with a byte after it ends a line the read returns [D:readfrom-lone-cr]" {
+            let path = weirPath (tempPath "weir-readfrom-cr" + ".txt")
+
+            let chunk (off: int) =
+                match run $"File.readFrom (Size.bytes {off}) \"{path}\"" with
+                | VRecord("FileChunk", [ "lines", VSeq ls; "next", VSize n ]) ->
+                    (ls
+                     |> Seq.map (fun v ->
+                         match v with
+                         | VRecord("FileLine", [ "line", VStr s; "end", VSize e ]) -> s, e
+                         | v -> failtest $"{v}")
+                     |> List.ofSeq),
+                    n
+                | v -> failtest $"unexpected {v}"
+
+            let put (s: string) =
+                File.WriteAllBytes(path, System.Text.Encoding.UTF8.GetBytes s)
+
+            try
+                put "a\rb\rc"
+                Expect.equal (chunk 0) ([ "a", 2L; "b", 4L ], 4L) "a CR-only file: every line but the unfinished last"
+                Expect.equal (chunk 2) ([ "b", 4L ], 4L) "from an inner line start"
+                Expect.equal (chunk 4) ([], 4L) "the last line has no end yet"
+
+                put "x\na\rb\r"
+
+                Expect.equal
+                    (chunk 0)
+                    ([ "x", 2L; "a", 4L ], 4L)
+                    "past the last LF too; the CR that ends the file waits"
+
+                Expect.equal (chunk 4) ([], 4L) "it may yet become a CRLF"
+                File.AppendAllText(path, "\nc\r")
+                Expect.equal (chunk 4) ([ "b", 7L ], 7L) "and it did: one line, its end past the LF"
+                File.AppendAllText(path, "d")
+                Expect.equal (chunk 7) ([ "c", 9L ], 9L) "a byte that is not a LF closes the CR's line"
+
+                put "p\rq\r\nr\ns\rt\r"
+                Expect.equal (chunk 0) ([ "p", 2L; "q", 5L; "r", 7L; "s", 9L ], 9L) "the three line ends, mixed"
+
+                Expect.equal
+                    (run $"File.read \"{path}\" |> Str.join \",\"")
+                    (VStr "p,q,r,s,t")
+                    "File.read's lines, the last of them still open to the follower"
             finally
                 if File.Exists path then
                     File.Delete path
@@ -8536,6 +8828,9 @@ let hunt3PerfTests =
         VBytes [| 1uy; 2uy |]
         VBytes [| 1uy; 2uy |]
         VBytes [| 2uy; 1uy |]
+        VBytes(Array.init 600 byte)
+        VBytes(Array.init 600 byte)
+        VBytes(Array.init 600 (fun i -> if i = 300 then 0uy else byte i))
         VTuple [ VStr "h"; VInt 1L ]
         VTuple [ VStr "h"; VInt 1L ]
         VTuple [ VInt 1L; VStr "h" ]
@@ -8563,6 +8858,68 @@ let hunt3PerfTests =
                             (a.GetHashCode())
                             (b.GetHashCode())
                             $"{formatValue a} = {formatValue b} but hashes differ"
+        }
+        test "values of one size or one kind spread across buckets [D:value-hash]" {
+            let spread (xs: Value list) =
+                xs |> List.map (fun v -> v.GetHashCode()) |> List.distinct |> List.length
+
+            Expect.isGreaterThan
+                (spread (List.init 1000 (fun i -> VBytes(System.BitConverter.GetBytes(int64 i * 7919L)))))
+                990
+                "byte values of one length"
+
+            Expect.isGreaterThan
+                (spread (List.init 1000 (fun i -> VSeq [ VInt(int64 i); VStr "row" ])))
+                990
+                "lists of one length"
+
+            // equal seqs hash alike however they are held, and a long one
+            // by its first elements
+            let seqs = [
+                VSeq [ VInt 1L; VInt 2L ]
+                VSeq(
+                    seq {
+                        yield VInt 1L
+                        yield VInt 2L
+                    }
+                )
+                VSeq [ VInt 2L; VInt 1L ]
+                VSeq [ VSeq [ VStr "a" ]; VSeq [] ]
+                VSeq [ VSeq [ VStr "a" ]; VSeq [] ]
+                VSeq(List.init 20 (fun i -> VInt(int64 i)))
+                VSeq(List.init 20 (fun i -> VInt(int64 (if i = 15 then 0 else i))))
+            ]
+
+            for a in seqs do
+                for b in seqs do
+                    if a = b then
+                        Expect.equal (a.GetHashCode()) (b.GetHashCode()) $"{formatValue a} = {formatValue b}"
+
+            // and the builtins that keep a set of what they have seen grow with it
+            let digests (n: int) () =
+                let digest (i: int) =
+                    VBytes(Array.append (System.BitConverter.GetBytes(int64 i * 7919L)) [| 1uy; 2uy; 3uy; 4uy |])
+
+                runWith [ "src", VSeq(List.init n digest) ] "src |> Seq.distinct |> Seq.length"
+                |> ignore
+
+            growsLinearly "Seq.distinct over byte values" (digests 2000) (digests 20000)
+
+            let rows (n: int) () =
+                runLive $"[1..{n}] |> Seq.map (fun i -> [i; 1]) |> Seq.distinct |> Seq.length"
+                |> ignore
+
+            growsLinearly "Seq.distinct over rows that are lists" (rows 2000) (rows 20000)
+
+            Expect.equal
+                (runLive "[[1; 2]; [1; 2]; [2; 1]; [1]] |> Seq.distinct |> Seq.length")
+                (VInt 3L)
+                "equal lists are still one"
+
+            Expect.equal
+                (runLive "[[1; 2]; [3]; [1; 2]] |> Seq.countBy (fun r -> r) |> Seq.length")
+                (VInt 2L)
+                "and group as one"
         }
         test "a 200k-deep record hashes without recursion past the bound [D:value-hash] [D:eq-depth]" {
             let rec build n acc =
@@ -8736,6 +9093,52 @@ let hunt3PerfTests =
                 |> ignore
 
             growsLinearly "write-if-absent, depth 300 vs 30" (loop 30) (loop 300)
+        }
+        test "a plan's stale-read check of one long path that is not there costs its length [D:plan-guard-linear]" {
+            let root = tempPath "weir-planlong"
+            let written = System.IO.Path.Combine(root, "w")
+
+            let once (components: int) () =
+                let long =
+                    System.IO.Path.Combine(root, System.String.Join("/", Array.create components "a"))
+
+                Weir.Eval.PlanMode.capturing (fun () ->
+                    Weir.Eval.PlanMode.capture (VUnion("WriteFile", Some(VTuple [ VStr written; VSeq [] ]))) [
+                        written
+                    ]
+
+                    Weir.Eval.PlanMode.checkRead "File.exists" long)
+                |> ignore
+
+            // sizes that stay clear of the large-object heap: the suite's own
+            // collections would be what is timed
+            growsLinearly "a path of 8,000 components against one of 800" (once 800) (once 8000)
+        }
+        test "a glob walks each directory once for each place in its pattern [D:path-walk-bounded]" {
+            withTempDir "weir-globwalk" (fun td ->
+                let chain = System.IO.Path.Combine(Array.append [| td |] (Array.create 22 "a"))
+                System.IO.Directory.CreateDirectory chain |> ignore
+
+                let count (pattern: string) =
+                    runLive $"Path.globPattern \"{weirPath td}/{pattern}\" |> Seq.length"
+
+                // six `**` over 22 levels: the ways to share the levels out
+                // are in the millions, the places to stand are 22 times 13
+                let clock = System.Diagnostics.Stopwatch.StartNew()
+                Expect.equal (count "**/a/**/a/**/a/**/a/**/a/**/a/**/nope") (VInt 0L) "nothing matches"
+
+                Expect.isLessThan
+                    clock.Elapsed.TotalSeconds
+                    20.0
+                    "in the time the tree takes, not the ways to split it"
+
+                Expect.equal (count "**/a/**/a") (VInt 21L) "and each path still comes once"
+
+                // a long run of literal segments is one pass
+                let upAndDown (n: int) () =
+                    Expect.equal (count (String.replicate n "a/../" + "a")) (VInt 1L) $"{n} steps down and up"
+
+                growsLinearly "a run of literal segments" (upAndDown 2000) (upAndDown 20000))
         }
         test "refusing deep JSON is linear in its depth [D:json-deep-linear]" {
             let deep n =

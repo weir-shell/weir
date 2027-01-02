@@ -1167,11 +1167,12 @@ let private rmatchAllImpl: Value =
 
                 VSeq(
                     seq {
-                        let mutable m = Check.regexGuarded pat s (fun () -> re.Match s)
+                        let budget = Check.RegexBudget(pat, s)
+                        let mutable m = budget.Run(fun () -> re.Match s)
 
                         while m.Success do
                             yield VSeq [ for i in 1 .. m.Groups.Count - 1 -> VStr m.Groups[i].Value ]
-                            m <- Check.regexGuarded pat s m.NextMatch
+                            m <- budget.Run m.NextMatch
                     }
                 )
             | _ -> unreachable "the checker rejects 'rmatchAll' on these arguments"))
@@ -1190,13 +1191,14 @@ let private rsplitImpl: Value =
 
                 VSeq(
                     seq {
+                        let budget = Check.RegexBudget(pat, s)
                         let mutable pos = 0
-                        let mutable m = Check.regexGuarded pat s (fun () -> re.Match s)
+                        let mutable m = budget.Run(fun () -> re.Match s)
 
                         while m.Success do
                             yield VStr(s.Substring(pos, m.Index - pos))
                             pos <- m.Index + m.Length
-                            m <- Check.regexGuarded pat s m.NextMatch
+                            m <- budget.Run m.NextMatch
 
                         yield VStr(s.Substring pos)
                     }
@@ -1260,7 +1262,7 @@ let private parseReplacement (groups: int) (rep: string) : ReplPart list =
 
             match System.Int32.TryParse digits with
             | true, g -> group g $"${digits}"
-            | _ -> group System.Int32.MaxValue $"${digits}"
+            | _ -> group System.Int32.MaxValue $"${excerpt digits}"
 
             i <- j
         elif rep[i + 1] = '{' then
@@ -1275,7 +1277,7 @@ let private parseReplacement (groups: int) (rep: string) : ReplPart list =
                     | _ -> group System.Int32.MaxValue $"${{{name}}}"
                 else
                     failwith
-                        $"rreplace: '${{{quoteData name}}}' names a group, and weir reads groups by position only — refer to it by position, ${{1}} for the first"
+                        $"rreplace: '${{{excerpt name}}}' names a group, and weir reads groups by position only — refer to it by position, ${{1}} for the first"
 
                 i <- close + 1
         else
@@ -1295,8 +1297,9 @@ let private rreplaceImpl: Value =
                     let re = compiledOrRaise pat
                     let parts = parseReplacement (re.GetGroupNumbers().Length - 1) rep
                     let sb = System.Text.StringBuilder()
+                    let budget = Check.RegexBudget(pat, s)
                     let mutable pos = 0
-                    let mutable m = Check.regexGuarded pat s (fun () -> re.Match s)
+                    let mutable m = budget.Run(fun () -> re.Match s)
 
                     VStr(
                         guardStrBuild "Str.rreplace" (fun () ->
@@ -1309,7 +1312,7 @@ let private rreplaceImpl: Value =
                                     | RGroup g -> sb.Append m.Groups[g].Value |> ignore
 
                                 pos <- m.Index + m.Length
-                                m <- Check.regexGuarded pat s m.NextMatch
+                                m <- budget.Run m.NextMatch
 
                             sb.Append(s, pos, s.Length - pos) |> ignore
                             sb.ToString())
@@ -1544,10 +1547,18 @@ let private globWalk (rootFs: string) (pattern: string) : seq<string> =
             with _ ->
                 false
 
+        // with more than one `**` a directory is reached at the same place
+        // in the pattern once for every way the blocks before it can share
+        // the levels above: each such place is walked once — what a second
+        // walk yields is what `once` drops [D:path-walk-bounded]
+        let several = (segs |> List.filter ((=) "**") |> List.length) > 1
+        let walked = System.Collections.Generic.HashSet<struct (string * string * int)>()
+
         let rec walk (dirFs: string) (prefix: string) (segs: string list) : seq<string> =
             seq {
                 match segs with
                 | [] -> ()
+                | _ when several && not (walked.Add(struct (dirFs, prefix, segs.Length))) -> ()
                 | [ "**" ] ->
                     // trailing globstar: everything below, recursively
                     for name in entriesOf dirFs do
@@ -1568,24 +1579,47 @@ let private globWalk (rootFs: string) (pattern: string) : seq<string> =
 
                             if realDir sub then
                                 yield! walk sub (prefix + name + "/") ("**" :: rest)
-                | seg :: rest when not (hasWild seg) ->
+                | seg :: _ when not (hasWild seg) ->
                     // literal segments echo without enumeration; `..`
                     // steps up physically, as File.*/Dir.* resolve it
                     // [D:fs-dotdot-physical] — an enumeration would
-                    // collapse it lexically
-                    let sub =
-                        if seg = ".." then
-                            Session.resolveFs (System.IO.Path.Combine(dirFs, seg))
-                        else
-                            System.IO.Path.Combine(dirFs, seg)
+                    // collapse it lexically. A run of them is one pass with
+                    // the shown path built once: a walk and a copy of the
+                    // whole prefix per segment cost the run squared
+                    // [D:path-walk-bounded]
+                    let shown = System.Text.StringBuilder(prefix)
+                    let mutable dir = dirFs
+                    let mutable left = segs
+                    let mutable going = true
 
-                    match rest with
-                    | [] ->
-                        if System.IO.File.Exists sub || System.IO.Directory.Exists sub then
-                            yield prefix + seg
-                    | _ ->
-                        if System.IO.Directory.Exists sub then
-                            yield! walk sub (prefix + seg + "/") rest
+                    while going
+                          && (match left with
+                              | s :: _ -> not (hasWild s)
+                              | [] -> false) do
+                        let s = List.head left
+
+                        let sub =
+                            if s = ".." then
+                                Session.resolveFs (System.IO.Path.Combine(dir, s))
+                            else
+                                System.IO.Path.Combine(dir, s)
+
+                        match List.tail left with
+                        | [] ->
+                            if System.IO.File.Exists sub || System.IO.Directory.Exists sub then
+                                yield shown.ToString() + s
+
+                            going <- false
+                        | tail ->
+                            if System.IO.Directory.Exists sub then
+                                dir <- sub
+                                shown.Append(s).Append('/') |> ignore
+                                left <- tail
+                            else
+                                going <- false
+
+                    if going then
+                        yield! walk dir (shown.ToString()) left
                 | seg :: rest ->
                     let matches = globSegMatcher seg
                     let dotOk = seg.StartsWith "."
@@ -1845,7 +1879,7 @@ let private splitOnceWith
             | _ -> unreachable $"the checker rejects '{name}' on these arguments"))
 
 let private noSep (name: string) (sep: string) : Value =
-    failwith $"{name}: no \"{quoteData sep}\" in the input"
+    failwith $"{name}: no \"{excerpt sep}\" in the input"
 
 let private splitOnceImpl: Value =
     splitOnceWith "splitOnce" (fun (s: string) (sep: string) -> s.IndexOf sep) (noSep "splitOnce") id
@@ -2550,6 +2584,7 @@ let private runParallelWith (degree: int) (f: Value) (items: seq<Value>) : Value
     // fork the ambient session: workers inherit the parent cwd; cd inside
     // a worker is worker-local and dies at the join
     let parentCwd = Session.Cwd()
+    let parentEnv = Session.envOverlay ()
     // arms block (child waits, sleeps, network) — LongRunning gives
     // each active worker a dedicated thread, sidestepping the pool's
     // slow injection heuristic; the ceiling is resource protection,
@@ -2606,7 +2641,7 @@ let private runParallelWith (degree: int) (f: Value) (items: seq<Value>) : Value
                 let mutable i = take ()
 
                 while i < arr.Length do
-                    Session.enterWorker parentCwd
+                    Session.enterWorker parentCwd parentEnv
                     Session.setArmPosition (i + 1) arr.Length
                     RunPos.Current <- callNode
 
@@ -2691,6 +2726,7 @@ let private runRaceWith (degree: int) (f: Value) (items: seq<Value>) : Value =
         failwith "pfirst: empty sequence — a race needs at least one arm; guard with Seq.isEmpty"
 
     let parentCwd = Session.Cwd()
+    let parentEnv = Session.envOverlay ()
     let mutable won = 0
     let mutable failedCount = 0
     let errors = System.Collections.Concurrent.ConcurrentDictionary<int, exn>()
@@ -2728,7 +2764,7 @@ let private runRaceWith (degree: int) (f: Value) (items: seq<Value>) : Value =
                   && not (Session.isCut raceNode)
                   && not (Session.stopTakingArms ())
                   && not (Session.interruptRequested ()) do
-                Session.enterWorker parentCwd
+                Session.enterWorker parentCwd parentEnv
                 Session.setArmPosition (i + 1) arr.Length
                 // null once the race was won meanwhile: the arm never starts
                 let armNode = Session.tryOpenArm raceNode
@@ -2988,12 +3024,12 @@ let private tryItemImpl: Value =
                     VUnion("Some", Some l[toIntArg "tryItem" Position i])
                 else
                     VUnion("None", None)
-            | VInt i, VSeq items ->
-                items
-                |> Seq.indexed
-                |> Seq.tryFind (fun (j, _) -> int64 j = i)
-                |> Option.map snd
-                |> vOpt
+            // no element stands at an index below zero or past what a seq is
+            // counted in: said at once, where a count that could never reach
+            // the index walked the seq to its end — which a seq need not have
+            // [D:seq-str-bounded]
+            | VInt i, VSeq _ when i < 0L || i > int64 System.Int32.MaxValue -> VUnion("None", None)
+            | VInt i, VSeq items -> items |> Seq.tryItem (toIntArg "tryItem" Position i) |> vOpt
             | _ -> unreachable "the checker rejects 'tryItem' on these arguments"))
 
 let private skipImpl: Value =
@@ -4144,7 +4180,7 @@ type private WindowStream(inner: Stream, start: int64, len: int64) =
 
 // File.readFrom's body [D:file-readfrom]: the complete lines from byte
 // `off` up to the size at open (a snapshot), and the offset just past the
-// last one's '\n'. File.read's decoding and line split over that window;
+// last one's line end. File.read's decoding and line split over that window;
 // a UTF-8 BOM is skipped only at offset 0.
 let private readLinesFrom (op: string) (r: string) (off: int64) : string[] * int64[] * int64 =
     withReadStream r (fun s0 ->
@@ -4205,8 +4241,11 @@ let private readLinesFrom (op: string) (r: string) (off: int64) : string[] * int
             failwith
                 $"{op}: the offset {off} is not at a line start in {quoteData r} — the byte before it is not a newline (pass 0 or a 'next' File.readFrom returned)"
 
-        // the last '\n' in [off, size): the snapshot's complete lines end there
-        let lastLf =
+        // the last line end in [off, size) that the snapshot holds whole:
+        // a '\n', or a '\r' with a byte after it — not its '\n', or the
+        // scan had stopped there. A '\r' that ends the snapshot may yet
+        // become a '\r\n', so it waits [D:readfrom-lone-cr]
+        let lastEnd =
             let buf = Array.zeroCreate<byte> 65536
 
             let rec scan (hi: int64) =
@@ -4218,16 +4257,25 @@ let private readLinesFrom (op: string) (r: string) (off: int64) : string[] * int
                     s.Position <- lo
                     s.ReadExactly(buf, 0, n)
 
-                    match System.Array.LastIndexOf(buf, 10uy, n - 1, n) with
-                    | -1 -> scan lo
-                    | i -> lo + int64 i
+                    let mutable i = n - 1
+                    let mutable found = -1L
+
+                    while found < 0L && i >= 0 do
+                        let at = lo + int64 i
+
+                        if buf[i] = 10uy || (buf[i] = 13uy && at < size - 1L) then
+                            found <- at
+
+                        i <- i - 1
+
+                    if found >= 0L then found else scan lo
 
             scan size
 
-        if lastLf < 0L then
+        if lastEnd < 0L then
             [||], [||], off
         else
-            let next = lastLf + 1L
+            let next = lastEnd + 1L
 
             // each line's end, as the reader below splits them: at '\n',
             // '\r\n' or a lone '\r' [D:readfrom-line-ends]
@@ -4589,7 +4637,7 @@ let private pathUnderImpl: Value =
 
                 let escape () : Value =
                     failwith
-                        $"Path.under: '{quoteData name}' escapes '{quoteData root}' — under confines a path to its base; Path.combine is the unconfined join"
+                        $"Path.under: '{excerpt name}' escapes '{excerpt root}' — under confines a path to its base; Path.combine is the unconfined join"
 
                 if absoluteShaped name then
                     escape ()
@@ -4598,7 +4646,17 @@ let private pathUnderImpl: Value =
                     // neither sufficient (separators and encodings get past a
                     // textual scan) nor necessary (`a/b/../c` is legitimately
                     // inside). GetFullPath is lexical — it never touches disk.
-                    let joined = Path.GetFullPath(Path.Combine(root, name))
+                    // A path the platform cannot hold is refused here: its own
+                    // message quotes the path whole [D:diagnostic-data-bounded]
+                    let joined =
+                        try
+                            Path.GetFullPath(Path.Combine(root, name))
+                        with
+                        | :? System.IO.PathTooLongException
+                        | :? System.ArgumentException
+                        | :? System.NotSupportedException ->
+                            failwith $"Path.under: '{excerpt name}' is not a path this platform takes"
+
                     let sep = string Path.DirectorySeparatorChar
                     let prefix = if root.EndsWith sep then root else root + sep
 
@@ -4632,9 +4690,31 @@ let pathNormalizeOn (windows: bool) (p: string) : string =
         && Array.contains p[2] seps
 
     let rooted = drive || (p.Length > 0 && Array.contains p[0] seps)
+
+    let segments =
+        (if drive then p.Substring 3 else p).Split(seps, System.StringSplitOptions.RemoveEmptyEntries)
+
+    // two leading separators name a root of their own on Windows
+    // [D:path-unc-root]: a share (\\server\share), the device namespace
+    // (\\.\) or the extended-length prefix (\\?\, with the drive or the
+    // UNC\server\share after it). Its segments stand as written, and
+    // '..' stops at it as at "/" and a drive root
+    let rootSegments =
+        if not (windows && p.Length >= 2 && Array.contains p[0] seps && Array.contains p[1] seps) then
+            0
+        else
+            let isDrive (s: string) =
+                s.Length = 2 && System.Char.IsAsciiLetter s[0] && s[1] = ':'
+
+            match List.ofArray segments with
+            | ("?" | ".") :: d :: _ when isDrive d -> 2
+            | "?" :: unc :: _ when unc.Equals("UNC", System.StringComparison.OrdinalIgnoreCase) -> min segments.Length 4
+            | ("?" | ".") :: _ -> 1
+            | _ -> min segments.Length 2
+
     let out = ResizeArray<string>()
 
-    for s in (if drive then p.Substring 3 else p).Split(seps, System.StringSplitOptions.RemoveEmptyEntries) do
+    for s in Array.skip rootSegments segments do
         match s with
         | "." -> ()
         | ".." ->
@@ -4649,10 +4729,16 @@ let pathNormalizeOn (windows: bool) (p: string) : string =
     // normalize to it (the originals do .Replace('\\', "/"))
     let body = String.concat "/" (List.ofSeq out)
 
-    if drive then p.Substring(0, 2) + "/" + body
-    elif rooted then "/" + body
-    elif body = "" then "."
-    else body
+    if rootSegments > 0 then
+        "//" + String.concat "/" (Array.take rootSegments segments) + "/" + body
+    elif drive then
+        p.Substring(0, 2) + "/" + body
+    elif rooted then
+        "/" + body
+    elif body = "" then
+        "."
+    else
+        body
 
 let private pathNormalize (p: string) : string =
     pathNormalizeOn (System.OperatingSystem.IsWindows()) p
@@ -5070,7 +5156,7 @@ let private parseDotenvLine (path: string) (lineNo: int) (raw: string) : (string
                 && key |> Seq.forall (fun c -> System.Char.IsLetterOrDigit c || c = '_')
 
             if not keyOk then
-                bad $"invalid key '{key}'"
+                bad $"invalid key '{excerpt key}'"
 
             let rest = line.Substring(eq + 1).TrimStart()
 
@@ -5221,7 +5307,7 @@ let private envMembers: (string * Ty * Value) list = [
         | VStr name ->
             match Session.getEnv name with
             | Some value -> VStr value
-            | None -> failwith $"Env.get: {quoteData name} is not set"
+            | None -> failwith $"Env.get: {excerpt name} is not set"
         | v -> unreachable $"the checker rejects 'Env.get' on {formatValue v}")
     "getOr",
     TFun(TStr, TFun(TStr, TStr)),
@@ -5248,6 +5334,10 @@ let private isDangling (r: string) : bool =
     let fi = FileInfo r
 
     not (isNull fi.LinkTarget)
+    // the kernel is asked first [D:link-target-asked]: `/dev/stdin` on a
+    // pipe is a link whose target TEXT (`pipe:[…]`) is no path, while
+    // what it leads to is there and readable
+    && Session.followsTo r <> Some true
     && (try
             match fi.ResolveLinkTarget true with
             | null -> true
@@ -5622,7 +5712,21 @@ let private copyTree (op: string) (keepTimes: bool) (src: string) (dst: string) 
     let unix = not (System.OperatingSystem.IsWindows())
 
     let rec go (s: string) (d: string) =
-        System.IO.Directory.CreateDirectory d |> ignore
+        // the copy's directory is its owner's alone until it has the
+        // source's own mode, set below once it is full [D:dircopy-private]:
+        // under the umask's default a private tree's files could be read
+        // while they were being copied, and for good if the copy was cut
+        if unix then
+            System.IO.Directory.CreateDirectory(
+                d,
+                System.IO.UnixFileMode.UserRead
+                ||| System.IO.UnixFileMode.UserWrite
+                ||| System.IO.UnixFileMode.UserExecute
+            )
+            |> ignore
+        else
+            System.IO.Directory.CreateDirectory d |> ignore
+
         let srcInfo = DirectoryInfo s
 
         for e in srcInfo.EnumerateFileSystemInfos() do
@@ -5652,7 +5756,12 @@ let private copyTree (op: string) (keepTimes: bool) (src: string) (dst: string) 
         if keepTimes then
             System.IO.Directory.SetLastWriteTimeUtc(d, srcInfo.LastWriteTimeUtc)
 
-    go src dst
+    // a source that is itself a link is copied as the link it is, like
+    // every link below it [D:dircopy-link] — `cp -R`'s reading of a link
+    // named as the source, and what Dir.move does with one
+    match (DirectoryInfo src).LinkTarget with
+    | null -> go src dst
+    | link -> System.IO.Directory.CreateSymbolicLink(dst, link) |> ignore
 
 let private doDirCopy (op: string) (src: string) (dst: string) : unit =
     preDirCopy realProbe op src dst
@@ -5852,6 +5961,8 @@ let private fileMembers: (string * Ty * Value) list = [
     TFun(TStr, TBool),
     VBuiltin(fun v ->
         match v with
+        // nothing is at an empty path [D:empty-path]
+        | VStr "" -> VBool false
         | VStr path ->
             let r = Session.resolveFs path
             PlanMode.checkRead "File.exists" r
@@ -6227,12 +6338,18 @@ let private fsMoreFileMembers: (string * Ty * Value) list = [
             PlanMode.checkRead "File.size" r
             readGuard "File.size" r
 
-            // the size of what a read sees — a link's target, not the link
-            let fi = System.IO.FileInfo r
+            // the size of what a read sees — a link's target, not the link.
+            // A file that goes between the guard and the read is the guard's
+            // own refusal, not the platform's exception [D:stat-race]
+            try
+                let fi = System.IO.FileInfo r
 
-            match fi.LinkTarget with
-            | null -> VSize fi.Length
-            | _ -> VSize (fi.ResolveLinkTarget(true) :?> System.IO.FileInfo).Length
+                match fi.LinkTarget with
+                | null -> VSize fi.Length
+                | _ -> VSize (fi.ResolveLinkTarget(true) :?> System.IO.FileInfo).Length
+            with
+            | :? System.IO.FileNotFoundException
+            | :? System.IO.DirectoryNotFoundException -> failwith $"File.size: no such file: {quoteData r}"
         | v -> unreachable $"the checker rejects 'File.size' on {formatValue v}")
     "stat",
     // the bridge from paths to rows [D:file-stat]: ls's own
@@ -6251,15 +6368,21 @@ let private fsMoreFileMembers: (string * Ty * Value) list = [
             // the DirectoryInfo shape, as the enumeration does
             let fi = FileInfo r
 
-            if fi.Exists then
-                lsRow fi
-            else
-                let di = DirectoryInfo r
-
-                if di.Exists then
-                    lsRow di
+            // a path that goes while its row is being read is a path that
+            // is not there [D:stat-race]
+            try
+                if fi.Exists then
+                    lsRow fi
                 else
-                    failwith $"File.stat: no such path: {quoteData r}"
+                    let di = DirectoryInfo r
+
+                    if di.Exists then
+                        lsRow di
+                    else
+                        failwith $"File.stat: no such path: {quoteData r}"
+            with
+            | :? System.IO.FileNotFoundException
+            | :? System.IO.DirectoryNotFoundException -> failwith $"File.stat: no such path: {quoteData r}"
         | v -> unreachable $"the checker rejects 'File.stat' on {formatValue v}")
 ]
 
@@ -6269,6 +6392,8 @@ let private dirMembers: (string * Ty * Value) list = [
     TFun(TStr, TBool),
     VBuiltin(fun v ->
         match v with
+        // nothing is at an empty path [D:empty-path]
+        | VStr "" -> VBool false
         | VStr p ->
             let r = Session.resolveFs p
             PlanMode.checkRead "Dir.exists" r
@@ -7848,6 +7973,13 @@ let private procMembers: (string * Ty * Value) list = [
     "stop",
     TFun(procTy, TUnit),
     VBuiltin(fun v ->
+        // the run-time half of plan's refusal [D:plan-proc-runtime-guard]:
+        // a stop reached through a helper's parameter is no call the
+        // checker can name, and it stopped a real process in a dry run
+        if Session.planGuardActive () then
+            failwith
+                "'Proc.stop' is refused inside 'plan' — it stops a real process, and a dry run changes nothing; stop the process outside the plan"
+
         Proc.stopTree (asProc "Proc.stop" v).Proc
         VUnit)
     "tail", TFun(procTy, listTy TStr), VBuiltin(fun v -> VSeq(procTail (asProc "Proc.tail" v) |> List.map VStr))
@@ -8341,8 +8473,8 @@ let private mapMembers: (string * Ty * Value) list = [
                 // a string key keeps its quotes; any other renders as
                 // show does (a Secret masks) [D:map-keys]
                 match k with
-                | VStr key -> failwith $"Map.get: no key \"{quoteData key}\""
-                | k -> failwith $"Map.get: no key {quoteData (formatValue k)}"))
+                | VStr key -> failwith $"Map.get: no key \"{excerpt key}\""
+                | k -> failwith $"Map.get: no key {excerpt (formatValue k)}"))
     "tryGet",
     TFun(tK, TFun(mapTy tA, TNamed("Option", [ tA ]))),
     VBuiltin(fun k -> VBuiltin(fun mv -> vOpt (Map.tryFind k (asMap "Map.tryGet" mv))))
@@ -8582,6 +8714,48 @@ let rec private stripDrops (v: Value) : Value option =
         |> fun xs -> Some(VUnion("DSeq", Some(VSeq(List.toSeq xs))))
     | v -> Some v
 
+// a node's shape as text: the same text for any two nodes `yamlEq` calls
+// equal, and for some it does not — it finds the candidates `yamlEq` then
+// judges, so a lookup replaces a scan without deciding anything itself
+// [D:data-walk-bounded]
+let rec private yamlShape (sb: System.Text.StringBuilder) (v: Value) : unit =
+    match v with
+    | VUnion("DMap", Some(VSeq pairs)) ->
+        sb.Append "M{" |> ignore
+
+        for k, pv in ymapPairs pairs |> List.sortBy fst do
+            sb.Append(k.Length).Append(':').Append(k) |> ignore
+            yamlShape sb pv
+
+        sb.Append '}' |> ignore
+    | VUnion("DSeq", Some(VSeq items)) ->
+        sb.Append "S[" |> ignore
+
+        for i in items do
+            yamlShape sb i
+
+        sb.Append ']' |> ignore
+    | VUnion(name, payload) ->
+        sb.Append('U').Append(name).Append(':') |> ignore
+
+        (match payload with
+         | Some(VStr t) -> sb.Append('s').Append(t.Length).Append(':').Append(t)
+         | Some(VInt n) -> sb.Append('i').Append(n).Append(';')
+         | Some(VBool b) -> sb.Append(if b then "t;" else "f;")
+         // the two zeros are one value to `=`
+         | Some(VFloat f) when f = 0.0 -> sb.Append "d0;"
+         | Some(VFloat f) ->
+             sb.Append('d').Append(f.ToString("R", System.Globalization.CultureInfo.InvariantCulture)).Append(';')
+         | Some _ -> sb.Append "?;"
+         | None -> sb.Append "-;")
+        |> ignore
+    | _ -> sb.Append "?;" |> ignore
+
+let private yamlShapeOf (v: Value) : string =
+    let sb = System.Text.StringBuilder()
+    yamlShape sb v
+    sb.ToString()
+
 /// the merge key's value under a mapping item, when present
 let private keyValOf (by: string) (v: Value) : Value option =
     match v with
@@ -8592,6 +8766,36 @@ let private keyValOf (by: string) (v: Value) : Value option =
             | VTuple [ VStr k; pv ] when k = by -> Some pv
             | _ -> None)
     | _ -> None
+
+// the depth the YAML reader stops at [D:data-walk-bounded]
+let private yamlMergeDepth = 500
+
+/// does the node nest deeper than `limit`? Found without recursion — the
+/// question is asked of values no reader bounded
+let private yamlDeeperThan (limit: int) (root: Value) : bool =
+    let pending = System.Collections.Generic.Stack<struct (Value * int)>()
+    pending.Push(struct (root, 1))
+    let mutable deeper = false
+
+    while not deeper && pending.Count > 0 do
+        let struct (v, depth) = pending.Pop()
+
+        if depth > limit then
+            deeper <- true
+        else
+            match v with
+            | VUnion("DMap", Some(VSeq pairs)) ->
+                for p in pairs do
+                    match p with
+                    | VTuple [ _; pv ] -> pending.Push(struct (pv, depth + 1))
+                    | _ -> ()
+            | VUnion("DSeq", Some(VSeq items)) ->
+                for i in items do
+                    pending.Push(struct (i, depth + 1))
+            | VUnion(("|ydrop" | "|ydropitem"), Some inner) -> pending.Push(struct (inner, depth))
+            | _ -> ()
+
+    deeper
 
 // the merge laws [D:yaml-nodes]: maps upsert recursively; seqs
 // append-if-absent (under `by=`, a seq-of-mappings upserts/removes by
@@ -8609,64 +8813,148 @@ let rec private yamlMerge (by: string) (patch: Value) (target: Value) : Value =
 
     match patch, target with
     | VUnion("DMap", Some(VSeq ppairs)), VUnion("DMap", Some(VSeq tpairs)) ->
+        // the target's pairs in their places, found by key: a key is looked
+        // up, never searched for [D:data-walk-bounded]
+        let slots = ResizeArray<(string * Value) voption>()
+        let places = System.Collections.Generic.Dictionary<string, ResizeArray<int>>()
+
+        let put (k: string) (v: Value) =
+            match places.TryGetValue k with
+            | true, at -> at.Add slots.Count
+            | _ -> places[k] <- ResizeArray [ slots.Count ]
+
+            slots.Add(ValueSome(k, v))
+
+        for k, v in ymapPairs tpairs do
+            put k v
+
+        for k, pv in ymapPairs ppairs do
+            match pv, places.TryGetValue k with
+            | VUnion("|ydrop", _), (true, at) ->
+                for i in at do
+                    slots[i] <- ValueNone
+
+                places.Remove k |> ignore
+            | VUnion("|ydrop", _), _ -> ()
+            | _, (true, at) ->
+                for i in at do
+                    match slots[i] with
+                    | ValueSome(ek, ev) -> slots[i] <- ValueSome(ek, yamlMerge by pv ev)
+                    | ValueNone -> ()
+            | _ ->
+                match fresh pv with
+                | Some sv -> put k sv
+                | None -> ()
+
         let merged =
-            ymapPairs ppairs
-            |> List.fold
-                (fun (acc: (string * Value) list) (k, pv) ->
-                    match pv with
-                    | VUnion("|ydrop", _) -> acc |> List.filter (fun (ek, _) -> ek <> k)
-                    | _ ->
-                        if acc |> List.exists (fun (ek, _) -> ek = k) then
-                            acc
-                            |> List.map (fun (ek, ev) -> if ek = k then (ek, yamlMerge by pv ev) else (ek, ev))
-                        else
-                            match fresh pv with
-                            | Some sv -> acc @ [ (k, sv) ]
-                            | None -> acc)
-                (ymapPairs tpairs)
+            slots
+            |> Seq.choose (fun slot ->
+                match slot with
+                | ValueSome(k, v) -> Some(VTuple [ VStr k; v ])
+                | ValueNone -> None)
+            |> List.ofSeq
 
         // the merged node stands where its target stood [D:yaml-layout]
-        VUnion("DMap", Some(VSeq(merged |> List.map (fun (k, v) -> VTuple [ VStr k; v ]) |> List.toSeq)))
-        |> yamlKeepLayout target
+        VUnion("DMap", Some(VSeq(List.toSeq merged))) |> yamlKeepLayout target
     | VUnion("DSeq", Some(VSeq pitems)), VUnion("DSeq", Some(VSeq titems)) ->
-        let merged =
-            pitems
-            |> Seq.fold
-                (fun (acc: Value list) pi ->
-                    match pi with
-                    | VUnion("|ydropitem", Some content) ->
-                        // remove by the merge key when both sides carry
-                        // it, else by structural equality
-                        let matches (t: Value) =
-                            match (if by = "" then None else keyValOf by content), keyValOf by t with
-                            | Some pk, Some tk -> yamlEq pk tk
-                            | _ -> stripDrops content |> Option.exists (fun sc -> yamlEq sc t)
+        // the target's items in their places, found two ways: by the shape
+        // of their merge key and by their own. A shape only names the
+        // candidates; `yamlEq` judges each, as it judged every item before
+        // [D:data-walk-bounded]
+        let slots = ResizeArray<Value voption>()
+        let byKey = System.Collections.Generic.Dictionary<string, ResizeArray<int>>()
+        let byShape = System.Collections.Generic.Dictionary<string, ResizeArray<int>>()
 
-                        // every match goes: a patch applied twice is applied once
-                        acc |> List.filter (fun t -> not (matches t))
-                    | _ ->
-                        // a tombstoned key is no key: the item merges structurally
-                        let keyed =
-                            match (if by = "" then None else keyValOf by pi) with
-                            | Some(VUnion("|ydrop", _)) -> None
-                            | k -> k
+        let note (index: System.Collections.Generic.Dictionary<string, ResizeArray<int>>) (shape: string) (i: int) =
+            match index.TryGetValue shape with
+            | true, at -> at.Add i
+            | _ -> index[shape] <- ResizeArray [ i ]
 
-                        match keyed with
-                        | Some pkv ->
-                            let hit =
-                                acc |> List.tryFindIndex (fun t -> keyValOf by t |> Option.exists (yamlEq pkv))
+        // an item at its place, under both shapes (a place holds the shapes
+        // of what stood there before too: `yamlEq` passes over those)
+        let learn (i: int) (t: Value) =
+            if by <> "" then
+                keyValOf by t |> Option.iter (fun k -> note byKey (yamlShapeOf k) i)
 
-                            match hit with
-                            | Some i -> acc |> List.mapi (fun j t -> if j = i then yamlMerge by pi t else t)
-                            | None ->
-                                match fresh pi with
-                                | Some sv -> acc @ [ sv ]
-                                | None -> acc
-                        | None ->
-                            match fresh pi with
-                            | Some sv -> (if acc |> List.exists (yamlEq sv) then acc else acc @ [ sv ])
-                            | None -> acc)
-                (List.ofSeq titems)
+            note byShape (yamlShapeOf t) i
+
+        let put (t: Value) =
+            slots.Add(ValueSome t)
+            learn (slots.Count - 1) t
+
+        for t in titems do
+            put t
+
+        let live
+            (index: System.Collections.Generic.Dictionary<string, ResizeArray<int>>)
+            (shape: string)
+            : (int * Value) seq =
+            match index.TryGetValue shape with
+            | true, at ->
+                at
+                |> Seq.choose (fun i ->
+                    match slots[i] with
+                    | ValueSome t -> Some(i, t)
+                    | ValueNone -> None)
+            | _ -> Seq.empty
+
+        for pi in pitems do
+            match pi with
+            | VUnion("|ydropitem", Some content) ->
+                // remove by the merge key when both sides carry
+                // it, else by structural equality
+                let contentKey = if by = "" then None else keyValOf by content
+                let stripped = stripDrops content
+
+                let matches (t: Value) =
+                    match contentKey, keyValOf by t with
+                    | Some pk, Some tk -> yamlEq pk tk
+                    | _ -> stripped |> Option.exists (fun sc -> yamlEq sc t)
+
+                // every match goes: a patch applied twice is applied once
+                let candidates =
+                    Seq.append
+                        (match contentKey with
+                         | Some pk -> live byKey (yamlShapeOf pk)
+                         | None -> Seq.empty)
+                        (match stripped with
+                         | Some sc -> live byShape (yamlShapeOf sc)
+                         | None -> Seq.empty)
+                    |> List.ofSeq
+
+                for i, t in candidates do
+                    if matches t then
+                        slots[i] <- ValueNone
+            | _ ->
+                // a tombstoned key is no key: the item merges structurally
+                let keyed =
+                    match (if by = "" then None else keyValOf by pi) with
+                    | Some(VUnion("|ydrop", _)) -> None
+                    | k -> k
+
+                match keyed with
+                | Some pkv ->
+                    let hit =
+                        live byKey (yamlShapeOf pkv)
+                        |> Seq.tryFind (fun (_, t) -> keyValOf by t |> Option.exists (yamlEq pkv))
+
+                    match hit with
+                    | Some(i, t) ->
+                        let merged = yamlMerge by pi t
+                        slots[i] <- ValueSome merged
+                        learn i merged
+                    | None ->
+                        match fresh pi with
+                        | Some sv -> put sv
+                        | None -> ()
+                | None ->
+                    match fresh pi with
+                    | Some sv ->
+                        if not (live byShape (yamlShapeOf sv) |> Seq.exists (fun (_, t) -> yamlEq sv t)) then
+                            put sv
+                    | None -> ()
+
+        let merged = slots |> Seq.choose ValueOption.toOption |> List.ofSeq
 
         VUnion("DSeq", Some(VSeq(List.toSeq merged))) |> yamlKeepLayout target
     // a structured patch over a different target shape replaces it
@@ -8698,7 +8986,16 @@ let private yamlMergeImpl: Value =
     VBuiltin(fun patch ->
         VBuiltin(fun doc ->
             match patch with
-            | VUnion("|ypatch", Some(VTuple [ VStr by; tree ])) -> yamlMerge by tree doc
+            | VUnion("|ypatch", Some(VTuple [ VStr by; tree ])) ->
+                // the merge walks both trees by recursion: deeper than a
+                // YAML document can be read is refused before the stack
+                // is [D:data-walk-bounded]
+                for what, node in [ "patch", tree; "document", doc ] do
+                    if yamlDeeperThan yamlMergeDepth node then
+                        failwith
+                            $"Yaml.merge: the {what} nests deeper than {yamlMergeDepth} levels — no YAML document is read that deep, so a value built to it has no file to merge into"
+
+                yamlMerge by tree doc
             | v -> unreachable $"the checker admits only a yaml patch district here: {formatValue v}"))
 
 // #infer's composable core as a builtin [D:repl-infer]: a sample's
@@ -10173,7 +10470,7 @@ let builtinDocs: Lazy<Map<string, BuiltinDoc>> =
              |> named [ "base"; "path" ])
             "Path.normalize",
             (bd
-                "Resolve '.' and '..' segments in the text of a path, without touching the filesystem, using the current directory, or following symlinks. combine leaves '..' in place and under rejects paths that leave the base; use normalize when going up out of a directory is intended. A relative path keeps its leading '..' segments; at the root of an absolute path, '..' is dropped (on Windows a drive root such as C:/ counts as a root)."
+                "Resolve '.' and '..' segments in the text of a path, without touching the filesystem, using the current directory, or following symlinks. combine leaves '..' in place and under rejects paths that leave the base; use normalize when going up out of a directory is intended. A relative path keeps its leading '..' segments; at the root of an absolute path, '..' is dropped (on Windows a drive root such as C:/ counts as a root, and so does a share: \\\\server\\share is written //server/share/)."
                 (Some "Path.normalize \"src/App/../Core/Core.csproj\"")
                 None
              |> named [ "path" ])

@@ -461,6 +461,10 @@ case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*) pysep=';' ;; *) pysep=':' ;; esac
 export PYTHONPATH="$pyfix${PYTHONPATH:+$pysep$PYTHONPATH}"
 # Tab lists its candidates here, wherever fzf is installed [D:tab-finder]
 export WEIR_TAB_FINDER=0
+# the cells' servers are on loopback, and a lock's fetch connects to public
+# addresses unless its host is listed [D:lock-fetch-public]; the cell that
+# pins the refusal unsets it
+export WEIR_FETCH_PRIVATE=127.0.0.1,localhost
 
 # macOS ships no GNU timeout — a background-watchdog polyfill (same
 # contract: run the command, kill it after N seconds, nonzero on kill).
@@ -1700,6 +1704,47 @@ WEOF
 out=$( cd "$scriptdir" && $BIN check dollar-quiet.weir 2>&1 ) || fail "string-literal-dollar: quiet forms check clean: $out"
 [ -z "$out" ] || fail "string-literal-dollar: an env read, a single-quoted word and an interpolated string are quiet: $out"
 echo "e2e ok: a \$name of a binding in a plain string warns, and the unused binder names the string [D:string-literal-dollar]"
+
+# a working directory that is gone does not end weir before it begins
+# [D:cwd-gone]: it answers, and a read there fails as a read
+if [ "$IS_WINDOWS" = "0" ]; then
+    gone="$scriptdir/gone-cwd"
+    mkdir -p "$gone"
+    rc=0; out=$( cd "$gone" && rmdir "$gone" && $BIN --version 2>&1 ) || rc=$?
+    [ "$rc" -eq 0 ] || fail "cwd-gone: --version from a deleted directory (rc=$rc; 134 is the abort): $out"
+    mkdir -p "$gone"
+    rc=0; out=$( cd "$gone" && rmdir "$gone" && $BIN -e 'print "still here"' 2>&1 ) || rc=$?
+    [ "$rc" -eq 0 ] || fail "cwd-gone: a script that touches no file runs (rc=$rc): $out"
+    expect "a script runs from a directory that is gone" "still here" "$out"
+    mkdir -p "$gone"
+    rc=0; out=$( cd "$gone" && rmdir "$gone" && $BIN -e 'File.read "x.txt" |> Seq.iter print' 2>&1 ) || rc=$?
+    [ "$rc" -eq 1 ] || fail "cwd-gone: a read there is an ordinary failure (rc=$rc): $out"
+    echo "$out" | grep -qF "internal error" && fail "cwd-gone: no internal error: $out"
+    echo "e2e ok: weir starts from a working directory that no longer exists [D:cwd-gone]"
+fi
+
+# a declared type beats a program of its name on PATH [D:type-beats-path]:
+# the named literal builds the record, and the program is not run
+tbp="$scriptdir/type-beats-path"
+mkdir -p "$tbp/bin"
+printf '#!/bin/sh\ntouch "%s/ran"\necho from-the-program\n' "$tbp" > "$tbp/bin/Foo"
+chmod +x "$tbp/bin/Foo"
+cat > "$tbp/lit.weir" <<'WEOF'
+type Foo = { a: int }
+let x = Foo { a = 41 }
+print $"{x.a + 1}"
+WEOF
+out=$( PATH="$tbp/bin:$PATH" $BIN "$tbp/lit.weir" 2>&1 ) || fail "type-beats-path: the literal runs as a literal: $out"
+expect "a named literal is the record, whatever PATH holds" "42" "$out"
+[ ! -e "$tbp/ran" ] || fail "type-beats-path: the program named like the type was run"
+out=$( PATH="$tbp/bin:$PATH" $BIN check "$tbp/lit.weir" 2>&1 ) || fail "type-beats-path: check agrees: $out"
+# the program is a shell script: Windows runs no file of that name
+if [ "$IS_WINDOWS" = "0" ]; then
+    printf 'type Foo = { a: int }\n^Foo\n' > "$tbp/run.weir"
+    out=$( PATH="$tbp/bin:$PATH" $BIN "$tbp/run.weir" 2>&1 ) || fail "type-beats-path: ^Foo still runs the program: $out"
+    expect "the caret names the program" "from-the-program" "$out"
+fi
+echo "e2e ok: a declared type's name heads its literal even when PATH holds a program of that name [D:type-beats-path]"
 
 # unreachable arms are hard errors, coverage's dual (2026-07-21: the
 # casing-law footgun — a typo'd constructor becomes a catch-all binder)
@@ -4555,6 +4600,15 @@ WEOF
         echo "e2e ok: a ^C landing as a cleanup's command starts never loses it (12/12)"
     fi
 
+    # a cleanup's command that exits 130 or 131 on its own ran once: only a
+    # shim a key killed is started again [D:shim-restart-keyed]
+    printf '%s\n' 'let log = Self.args |> Seq.head' 'within' '    print "body"' 'always' '    for code in [130; 131] do' '        [1..20] |> Seq.iter (fun _ ->' "            let _r = sh -c 'echo ran >> \"\$0\"; exit \$1' \$log \$code | complete" '            ())' '    print "cleanup done"' > "$stdir/once.weir"
+    rm -f "$stdir/once.log"
+    tout=$(printf 'SLEEP 2500\n' | python3 "$ptyrun" 12 "$BIN" "$stdir/once.weir" "$stdir/once.log")
+    echo "$tout" | grep -qF "cleanup done" || fail "a cleanup whose commands exit 130/131 runs whole at a tty: $tout"
+    [ "$(wc -l < "$stdir/once.log" | tr -d ' ')" = 40 ] || fail "a cleanup's command exiting 130/131 at a tty runs once each (40 runs, $(wc -l < "$stdir/once.log") seen): $tout"
+    echo "e2e ok: a cleanup's command that exits 130 or 131 at a tty runs once — only a shim a key killed is started again [D:shim-restart-keyed]"
+
     # R2 (C1-3): a terminal ^\ during an always: the command ignores it, the
     # cleanups run whole, the tmp dir goes, weir dies by SIGQUIT
     # [D:sigquit-teardown]
@@ -5005,6 +5059,17 @@ PYEOF
         echo "$tout" | grep -qF "chain-ran 2" || fail "a chain of #! scripts ending at a native interpreter runs in a cleanup at a tty: $tout"
     fi
     echo "e2e ok: the shim follows the #! chain as execve does — a shebang-less interpreter is refused, a script chain runs"
+    # a bare name on a relative PATH entry is one file to the shim's check
+    # and to its exec: the session directory's [D:spawn-one-lookup]
+    mkdir -p "$stdir/la/bin" "$stdir/lb/bin"
+    printf '#!/bin/sh\necho launch-dir-ran\n' > "$stdir/la/bin/weirshimtool"; chmod +x "$stdir/la/bin/weirshimtool"
+    printf 'echo noshebang-ran\n' > "$stdir/lb/bin/weirshimtool"; chmod +x "$stdir/lb/bin/weirshimtool"
+    printf '%s\n' 'let tool = "weirshimtool"' "within cd \"$stdir/lb\"" '    within' '        print "body"' '    always' '        ^$tool' > "$stdir/relshim.weir"
+    ptyabs="$(cd "$(dirname "$ptyrun")" && pwd)/pty-run.py"
+    tout=$(cd "$stdir/la" && printf 'SLEEP 1500\n' | PATH=bin "$(command -v python3)" "$ptyabs" 8 "$BIN" "$stdir/relshim.weir")
+    echo "$tout" | grep -qF "not executable" || fail "a shebang-less executable on a relative PATH entry is refused in a cleanup at a tty: $tout"
+    echo "$tout" | grep -qE "noshebang-ran|launch-dir-ran" && fail "the shim checks and runs one file — the session directory's: $tout"
+    echo "e2e ok: on a relative PATH entry the shim checks the file it would run — the session directory's, refused when shebang-less [D:spawn-one-lookup]"
 
     # C1-5: the shim holds for a weir started in the background and brought
     # to the foreground while its cleanup runs: the ^C never kills the
@@ -8363,7 +8428,40 @@ WEOF
             [ "$out" = "$(printf 'race=timeout\nD1,D2')" ] || fail "an abandoned FIFO read took a later writer's data: $out"
         done
         echo "e2e ok: an abandoned FIFO read closes its fd — the next reader gets every line"
+
+        # a writer that finished before the read opened its end: its lines
+        # are read, and so is their end [D:fifo-read-end]
+        printf '%s\n' 'print (File.read (Self.args |> Seq.head) |> Seq.toList |> Str.join ",")' > "$pdir/ended.weir"
+        rm -f "$pdir/ef"; mkfifo "$pdir/ef"
+        ( printf 'hello\nthere\n' > "$pdir/ef" & )
+        exec 9< "$pdir/ef"
+        sleep 0.3
+        rc=0; out=$(timeout 15 $BIN "$pdir/ended.weir" "$pdir/ef" 2>&1) || rc=$?
+        exec 9<&-
+        [ "$rc" = 0 ] || fail "File.read of a FIFO whose writer had gone never saw its end (rc=$rc; 124 is the outer timeout): $out"
+        expect "a finished writer's lines are read to their end" "hello,there" "$out"
+        echo "e2e ok: File.read of a FIFO whose writer finished first reads its lines and ends [D:fifo-read-end]"
     fi
+
+    # /dev/stdin on a pipe is a link to something that is there
+    # [D:link-target-asked]: read, not refused as a dangling link
+    if [ "$(uname -s)" = Linux ]; then
+        out=$(printf 'one\ntwo\n' | timeout 20 $BIN -e 'File.read "/dev/stdin" |> Seq.iter print' 2>&1) || fail "File.read of /dev/stdin on a pipe: $out"
+        expect "a piped /dev/stdin is read" "$(printf 'one\ntwo')" "$out"
+        out=$(printf 'abc\n' | timeout 20 $BIN -e 'print (show (File.read "/proc/self/fd/0" |> Seq.length))' 2>&1) || fail "File.read of /proc/self/fd/0 on a pipe: $out"
+        expect "and so is its /proc spelling" "1" "$out"
+        ln -sfn "$pdir/nothing-here" "$pdir/dangle"
+        out=$($BIN -e "File.read \"$pdir/dangle\" |> Seq.iter print" 2>&1) && fail "a link to nothing is still refused: $out" || true
+        echo "$out" | grep -qF "dangling symlink" || fail "a dangling link keeps its own message: $out"
+        echo "e2e ok: File.read of /dev/stdin and /proc/self/fd/0 on a pipe reads the pipe; a link to nothing is still dangling [D:link-target-asked]"
+    fi
+
+    # the image `| exec` starts dies of a closed pipe like any child
+    # [D:pipe-early-exit], also when the exec is the process's first spawn:
+    # `yes` under an ignored SIGPIPE says "Broken pipe" instead
+    errout=$( ( $BIN -e 'yes | exec' | head -1 >/dev/null ) 2>&1 ) || true
+    [ -z "$errout" ] || fail "a first-spawn exec'd image must start at the default SIGPIPE: $errout"
+    echo "e2e ok: an image started by a first-spawn | exec stops at a closed pipe without a word [D:pipe-early-exit]"
 fi
 rm -rf "$pdir"
 
@@ -11318,6 +11416,17 @@ expect "File.readFrom — a reader polling 3 concurrent appenders" "readfrom-rea
 cmp -s "$rflog" "$rfdir/got.jsonl" || fail "readFrom stress: the lines read differ from the file (lost, duplicated or reordered)"
 [ "$(wc -l < "$rfdir/got.jsonl" | tr -d ' ')" = "108" ] || fail "readFrom stress: expected 108 lines"
 echo "e2e ok: File.readFrom — every appended line read exactly once, whole and in order"
+# a CR alone ends a line the follower gets; the CR that ends the file
+# waits for what comes after it [D:readfrom-lone-cr]
+printf 'a\rb\rc\r' > "$rfdir/cr.txt"
+cat > "$rfdir/cr.weir" <<'WEOF'
+let c = File.readFrom 0B "cr.txt"
+let names = c.lines |> Seq.map (fun l -> l.line) |> Str.join ","
+print $"{names} next={Size.toBytes c.next}"
+WEOF
+out=$( cd "$rfdir" && "$BIN" cr.weir 2>&1 ) || fail "readfrom-lone-cr: the read failed: $out"
+expect "File.readFrom — a lone CR with a byte after it ends a line" "a,b next=4" "$out"
+echo "e2e ok: File.readFrom returns the lines a lone CR ends, and leaves the CR at the end of the file [D:readfrom-lone-cr]"
 rm -rf "$rfdir"
 
 # ---- File.write integrity + File.writeAtomic [D:write-integrity] ----------
@@ -12207,6 +12316,51 @@ else
     echo "e2e skip: DA-05 contract-redirect (python3 absent)"
 fi
 
+# a lock's fetch connects to public addresses only, at every hop
+# [D:lock-fetch-public]: restore and update refuse a loopback URL the lock
+# names, the flag or WEIR_FETCH_PRIVATE admits it, and a redirect from an
+# admitted host to one that is not is judged on its own. An add fetches
+# the URL its user typed
+if command -v python3 >/dev/null 2>&1; then
+    lfa=$((24000 + RANDOM % 100))
+    lfb=$((24100 + RANDOM % 100))
+    printf '{ "type": "string" }\n' > "$ctdir/lf.json"
+    cat > "$ctdir/lf.py" <<LFEOF
+import http.server, threading
+BODY = open("$ctdir/lf.json", 'rb').read()
+class A(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        if self.path == '/hop.json':
+            self.send_response(302); self.send_header('Location', 'http://localhost:$lfb/lf.json'); self.end_headers(); return
+        self.send_response(200); self.end_headers(); self.wfile.write(BODY)
+    def log_message(self, *a): pass
+threading.Thread(target=http.server.HTTPServer(('localhost', $lfb), A).serve_forever, daemon=True).start()
+http.server.HTTPServer(('127.0.0.1', $lfa), A).serve_forever()
+LFEOF
+    python3 "$ctdir/lf.py" & lfs=$!
+    awaitTcp $lfa || { kill $lfs 2>/dev/null || true; fail "lock-fetch: the server never came up on $lfa"; }
+    mkdir -p "$ctdir/lfrepo" && ( cd "$ctdir/lfrepo" && git init -q . )
+    out=$( cd "$ctdir/lfrepo" && env -u WEIR_FETCH_PRIVATE $BIN schema add "http://127.0.0.1:$lfa/lf.json" --as lf 2>&1 && env -u WEIR_FETCH_PRIVATE $BIN schema add "http://127.0.0.1:$lfa/hop.json" --as hop 2>&1 ) || { kill $lfs 2>/dev/null || true; fail "lock-fetch: an add fetches the URL it is given, loopback or not: $out"; }
+    rm -f "$ctdir/lfrepo/.weir/schemas/lf.json" "$ctdir/lfrepo/.weir/schemas/hop.json"
+    out=$( cd "$ctdir/lfrepo" && env -u WEIR_FETCH_PRIVATE $BIN lock restore 2>&1 ) && { kill $lfs 2>/dev/null || true; fail "lock-fetch: a loopback URL the lock names is refused: $out"; }
+    echo "$out" | grep -qF "127.0.0.1 is a loopback address" || { kill $lfs 2>/dev/null || true; fail "lock-fetch: the refusal names the address and its kind: $out"; }
+    echo "$out" | grep -qF -- "--allow-private" || { kill $lfs 2>/dev/null || true; fail "lock-fetch: the refusal names the way in: $out"; }
+    [ ! -e "$ctdir/lfrepo/.weir/schemas/lf.json" ] || { kill $lfs 2>/dev/null || true; fail "lock-fetch: a refused fetch writes nothing"; }
+    out=$( cd "$ctdir/lfrepo" && WEIR_FETCH_PRIVATE=127.0.0.1 $BIN lock restore 2>&1 ) && { kill $lfs 2>/dev/null || true; fail "lock-fetch: a redirect to a host that is not listed is refused: $out"; }
+    echo "$out" | grep -qF "localhost resolves to" || { kill $lfs 2>/dev/null || true; fail "lock-fetch: the hop is judged by its own host: $out"; }
+    [ -e "$ctdir/lfrepo/.weir/schemas/lf.json" ] && [ ! -e "$ctdir/lfrepo/.weir/schemas/hop.json" ] || { kill $lfs 2>/dev/null || true; fail "lock-fetch: the listed host's entry restores, the redirected one does not"; }
+    out=$( cd "$ctdir/lfrepo" && env -u WEIR_FETCH_PRIVATE $BIN lock restore --allow-private 2>&1 ) || { kill $lfs 2>/dev/null || true; fail "lock-fetch: --allow-private restores: $out"; }
+    [ -e "$ctdir/lfrepo/.weir/schemas/hop.json" ] || { kill $lfs 2>/dev/null || true; fail "lock-fetch: --allow-private follows the hop: $out"; }
+    out=$( cd "$ctdir/lfrepo" && env -u WEIR_FETCH_PRIVATE $BIN schema update lf 2>&1 ) && { kill $lfs 2>/dev/null || true; fail "lock-fetch: an update is the lock's fetch too: $out"; }
+    echo "$out" | grep -qF "loopback address" || { kill $lfs 2>/dev/null || true; fail "lock-fetch: update names the refusal: $out"; }
+    out=$( cd "$ctdir/lfrepo" && env -u WEIR_FETCH_PRIVATE $BIN schema update --allow-private lf 2>&1 ) || { kill $lfs 2>/dev/null || true; fail "lock-fetch: update --allow-private fetches: $out"; }
+    kill $lfs 2>/dev/null || true
+    wait $lfs 2>/dev/null || true
+    echo "e2e ok: restore and update refuse a non-public address the lock names, at the URL and at a redirect; --allow-private and WEIR_FETCH_PRIVATE admit it; add is the user's URL [D:lock-fetch-public]"
+else
+    echo "e2e skip: lock-fetch-public (python3 absent)"
+fi
+
 kill $ctsrv 2>/dev/null || true
 
 # ---- Fix 1: HTTP diagnostics redact a URL's userinfo [D:url-redact] --------
@@ -12840,6 +12994,43 @@ if [ "$IS_WINDOWS" = "0" ]; then
     out=$(cd "$ovdir" && $BIN litpath.weir 2>&1) && fail "port: a literal head the overlay PATH lacks must not run: $out"
     echo "$out" | grep -qF "not on the PATH it runs with" || fail "port: the overlay-PATH miss is named: $out"
     echo "e2e ok: ^\$tool and a literal head resolve on the overlay PATH at run time [D:overlay-path]"
+fi
+# a command's file is the one PATH names, found by weir [D:spawn-one-lookup]:
+# no file in the directory weir started in, or beside the weir binary, is
+# tried first; a relative entry reads from the directory the child starts
+# in; a file that cannot run is passed over — and Path.which says the same
+if [ "$IS_WINDOWS" = "0" ]; then
+    lkmk() { mkdir -p "$(dirname "$1")"; printf '#!/bin/sh\necho "%s: $*"\n' "$2" > "$1"; chmod 0755 "$1"; }
+    lkmk "$ovdir/A/uname" planted
+    printf 'uname\nlet t = "uname"\n^$t\n' > "$ovdir/own.weir"
+    out=$(cd "$ovdir/A" && $BIN ../own.weir 2>&1) || fail "lookup: own.weir: $out"
+    echo "$out" | grep -qF "planted" && fail "lookup: a file in the directory weir started in is not a command's program: $out"
+    [ "$(echo "$out" | grep -cxF "$(uname)")" = 2 ] || fail "lookup: PATH's uname runs, as a literal head and as a dynamic one: $out"
+    mkdir -p "$ovdir/exe"
+    if cp "$BIN" "$ovdir/exe/weir" 2>/dev/null && "$ovdir/exe/weir" --version >/dev/null 2>&1; then
+        lkmk "$ovdir/exe/uname" planted
+        out=$(cd "$ovdir" && "$ovdir/exe/weir" own.weir 2>&1) || fail "lookup: own.weir under a copied binary: $out"
+        echo "$out" | grep -qF "planted" && fail "lookup: a file beside the weir binary is not a command's program: $out"
+    fi
+    echo "e2e ok: a command runs PATH's file — not one in the directory weir started in, nor one beside the weir binary [D:spawn-one-lookup]"
+    lkmk "$ovdir/B/bin/wtest" B-bin; lkmk "$ovdir/A/p2/wtest" A-p2; lkmk "$ovdir/B/p1/wtest" B-p1; lkmk "$ovdir/B/p2/wtest" B-p2
+    lkmk "$ovdir/B/wtest" B-dot; lkmk "$ovdir/C/wtest" C; lkmk "$ovdir/pc/wtest" pc
+    mkdir -p "$ovdir/pnone"; printf 'data\n' > "$ovdir/pnone/wtest"
+    printf 'let t = "wtest"\nwithin cd "%s"\n    print (Path.which t |> Option.defaultValue "none")\n    ^$t hi\n' "$ovdir/B" > "$ovdir/rel.weir"
+    lkrun() {
+        out=$(cd "$ovdir/A" && PATH="$1" $BIN ../rel.weir 2>&1) || fail "lookup: PATH=$1 from another directory: $out"
+        echo "$out" | sed -n 1p | grep -q "/B/$2\$" || fail "lookup: PATH=$1: Path.which names the session directory's B/$2: $out"
+        echo "$out" | sed -n 2p | grep -qxF "$3: hi" || fail "lookup: PATH=$1: the command runs the file Path.which names ($3): $out"
+    }
+    lkrun "bin" "bin/wtest" "B-bin"
+    lkrun "p1:p2" "p1/wtest" "B-p1"
+    lkrun ".:$ovdir/C" "wtest" "B-dot"
+    echo "e2e ok: a relative PATH entry is read from the session's directory by Path.which and by the spawn alike [D:spawn-one-lookup]"
+    printf 'let t = "wtest"\nprint (Path.which t |> Option.defaultValue "none")\n^$t hi\nwithin env PATH="%s:%s:/weir-no-such-dir"\n    print (Path.which t |> Option.defaultValue "none")\n    ^$t hi\n' "$ovdir/pnone" "$ovdir/pc" > "$ovdir/noexec.weir"
+    out=$(cd "$ovdir" && PATH="$ovdir/pnone:$ovdir/pc" $BIN noexec.weir 2>&1) || fail "lookup: a file with no execute bit ahead of one that runs: $out"
+    [ "$(echo "$out" | grep -cxF "$ovdir/pc/wtest")" = 2 ] || fail "lookup: Path.which passes over a file that cannot run, on weir's PATH and on an overlay's: $out"
+    [ "$(echo "$out" | grep -cxF "pc: hi")" = 2 ] || fail "lookup: the spawn passes over it too, on both: $out"
+    echo "e2e ok: a file with no execute bit is no command — Path.which and the spawn pass over it, on weir's PATH and an overlay's [D:spawn-one-lookup]"
 fi
 rm -rf "$ovdir"
 
@@ -13477,7 +13668,7 @@ badjson=$($BIN check --can --json "$candir/bad.weir" 2>&1) || true
 echo "$badjson" | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["ok"] is False and d["diagnostics"] and "capabilities" not in d, d' || fail "--can --json keeps one shape when the check fails: $badjson"
 [ "$($BIN skill | head -2 | tail -1)" = "name: weir" ] || fail "weir skill prints the skill with its front matter"
 $BIN skill | grep -qF "https://github.com/weir-shell/weir/blob/" || fail "weir skill prints a repo path as a URL"
-$BIN module --help | grep -qF "update [--check]" || fail "weir module --help prints the command's whole usage"
+$BIN module --help | grep -qF "update [--allow-private] [--check]" || fail "weir module --help prints the command's whole usage"
 $BIN fmt --help | grep -qF "exit 0" || fail "weir fmt --help states its exit codes"
 
 # F7 [D:desugar-namespace]: a `for` loop (the |seqIter desugar) must add
@@ -13502,6 +13693,39 @@ echo "e2e ok: a for loop adds no phantom dynamic head — 0 opaque sites, --stri
 
 rm -rf "$candir"
 echo "e2e ok: check --can (model line, opaque loud + --strict, literals, untaken branch, import transitive, secret-argv, json shape, failure suppresses)"
+# --can on an init file reports its directives [D:can-init-directives],
+# and a Secret an adapter reads is a secret-load [D:can-secret-load]
+candir=$(mkweirtmp)
+cat > "$candir/init.weir" <<'WEOF'
+#init
+#session {
+    cwd = "/"
+    env = [ "E2E_CAN", "x" ]
+}
+#alias e2erun = sh -c
+WEOF
+rc=0; out=$($BIN check --can --strict --json "$candir/init.weir" 2>&1) || rc=$?
+[ "$rc" = "1" ] || fail "can-init-directives: --strict refuses an alias of an interpreter (rc=$rc): $out"
+echo "$out" | python3 -c '
+import json, sys
+d = json.load(sys.stdin)
+kinds = {(c["kind"], c["line"]) for c in d["capabilities"]}
+assert {("runs", 6), ("opaque", 6), ("cwd", 3), ("env-write", 4)} <= kinds, kinds
+assert d["opaqueSites"] == 1, d
+' || fail "can-init-directives: the report lists the alias, the cwd and the env: $out"
+cat > "$candir/secfrom.weir" <<'WEOF'
+type Cfg = { host: string; token: Secret }
+let c = ["{}"] |> from json Cfg
+print c.host
+WEOF
+out=$($BIN check --can --json "$candir/secfrom.weir" 2>&1) || fail "can-secret-load: the script checks: $out"
+echo "$out" | python3 -c '
+import json, sys
+d = json.load(sys.stdin)
+assert [c["detail"] for c in d["capabilities"] if c["kind"] == "secret-load"] == ["token (from json Cfg)"], d
+' || fail "can-secret-load: a Secret field an adapter reads is reported: $out"
+rm -rf "$candir"
+echo "e2e ok: --can reports an init file's directives and the Secrets an adapter loads [D:can-init-directives] [D:can-secret-load]"
 
 # ---- floats, finite-only [D:floats] ----------------------------------------
 out=$($BIN -e '0.5 + 0.5')
@@ -13908,6 +14132,19 @@ pwout=$($BIN "$pfdir/pw.weir" 2>&1) || xrc=$?
 t1=$(date +%s)
 pkill -9 -f "^sleep $MKPW\$" 2>/dev/null || true
 [ "$xrc" = "7" ] && [ "$pwout" = "always" ] && [ $((t1 - t0)) -le 3 ] || fail "exit in a fan-out arm must cut a sibling's Proc.wait on an outer proc (rc $xrc, $((t1 - t0))s): $pwout"
+# two arms waiting on one scoped proc both wake at its exit [D:proc-wait-shared]
+cat > "$pfdir/pw2.weir" <<WEOF
+within proc h = sh -c "sleep 0.2; exit 5"
+    let rs = [1; 2; 3] |> Seq.pmapWith 3 (fun _ -> Proc.wait h) |> Seq.toList
+    print \$"{rs}"
+print "joined"
+WEOF
+for _ in 1 2 3 4 5 6; do
+    xrc=0; pwout=$(timeout 20 $BIN "$pfdir/pw2.weir" 2>&1) || xrc=$?
+    [ "$xrc" = "0" ] && [ "$pwout" = "[5; 5; 5]
+joined" ] || fail "arms waiting on one scoped proc all wake at its exit (rc $xrc): $pwout"
+done
+echo "e2e ok: arms that wait on one scoped proc all wake at its exit, each with its code [D:proc-wait-shared]"
 for outer in race exit serve; do
     rm -f "$pfdir/na.log"
     case $outer in
@@ -15617,6 +15854,15 @@ wtcode=0
 wtout=$("$BIN" doc nope 2>&1 >/dev/null) || wtcode=$?
 [ "$wtcode" = "1" ] || fail "weir doc exits 1 on a miss (got $wtcode)"
 echo "$wtout" | grep -qF "weir doc: unknown name 'nope'" || fail "weir doc's miss is its own, on stderr: $wtout"
+# a file whose module has a built-in module's name is refused, as its
+# import is: its members are never shown as the built-in's [D:doc-module-name]
+wtdoc=$(mkweirtmp)
+printf '%s\n' 'module Str' '/// the file own trim' 'pub let trim (s: string) : string = s' > "$wtdoc/str.weir"
+wtcode=0
+wtout=$( cd "$wtdoc" && "$BIN" doc ./str.weir 2>&1 ) || wtcode=$?
+[ "$wtcode" = "1" ] || fail "doc-module-name: a module named as a built-in one is a miss (got $wtcode): $wtout"
+echo "$wtout" | grep -qF "is the module 'Str', and Str is a module weir has" || fail "doc-module-name: the refusal names the module: $wtout"
+echo "$wtout" | grep -qF "toBase64" && fail "doc-module-name: no built-in member is listed for the file: $wtout" || true
 echo "e2e ok: weir doc answers for members, modules, forms and keywords, searches, and gives JSON [D:weir-doc]"
 echo "e2e ok: every command answers --help, a misspelt one is named, check and fmt take several scripts, fmt says nothing when nothing changed"
 echo "e2e ok: weir test finds the test files, runs each as its own process, cuts a hang, reports cases, output on failure, colour on request [D:weir-test]"
@@ -15909,6 +16155,29 @@ WEOF
 iout=$(printf '#quit\n' | XDG_CONFIG_HOME="$initcfg" XDG_STATE_HOME="$initcfg/state" "$BIN" 2>&1)
 echo "$iout" | grep -qF "\`| line\` runs the command now — drop the reifier to keep it lazy, or wrap it in a function" || fail "an eager init let must name its reifier: $iout"
 echo "$iout" | grep -qF "init: not loaded" || fail "an eager init let must not load: $iout"
+
+# a literal block's lines are its text, never directives
+# [D:init-directive-lines]: nothing in the block is applied, and the
+# value keeps every line
+cat > "$INITHOME/weir/init.weir" <<'WEOF'
+#init
+let note = <<<
+    first
+    #session {
+        env = [ "E2E_HIDDEN", "smuggled" ]
+    }
+    #alias e2ehidden = echo aliased
+    last
+WEOF
+# the session ends 1: the alias the text spells is no command
+iout=$(printf 'print (Env.tryGet "E2E_HIDDEN" |> Option.defaultValue "unset")\nprint $"{note |> Seq.length} lines"\ne2ehidden\n#quit\n' | XDG_CONFIG_HOME="$initcfg" XDG_STATE_HOME="$initcfg/state" "$BIN" 2>&1) || true
+echo "$iout" | grep -qF "init: not loaded" && fail "init-directive-lines: the file loads: $iout" || true
+echo "$iout" | grep -qxF "weir> unset" || fail "init-directive-lines: a #session inside a text block is text: $iout"
+echo "$iout" | grep -qxF "weir> 6 lines" || fail "init-directive-lines: the block keeps its lines: $iout"
+echo "$iout" | grep -qF "aliased" && fail "init-directive-lines: an #alias inside a text block is text: $iout" || true
+echo "$iout" | grep -qF "unknown command 'e2ehidden'" || fail "init-directive-lines: the name the text spells is no alias: $iout"
+cout=$("$BIN" check "$INITHOME/weir/init.weir" 2>&1) || fail "init-directive-lines: check takes the file: $cout"
+echo "e2e ok: a text block in the init file keeps its lines; none of them is a directive [D:init-directive-lines]"
 
 # the marker is required [D:init-marker]: the canonical file without
 # #init refuses, located, and the session starts without it
@@ -18253,6 +18522,7 @@ echo "e2e ok: within serve — E5 slow request bodies never hold a handler slot 
 svport12=8482
 cat > "$svdir/e7.weir" <<WEOF
 let handler = fun req ->
+    if Str.startsWith "/long" req.path then fail "long boom"
     match req.path with
     | "/raise" -> fail "handler boom"
     | "/status0" -> HttpServerResponse { status = 0; headers = []; body = Text "x" }
@@ -18263,16 +18533,22 @@ within serve srv = { port = Some $svport12; maxConcurrent = 2; handler = handler
         Net.portOpen "127.0.0.1" $svport12
     let a = curl -s --max-time 5 -w " %{http_code}" http://127.0.0.1:$svport12/raise | complete
     let b = curl -s --max-time 5 -w " %{http_code}" http://127.0.0.1:$svport12/status0 | complete
+    let c = curl -s --max-time 5 -w " %{http_code}" http://127.0.0.1:$svport12/long$(printf 'x%.0s' $(seq 1 300)) | complete
     print \$"raise={a.stdout |> Str.join ""}"
     print \$"status0={b.stdout |> Str.join ""}"
+    print \$"long={c.stdout |> Str.join ""}"
     Server.streamErrors srv |> Seq.iter (fun e -> print \$"recorded={e}")
 WEOF
 out=$($BIN "$svdir/e7.weir" 2>&1) || fail "serve E7 run failed: $out"
+# a recorded failure quotes a bounded part of the request
+# [D:serve-stream-error-size]
+echo "$out" | grep -qF "long=internal error 500" || fail "E7: a raise on a long path answers 500: $out"
+echo "$out" | grep -qF "recorded=serve handler on GET /long$(printf 'x%.0s' $(seq 1 251))… (305 chars) failed: long boom" || fail "E7: the recorded path is cut to 256 characters, its length said: $out"
 echo "$out" | grep -qF "raise=internal error 500" || fail "E7: a raising handler still answers 500 internal error: $out"
 echo "$out" | grep -qF "status0=internal error 500" || fail "E7: an invalid status answers 500: $out"
 echo "$out" | grep -qF "recorded=serve handler on GET /raise failed: handler boom" || fail "E7: the raise must be recorded for the script: $out"
 echo "$out" | grep -qF "recorded=serve handler on GET /status0 failed: status 0 is not an HTTP status (100 to 999)" || fail "E7: the invalid status must be recorded: $out"
-echo "e2e ok: within serve — E7 a raising handler and an invalid status are recorded on Server.streamErrors"
+echo "e2e ok: within serve — E7 a raising handler and an invalid status are recorded on Server.streamErrors, a long path cut [D:serve-stream-error-size]"
 
 # (H3-C3) a handler outliving the scope never crashes weir: the late
 # handler's result is discarded, `always` runs, and the port is free at
@@ -18646,7 +18922,9 @@ def at_pty(args):
 for tag, args in (('CHECK', ['check', '--json', bad]), ('CAN', ['check', '--can', '--json', good]), ('CANH', ['check', '--can', good])):
     data = at_pty(args)
     raw = (b'\xe2\x80\xae' in data) or (b'\xc2\x9b' in data)
-    vis = b'r\\u202Eq\\x9b.weir' in data
+    # a JSON document keeps to the escape JSON has [D:json-tty-escape]; the
+    # human report shows a control as a message does
+    vis = (b'r\\u202Eq\\u009B.weir' if '--json' in args else b'r\\u202Eq\\x9b.weir') in data
     print('%s_RAW=%s %s_VIS=%s' % (tag, raw, tag, vis))
 PYEOF
 )

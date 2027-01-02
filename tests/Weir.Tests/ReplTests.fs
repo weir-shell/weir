@@ -34,6 +34,68 @@ let completionTests =
             Expect.isTrue (inHole |> List.forall (fun s -> s.StartsWith "Path.")) $"all Path members: {inHole}"
             Expect.equal inHole bare "the hole completes exactly as its bare interior expression"
         }
+        test "completion's scans grow with the line, not with its nesting [D:complete-bounded]" {
+            let complete (line: string) =
+                suggest line (Weir.Complete.wordStartAt line line.Length)
+
+            let braces (n: int) () =
+                complete (String.replicate n "{" + " with ") |> ignore
+
+            growsLinearly "the with slot over a run of open braces" (braces 300) (braces 3000)
+
+            let holes (n: int) () =
+                complete (String.replicate n "$\"{" + "x") |> ignore
+
+            growsLinearly "nested interpolation holes" (holes 2000) (holes 20000)
+
+            Expect.equal
+                (complete (String.replicate 3 "$\"{" + "Path."))
+                (complete "Path.")
+                "a hole in a hole in a hole completes as its interior"
+
+            Expect.isEmpty (complete (String.replicate 100 "$\"{" + "Path.")) "holes past the bound complete nothing"
+        }
+        test "the with slot finds its record past braces closed or quoted before it [D:complete-bounded]" {
+            let run, env = Weir.Repl.sessionForTest ()
+            run "type Pod = { name: string; restarts: int }" |> ignore
+            run "let p = { name = \"a\"; restarts = 0 }" |> ignore
+            run "let pick a b = a" |> ignore
+
+            let sug (line: string) =
+                Weir.Complete.suggest (env ()) line (Weir.Complete.wordStartAt line line.Length)
+
+            let fields = [ "name"; "restarts" ]
+            Expect.equal (sug "let q = { p with ") fields "the plain update"
+
+            Expect.equal
+                (sug "let q = { (pick p { name = \"b\"; restarts = 1 }) with ")
+                fields
+                "a literal closed inside the source"
+
+            Expect.equal (sug "let q = { (pick p \"}\") with ") fields "a closing brace that is text"
+
+            Expect.equal
+                (sug "let q = { name = \"x\"; restarts = 2 } |> fun r -> { r with ")
+                fields
+                "an update after a closed literal"
+        }
+        test "a path in fzf's preview command is one word to the shell that reads it [D:fzf-preview-quoted]" {
+            if not (System.OperatingSystem.IsWindows()) then
+                let hostile = "/tmp/$(touch /tmp/weir-preview-ran)/it's `id`/weir"
+                let word = Weir.Repl.previewWord hostile
+
+                // the shell hands the word back unread
+                let psi = System.Diagnostics.ProcessStartInfo("/bin/sh")
+                psi.ArgumentList.Add "-c"
+                psi.ArgumentList.Add("printf %s " + word)
+                psi.RedirectStandardOutput <- true
+                use p = System.Diagnostics.Process.Start psi
+                let echoed = p.StandardOutput.ReadToEnd()
+                p.WaitForExit()
+
+                Expect.equal echoed hostile "every character arrives as it is"
+                Expect.isFalse (System.IO.File.Exists "/tmp/weir-preview-ran") "and nothing in it ran"
+        }
         test "completion sees the whole entry: a binder on an earlier line types the head [D:entry-complete]" {
             // the REPL's Tab over a multi-line entry: the entry up to the
             // cursor (last line cut there), the cursor's line, the word start

@@ -852,6 +852,192 @@ let bracketContinuationTests =
                 "type Box<'a> = { v: 'a ; w: 'a }"
                 "an apostrophe in a field's comment hides no brace"
         }
+        test "the line test a tick asks is the same answer, found once per line [D:tick-line-once]" {
+            // the direct form: the text before the tick, copied and scanned
+            let direct (s: string) (i: int) : bool =
+                let isIdent c =
+                    System.Char.IsLetterOrDigit c || c = '_'
+
+                let ls = (if i = 0 then -1 else s.LastIndexOf('\n', i - 1)) + 1
+                let pre = s.Substring(ls, i - ls)
+                let head = pre.TrimStart()
+
+                let word (w: string) =
+                    head.StartsWith(w + " ") || head.StartsWith(w + "\t")
+
+                let beforeEq () = not (pre.Contains '=')
+
+                let afterFun () =
+                    let f = pre.LastIndexOf "fun "
+
+                    f >= 0
+                    && (f = 0 || not (isIdent pre[f - 1]))
+                    && not (pre.Substring(f).Contains "->")
+
+                let fieldHead () =
+                    let mutable h = head
+
+                    while h.StartsWith "[<" && h.Contains ">]" do
+                        h <- h.Substring(h.IndexOf ">]" + 2).TrimStart()
+
+                    let mutable j = 0
+
+                    while j < h.Length && isIdent h[j] do
+                        j <- j + 1
+
+                    let rest = h.Substring(j).TrimStart()
+                    j > 0 && rest.StartsWith ":" && not (rest.StartsWith "::")
+
+                word "type"
+                || (word "pub" && head.Substring(4).TrimStart().StartsWith "type ")
+                || word "and"
+                || (word "let" && beforeEq ())
+                || (head.StartsWith "|" && pre.Contains " of " && not (pre.Contains "->"))
+                || (head.StartsWith "{" && beforeEq ())
+                || afterFun ()
+                || fieldHead ()
+
+            let pieces = [|
+                "type "
+                "pub "
+                "and "
+                "let "
+                "| "
+                "{ "
+                "fun "
+                "->"
+                " of "
+                "="
+                ":"
+                "::"
+                "[<A>] "
+                "[<"
+                ">]"
+                "x"
+                "ab"
+                " "
+                "\t"
+                "'a"
+                "'"
+                "\n"
+                "<"
+                ","
+                "("
+                "*"
+                ">"
+                "|"
+                "_"
+                "1"
+                "funx "
+                "typex "
+                "of"
+                "pub type "
+                "\r"
+                "\u00A0"
+            |]
+
+            let rng = System.Random 7
+
+            for _ in 1..20000 do
+                let line =
+                    String.concat "" [ for _ in 1 .. rng.Next(0, 13) -> pieces[rng.Next pieces.Length] ]
+
+                for i in 0 .. line.Length - 1 do
+                    if Weir.Scan.tickLineBefore line i <> direct line i then
+                        failtest $"differs at {i} in {line.Replace('\n', '~')}"
+
+            // the look for a closing quote, direct: from the tick to the end of the line's code
+            let closesIn (s: string) (i: int) : bool =
+                let mutable j = i + 1
+                let mutable found = false
+                let mutable stop = false
+
+                while not stop && not found && j < s.Length do
+                    let c = s[j]
+
+                    if c = '\n' then
+                        stop <- true
+                    elif c = '"' then
+                        j <- j + 1
+
+                        while j < s.Length && s[j] <> '"' && s[j] <> '\n' do
+                            if s[j] = '\\' then
+                                j <- j + 1
+
+                            j <- j + 1
+
+                        // a run the line's end cuts short ends the look with the line
+                        if j < s.Length && s[j] = '\n' then
+                            stop <- true
+                    elif
+                        c = '/'
+                        && j + 1 < s.Length
+                        && s[j + 1] = '/'
+                        && (s[j - 1] = ' ' || s[j - 1] = '\t')
+                    then
+                        stop <- true
+                    elif
+                        c = '\''
+                        && not (j + 1 < s.Length && (System.Char.IsLetter s[j + 1] || s[j + 1] = '_'))
+                    then
+                        found <- true
+
+                    j <- j + 1
+
+                found
+
+            // the line's own text: an escape or an open run at its end reaches no further
+            let closes (s: string) (i: int) : bool =
+                match s.IndexOf('\n', i) with
+                | -1 -> closesIn s i
+                | e -> closesIn (s.Substring(0, e)) i
+
+            let quoted = [|
+                "'a"
+                "'"
+                "\""
+                "\\"
+                " //"
+                "//"
+                "x"
+                " "
+                ","
+                "\n"
+                "'b c'"
+                "\"q'\""
+                "_"
+            |]
+
+            for round in 1..20000 do
+                let line =
+                    String.concat "" [ for _ in 1 .. rng.Next(0, 14) -> quoted[rng.Next quoted.Length] ]
+
+                // in order, as the scanner asks, and out of order
+                let order =
+                    if round % 2 = 0 then
+                        [ 0 .. line.Length - 1 ]
+                    else
+                        [ for _ in 1 .. line.Length -> rng.Next(0, max 1 line.Length) ]
+
+                for i in order do
+                    if
+                        i < line.Length
+                        && line[i] <> '\n'
+                        && Weir.Scan.tickClosesLater line i <> closes line i
+                    then
+                        failtest $"the closing-quote look differs at {i} in {line.Replace('\n', '~')}"
+
+            // a line of very many ticks is read once
+            let many = "type T<" + String.replicate 100000 "'a, " + "'a> = { v: 'a }"
+            let sw = System.Diagnostics.Stopwatch.StartNew()
+
+            Expect.equal
+                (Weir.Scan.commentAt (many + " // note"))
+                (many.Length + 1)
+                "the comment is found past every tick"
+
+            Expect.isLessThan sw.Elapsed.TotalSeconds 10.0 "in time that grows with the line"
+        }
         test "same-line attributes ride a type field line" {
             Expect.equal
                 (joined [ "type Cli ="; "    { [<Short \"c\">] count: int"; "      verbose: bool }" ])
@@ -1903,6 +2089,45 @@ let planApplyTests =
 
             Expect.isFalse (System.IO.File.Exists path) "the plan wrote nothing"
         }
+        test "a plan operation compares as data: its lines are a list, its request holds nothing lazy [D:planop-finite]" {
+            let errors lines =
+                diagsIn "op.weir" lines
+                |> List.filter (fun d -> d.Severity = "error")
+                |> List.map (fun d -> d.Message)
+
+            match
+                errors [
+                    "let op = WriteFile(\"x\", Seq.initInfinite (fun i -> show i))"
+                    "print (show (op == op))"
+                ]
+            with
+            | [ m ] -> Expect.stringContains m "list<string>" "a lazy seq is no operation's lines"
+            | other -> failtest $"expected one type error, got {other}"
+
+            Expect.isEmpty
+                (errors [
+                    "let op = WriteFileAtomic(\"x\", [\"a\"] |> Seq.map Str.trim |> Seq.toList)"
+                    "print (show (op == op))"
+                ])
+                "a list made from a seq is"
+
+            let lazyRequest =
+                "HttpSend { Http.post \"http://127.0.0.1:9/\" with body = Lines (Seq.initInfinite (fun i -> show i)) }"
+
+            let ex =
+                Expect.throwsC (fun () -> runLive $"{lazyRequest} == {lazyRequest}" |> ignore) id
+
+            Expect.stringContains
+                ex.Message
+                "holds a sequence that is still lazy"
+                "the comparison refuses, it does not run the body"
+
+            Expect.equal
+                (runLive
+                    "HttpSend { Http.post \"http://127.0.0.1:9/\" with body = Lines [\"a\"] } == HttpSend { Http.post \"http://127.0.0.1:9/\" with body = Lines [\"a\"] }")
+                (VBool true)
+                "a request built from lists compares"
+        }
         test "Plan equality is content-sensitive; isEmpty reads the ops" {
             // multi-line plan bodies go through the real assembler (a
             // temp file); the program self-checks and exits nonzero on
@@ -2738,6 +2963,27 @@ let planApplyTests =
                 Expect.isFalse (System.IO.File.Exists marker) "no process ran (no marker)"
             finally
                 System.IO.Directory.Delete(dir, true)
+        }
+        test
+            "a Proc.stop reached through a helper's parameter is refused inside a plan, and the process lives [D:plan-proc-runtime-guard]" {
+            skipOnWindows ()
+
+            Expect.equal
+                (runFile [
+                    "let viaHelper f p ="
+                    "    plan"
+                    "        f p"
+                    "within proc srv = sh -c \"sleep 30\""
+                    "    let tried = viaHelper Proc.stop srv |> try result"
+                    "    let refused ="
+                    "        match tried with"
+                    "        | Error m -> Str.contains \"'Proc.stop' is refused inside 'plan'\" m"
+                    "        | Ok _ -> false"
+                    "    if not refused then exit 3"
+                    "    if not (Proc.running srv) then exit 4"
+                ])
+                0
+                "the dry run raised, and stopped nothing"
         }
         test "DA-02: a helper-wrapped `| exec` inside a plan REFUSES at runtime, no image replaced [D:exec]" {
             // execvp does not funnel through Proc.spawn, so the runtime plan
@@ -4768,6 +5014,78 @@ let depthGuardTests =
             | Some(a, b) -> failtestf "block width counted as depth: %A / %A" (Result.isOk a) b
             | None -> failtest "the parse thread produced no result"
         }
+        test "a chain of lets parses in time that grows with its length [D:let-chain-linear]" {
+            // on a thread with the CLI's room: the chain is as deep as it is long.
+            // Ten times the lets allocate ten times as much — the copied lists
+            // allocated 100x — and the time is held looser, since every
+            // collection walks a stack that deep
+            let onDeepThread (work: unit -> unit) =
+                let t = System.Threading.Thread(work, 256 * 1024 * 1024)
+                t.Start()
+                t.Join()
+
+            let allocates (text: string) : float =
+                let mutable bytes = 0L
+
+                onDeepThread (fun () ->
+                    let before = System.GC.GetAllocatedBytesForCurrentThread()
+                    Weir.Parser.parseExpr text |> ignore
+                    bytes <- System.GC.GetAllocatedBytesForCurrentThread() - before)
+
+                float bytes
+
+            let parses (text: string) () =
+                let ok = ref false
+
+                let t =
+                    System.Threading.Thread(
+                        (fun () -> ok.Value <- Result.isOk (Weir.Parser.parseExpr text)),
+                        256 * 1024 * 1024
+                    )
+
+                t.Start()
+                t.Join()
+
+                if not ok.Value then
+                    failtest $"the chain must parse: {text.Substring(0, 60)}…"
+
+            let chain (binder: string) (n: int) =
+                (List.init n (fun i -> $"let {binder} = {i} in") |> String.concat " ") + " 1"
+
+            for binder in [ "x"; "(a, b)" ] do
+                for label, wrap in [ "", id; " in parentheses", (fun (text: string) -> "(" + text + ")") ] do
+                    let small, big = wrap (chain binder 500), wrap (chain binder 5000)
+                    allocates small |> ignore
+
+                    Expect.isLessThan
+                        (allocates big)
+                        (20.0 * allocates small)
+                        $"a chain of `let {binder}`{label} allocates in proportion to its length"
+
+                    growsWithin 80.0 $"a chain of `let {binder}`{label}" (parses small) (parses big)
+        }
+        test "the fast parser leaves to the grammar what the grammar refuses or reads otherwise [D:fast-agrees]" {
+            // a `^` with no bound is no slice
+            for slice in [ "xs[^..3]"; "xs[1..^]"; "xs[^..]"; "xs[^..^]" ] do
+                match Weir.Parser.parseLine cmdResolver $"let ys = {slice}" with
+                | Error _ -> ()
+                | Ok s -> failtest $"{slice}: a caret with no bound after it must not parse: {s}"
+
+            for slice in [ "xs[^2..]"; "xs[..^1]"; "xs[1..3]"; "xs[^1]" ] do
+                match Weir.Parser.parseLine cmdResolver $"let ys = {slice}" with
+                | Ok(SLet _) -> ()
+                | other -> failtest $"{slice}: a bounded slice still parses: {other}"
+
+            // a tab after `pub` is white space: a declaration, never a command named pub
+            match Weir.Parser.parseLine cmdResolver "pub\ttype T = { a: int }" with
+            | Ok(SType _) -> ()
+            | other -> failtest $"pub<TAB>type is a type declaration: {other}"
+
+            match Weir.Parser.parseLine cmdResolver "pub\tlet x : int = 1" with
+            | Ok(SCmd _)
+            | Ok(SExpr _) -> failtest "pub<TAB>let is no command"
+            | _ -> ()
+        }
         test "over-ceiling parens diagnose, located, no crash" {
             match Weir.Parser.parseExpr (nestDeep "(" ")" 600) with
             | Error m -> Expect.stringContains m "nested too deeply" "located depth diagnostic"
@@ -6109,6 +6427,16 @@ let agentFindingsTests =
             Expect.equal (norm true "C:/..") "C:/" "the drive root itself"
             Expect.equal (norm true @"\a\..\b") "/b" "a leading backslash roots"
             Expect.equal (norm true "../x") "../x" "a relative path keeps its '..'"
+            // two leading separators are a root of their own [D:path-unc-root]
+            Expect.equal (norm true @"\\server\share\x") "//server/share/x" "a share keeps both separators"
+            Expect.equal (norm true @"\\server\share\..\..\x") "//server/share/x" "'..' stops at the share"
+            Expect.equal (norm true @"\\server\share") "//server/share/" "the share itself"
+            Expect.equal (norm true "//server/share/a/./b/../c") "//server/share/a/c" "forward slashes, the same root"
+            Expect.equal (norm true @"\\?\C:\x\..\..\y") "//?/C:/y" "the extended-length prefix keeps its drive"
+            Expect.equal (norm true @"\\?\UNC\server\share\..\x") "//?/UNC/server/share/x" "and its share"
+            Expect.equal (norm true @"\\.\pipe\foo") "//./pipe/foo" "the device namespace"
+            Expect.equal (norm true @"\\.\pipe\..\..\x") "//./x" "'..' stops at its prefix"
+            Expect.equal (norm false "//server/share/../x") "/server/x" "on POSIX two slashes are one root"
             Expect.equal (norm false "C:/../y") "y" "on POSIX C: is an ordinary segment"
             Expect.equal (norm false @"a\..\b") @"a\..\b" "on POSIX a backslash is a name byte"
 

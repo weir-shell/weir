@@ -1489,6 +1489,18 @@ let private tabFinderReady () =
     && not Console.IsInputRedirected
     && (Contracts.locateTool "fzf").IsSome
 
+// one word of the command line fzf hands to a shell for its preview
+// [D:fzf-preview-quoted]: the path weir runs from and the temporary
+// file's are data, and in double quotes a shell still reads `$(…)` and
+// backticks out of a directory's name. Single-quoted whole on POSIX,
+// where nothing inside is read; cmd reads the line on Windows, and the
+// double quotes it had stay
+let previewWord (v: string) : string =
+    if OperatingSystem.IsWindows() then
+        "\"" + v + "\""
+    else
+        "'" + v.Replace("'", "'\\''") + "'"
+
 let private completionFzf (candidates: string list) : string option =
     let previews = completionPreviewLines.Value candidates
     let file = Path.GetTempFileName()
@@ -1510,7 +1522,7 @@ let private completionFzf (candidates: string list) : string option =
                 | p -> p
 
             psi.ArgumentList.Add "--preview"
-            psi.ArgumentList.Add("\"" + exe + "\" --repl-preview \"" + file + "\" {n}")
+            psi.ArgumentList.Add(previewWord exe + " --repl-preview " + previewWord file + " {n}")
 
             for f in config.FinderFlags do
                 psi.ArgumentList.Add f
@@ -3807,7 +3819,10 @@ let private moduleMembersOf (te: TypeEnv) (name: string) : string list =
 
 /// pad names into a two-column glance table, one entry per line
 let private glanceTable (width: int) (rows: (string * string) list) : string =
-    let pad = 2 + (rows |> List.fold (fun w (n, _) -> max w n.Length) 0)
+    // the second column never starts past the line: one name wider than it
+    // padded every row out to that name before the clip cut the row back
+    // [D:glance-pad-bounded] — what is shown is the same
+    let pad = min width (2 + (rows |> List.fold (fun w (n, _) -> max w n.Length) 0))
 
     rows
     |> List.map (fun (n, g) ->
@@ -3915,7 +3930,8 @@ let rec private helpDirective (color: bool) (te: TypeEnv) (arg: string) : string
              | Some doc -> (doc |> String.concat "\n") + "\n"
              | None -> "")
             + (match Map.tryFind name importPaths with
-               | Some path when not (Map.containsKey name Builtins.typeEnv.Modules) -> $"imported from {path}\n\n"
+               | Some path when not (Map.containsKey name Builtins.typeEnv.Modules) ->
+                   $"imported from {quoteData path}\n\n"
                | _ -> "")
 
         lead
@@ -3967,7 +3983,7 @@ let rec private helpDirective (color: bool) (te: TypeEnv) (arg: string) : string
                 | _ when Builtins.primitiveDocs.ContainsKey name -> Builtins.primitiveDocs[name]
                 | _ when Builtins.attrDocs.ContainsKey name -> Builtins.attrDocs[name]
                 | [| m; mem |] when Map.containsKey m te.Modules ->
-                    $"#help: {m} has no member '{mem}'{didYouMean mem (te.Modules[m] |> Map.keys)}"
+                    $"#help: {m} has no member '{excerpt mem}'{didYouMean mem (te.Modules[m] |> Map.keys)}"
                 | _ when Builtins.bareTwoHome.Contains name ->
                     // a two-home name is qualified-only [D:bare-partition] —
                     // not unknown: name its homes, as the checker does
@@ -4003,11 +4019,11 @@ let rec private helpDirective (color: bool) (te: TypeEnv) (arg: string) : string
                             else
                                 ". #help operators lists the operators"
 
-                        $"#help: unknown name '{name}'{hint}"
+                        $"#help: unknown name '{excerpt name}'{hint}"
                     | [ home ] -> helpDirective color te home
                     | homes ->
                         let listed = homes |> String.concat ", "
-                        $"#help: unknown name '{name}' — it is a member: {listed}"
+                        $"#help: unknown name '{excerpt name}' — it is a member: {listed}"
 
 /// the headless doc render [D:help-find]: `weir --repl-doc <name>`
 /// prints the exact `#help <name>` text for weir's own builtin surface
@@ -4098,7 +4114,10 @@ let replPreviewText (file: string) (index: string) : string =
 // the tty help render lives above the eval path (the function-value
 // echo shares it) [D:help-tint] [D:repl-fn-echo]
 let private renderHelp (s: string) : string =
+    // the text holds docs an imported module's author wrote: colour
+    // passes, what drives a terminal is shown [D:diagnostic-data-bounded]
     renderHelpText Types.Color.onStdout.Value s
+    |> Eval.sanitizeIfTty Console.IsOutputRedirected
 
 /// the one tty #help pipeline — composition-time tint (signature,
 /// example) and the prose span pass share a single colour gate
@@ -4204,7 +4223,7 @@ let private findFallback (te: TypeEnv) (query: string) : string =
             if Console.IsOutputRedirected then l else clipTo w l
 
         if List.isEmpty hits then
-            $"#find: no matches for '{query}'"
+            $"#find: no matches for '{excerpt query}'"
         else
             hits |> List.map shown |> String.concat "\n"
 
@@ -4229,7 +4248,7 @@ let private findFzf (te: TypeEnv) (query: string) : string option =
             | p -> p
 
         psi.ArgumentList.Add "--preview"
-        psi.ArgumentList.Add("\"" + exe + "\" --repl-doc {1}")
+        psi.ArgumentList.Add(previewWord exe + " --repl-doc {1}")
 
         for f in config.FinderFlags do
             psi.ArgumentList.Add f
@@ -4366,6 +4385,11 @@ let docModule (target: string) (mem: string option) : DocAnswer =
             | None -> ""
 
         DocMiss $"weir doc: {where}{e.Message}"
+    | Ok lm when Map.containsKey lm.Alias initial.TypeEnv.Modules ->
+        // the name an import refuses [D:doc-module-name]: merged over the
+        // module weir has, the file's members would answer as that module's
+        DocMiss
+            $"weir doc: {Types.quoteData target} is the module '{lm.Alias}', and {lm.Alias} is a module weir has — its members would be shown as that module's (a script imports it under another name with 'as')"
     | Ok lm ->
         let te = Statements.mergeModule initial.TypeEnv lm
         let prefix = lm.Alias + "."

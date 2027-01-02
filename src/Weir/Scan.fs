@@ -40,6 +40,260 @@ let escapeEnd (s: string) (i: int) : int =
     else
         min (i + 1) (s.Length - 1)
 
+// The facts of one line that a tick's line test asks for
+// [D:tyvar-tick-line], found in one pass: where the head's word ends,
+// the first `=`, ` of ` and `->`, every `fun ` and `->`, and the field
+// name's colon. A line of many ticks is read once [D:tick-line-once] —
+// each tick used to copy the text before it and scan the copy
+[<AllowNullLiteral>]
+type private TickLine(text: string, start: int, stop: int) =
+    let isIdent c =
+        System.Char.IsLetterOrDigit c || c = '_'
+
+    let skipWs (from: int) =
+        let mutable p = from
+
+        while p < stop && System.Char.IsWhiteSpace text[p] do
+            p <- p + 1
+
+        p
+
+    let startsAt (p: int) (w: string) =
+        p + w.Length <= stop
+        && System.String.CompareOrdinal(text, p, w, 0, w.Length) = 0
+
+    let indexOf (w: string) (from: int) =
+        if from >= stop then
+            -1
+        else
+            text.IndexOf(w, from, stop - from, System.StringComparison.Ordinal)
+
+    let headAt = skipWs start
+
+    // the index from which the text before a tick holds `w` and the
+    // blank after it, or -1 when the line's head is another word
+    let wordEnd (w: string) =
+        let e = headAt + w.Length
+
+        if startsAt headAt w && e < stop && (text[e] = ' ' || text[e] = '\t') then
+            e + 1
+        else
+            -1
+
+    let typeFrom = wordEnd "type"
+    let andFrom = wordEnd "and"
+    let letFrom = wordEnd "let"
+
+    let pubTypeFrom =
+        if wordEnd "pub" < 0 then
+            -1
+        else
+            let p = skipWs (headAt + 4)
+            if startsAt p "type " then p + 5 else -1
+
+    let firstEq =
+        match
+            (if start >= stop then
+                 -1
+             else
+                 text.IndexOf('=', start, stop - start))
+        with
+        | -1 -> stop
+        | e -> e
+
+    let barHead = headAt < stop && text[headAt] = '|'
+    let braceHead = headAt < stop && text[headAt] = '{'
+    let firstOf = indexOf " of " start
+    let firstArrow = indexOf "->" start
+
+    let all (w: string) =
+        let found = ResizeArray<int>()
+        let mutable p = indexOf w start
+
+        while p >= 0 do
+            found.Add p
+            p <- indexOf w (p + w.Length)
+
+        found.ToArray()
+
+    let funs = all "fun "
+    let arrows = all "->"
+
+    // the field name's colon, past any `[<…>]` groups, or -1
+    let colonAt, doubleColon =
+        let mutable p = headAt
+        let mutable go = true
+
+        while go do
+            let close = if startsAt p "[<" then indexOf ">]" p else -1
+
+            if close >= 0 then p <- skipWs (close + 2) else go <- false
+
+        let mutable j = p
+
+        while j < stop && isIdent text[j] do
+            j <- j + 1
+
+        let q = skipWs j
+
+        if j > p && q < stop && text[q] = ':' then
+            q, (q + 1 < stop && text[q + 1] = ':')
+        else
+            -1, false
+
+    // the last element at or below `limit`, or -1
+    let lastAtMost (xs: int[]) (limit: int) =
+        let mutable lo = 0
+        let mutable hi = xs.Length - 1
+        let mutable at = -1
+
+        while lo <= hi do
+            let mid = (lo + hi) / 2
+
+            if xs[mid] <= limit then
+                at <- mid
+                lo <- mid + 1
+            else
+                hi <- mid - 1
+
+        at
+
+    // a look that reached the end of the line's code and found no
+    // closing quote answers every later one that starts before that end
+    // and outside the double-quoted runs it passed: `clearFrom`,
+    // `clearTo` and those runs
+    let mutable clearFrom = System.Int32.MaxValue
+    let mutable clearTo = -1
+    let runs = ResizeArray<struct (int * int)>()
+
+    let inRun (p: int) =
+        let mutable lo = 0
+        let mutable hi = runs.Count - 1
+        let mutable hit = false
+
+        while not hit && lo <= hi do
+            let mid = (lo + hi) / 2
+            let struct (a, b) = runs[mid]
+
+            if p <= a then hi <- mid - 1
+            elif p > b then lo <- mid + 1
+            else hit <- true
+
+        hit
+
+    member _.Holds(s: string, i: int) =
+        obj.ReferenceEquals(s, text) && start <= i && i < stop
+
+    /// a quote no name follows can only close a string (`'a, b'`): is
+    /// one ahead of `i` in the line's code — double-quoted text skipped,
+    /// a comment not entered [D:tyvar-tick-shape]. Then the quote at `i`
+    /// opened it
+    member _.ClosesLater(i: int) : bool =
+        if i + 1 >= clearFrom && i + 1 <= clearTo && not (inRun (i + 1)) then
+            false
+        else
+            let passed = ResizeArray<struct (int * int)>()
+            let mutable j = i + 1
+            let mutable found = false
+            let mutable halt = false
+            let mutable haltAt = stop
+
+            while not halt && not found && j < stop do
+                let c = text[j]
+
+                if c = '\n' then
+                    halt <- true
+                    haltAt <- j
+                elif c = '"' then
+                    let opened = j
+                    j <- j + 1
+
+                    while j < stop && text[j] <> '"' && text[j] <> '\n' do
+                        if text[j] = '\\' then
+                            j <- j + 1
+
+                        j <- j + 1
+
+                    passed.Add(struct (opened, j))
+                elif
+                    c = '/'
+                    && j + 1 < stop
+                    && text[j + 1] = '/'
+                    && (text[j - 1] = ' ' || text[j - 1] = '\t')
+                then
+                    halt <- true
+                    haltAt <- j
+                elif
+                    c = '\''
+                    && not (j + 1 < stop && (System.Char.IsLetter text[j + 1] || text[j + 1] = '_'))
+                then
+                    found <- true
+
+                j <- j + 1
+
+            if not found && i + 1 < clearFrom then
+                clearFrom <- i + 1
+                clearTo <- haltAt
+                runs.Clear()
+                runs.AddRange passed
+
+            found
+
+    /// is the text of this line before `i` a type position's
+    member _.TypeBefore(i: int) : bool =
+        let beforeEq = firstEq >= i
+
+        let afterFun () =
+            match lastAtMost funs (i - 4) with
+            | -1 -> false
+            | k ->
+                let f = funs[k]
+
+                (f = start || not (isIdent text[f - 1]))
+                && (match lastAtMost arrows (i - 2) with
+                    | -1 -> true
+                    | a -> arrows[a] < f)
+
+        (typeFrom >= 0 && i >= typeFrom)
+        || (pubTypeFrom >= 0 && i >= pubTypeFrom)
+        || (andFrom >= 0 && i >= andFrom)
+        || (letFrom >= 0 && i >= letFrom && beforeEq)
+        || (barHead
+            && i > headAt
+            && firstOf >= 0
+            && firstOf + 4 <= i
+            && not (firstArrow >= 0 && firstArrow + 2 <= i))
+        || (braceHead && i > headAt && beforeEq)
+        || afterFun ()
+        || (colonAt >= 0 && i > colonAt && not (doubleColon && i > colonAt + 1))
+
+let private tickLine = new System.Threading.ThreadLocal<TickLine>()
+
+let private tickLineOf (s: string) (i: int) : TickLine =
+    let held = tickLine.Value
+
+    if not (isNull held) && held.Holds(s, i) then
+        held
+    else
+        let start = (if i = 0 then -1 else s.LastIndexOf('\n', i - 1)) + 1
+
+        let stop =
+            match s.IndexOf('\n', i) with
+            | -1 -> s.Length
+            | e -> max e (i + 1)
+
+        let fresh = TickLine(s, start, stop)
+        tickLine.Value <- fresh
+        fresh
+
+/// does the text of `i`'s line before `i` put it in type position
+/// [D:tyvar-tick-line]
+let tickLineBefore (s: string) (i: int) : bool = (tickLineOf s i).TypeBefore i
+
+/// can a quote ahead of `i` on its line only close a string
+/// [D:tyvar-tick-shape]
+let tickClosesLater (s: string) (i: int) : bool = (tickLineOf s i).ClosesLater i
+
 /// a type-variable tick, not a single-quote opener [D:tyvar-tick]: `'`
 /// then an identifier that is not closed by another `'`, after a
 /// type-position char (`<` `,` `:` `(` `*` `>` `|`, or the word `of`),
@@ -57,45 +311,7 @@ let isTyvarTick (s: string) (i: int) : bool =
     let isIdent c =
         System.Char.IsLetterOrDigit c || c = '_'
 
-    let typeLine () =
-        let ls = (if i = 0 then -1 else s.LastIndexOf('\n', i - 1)) + 1
-        let pre = s.Substring(ls, i - ls)
-        let head = pre.TrimStart()
-
-        let word (w: string) =
-            head.StartsWith(w + " ") || head.StartsWith(w + "\t")
-
-        let beforeEq () = not (pre.Contains '=')
-
-        let afterFun () =
-            let f = pre.LastIndexOf "fun "
-
-            f >= 0
-            && (f = 0 || not (isIdent pre[f - 1]))
-            && not (pre.Substring(f).Contains "->")
-
-        let fieldHead () =
-            let mutable h = head
-
-            while h.StartsWith "[<" && h.Contains ">]" do
-                h <- h.Substring(h.IndexOf ">]" + 2).TrimStart()
-
-            let mutable j = 0
-
-            while j < h.Length && isIdent h[j] do
-                j <- j + 1
-
-            let rest = h.Substring(j).TrimStart()
-            j > 0 && rest.StartsWith ":" && not (rest.StartsWith "::")
-
-        word "type"
-        || (word "pub" && head.Substring(4).TrimStart().StartsWith "type ")
-        || word "and"
-        || (word "let" && beforeEq ())
-        || (head.StartsWith "|" && pre.Contains " of " && not (pre.Contains "->"))
-        || (head.StartsWith "{" && beforeEq ())
-        || afterFun ()
-        || fieldHead ()
+    let typeLine () = tickLineBefore s i
 
     // what follows a type variable: the line's end, a closer, a
     // separator, an arrow or a comment
@@ -111,47 +327,6 @@ let isTyvarTick (s: string) (i: int) : bool =
         || ",>)*|;}]=".Contains s[k]
         || (s[k] = '-' && k + 1 < s.Length && s[k + 1] = '>')
         || (s[k] = '/' && k + 1 < s.Length && s[k + 1] = '/')
-
-    // a quote no name follows can only close a string (`'a, b'`): with
-    // one ahead in the line's code — double-quoted text skipped, a
-    // comment not entered — the quote at `i` opened it. The look ahead
-    // is as long as a quoted word gets, so a line of many ticks costs
-    // its length
-    let closesLater () =
-        let mutable j = i + 1
-        let last = min s.Length (i + 1 + 4096)
-        let mutable found = false
-        let mutable stop = false
-
-        while not stop && not found && j < last do
-            let c = s[j]
-
-            if c = '\n' then
-                stop <- true
-            elif c = '"' then
-                j <- j + 1
-
-                while j < s.Length && s[j] <> '"' && s[j] <> '\n' do
-                    if s[j] = '\\' then
-                        j <- j + 1
-
-                    j <- j + 1
-            elif
-                c = '/'
-                && j + 1 < s.Length
-                && s[j + 1] = '/'
-                && (s[j - 1] = ' ' || s[j - 1] = '\t')
-            then
-                stop <- true
-            elif
-                c = '\''
-                && not (j + 1 < s.Length && (System.Char.IsLetter s[j + 1] || s[j + 1] = '_'))
-            then
-                found <- true
-
-            j <- j + 1
-
-        found
 
     s[i] = '\''
     && i + 1 < s.Length
@@ -171,7 +346,7 @@ let isTyvarTick (s: string) (i: int) : bool =
         && ("<,:(*>|".Contains s[k]
             || (k >= 1 && s[k] = 'f' && s[k - 1] = 'o' && (k = 1 || not (isIdent s[k - 2])))))
     && typeLine ()
-    && not (closesLater ())
+    && not (tickClosesLater s i)
 
 let private tripleAt (s: string) (j: int) =
     j + 2 < s.Length && s[j] = '"' && s[j + 1] = '"' && s[j + 2] = '"'

@@ -307,7 +307,14 @@ let internal baseEnvs (scriptArgs: string list) (scriptPath: string) =
 // the base resolver over a type env — one constructor behind the
 // script/fmt/REPL/CLI call sites
 let resolver (typeEnv: TypeEnv) : Parser.Resolver = {
-    IsKnown = fun n -> Map.containsKey n typeEnv.Values || Map.containsKey n typeEnv.Modules
+    // a declared type is a name the script knows [D:type-beats-path]: the
+    // named literal `Foo { a = 1 }` is headed by it, and an executable
+    // called Foo on PATH must not take the line (`^Foo` runs the program)
+    IsKnown =
+        fun n ->
+            Map.containsKey n typeEnv.Values
+            || Map.containsKey n typeEnv.Modules
+            || Map.containsKey n typeEnv.Types
     IsCommandCallable = fun n -> Builtins.commandCallable.Contains n
     IsExternal = Extern.exists
     ExternalNames = (fun () -> Extern.names () :> seq<string>)

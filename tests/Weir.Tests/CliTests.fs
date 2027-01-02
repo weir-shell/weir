@@ -227,6 +227,175 @@ let lockfileConfinementTests =
             finally
                 System.IO.Directory.Delete(dir, true)
         }
+        test "a path no file can have is a located error, never a crash [D:import-path-nul]" {
+            let errorsOf (lines: string list) =
+                let diags, _, _, _, _ = Weir.Analyze.analyzeLines "n.weir" lines
+                diags |> List.filter (fun d -> d.Severity = "error")
+
+            for lines in
+                [
+                    [ "import \"a\\u{0}b\" as M"; "print \"x\"" ]
+                    [ "import \"a\000b\" as M"; "print \"x\"" ]
+                    [ "import \"weir:a\\u{0}b\" as M"; "print \"x\"" ]
+                ] do
+                match errorsOf lines with
+                | [ d ] ->
+                    Expect.equal d.Line 1 "at the import"
+                    Expect.stringContains d.Message "NUL" "says what is wrong with the path"
+                | other -> failtest $"one located error expected: {other |> List.map _.Message}"
+
+            match errorsOf [ "#sig git ./s\000igs.weir"; "git status" ] with
+            | [] -> failtest "a #sig path with a NUL must be reported"
+            | ds -> Expect.isTrue (ds |> List.forall (fun d -> d.Line = 1)) "at the directive"
+
+            match Weir.ModuleLoader.readEntryScript "" with
+            | Error msg -> Expect.stringContains msg "no such script" "an empty path is a script that is not there"
+            | Ok _ -> failtest "an empty path names no script"
+        }
+        test "a row of attribute lists keeps its order, however long [D:path-walk-linear]" {
+            let lists = String.replicate 20000 "[<NoShort>] "
+
+            let diags, _, _, _, _ =
+                Weir.Analyze.analyzeLines "a.weir" [ $"type T = {{ {lists}[<Short \"c\">] [<Default 1>] x: int }}" ]
+
+            Expect.isFalse (diags |> List.exists (fun d -> d.Code = "internal")) "twenty thousand lists parse"
+
+            let real =
+                Weir.Contracts.realPath (
+                    System.IO.Path.Combine(System.IO.Path.GetTempPath(), String.replicate 20000 "x/" + "f")
+                )
+
+            Expect.stringContains real "x" "a path of many segments resolves"
+        }
+        test "a schema's definitions are walked a bounded way [D:schema-ref-depth]" {
+            // a $ref that reaches itself through its own siblings, checked against a yaml block
+            withTempDir "weir-schema-loop" (fun td ->
+                let schemas = System.IO.Path.Combine(td, ".weir", "schemas")
+                System.IO.Directory.CreateDirectory schemas |> ignore
+
+                let schema =
+                    """{ "$ref": "#/$defs/A", "$defs": { "A": { "$ref": "#/$defs/B", "properties": { "kind": { "type": "string" } } }, "B": { "$ref": "#/$defs/A", "properties": { "n": { "type": "integer" } } } } }"""
+
+                System.IO.File.WriteAllText(System.IO.Path.Combine(schemas, "loop.json"), schema)
+
+                let sha =
+                    System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes schema)
+                    |> System.Convert.ToHexString
+                    |> fun h -> h.ToLowerInvariant()
+
+                System.IO.File.WriteAllText(
+                    System.IO.Path.Combine(td, ".weir", "lock.json"),
+                    $"{{ \"artifacts\": [ {{ \"kind\": \"schema\", \"name\": \"loop\", \"url\": \"https://example.com/loop.json\", \"sha256\": \"{sha}\", \"path\": \"schemas/loop.json\" }} ] }}"
+                )
+
+                let entry = System.IO.Path.Combine(td, "main.weir")
+
+                let diags, _, _, _, _ =
+                    Weir.Analyze.analyzeLines entry [
+                        "let d = yaml schema=loop"
+                        "    kind: Service"
+                        "    n:"
+                        "        - 1"
+                        ""
+                        "d |> to yaml |> print"
+                    ]
+
+                Expect.isFalse (diags |> List.exists (fun d -> d.Code = "internal")) "the walk ends"
+
+                Expect.isTrue
+                    (diags |> List.exists (fun d -> d.Line = 3 || d.Line = 4))
+                    $"both definitions still apply: {diags |> List.map _.Message}")
+
+            // a chain of definitions far deeper than any type
+            let chain = 6000
+
+            let defs =
+                [ for i in 0 .. chain - 1 -> $"\"d{i}\": {{ \"$ref\": \"#/$defs/d{i + 1}\" }}" ]
+                @ [ $"\"d{chain}\": {{ \"type\": \"string\" }}" ]
+                |> String.concat ", "
+
+            let src =
+                $"{{ \"type\": \"object\", \"properties\": {{ \"a\": {{ \"$ref\": \"#/$defs/d0\" }}, \"b\": {{ \"$ref\": \"#/$defs/d{chain - 3}\" }} }}, \"$defs\": {{ {defs} }} }}"
+
+            match Weir.Contracts.parseSchema "t" src with
+            | Error e -> failtest e
+            | Ok doc ->
+                match
+                    Weir.SchemaTypes.moduleText
+                        Weir.Parser.keywords
+                        Set.empty
+                        "t"
+                        None
+                        "0123456789abcdef"
+                        "http://src"
+                        doc
+                with
+                | Ok g ->
+                    Expect.stringContains g.Text "a: Option<DNode>" "the deep chain is drafted opaque"
+                    Expect.stringContains g.Text "more than 256 deep" "and says why"
+                    Expect.stringContains g.Text "b: Option<string>" "a short way to the same end still resolves"
+                | Error e -> failtest e
+        }
+        test
+            "modules load in dependency order from a ready set: a chain, a diamond and a wide star [D:module-ready-queue]" {
+            withTempDir "weir-mod-sched" (fun d ->
+                let write (name: string) (lines: string list) =
+                    System.IO.File.WriteAllLines(System.IO.Path.Combine(d, name), lines)
+
+                // a chain c0 <- c1 <- … : each waits on the one before
+                let chain = 120
+                write "c0.weir" [ "module C0"; ""; "pub let v : int = 1" ]
+
+                for i in 1 .. chain - 1 do
+                    write $"c{i}.weir" [
+                        $"module C{i}"
+                        ""
+                        $"import \"./c{i - 1}.weir\" as P"
+                        ""
+                        "pub let v : int = P.v + 1"
+                    ]
+
+                // a diamond on the chain's end, its two sides sharing one dependency
+                write "left.weir" [
+                    "module Left"
+                    ""
+                    $"import \"./c{chain - 1}.weir\" as C"
+                    ""
+                    "pub let v : int = C.v * 2"
+                ]
+
+                write "right.weir" [
+                    "module Right"
+                    ""
+                    $"import \"./c{chain - 1}.weir\" as C"
+                    ""
+                    "pub let v : int = C.v * 3"
+                ]
+
+                // a star of leaves
+                let star = 400
+
+                for i in 0 .. star - 1 do
+                    write $"s{i}.weir" [ $"module S{i}"; ""; $"pub let v : int = {i}" ]
+
+                let entry = System.IO.Path.Combine(d, "main.weir")
+
+                let lines =
+                    [ "import \"./left.weir\" as L"; "import \"./right.weir\" as R" ]
+                    @ [ for i in 0 .. star - 1 -> $"import \"./s{i}.weir\" as S{i}" ]
+                    @ [
+                        $"if L.v + R.v + S0.v + S{star - 1}.v == {chain * 2 + chain * 3 + star - 1} then exit 0 else exit 4"
+                    ]
+
+                System.IO.File.WriteAllLines(entry, lines)
+                let diags, _, _, _, _ = Weir.Analyze.analyzeLines entry lines
+
+                Expect.isEmpty
+                    (diags |> List.filter (fun x -> x.Severity = "error") |> List.map _.Message)
+                    "every module loads"
+
+                Expect.equal (Weir.Script.run entry []) 0 "each value came through its dependencies")
+        }
         test "a module re-fetch carries the WEIR_TOKEN_<host> credential add sent (H13)" {
             let var = Weir.Contracts.hostTokenVar "modules.example.test"
             let gl = Weir.Contracts.hostTokenVar "gitlab.com"
@@ -1449,6 +1618,52 @@ let vendorClosureTests =
                 | Ok d -> failtest $"no such path can be held, got {d}"
                 | Error msg -> Expect.stringContains msg "is not a path this platform takes" msg)
         }
+        test "a lock's fetch is refused a non-public address, and says how to allow it [D:lock-fetch-public]" {
+            for url in
+                [
+                    "http://127.0.0.1:9/x"
+                    "http://[::1]:9/x"
+                    "http://169.254.169.254/latest"
+                    "http://10.0.0.8/x"
+                ] do
+                Expect.throws
+                    (fun () -> Weir.Http.guardFetchHop Weir.Http.nonPublic url |> ignore)
+                    $"{url} is judged as written"
+
+            Weir.Http.guardFetchHop Weir.Http.nonPublic "http://93.184.216.34/x" |> ignore
+
+            let saved = System.Environment.GetEnvironmentVariable "WEIR_FETCH_PRIVATE"
+
+            try
+                System.Environment.SetEnvironmentVariable("WEIR_FETCH_PRIVATE", null)
+
+                match Weir.Contracts.fromLock false (fun () -> Weir.Contracts.fetchBytes "http://127.0.0.1:9/x") with
+                | Ok _ -> failtest "nothing listens there"
+                | Error e ->
+                    Expect.stringContains e "127.0.0.1 is a loopback address" "refused before a connection"
+                    Expect.stringContains e "--allow-private" "the way in is named"
+                    Expect.stringContains e "WEIR_FETCH_PRIVATE" "both of them"
+
+                for allowed, why in
+                    [
+                        (fun () ->
+                            Weir.Contracts.fromLock true (fun () -> Weir.Contracts.fetchBytes "http://127.0.0.1:9/x")),
+                        "the flag"
+                        (fun () -> Weir.Contracts.fetchBytes "http://127.0.0.1:9/x"), "a fetch that is not a lock's"
+                    ] do
+                    match allowed () with
+                    | Ok _ -> failtest "nothing listens there"
+                    | Error e -> Expect.isFalse (e.Contains "--allow-private") $"{why}: the connection is tried ({e})"
+
+                System.Environment.SetEnvironmentVariable("WEIR_FETCH_PRIVATE", "example.test, 127.0.0.1")
+
+                match Weir.Contracts.fromLock false (fun () -> Weir.Contracts.fetchBytes "http://127.0.0.1:9/x") with
+                | Ok _ -> failtest "nothing listens there"
+                | Error e ->
+                    Expect.isFalse (e.Contains "--allow-private") $"a listed host: the connection is tried ({e})"
+            finally
+                System.Environment.SetEnvironmentVariable("WEIR_FETCH_PRIVATE", saved)
+        }
         test "a closure file is fetched under its entry's url, as the client reads the url [D:closure-url-under]" {
             let under = Weir.Contracts.urlUnder "http://h/lib/"
 
@@ -2230,6 +2445,56 @@ let hunt4Tests =
                 ])
                 0
                 "a tombstone takes every match; a patch's own items meet the merge laws where the target had none"
+        }
+        test
+            "Yaml.merge looks an item up where it scanned for it, and refuses a tree no document holds [D:data-walk-bounded]" {
+            // append-if-absent over scalars, and upsert by key: the same
+            // answers, and a second application still changes nothing
+            let merge (n: int) () =
+                Expect.equal
+                    (runFile [
+                        $"let names = [1..{n}] |> Seq.map (fun i -> $\"n{{i}}\")"
+                        "let p = yaml patch"
+                        "    xs:"
+                        "        for n in names"
+                        "            - $n"
+                        "let doc = [\"xs:\"; \"  - n1\"; \"  - other\"] |> Yaml.parse"
+                        "let once = doc |> Yaml.merge p"
+                        "let j1 = once |> to json |> Str.join \"\""
+                        "if not (Str.startsWith \"{\\\"xs\\\":[\\\"n1\\\",\\\"other\\\",\\\"n2\\\",\\\"n3\\\"\" j1) then exit 3"
+                        "if (once |> Yaml.merge p |> to json |> Str.join \"\") <> j1 then exit 4"
+                        "let keyed = yaml patch by=name"
+                        "    xs:"
+                        "        for n in names"
+                        "            - name: $n"
+                        "let k1 = [\"xs:\"; \"  - name: n2\"; \"    tag: kept\"] |> Yaml.parse |> Yaml.merge keyed"
+                        "let jk = k1 |> to json |> Str.join \"\""
+                        "if not (Str.startsWith \"{\\\"xs\\\":[{\\\"name\\\":\\\"n2\\\",\\\"tag\\\":\\\"kept\\\"},{\\\"name\\\":\\\"n1\\\"}\" jk) then exit 5"
+                        "if (k1 |> Yaml.merge keyed |> to json |> Str.join \"\") <> jk then exit 6"
+                    ])
+                    0
+                    $"{n} names"
+
+            merge 5 ()
+            growsLinearly "a patch of many items" (merge 1500) (merge 15000)
+
+            Expect.equal
+                (runFile [
+                    "type T = { a: int }"
+                    "let deep = [1..600] |> Seq.fold (fun acc _ -> DSeq [acc]) (DInt 1)"
+                    "let p = yaml patch"
+                    "    a: 1"
+                    "let merged = deep |> Yaml.merge p |> try result"
+                    "let read = deep |> from node T |> try result"
+                    "let says r what ="
+                    "    match r with"
+                    "    | Error m -> Str.contains what m"
+                    "    | Ok _ -> false"
+                    "if not (says merged \"Yaml.merge: the document nests deeper than 500 levels\") then exit 3"
+                    "if not (says read \"from node: the node nests deeper than 500 levels\") then exit 4"
+                ])
+                0
+                "a tree deeper than the reader reads is an error to catch, in the merge and in from node"
         }
         test "a bound name glued to a dash is subtraction in check and run [D:dash-binding]" {
             // PATH never decides: `count-1` with `count` bound is the same
@@ -3193,6 +3458,110 @@ let hunt5Tests =
                     "> (path not statically known)  hunt5.weir:5:12"
                 ] do
                 Expect.stringContains out needle "the sink is a write"
+        }
+        test "--can reports a Secret an adapter or an operand loads [D:can-secret-load]" {
+            let cfg = "type Cfg = { host: string; token: Secret; backup: Option<Secret> }"
+
+            for adapter in [ "json"; "yaml"; "toml" ] do
+                let out = caps [ cfg; $"let c = [\"x\"] |> from {adapter} Cfg"; "print c.host" ]
+
+                Expect.stringContains out $"loads token (from {adapter} Cfg)  hunt5.weir:2:" adapter
+                Expect.stringContains out $"loads backup (from {adapter} Cfg)" $"{adapter}: an optional one"
+                Expect.isFalse (out.Contains "loads host") $"{adapter}: a field that is no Secret"
+
+            let nested =
+                caps [
+                    "type Key = { id: string; value: Secret }"
+                    "type Ring = { name: string; keys: seq<Key> }"
+                    "let r = [\"x\"] |> from json Ring"
+                    "print r.name"
+                ]
+
+            Expect.stringContains nested "loads value (from json Key)" "a record the document holds"
+
+            let rows =
+                caps [
+                    "type Row = { name: string; key: Secret }"
+                    "let rows = [\"name,key\"] |> from csv Row"
+                    "print $\"{rows |> Seq.length}\""
+                ]
+
+            Expect.stringContains rows "loads key (from csv Row)" "a csv column"
+
+            let operand =
+                caps [
+                    "type Cli = { [<Positional>] keys: seq<Secret> }"
+                    "let cli = Args.load Cli"
+                    "print $\"{cli.keys |> Seq.length}\""
+                ]
+
+            Expect.stringContains operand "loads keys (Args.load Cli)" "the operand's words"
+
+            let plain =
+                caps [
+                    "type P = { host: string }"
+                    "let p = [\"x\"] |> from json P"
+                    "print p.host"
+                ]
+
+            Expect.isFalse (plain.Contains "secrets") "no Secret, no entry"
+        }
+        test "--can reports what an init file's directives do [D:can-init-directives]" {
+            let lines = [
+                "#init"
+                "#session {"
+                "    cwd = \"/srv\""
+                "    env = [ \"EDITOR\", \"hx\" ]"
+                "}"
+                "#alias k = kubectl"
+                "#alias run = sh -c"
+                "#alias up = cd .."
+            ]
+
+            let found = Weir.Can.initCaps "init.weir" lines
+            let out = Weir.Can.renderHuman "init.weir" found
+            Expect.stringContains out "kubectl  init.weir:6:1" "an alias names the program its name runs"
+            Expect.stringContains out "sh (opaque)  init.weir:7:1" "an interpreter is opaque, as in a script"
+            Expect.equal (Weir.Can.opaqueCount found) 1 "so --strict refuses the file"
+            Expect.stringContains out "changes the working directory (#alias)  init.weir:8:1" "an alias of cd"
+            Expect.stringContains out "changes the working directory (#session cwd)  init.weir:3:5" "the session's cwd"
+            Expect.stringContains out "sets EDITOR for children (#session env)  init.weir:4:5" "and its env, by name"
+            Expect.isEmpty (Weir.Can.initCaps "s.weir" [ "print \"x\"" ]) "a script has no directives"
+        }
+        test
+            "--can sees an interpreter named by its path, and exit or fail used as a value [D:can-opaque-path] [D:can-report]" {
+            skipOnWindows ()
+            let out = caps [ "/bin/sh -c \"echo hi\""; "[\"x\"] |> Seq.iter fail" ]
+            Expect.stringContains out "/bin/sh (opaque)" "a path names the same interpreter"
+            Expect.stringContains out "1 opaque site(s)" "and the report says it is incomplete"
+            Expect.stringContains out "terminates:" "fail handed to Seq.iter still ends the script"
+            Expect.stringContains out "fail  hunt5.weir:2:" "at the line that names it"
+
+            let direct = caps [ "if 1 == 2 then exit 3"; "print \"x\"" ]
+            Expect.equal (direct.Split("exit  hunt5.weir").Length - 1) 1 $"an applied exit is still one site: {direct}"
+        }
+        test "a JSON document at a terminal is still JSON [D:json-tty-escape]" {
+            let doc = "{\"a\":\"x\u0085y\u009bz\u202E\"}"
+            let shown = Weir.Types.sanitizeTtyJson doc
+
+            Expect.equal
+                shown
+                "{\"a\":\"x\\u0085y\\u009Bz\\u202E\"}"
+                "a control is written as the escape JSON has for it"
+
+            use parsed = System.Text.Json.JsonDocument.Parse shown
+
+            Expect.equal
+                (parsed.RootElement.GetProperty("a").GetString())
+                "x\u0085y\u009bz\u202E"
+                "and the document reads back as the text it held"
+
+            Expect.equal (Weir.Types.sanitizeTtyData "x\u0085") "x\\x85" "a message keeps the form a message shows"
+
+            Expect.equal
+                (runLive "{| a = \"x\\u{85}y\" |} |> to json |> Str.join \"\"")
+                (VStr "{\"a\":\"x\u0085y\"}")
+                "and what goes to a pipe or a file is the text itself"
         }
         test "--can keeps a member's fact when it is piped or applied [D:can-report]" {
             let out =

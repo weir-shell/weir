@@ -277,6 +277,7 @@ type Registry(taken: Set<string>, topName: string) =
     // emission order preserved: finalName -> fields (rendered), in insert order
     let order = ResizeArray<string * (string * string) list>()
     let notes = ResizeArray<Note>()
+    let noted = System.Collections.Generic.HashSet<Note>()
     // every name handed out, whichever desired name it came from: a
     // parent-prefixed landing (`PodSpec` for pod.spec) is taken for a
     // later key that desires it (`podSpec`)
@@ -292,7 +293,7 @@ type Registry(taken: Set<string>, topName: string) =
     member _.AddNote(n: Note) =
         let n = Weir.Types.quoteData n
 
-        if not (notes.Contains n) then
+        if noted.Add n then
             notes.Add n
 
     member _.Decls = List.ofSeq order
@@ -415,53 +416,129 @@ let private detectOpenMap (fields: (string * INode) list) : INode option =
 // guess. `path` is the wire-key path from the array's own key down —
 // the address the notes use.
 
-let rec private mergeTwo (note: Note -> unit) (path: string) (a: INode) (b: INode) : INode =
-    match a, b with
-    | a, b when a = b -> a
-    | INull, b -> iopt b
-    | a, INull -> iopt a
-    | IOpt x, IOpt y
-    | IOpt x, y
-    | x, IOpt y -> iopt (mergeTwo note path x y)
-    | IObj xs, IObj ys -> mergeObjs note path xs ys
-    // arrays pool their elements; the enclosing seq walk merges the pool
-    | IArr xs, IArr ys -> IArr(xs @ ys)
-    | a, _ ->
-        note $"a heterogeneous array at '{path}' — kept the first element's type; verify the rest"
-        a
+// The fold is over a `Shape` mutated in place [D:infer-merge-linear]: a
+// fold over immutable nodes copied everything merged so far for each
+// element — the union of an object's keys with every one-sided key
+// rewrapped, an array's pooled items. An object's fields stand in
+// first-seen order and are found by key, each with the number of object
+// elements that carried it: a field some element lacked is optional when
+// the shape is read back, which is when `iopt` would have had its last
+// say. The laws, as the pairwise merge had them: null beside a value
+// makes it optional; objects union their keys, a shared key merging
+// recursively; arrays pool their elements (the enclosing seq walk merges
+// the pool); anything else keeps the first element's shape, with a note.
+[<AllowNullLiteral>]
+type private Shape() =
+    // read back under IOpt
+    member val Opt = false with get, set
+    // nothing but null so far
+    member val Null = true with get, set
+    member val Leaf: INode = INull with get, set
+    // an object: key, its shape, how many object elements carried it
+    member val Fields: ResizeArray<struct (string * Shape * int ref)> = null with get, set
+    member val Places: Collections.Generic.Dictionary<string, ResizeArray<int>> = null with get, set
+    member val Objects = 0 with get, set
+    // an array's pooled elements
+    member val Pool: ResizeArray<INode> = null with get, set
 
-and private mergeObjs
-    (note: Note -> unit)
-    (path: string)
-    (xs: (string * INode) list)
-    (ys: (string * INode) list)
-    : INode =
-    // Always the record union here; the open-map verdict (detection
-    // half b) is deferred to openMaps over the fully-merged shape
-    // [D:repl-infer]. Value uniformity must hold across all siblings,
-    // not one pair — a pairwise verdict can commit to a map from a
-    // coincidentally-uniform early pair, then absorb a later
-    // conflicting value first-wins (a k8s securityContext with a bool
-    // field then an int field drafted Map<string, bool> and rejected
-    // the int). The record merge: union of keys in first-seen order; a
-    // shared key merges recursively, a one-sided key drafts Option
-    // (which is how differing key sets read downstream).
-    let kx = xs |> List.map fst |> Set.ofList
-    let ym = Map.ofList ys
+let rec private shapeInto (s: Shape) (n: INode) : unit =
+    match n with
+    | INull -> ()
+    | IOpt x ->
+        shapeInto s x
+        s.Opt <- true
+    | IObj fields ->
+        s.Null <- false
+        s.Fields <- ResizeArray()
+        s.Places <- Collections.Generic.Dictionary()
+        s.Objects <- 1
 
-    let fromX =
-        xs
-        |> List.map (fun (k, xv) ->
-            match Map.tryFind k ym with
-            | Some yv -> k, mergeTwo note $"{path}.{k}" xv yv
-            | None -> k, iopt xv)
+        for k, v in fields do
+            addField s k v
+    | IArr items ->
+        s.Null <- false
+        s.Pool <- ResizeArray items
+    | leaf ->
+        s.Null <- false
+        s.Leaf <- leaf
 
-    let fromY =
-        ys
-        |> List.filter (fun (k, _) -> not (Set.contains k kx))
-        |> List.map (fun (k, yv) -> k, iopt yv)
+and private addField (s: Shape) (k: string) (v: INode) : unit =
+    let child = Shape()
+    shapeInto child v
 
-    IObj(fromX @ fromY)
+    match s.Places.TryGetValue k with
+    | true, at -> at.Add s.Fields.Count
+    | _ -> s.Places[k] <- ResizeArray [ s.Fields.Count ]
+
+    s.Fields.Add(struct (k, child, ref 1))
+
+let rec private readShape (s: Shape) : INode =
+    let body =
+        if s.Null then
+            INull
+        elif not (isNull s.Fields) then
+            IObj [
+                for struct (k, child, seen) in s.Fields ->
+                    let n = readShape child
+                    k, (if seen.Value < s.Objects then iopt n else n)
+            ]
+        elif not (isNull s.Pool) then
+            IArr(List.ofSeq s.Pool)
+        else
+            s.Leaf
+
+    if s.Opt then iopt body else body
+
+// `s` becomes what merging `b` into it gives
+let rec private absorb (note: Note -> unit) (path: string) (s: Shape) (b: INode) : unit =
+    match b with
+    | INull ->
+        if not s.Null then
+            s.Opt <- true
+    | IOpt y ->
+        absorb note path s y
+
+        if not s.Null then
+            s.Opt <- true
+    | _ when s.Null ->
+        shapeInto s b
+        s.Opt <- true
+    | IObj ys when not (isNull s.Fields) ->
+        // a key the element repeats is read as its last value, as a Map of
+        // its fields read it
+        let last = Collections.Generic.Dictionary<string, INode>()
+
+        for k, v in ys do
+            last[k] <- v
+
+        // the fields this element shares, in the shape's own order — the
+        // order their notes come in — and the keys it brings, in its own
+        let shared =
+            last.Keys
+            |> Seq.collect (fun k ->
+                match s.Places.TryGetValue k with
+                | true, at -> at :> seq<int>
+                | _ -> Seq.empty)
+            |> Seq.sort
+            |> Array.ofSeq
+
+        let brought = ys |> List.filter (fun (k, _) -> not (s.Places.ContainsKey k))
+        s.Objects <- s.Objects + 1
+
+        for i in shared do
+            let struct (k, child, seen) = s.Fields[i]
+            absorb note $"{path}.{k}" child last[k]
+            seen.Value <- seen.Value + 1
+
+        for k, v in brought do
+            addField s k v
+    | IArr ys when not (isNull s.Pool) ->
+        // two equal arrays are one, as two equal nodes of any kind are
+        if not (s.Pool.Count = ys.Length && Seq.forall2 (=) s.Pool ys) then
+            s.Pool.AddRange ys
+    | _ ->
+        if not (isNull s.Fields && isNull s.Pool && s.Leaf = b) then
+            note $"a heterogeneous array at '{path}' — kept the first element's type; verify the rest"
 
 // The open-map verdict, deferred to the fully-merged shape (detection
 // half b) [D:repl-infer]: an object whose keys differ across the
@@ -515,7 +592,13 @@ let private mergeElems (note: Note -> unit) (path: string) (items: INode list) :
     match items |> List.filter ((<>) INull) with
     | [] -> None
     | first :: rest ->
-        let merged = rest |> List.fold (mergeTwo note path) first |> openMaps note path
+        let shape = Shape()
+        shapeInto shape first
+
+        for item in rest do
+            absorb note path shape item
+
+        let merged = readShape shape |> openMaps note path
         // a null beside real elements is an element that can be absent:
         // the adapters read it as None only under an Option
         Some(if items |> List.contains INull then iopt merged else merged)

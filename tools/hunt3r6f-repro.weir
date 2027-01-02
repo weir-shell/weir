@@ -1356,7 +1356,7 @@ let h3r6e8 d =
     bSrv d (fun port ->
         let rp = e8Proj d "restore"
         e8Lock port |> File.write $"{rp}/.weir/lock.json"
-        let rs = runIn rp "30" ["lock"; "restore"]
+        let rs = runIn rp "30" ["lock"; "restore"; "--allow-private"]
         let ap = e8Proj d "add"
         let ad = runIn ap "30" ["schema"; "add"; $"http://127.0.0.1:{port}/s.json?q={e8Data}"; "--as"; "s5"]
         let cases = [

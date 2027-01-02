@@ -267,25 +267,85 @@ let private aliasMasked =
 let private aliasHeadOf (r: Resolver) (w: string) =
     if aliasMasked.Value.Contains w then None else r.AliasHead w
 
-// the param-ful law one scope deeper [D:block-let-cmd]: a block-let
-// name shadows PATH for every later parse in its body
-let private withAmbientName (name: string) (p: Parser<'a, unit>) : Parser<'a, unit> =
+// the names scopes have bound around the parse, as one set under one
+// closure [D:let-chain-linear]: a closure a scope chained a frame a name
+// into every head lookup, and a run of block lets is as deep as it is
+// long. The record is the closure this installed, what it stands on and
+// its names — a scope opened while that closure is still the resolver's
+// joins the set; one opened over anything else starts its own
+let private scopeNames =
+    new System.Threading.ThreadLocal<struct ((string -> bool) * (string -> bool) * Set<string>) voption>(fun () ->
+        ValueNone)
+
+let private withScopeNames (added: Set<string>) (p: Parser<'a, unit>) : Parser<'a, unit> =
     fun stream ->
         let saved = ambientResolver.Value
+        let savedNames = scopeNames.Value
         let savedMask = aliasMasked.Value
 
-        ambientResolver.Value <- {
-            saved with
-                IsKnown = fun n -> n = name || saved.IsKnown n
-        }
+        let basis, names =
+            match savedNames with
+            | ValueSome(struct (ours, basis, names)) when obj.ReferenceEquals(ours, saved.IsKnown) ->
+                basis, Set.union added names
+            | _ -> saved.IsKnown, added
 
-        aliasMasked.Value <- Set.add name savedMask
+        let isKnown = fun n -> Set.contains n names || basis n
+        ambientResolver.Value <- { saved with IsKnown = isKnown }
+        scopeNames.Value <- ValueSome(struct (isKnown, basis, names))
+        aliasMasked.Value <- Set.union added savedMask
 
         try
             p stream
         finally
             ambientResolver.Value <- saved
+            scopeNames.Value <- savedNames
             aliasMasked.Value <- savedMask
+
+// the param-ful law one scope deeper [D:block-let-cmd]: a block-let
+// name shadows PATH for every later parse in its body
+let private withAmbientName (name: string) (p: Parser<'a, unit>) : Parser<'a, unit> =
+    withScopeNames (Set.singleton name) p
+
+// a reply's messages, each once [D:let-chain-linear]. Nested forms end at
+// one position, where every level leaves the same expectations; FParsec
+// keeps them all and copies the list at each level's merge, so a chain of
+// N lets copied N lists of up to N messages. What is reported is the set
+// (FParsec prints a list through one), so nothing a reader sees changes
+let private eachOnce (errors: ErrorMessageList) : ErrorMessageList =
+    // a list of ordinary length is left alone: only a pile is worth a set
+    let mutable rest = errors
+    let mutable count = 0
+
+    while not (isNull rest) && count <= 64 do
+        count <- count + 1
+        rest <- rest.Tail
+
+    if count <= 64 then
+        errors
+    else
+        let seen = System.Collections.Generic.HashSet<ErrorMessage>()
+        let kept = ResizeArray<ErrorMessage>()
+        rest <- errors
+
+        while not (isNull rest) do
+            if seen.Add rest.Head then
+                kept.Add rest.Head
+
+            rest <- rest.Tail
+
+        let mutable out: ErrorMessageList = null
+
+        for i in kept.Count - 1 .. -1 .. 0 do
+            out <- ErrorMessageList(kept[i], out)
+
+        out
+
+/// `p`, its reply's messages each once
+let private onceEach (p: Parser<'a, unit>) : Parser<'a, unit> =
+    fun stream ->
+        let mutable reply = p stream
+        reply.Error <- eachOnce reply.Error
+        reply
 
 let private isIdentStart = Desugar.isIdentStart
 let private isIdentCont = Desugar.isIdentCont
@@ -332,21 +392,27 @@ let private stripYamlModifiers (piece: string) (strip: bool) : string =
         || (tok.StartsWith "schema=" && tok.Length > 7)
         || (tok.StartsWith "by=" && tok.Length > 3)
 
-    let mutable core = piece
+    // the end of what is kept moves left over the text: a line of many
+    // modifiers is read once, not copied per modifier
+    let mutable keep = piece.Length
     let mutable go = strip
 
     while go do
-        let lastTok =
-            match core.LastIndexOf ' ' with
-            | -1 -> core
-            | i -> core.Substring(i + 1)
+        match (if keep = 0 then -1 else piece.LastIndexOf(' ', keep - 1)) with
+        | -1 -> go <- false
+        | i ->
+            if isModifier (piece.Substring(i + 1, keep - i - 1)) then
+                keep <- i
 
-        if lastTok <> core && isModifier lastTok then
-            core <- core.Substring(0, core.Length - lastTok.Length).TrimEnd()
-        else
-            go <- false
+                while keep > 0 && System.Char.IsWhiteSpace piece[keep - 1] do
+                    keep <- keep - 1
+            else
+                go <- false
 
-    core
+    if keep = piece.Length then
+        piece
+    else
+        piece.Substring(0, keep)
 
 /// Line-end `yaml` arms a district; `to yaml` / `from yaml` are the
 /// boundary adapters [D:yaml-district]. One predicate, shared with the
@@ -2456,23 +2522,7 @@ let rec private paramLeafNames (pt: Pattern) : string list =
     | _ -> []
 
 let private withNames (namesOf: unit -> string list) (inner: Parser<'a, unit>) : Parser<'a, unit> =
-    fun stream ->
-        let names = namesOf () |> Set.ofList
-        let saved = ambientResolver.Value
-
-        ambientResolver.Value <- {
-            saved with
-                IsKnown = fun n -> Set.contains n names || saved.IsKnown n
-        }
-
-        let savedMask = aliasMasked.Value
-        aliasMasked.Value <- Set.union names savedMask
-
-        try
-            inner stream
-        finally
-            ambientResolver.Value <- saved
-            aliasMasked.Value <- savedMask
+    fun stream -> withScopeNames (namesOf () |> Set.ofList) inner stream
 
 let private withParamNames (ps: Pattern list) (inner: Parser<'a, unit>) : Parser<'a, unit> =
     withNames (fun () -> ps |> List.collect paramLeafNames) inner
@@ -2552,7 +2602,7 @@ let private letInBody =
             // the pattern's names are bindings in the body, as a plain
             // let's name is — a bound name heads no command
             // [D:paramful-rhs]
-            withPatNames binder (undeepen seqExpr)
+            withPatNames binder (onceEach (undeepen seqExpr))
             |>> fun body -> {
                 Kind = ELetPat(binder, value, body)
                 Span = { Start = pos p; End = body.Span.End }
@@ -2626,7 +2676,7 @@ let private letInBody =
                  >>. fun stream -> failFatally $"this binding has no value — give '{name}' a right-hand side" stream)
                 <|> (withParams (cmdRhs <|> withLetRhsIn (seqExpr >>= pipeOrHint)) .>> keyword "in")
                 >>= fun value ->
-                    withAmbientName name (withExprParen false (undeepen seqExpr))
+                    withAmbientName name (withExprParen false (onceEach (undeepen seqExpr)))
                     |>> fun body -> {
                         Kind = ELet(name, nameSpan, curryParams ps (annotated value), body)
                         Span = { Start = pos p; End = body.Span.End }
@@ -5032,20 +5082,24 @@ let private stmtElem: Parser<Choice<Expr, Expr>, unit> =
     // gate, same reason). A zero-stage claim (the arm-boundary stop)
     // stays an expression.
     let exprElem: Parser<Choice<Expr, Expr>, unit> =
-        commaExpr
-        >>= fun e ->
-            fun stream ->
-                if exprParen.Value then
-                    Reply(Choice2Of2 e)
-                else
-                    ((valueHeadedTail e
-                      |>> fun e2 ->
-                          if LanguagePrimitives.PhysicalEquality e2 e then
-                              Choice2Of2 e2
-                          else
-                              Choice1Of2 e2)
-                     <|> preturn (Choice2Of2 e))
-                        stream
+        // the tail's look consumes nothing, so its messages join the
+        // expression's own: each once [D:let-chain-linear]
+        onceEach (
+            commaExpr
+            >>= fun e ->
+                fun stream ->
+                    if exprParen.Value then
+                        Reply(Choice2Of2 e)
+                    else
+                        ((valueHeadedTail e
+                          |>> fun e2 ->
+                              if LanguagePrimitives.PhysicalEquality e2 e then
+                                  Choice2Of2 e2
+                              else
+                                  Choice1Of2 e2)
+                         <|> preturn (Choice2Of2 e))
+                            stream
+        )
 
     let cmdTry: Parser<Expr, unit> =
         fun stream ->

@@ -90,6 +90,11 @@ let private interpreters =
         "weir"
     ]
 
+// a program named by its path is that program [D:can-opaque-path]:
+// `/bin/sh -c "…"` is `sh -c "…"` to the report as it is to the kernel
+let private isInterpreter (prog: string) : bool =
+    interpreters.Contains(prog.Substring(prog.LastIndexOfAny [| '/'; '\\' |] + 1))
+
 // module-member classification: what a reference to each member means
 // for the report. Pure members (Path.fileName, Http.get the
 // constructor…) are deliberately absent — building a request is not
@@ -186,6 +191,56 @@ let rec private envNamesOf
     | TEList items -> items |> List.map pairKey |> allSome
     | _ -> None
 
+/// a field's type loads a Secret: itself, or one an Option, a sequence
+/// or a Map holds [D:can-secret-load]
+let rec private loadsSecret (t: Ty) : bool =
+    match t with
+    | TSecret -> true
+    | TNamed(("Option" | "Map"), args) -> args |> List.exists loadsSecret
+    | TSeq inner -> loadsSecret inner
+    | _ -> false
+
+/// the Secret fields an adapter's shape reads, each with its record
+/// [D:can-secret-load]; a shape that is a Secret outside any record has
+/// the empty field name
+let private secretFieldsOf (shape: Yaml.Shape) : (string * string) list =
+    let seen = System.Collections.Generic.HashSet<string>()
+    let acc = ResizeArray<string * string>()
+
+    let rec holds (s: Yaml.Shape) =
+        match s with
+        | Yaml.SSecret -> true
+        | Yaml.SOpt i
+        | Yaml.SSeq i
+        | Yaml.SPairs i
+        | Yaml.SMap i -> holds i
+        | _ -> false
+
+    let rec go (s: Yaml.Shape) =
+        match s with
+        | Yaml.SRec(name, fields) ->
+            if seen.Add name then
+                for field, _, shape in fields do
+                    if holds shape then
+                        acc.Add(field, name)
+
+                    go shape
+        | Yaml.SOpt i
+        | Yaml.SSeq i
+        | Yaml.SPairs i
+        | Yaml.SMap i -> go i
+        | Yaml.SUnion(_, _, cases, _) ->
+            for _, _, payload in cases do
+                payload |> Option.iter go
+        | Yaml.SValid(_, _, payload) -> go payload
+        | _ -> ()
+
+    if holds shape then
+        acc.Add("", "")
+
+    go shape
+    List.ofSeq acc
+
 /// walk one typed expression, mapping spans through the logical line's
 /// segment table (the same translation every diagnostic uses)
 let rec private walkExpr
@@ -219,12 +274,23 @@ let rec private walkExpr
         | TEVar q when q.Contains "." -> q
         | _ -> ""
 
+    let secretLoads (adapter: string) (fields: (string * string) list) =
+        for field, record in fields do
+            add
+                (SecretLoad(
+                    if field = "" then
+                        $"a Secret ({adapter})"
+                    else
+                        $"{field} ({adapter} {record})"
+                ))
+                te.Span
+
     let addProg (slot: TypedExpr) =
         match literalStr slot with
         | Some p ->
             add (Runs p) slot.Span
 
-            if interpreters.Contains p then
+            if isInterpreter p then
                 add (OpaqueArg p) slot.Span
         | None ->
             // a reified dynamic head [D:dynamic-head]: the
@@ -300,7 +366,7 @@ let rec private walkExpr
           | THeadLit prog ->
               add (Runs prog) te.Span
 
-              if interpreters.Contains prog then
+              if isInterpreter prog then
                   add (OpaqueArg prog) te.Span
           | THeadDyn(display, _) -> add (RunsDyn $"^{display}") te.Span)
 
@@ -357,10 +423,32 @@ let rec private walkExpr
 
          for d in defs do
              for fname, fty in d.Fields do
-                 match fty with
-                 | TSecret
-                 | TNamed("Option", [ TSecret ]) -> add (SecretLoad $"{fname} (Args.load {d.Name})") te.Span
-                 | _ -> ()
+                 // the operand's words are Secrets too [D:can-secret-load]
+                 if loadsSecret fty then
+                     add (SecretLoad $"{fname} (Args.load {d.Name})") te.Span
+     // a Secret an adapter reads is a secret loaded, as a loader's is
+     // [D:can-secret-load]
+     | TEFrom(format, top, defs, _, _, _, shape) ->
+         let fields =
+             match shape with
+             | Some s -> secretFieldsOf s
+             | None ->
+                 let tops =
+                     match top with
+                     | TopRec d -> [ d ]
+                     | _ -> []
+
+                 tops @ (defs |> Map.toList |> List.map snd)
+                 |> List.distinctBy (fun d -> d.Name)
+                 |> List.collect (fun d ->
+                     d.Fields
+                     |> List.filter (fun (_, t) -> loadsSecret t)
+                     |> List.map (fun (f, _) -> f, d.Name))
+
+         secretLoads $"from {format}" fields
+     | TEFromYaml(_, shape, _) -> secretLoads "from yaml" (secretFieldsOf shape)
+     | TEFromToml(_, shape) -> secretLoads "from toml" (secretFieldsOf shape)
+     | TEFromNode(_, shape) -> secretLoads "from node" (secretFieldsOf shape)
      // a module member is a dotted TEVar (the checker's resolution) —
      // classify the reference; a following literal application upgrades
      // "some path/url" to the named one
@@ -410,8 +498,10 @@ let rec private walkExpr
      // `cd` moves the process, `ls` reads where it stands
      | TEVar "cd" -> add (CwdChange "cd") te.Span
      | TEVar "ls" -> add (FsRead("ls", Some "(the working directory)")) te.Span
-     | TEApp({ Kind = TEVar "exit" }, _) -> add (Terminates "exit") te.Span
-     | TEApp({ Kind = TEVar "fail" }, _) -> add (Terminates "fail") te.Span
+     // named is enough, as it is for `cd` and `ls` [D:can-report]: `exit`
+     // or `fail` handed on as a value ends the script where it is applied
+     | TEVar "exit" -> add (Terminates "exit") te.Span
+     | TEVar "fail" -> add (Terminates "fail") te.Span
      | TEApp _ ->
          // the reifier desugar [D:exit-reifiers]: the program rides as
          // a literal argument to the internal |complete family — the
@@ -544,6 +634,50 @@ let collect (file: string) (pairs: (LogicalLine * CheckedStmt) list) : Cap list 
     let acc = ResizeArray()
     walkStmts (System.Collections.Generic.HashSet<string>()) file acc pairs
     dedupe (List.ofSeq acc)
+
+/// what an init file's directives do at load [D:can-init-directives]:
+/// an alias names the program its name will run, and #session sets the
+/// working directory and the environment before the first prompt
+let initCaps (file: string) (lines: string list) : Cap list =
+    if not (isInitMarked lines) then
+        []
+    else
+        let ic = checkInit assumeResolver file lines
+        let binds = System.Collections.Generic.Dictionary<string, string list>()
+
+        [
+            for line, _, alias in ic.Aliases do
+                let site = { File = file; Line = line; Col = 1 }
+
+                if alias.Exe = "cd" then
+                    yield {
+                        Fact = CwdChange "#alias"
+                        Site = site
+                    }
+                else
+                    yield { Fact = Runs alias.Exe; Site = site }
+
+                    if isInterpreter alias.Exe then
+                        yield {
+                            Fact = OpaqueArg alias.Exe
+                            Site = site
+                        }
+            for ll, name, te in ic.Settings do
+                let site = { File = file; Line = ll.Head; Col = 5 }
+
+                match name with
+                | "cwd" ->
+                    yield {
+                        Fact = CwdChange "#session cwd"
+                        Site = site
+                    }
+                | "env" ->
+                    yield {
+                        Fact = EnvWrite("#session env", envNamesOf binds te)
+                        Site = site
+                    }
+                | _ -> ()
+        ]
 
 // ---- rendering -------------------------------------------------------------
 
@@ -847,14 +981,14 @@ let run (json: bool) (strict: bool) (path: string) : int =
             if json then
                 System.Console.WriteLine(
                     diagnosticsObject path diags
-                    |> Eval.sanitizeIfTty System.Console.IsOutputRedirected
+                    |> Eval.sanitizeJsonIfTty System.Console.IsOutputRedirected
                 )
             else
                 printDiags json (not (List.isEmpty pairs)) (Some(path, Array.ofList rawLines)) diags
 
             1
         else
-            let caps = collect path (ofChecked pairs)
+            let caps = collect path (ofChecked pairs) @ initCaps path rawLines
 
             // tty sink only; redirected stays byte-faithful [D:tty-bidi-sanitize]
             // — the human report is the audit a person reads, so a path or
@@ -865,7 +999,10 @@ let run (json: bool) (strict: bool) (path: string) : int =
                 else
                     renderHuman path caps
 
-            System.Console.WriteLine(report |> Eval.sanitizeIfTty System.Console.IsOutputRedirected)
+            System.Console.WriteLine(
+                report
+                |> (if json then Eval.sanitizeJsonIfTty else Eval.sanitizeIfTty) System.Console.IsOutputRedirected
+            )
 
             if strict && opaqueCount caps > 0 then 1 else 0
 

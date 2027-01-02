@@ -814,7 +814,10 @@ let private sgrLenAt (s: string) (i: int) : int =
 // output is byte-faithful.
 // Bidi controls render as a visible \uXXXX too [D:tty-bidi-sanitize]:
 // the text the user reads must match the bytes (Trojan Source).
-let private sanitizeWith (strict: bool) (s: string) : string =
+// `json`: the text is a JSON document [D:json-tty-escape] — a control in
+// it stands inside a string, and is written as the `\u00XX` escape JSON
+// has, where the `\xNN` a message shows is no JSON at all
+let private sanitizeAs (json: bool) (strict: bool) (s: string) : string =
     // bidi = the embeddings/overrides U+202A..202E, the isolates
     // U+2066..2069, LRM/RLM (U+200E/200F) and ALM (U+061C)
     let bidi (c: char) =
@@ -853,14 +856,20 @@ let private sanitizeWith (strict: bool) (s: string) : string =
                 | 0 ->
                     // a non-SGR escape (OSC/DCS/cursor CSI/lone ESC): the
                     // introducer renders visible; the rest is now inert text
-                    sb.Append "\\x1b" |> ignore
+                    sb.Append(if json then "\\u001B" else "\\x1b") |> ignore
                     i <- i + 1
                 | n ->
                     sb.Append(s.Substring(i, n)) |> ignore // SGR kept verbatim
                     i <- i + n
             elif hostile c then
                 let n = int c
-                sb.Append("\\x").Append(hex[(n >>> 4) &&& 0xF]).Append(hex[n &&& 0xF]) |> ignore
+
+                if json then
+                    sb.Append("\\u00").Append(hexU[(n >>> 4) &&& 0xF]).Append(hexU[n &&& 0xF])
+                    |> ignore
+                else
+                    sb.Append("\\x").Append(hex[(n >>> 4) &&& 0xF]).Append(hex[n &&& 0xF]) |> ignore
+
                 i <- i + 1
             elif bidi c then
                 let n = int c
@@ -880,7 +889,13 @@ let private sanitizeWith (strict: bool) (s: string) : string =
 
         sb.ToString()
 
+let private sanitizeWith (strict: bool) (s: string) : string = sanitizeAs false strict s
+
 let sanitizeTtyData (s: string) : string = sanitizeWith false s
+
+/// a JSON document for a terminal [D:json-tty-escape]: what would drive
+/// the terminal is shown, in escapes a JSON reader still takes
+let sanitizeTtyJson (s: string) : string = sanitizeAs true false s
 
 /// weir's DATA renderers (the REPL and -e echo, table cells) show a
 /// bare CR and SGR visibly too [D:tty-echo-strict]: what they render is
@@ -891,7 +906,9 @@ let sanitizeTtyEcho (s: string) : string = sanitizeWith true s
 /// LF, ESC and every control render visibly, as the echo renders them —
 /// the value can neither rewrite, forge nor restyle the message line
 let quoteData (s: string) : string =
-    (sanitizeTtyEcho s).Replace("\n", "\\x0a")
+    // the line and paragraph separators end a line to many of the things
+    // that read a log, as LF does to all of them [D:diagnostic-data-bounded]
+    (sanitizeTtyEcho s).Replace("\n", "\\x0a").Replace("\u2028", "\\u2028").Replace("\u2029", "\\u2029")
 
 // Regex counts code points [D:regex-code-points]: .NET's engine walks
 // UTF-16 units, so `.`, a negated class or `\S` would take half an emoji
@@ -901,6 +918,115 @@ let quoteData (s: string) : string =
 // between the halves of a pair. Groups keep their numbers (only
 // non-capturing groups are added); the user's own pattern is validated
 // first, so errors still quote what they wrote.
+/// the first escape in a pattern that names half of a surrogate pair
+/// (`\uD83D`) [D:regex-surrogate-escapes]: it is no character, and a
+/// match of it would hand out a string no text holds
+let regexSurrogateEscape (pat: string) : string option =
+    let mutable i = 0
+    let mutable found = None
+
+    while found.IsNone && i < pat.Length do
+        if pat[i] = '\\' && i + 1 < pat.Length then
+            let hex =
+                if pat[i + 1] = 'u' && i + 6 <= pat.Length then
+                    pat.Substring(i + 2, 4)
+                else
+                    ""
+
+            match System.Int32.TryParse(hex, System.Globalization.NumberStyles.AllowHexSpecifier, null) with
+            | true, code when hex.Length = 4 && hex |> Seq.forall System.Uri.IsHexDigit ->
+                if code >= 0xD800 && code <= 0xDFFF then
+                    found <- Some(pat.Substring(i, 6))
+
+                i <- i + 6
+            | _ -> i <- i + 2
+        else
+            i <- i + 1
+
+    found
+
+/// whether free-spacing (the `x` option) is on where the pattern ends
+/// [D:regex-surrogate-escapes], read from the pattern's own groups: an
+/// option set inside a group ends with it, and one written in a class,
+/// after a backslash or in a comment is text
+let regexFreeSpacingAtEnd (pat: string) : bool =
+    let outer = System.Collections.Generic.Stack<bool>()
+    let mutable on = false
+    let mutable i = 0
+
+    // the index just past the class opened at pat[i] = '['
+    let pastClass (start: int) =
+        let mutable j = start + 1
+        let mutable depth = 1
+
+        if j < pat.Length && pat[j] = '^' then
+            j <- j + 1
+
+        if j < pat.Length && pat[j] = ']' then
+            j <- j + 1
+
+        while depth > 0 && j < pat.Length do
+            (match pat[j] with
+             | '\\' -> j <- j + 1
+             | '[' when pat[j - 1] = '-' -> depth <- depth + 1
+             | ']' -> depth <- depth - 1
+             | _ -> ())
+
+            j <- j + 1
+
+        j
+
+    while i < pat.Length do
+        match pat[i] with
+        | '\\' -> i <- i + 2
+        | '[' -> i <- pastClass i
+        | '#' when on ->
+            i <-
+                match pat.IndexOf('\n', i) with
+                | -1 -> pat.Length
+                | k -> k + 1
+        | '(' when i + 2 < pat.Length && pat[i + 1] = '?' && pat[i + 2] = '#' ->
+            i <-
+                match pat.IndexOf(')', i) with
+                | -1 -> pat.Length
+                | k -> k + 1
+        | '(' when i + 1 < pat.Length && pat[i + 1] = '?' ->
+            // the option letters, those after a '-' switched off
+            let mutable j = i + 2
+            let mutable off = false
+            let mutable set = on
+
+            while j < pat.Length && "imnsx-".Contains pat[j] do
+                if pat[j] = '-' then
+                    off <- true
+                elif pat[j] = 'x' then
+                    set <- not off
+
+                j <- j + 1
+
+            if j < pat.Length && pat[j] = ')' && j > i + 2 then
+                // for the rest of the group it stands in
+                on <- set
+                i <- j + 1
+            elif j < pat.Length && pat[j] = ':' then
+                outer.Push on
+                on <- set
+                i <- j + 1
+            else
+                outer.Push on
+                i <- i + 2
+        | '(' ->
+            outer.Push on
+            i <- i + 1
+        | ')' ->
+            if outer.Count > 0 then
+                on <- outer.Pop()
+
+            i <- i + 1
+        | _ -> i <- i + 1
+
+    on
+
 let regexCodePoints (pat: string) : string =
     let pair = @"[\uD800-\uDBFF][\uDC00-\uDFFF]"
     let notSurrogate = @"(?![\uD800-\uDFFF])"
@@ -1188,13 +1314,13 @@ let regexCodePoints (pat: string) : string =
 
     let body = sb.ToString()
 
-    // no match starts between the halves of a pair; a free-spacing
-    // pattern ((?x)) could comment out the closing paren, so it goes
-    // without that guard
-    if System.Text.RegularExpressions.Regex.IsMatch(pat, @"\(\?[imnsx-]*x") then
-        body
-    else
-        @"(?!(?<=[\uD800-\uDBFF])[\uDC00-\uDFFF])(?:" + body + ")"
+    // no match starts between the halves of a pair. Where the pattern
+    // ends in free-spacing a comment could take the closing paren with
+    // it, so a line end goes first: it ends the comment, and is white
+    // space there [D:regex-surrogate-escapes]
+    @"(?!(?<=[\uD800-\uDBFF])[\uDC00-\uDFFF])(?:"
+    + body
+    + (if regexFreeSpacingAtEnd pat then "\n)" else ")")
 
 /// .NET's string ceiling in chars: a result past it is refused in
 /// weir's words [D:int-narrowing], never the runtime's exception text
@@ -2171,36 +2297,125 @@ module MonitorDefs =
 // a suggestion is at most two edits away, and the lengths alone put a
 // floor under the distance: text far longer than a candidate is answered
 // from the lengths, never by a matrix over it [D:regex-typed-groups]
+/// Exact up to two edits; any farther pair gives three (or, when the
+/// lengths alone say so, their difference). Only the cells within two of
+/// the diagonal can hold a distance of two or less, so two rows over that
+/// band are all it reads [D:hint-bounds]: a pair of long names costs
+/// their length, where the whole matrix cost its square
 let editDistance (a: string) (b: string) : int =
-    if abs (a.Length - b.Length) > 2 then
+    let reach = 2
+    let far = reach + 1
+
+    if abs (a.Length - b.Length) > reach then
         abs (a.Length - b.Length)
     else
+        let mutable prev = Array.create (b.Length + 2) far
+        let mutable cur = Array.create (b.Length + 2) far
 
-        let d = Array2D.create (a.Length + 1) (b.Length + 1) 0
+        for j in 0 .. min b.Length reach do
+            prev[j] <- j
 
-        for i in 0 .. a.Length do
-            d[i, 0] <- i
+        let mutable alive = true
+        let mutable i = 1
 
-        for j in 0 .. b.Length do
-            d[0, j] <- j
+        while alive && i <= a.Length do
+            let lo = max 1 (i - reach)
+            let hi = min b.Length (i + reach)
+            // the cell left of the band: the first column while it is in
+            // reach, out of reach after
+            cur[lo - 1] <- (if lo = 1 && i <= reach then i else far)
+            let mutable best = cur[lo - 1]
 
-        for i in 1 .. a.Length do
-            for j in 1 .. b.Length do
+            for j in lo..hi do
                 let cost = if a[i - 1] = b[j - 1] then 0 else 1
-                d[i, j] <- min (min (d[i - 1, j] + 1) (d[i, j - 1] + 1)) (d[i - 1, j - 1] + cost)
+                let v = min far (min (min (prev[j] + 1) (cur[j - 1] + 1)) (prev[j - 1] + cost))
+                cur[j] <- v
 
-        d[a.Length, b.Length]
+                if v < best then
+                    best <- v
+
+            // the cell right of the band is out of reach for the next row
+            cur[hi + 1] <- far
+
+            if best > reach then
+                alive <- false
+
+            let t = prev
+            prev <- cur
+            cur <- t
+            i <- i + 1
+
+        if alive then min far prev[b.Length] else far
+
+/// the did-you-mean work one analysis may spend [D:hint-bounds]. A
+/// suggestion reads every candidate, and a file can raise one per line
+/// over a pool that grows per line: the product is bounded here, in
+/// candidates read. Past the budget an error keeps its message and
+/// loses only the suggestion. Outside an analysis (one REPL line) there
+/// is no budget to run out.
+module HintBudget =
+    let perAnalysis = 4_000_000
+
+    let private unbounded = System.Int32.MaxValue
+
+    let private left =
+        new System.Threading.ThreadLocal<int ref>(fun () -> ref unbounded)
+
+    /// run one analysis under a fresh budget
+    let scope (f: unit -> 'a) : 'a =
+        let prior = left.Value
+        left.Value <- ref perAnalysis
+
+        try
+            f ()
+        finally
+            left.Value <- prior
+
+    /// the budget this thread reads from
+    let current () : int ref = left.Value
+
+    /// spend `n` candidate reads; false once the analysis has none left
+    let spend (n: int) : bool =
+        let r = left.Value
+
+        if r.Value = unbounded then
+            true
+        elif r.Value <= 0 then
+            false
+        else
+            r.Value <- r.Value - n
+            true
+
+// the longest name a suggestion is looked up for [D:hint-bounds]
+let private hintNameMax = 256
 
 let didYouMean (name: string) (candidates: seq<string>) : string =
     // a one-letter name is two edits from every short name: `f` is not
     // `Off`, and saying so sends the reader the wrong way
-    (if name.Length < 2 then Seq.empty else candidates)
-    |> Seq.map (fun c -> c, editDistance name c)
-    |> Seq.filter (fun (_, d) -> d <= 2)
-    |> Seq.sortBy snd
-    |> Seq.tryHead
-    |> Option.map (fun (c, _) -> $". Did you mean '{quoteData c}'?")
-    |> Option.defaultValue ""
+    if name.Length < 2 || name.Length > hintNameMax then
+        ""
+    else
+        let budget = HintBudget.current ()
+        let bounded = budget.Value <> System.Int32.MaxValue
+        let mutable best = null
+        let mutable bestD = 3
+        use e = candidates.GetEnumerator()
+
+        // the first of the nearest, as a stable sort by distance gives
+        while (not bounded || budget.Value > 0) && e.MoveNext() do
+            if bounded then
+                budget.Value <- budget.Value - 1
+
+            let d = editDistance name e.Current
+
+            if d < bestD then
+                best <- e.Current
+                bestD <- d
+
+        if bestD <= 2 then
+            $". Did you mean '{quoteData best}'?"
+        else
+            ""
 
 /// a name another language's habit reaches for, and what weir has in its
 /// place [D:fs-reflexes] — said in place of a guess from the registry
@@ -2525,7 +2740,7 @@ let parseSize (text: string) : Result<int64, string> =
         match units |> List.tryFind (fun (u, _) -> u = m.Groups[3].Value) with
         | None ->
             Error
-                $"not a size: '{excerpt text}' — unknown unit '{m.Groups[3].Value}' (binary KiB/MiB/GiB/TiB, SI KB/MB/GB/TB, or B)"
+                $"not a size: '{excerpt text}' — unknown unit '{excerpt m.Groups[3].Value}' (binary KiB/MiB/GiB/TiB, SI KB/MB/GB/TB, or B)"
         | Some(_, unit) ->
             // the no-silent-wrap law of int arithmetic: overflow gets its
             // own words, never Int64.Parse's [D:transport-words]
@@ -2580,13 +2795,14 @@ let formatDuration (totalMs: int64) : string =
 // to UTC on the way in; fractional seconds truncate to ms) and the
 // bare date (midnight UTC). Only this format list is accepted — never
 // the platform parser's leniency (invariant M/d/yyyy must not slip in).
-let private instantFormats = [|
-    "yyyy-MM-dd'T'HH:mm:ssK"
-    "yyyy-MM-dd'T'HH:mm:ss.FFFFFFFK"
-    "yyyy-MM-dd'T'HH:mm:ss"
-    "yyyy-MM-dd'T'HH:mm:ss.FFFFFFF"
-    "yyyy-MM-dd"
-|]
+let private instantFormats = [| "yyyy-MM-dd'T'HH:mm:ss"; "yyyy-MM-dd'T'HH:mm:ss.FFFFFFF" |]
+
+// the offset is read here, never by the platform's `K`
+// [D:instant-offset]: the timestamp, then Z, or a sign and two hour
+// digits with two minute digits after them, a colon between or not
+let private instantWithOffset =
+    System.Text.RegularExpressions.Regex
+        @"^([0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]+)?)(?:Z|([+-])([0-9]{2})(?::?([0-9]{2}))?)?$"
 
 // RFC 3339 (and so TOML) also spells the separator as a space and the
 // fraction past .NET's 7 digits (nanoseconds); both normalize into the
@@ -2611,7 +2827,9 @@ let private instantEmptyFrac =
     System.Text.RegularExpressions.Regex @"T\d{2}:\d{2}:\d{2}\.(?!\d)"
 
 let parseInstantMs (text: string) : Result<int64, string> =
-    let t = text.Trim()
+    // the white space a number may have around it, and no other
+    // [D:instant-offset]
+    let t = text.Trim([| ' '; '\t'; '\n'; '\r'; '\u000B'; '\u000C' |])
 
     let norm =
         instantSpaceSep.Replace(t, "$1T$2")
@@ -2623,20 +2841,54 @@ let parseInstantMs (text: string) : Result<int64, string> =
         Error
             $"not an ISO 8601 instant ('{excerpt t}'; 2026-08-14T12:34:56Z — offsets allowed, a bare date reads as midnight UTC)"
 
-    if instantEmptyFrac.IsMatch norm then
-        refused ()
-    else
+    let utc (s: string) (formats: string[]) : int64 option =
         match
             System.DateTimeOffset.TryParseExact(
-                norm,
-                instantFormats,
+                s,
+                formats,
                 System.Globalization.CultureInfo.InvariantCulture,
                 System.Globalization.DateTimeStyles.AssumeUniversal
                 ||| System.Globalization.DateTimeStyles.AdjustToUniversal
             )
         with
-        | true, dto -> Ok(dto.ToUnixTimeMilliseconds())
+        | true, dto -> Some(dto.ToUnixTimeMilliseconds())
+        | _ -> None
+
+    let m = instantWithOffset.Match norm
+
+    if instantEmptyFrac.IsMatch norm then
+        refused ()
+    elif m.Success then
+        // hours to 23 and minutes to 59: the timeline has no offset the
+        // platform's type cannot hold [D:instant-offset]
+        let offsetMinutes =
+            if not m.Groups[2].Success then
+                Some 0L
+            else
+                let hours = int64 m.Groups[3].Value
+                let minutes = if m.Groups[4].Success then int64 m.Groups[4].Value else 0L
+
+                if hours > 23L || minutes > 59L then
+                    None
+                else
+                    Some((if m.Groups[2].Value = "-" then -1L else 1L) * (hours * 60L + minutes))
+
+        match offsetMinutes, utc m.Groups[1].Value instantFormats with
+        | Some offset, Some ms ->
+            let at = ms - offset * 60000L
+
+            if
+                at >= System.DateTimeOffset.MinValue.ToUnixTimeMilliseconds()
+                && at <= System.DateTimeOffset.MaxValue.ToUnixTimeMilliseconds()
+            then
+                Ok at
+            else
+                refused ()
         | _ -> refused ()
+    else
+        match utc norm [| "yyyy-MM-dd" |] with
+        | Some ms -> Ok ms
+        | None -> refused ()
 
 /// an Instant is an epoch-ms in DateTimeOffset's range (years 1-9999);
 /// a value outside it raises in weir's words at the point it is made,
@@ -2783,7 +3035,7 @@ let parseInstantWithMs (fmt: string) (text: string) : Result<int64, string> =
 
             error <-
                 Some
-                    $"input does not match the format at position {ti + 1}: expected {n} digits for {what}, got '{got}'"
+                    $"input does not match the format at position {ti + 1}: expected {n} digits for {what}, got '{quoteData got}'"
 
             0
         else
@@ -2828,7 +3080,7 @@ let parseInstantWithMs (fmt: string) (text: string) : Result<int64, string> =
                      | None ->
                          error <-
                              Some
-                                 $"input does not match the format at position {ti + 1}: expected a month name (Jan..Dec) for %%b, got '{w}'"
+                                 $"input does not match the format at position {ti + 1}: expected a month name (Jan..Dec) for %%b, got '{quoteData w}'"
                  else
                      error <-
                          Some
@@ -2899,7 +3151,8 @@ let parseInstantWithMs (fmt: string) (text: string) : Result<int64, string> =
                  let got = if ti < text.Length then string text[ti] else "end of input"
 
                  error <-
-                     Some $"input does not match the format at position {ti + 1}: expected '{fmt[fi]}', got '{got}'")
+                     Some
+                         $"input does not match the format at position {ti + 1}: expected '{quoteData (string fmt[fi])}', got '{quoteData got}'")
 
             fi <- fi + 1
 

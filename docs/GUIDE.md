@@ -1563,7 +1563,8 @@ if expiry - Instant.now () > 24h * 30 then print "cert healthy" else print "rene
 UTC, and a date on its own means midnight UTC. A time with no offset
 is read as UTC, in the `[<Iso8601>]` codec too. RFC 3339's space
 separator, lowercase `t` and `z`, a time without seconds (`HH:MM`) and
-fractions of any length are read as well. An `Instant` holds whole
+fractions of any length are read as well. The offset is `Z`, or a sign
+and `hh:mm`, `hhmm` or `hh`, with hours up to 23. An `Instant` holds whole
 milliseconds, so digits past the third are dropped, not rounded:
 `.123999Z` is `.123Z`. For log lines,
 `parseWith` and `tryParseWith` take a format built from
@@ -1622,6 +1623,9 @@ resume after any one line.
 Only the bytes from the offset to the file's size are read, and a
 last line still missing its newline is left for the next call, so
 each line comes back once and whole even while writers are appending.
+A line ends as `File.read` ends it: at `\n`, `\r\n`, or a `\r` alone.
+A `\r` that is the file's last byte waits too, since a `\n` may follow
+it.
 
 That unfinished record has no complete line to stop at, so each call
 re-examines it until its newline lands. For a large record, gate the
@@ -3103,7 +3107,8 @@ That means you can test code without mocks.
 operation, with the plan bound as `p`,
 `(p |> Plan.ops |> Seq.exactlyOne) == WriteFile(Path.combine pwd "out.json", rendered)`
 checks it (the parentheses are needed, and a recorded operation holds
-the absolute path). Preview and diff come for free.
+the absolute path). The lines of a `WriteFile` are a list, so a seq
+goes through `Seq.toList` first. Preview and diff come for free.
 
 These are the operations a plan can hold (the `PlanOp` union):
 

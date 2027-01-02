@@ -596,9 +596,37 @@ let start (bind: Bind) (port: int) (lim: Limits) : Handle =
 
 let streamErrorsKept = 1000
 
+/// the most characters one recorded failure holds
+/// [D:serve-stream-error-size]
+let streamErrorChars = 4096
+
+/// the most of a request's method or path a recorded failure quotes
+/// [D:serve-stream-error-size]
+let streamErrorQuoted = 256
+
+/// `s` cut to `most` characters, its length said when it was longer
+let private cutTo (most: int) (s: string) : string =
+    if s.Length <= most then
+        s
+    else
+        let n = Weir.Types.CodePoints.length s
+
+        if n <= most then
+            s
+        else
+            $"{Weir.Types.CodePoints.head s most}… ({n} chars)"
+
+/// a request's method or path as a recorded failure quotes it
+/// [D:serve-stream-error-size]
+let quotedForError (s: string) : string =
+    Weir.Types.quoteData (cutTo streamErrorQuoted s)
+
 /// record a stream-producer failure on the handle [D:serve-stream] — the
 /// designated channel a Stream body's mid-flight raise reports through
 let recordStreamError (h: Handle) (msg: string) : unit =
+    // an entry is bounded as the list is [D:serve-stream-error-size]
+    let msg = cutTo streamErrorChars msg
+
     lock h.StreamErrorLock (fun () ->
         // the most recent are kept [D:serve-stream-errors-cap]
         if h.StreamErrors.Count >= streamErrorsKept then

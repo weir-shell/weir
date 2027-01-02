@@ -415,8 +415,8 @@ the block's body finishes, which suits tests and one-shot exchanges.
 With it, the server runs until Ctrl+C or SIGTERM, then drains.
 
 The handle supports `Server.port` (the bound port), `Server.running`
-and `Server.streamErrors`, which holds the most recent 1,000 errors
-(see [Failures](#failures)).
+and `Server.streamErrors`, which holds the most recent 1,000 errors,
+each at most 4,096 characters (see [Failures](#failures)).
 
 `within serve` is refused inside `plan`: its handlers run on the
 server's threads, outside the capture.
@@ -575,7 +575,8 @@ hop-by-hop headers a handler returns (`Transfer-Encoding`,
 
 The client gets 500 and `Server.streamErrors` gets a line when:
 
-- the handler raises (`serve handler on GET /x failed: …`)
+- the handler raises (`serve handler on GET /x failed: …`; a method
+  or path longer than 256 characters is cut there, with its length)
 - it returns a status outside 100–999
 - a response header can't be sent (bad name, or a control or
   non-ASCII character in the value)

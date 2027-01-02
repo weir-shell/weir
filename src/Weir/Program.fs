@@ -935,7 +935,7 @@ let main argv =
         + "       weir schema types <name>                generate weir types from a locked schema\n"
         + "       weir schema list | update [<name>...] | remove <name>\n"
         + "       weir lock list                          everything vendored, and what each was added as\n"
-        + "       weir lock restore                       re-create vendored files from the lock\n"
+        + "       weir lock restore [--allow-private]     re-create vendored files from the lock\n"
         + "       weir lock verify [--probe-paths]        vendored files vs the lock\n"
         + "\n"
         + "       weir --version                          the build stamp"
@@ -990,11 +990,11 @@ let main argv =
             "sig",
             "usage: weir sig add [--global] <tool>   generate a signature from the installed binary (--global: into the user dir, for the REPL's Tab everywhere)\n       weir sig list                      the signatures in the lock\n       weir sig update [<tool>...]        generate them again from the installed tools\n       weir sig remove <tool>             drop a signature and its lock entry"
             "module",
-            "usage: weir module add <host>/<org>/<repo>//<file>@<ref> --as <name>   vendor a remote module, lock it\n       weir module add <raw url> --as <name>                           one file, fetched verbatim\n       weir module add <raw root url> --path <file> --as <name>        the entry <file> under the root, with its imports\n       weir module add <name>[@<tag>] [--as <name>]                    an official library module (github.com/weir-shell/lib); no tag = the latest release\n       (an explicit @ref is required on the shorthand)\n       weir module list                   the modules in the lock, and what each was added as\n       weir module available [<name>]     the library's modules, or one module's releases\n       weir module update [--check] [<name>...]   move each to what it was added as: a branch's head, the latest release (--check: say what would move, exit 1 if anything would)\n       weir module update <name>@<ref>    move one to a commit, a tag or a branch\n       weir module remove <name>          drop a module, its files and its lock entry"
+            "usage: weir module add <host>/<org>/<repo>//<file>@<ref> --as <name>   vendor a remote module, lock it\n       weir module add <raw url> --as <name>                           one file, fetched verbatim\n       weir module add <raw root url> --path <file> --as <name>        the entry <file> under the root, with its imports\n       weir module add <name>[@<tag>] [--as <name>]                    an official library module (github.com/weir-shell/lib); no tag = the latest release\n       (an explicit @ref is required on the shorthand)\n       weir module list                   the modules in the lock, and what each was added as\n       weir module available [<name>]     the library's modules, or one module's releases\n       weir module update [--allow-private] [--check] [<name>...]   move each to what it was added as: a branch's head, the latest release (--check: say what would move, exit 1 if anything would)\n       weir module update <name>@<ref>    move one to a commit, a tag or a branch\n       weir module remove <name>          drop a module, its files and its lock entry"
             "schema",
-            "usage: weir schema add <url> --as <name>   fetch a JSON schema into .weir/schemas/, lock it\n       weir schema list                   the schemas in the lock\n       weir schema update [<name>...]     fetch them again\n       weir schema remove <name>          drop a schema and its lock entry\n       weir schema types <name> [--as <TypeName>] [--out <path>|-]   generate weir types from a locked schema"
+            "usage: weir schema add <url> --as <name>   fetch a JSON schema into .weir/schemas/, lock it\n       weir schema list                   the schemas in the lock\n       weir schema update [--allow-private] [<name>...]     fetch them again\n       weir schema remove <name>          drop a schema and its lock entry\n       weir schema types <name> [--as <TypeName>] [--out <path>|-]   generate weir types from a locked schema"
             "lock",
-            "usage: weir lock list                    everything the lock holds\n       weir lock verify [--probe-paths]   vendored files against the lock\n       weir lock restore                 re-create vendored files from the lock"
+            "usage: weir lock list                    everything the lock holds\n       weir lock verify [--probe-paths]   vendored files against the lock\n       weir lock restore [--allow-private]   re-create vendored files from the lock (a non-public address only with the flag, or its host in WEIR_FETCH_PRIVATE)"
         ]
 
     let commandUsage (cmd: string) =
@@ -1087,7 +1087,9 @@ let main argv =
             let say (a: Weir.Repl.DocAnswer) =
                 match a with
                 | Weir.Repl.DocText t ->
-                    Console.WriteLine t
+                    // a module's doc is its author's text: at a terminal it
+                    // is shown, never obeyed [D:diagnostic-data-bounded]
+                    Console.WriteLine(Eval.sanitizeIfTty Console.IsOutputRedirected t)
                     0
                 | Weir.Repl.DocMiss m ->
                     Console.Error.WriteLine m
@@ -1212,12 +1214,23 @@ let main argv =
              | Error e ->
                  Console.Error.WriteLine $"weir {kind} remove: {lockText e}"
                  1)
+        // what an update fetches is the lock's to name: a non-public
+        // address only when asked, the flag right after the verb
+        // [D:lock-fetch-public]
+        | "module" :: "update" :: "--allow-private" :: "--check" :: names when
+            names |> List.forall (fun n -> not (n.StartsWith "-"))
+            ->
+            Contracts.fromLock true (fun () -> moduleUpdateCheck names)
+        | "module" :: "update" :: "--allow-private" :: names when names |> List.forall (fun n -> not (n.StartsWith "-")) ->
+            Contracts.fromLock true (fun () -> moduleUpdate names)
+        | "schema" :: "update" :: "--allow-private" :: names when names |> List.forall (fun n -> not (n.StartsWith "-")) ->
+            Contracts.fromLock true (fun () -> schemaUpdate names)
         | "module" :: "update" :: "--check" :: names when names |> List.forall (fun n -> not (n.StartsWith "-")) ->
-            moduleUpdateCheck names
+            Contracts.fromLock false (fun () -> moduleUpdateCheck names)
         | "module" :: "update" :: names when names |> List.forall (fun n -> not (n.StartsWith "-")) ->
-            moduleUpdate names
+            Contracts.fromLock false (fun () -> moduleUpdate names)
         | "schema" :: "update" :: names when names |> List.forall (fun n -> not (n.StartsWith "-")) ->
-            schemaUpdate names
+            Contracts.fromLock false (fun () -> schemaUpdate names)
         | "sig" :: "update" :: names when names |> List.forall (fun n -> not (n.StartsWith "-")) -> sigUpdate names
         | [ "module"; "available" ] -> moduleAvailable None
         | [ "module"; "available"; name ] when not (name.StartsWith "-") -> moduleAvailable (Some name)
@@ -1308,13 +1321,13 @@ let main argv =
             Console.Error.WriteLine(commandUsage "module")
 
             2
-        | [ "lock"; "restore" ] ->
+        | "lock" :: "restore" :: ([] | [ "--allow-private" ] as flags) ->
             (match Contracts.findWeirDir "." with
              | Error e ->
                  Console.Error.WriteLine $"weir lock restore: {lockText e}"
                  1
              | Ok weirDir ->
-                 match Contracts.restore weirDir with
+                 match Contracts.fromLock (not flags.IsEmpty) (fun () -> Contracts.restore weirDir) with
                  | Ok lines ->
                      lines |> List.iter (fun l -> Console.WriteLine(lockText l))
 
@@ -1324,7 +1337,7 @@ let main argv =
                      1)
         | "lock" :: "restore" :: _ ->
             Console.Error.WriteLine
-                "usage: weir lock restore — re-materialize everything the lock records (hash-verified)"
+                "usage: weir lock restore [--allow-private] — re-materialize everything the lock records (hash-verified)"
 
             2
         | "lock" :: "verify" :: ([] | [ "--probe-paths" ] as flags) ->

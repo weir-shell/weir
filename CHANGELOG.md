@@ -64,6 +64,24 @@
 
 ### Changed
 
+- **`weir lock restore` and `update` fetch from public addresses
+  only.** The URL they fetch is the one the lock records, and a lock
+  arrives with whatever repository you cloned: one naming
+  `http://127.0.0.1:…`, a private-network host or a cloud metadata
+  address made weir connect there. Such an address is now refused, at
+  the URL and at every redirect, and the error names it. For a module
+  host on your own network pass `--allow-private`, or list its host
+  names in `WEIR_FETCH_PRIVATE` (comma-separated). `add` is unchanged:
+  it fetches the URL you typed.
+
+- **`WriteFile` and `WriteFileAtomic` hold a `list<string>`.** A plan
+  operation is data that `==` compares, and its lines were typed
+  `seq<string>`: one built by hand from a lazy sequence made the
+  comparison run it, without end if it had none. Build the operation
+  from a list (`Seq.toList`); the operations a `plan` records always
+  were. Comparing an `HttpSend` whose request still holds a lazy body
+  or lazy headers now raises instead of running them.
+
 - **`weir fmt` writes three spellings as the documentation does.** A
   `;` between two expressions is spaced on both sides (`e1 ; e2`; inside
   a list or a record it stays `[1; 2]`), an operator section stays whole
@@ -167,6 +185,347 @@
   breaking a script.
 
 ### Fixed
+
+- **`Path.normalize` keeps a Windows share, device or extended-length
+  root.** `\\server\share\x` came back as `/server/share/x`, a path on
+  the current drive, and `..` could climb out of the share. It is now
+  `//server/share/x`, with `..` stopping at the share; `\\?\C:\…` and
+  `\\.\…` keep their prefix the same way. Nothing changes on Linux and
+  macOS.
+- **A regex cannot match half of an emoji.** An escape naming half
+  of a surrogate pair (`\uD83D`) matched that half and handed it out
+  as a one-character string no text holds; such a pattern is now
+  refused, naming the escape. A free-spacing pattern (`(?x)`) could
+  start a match between the halves; it is held to whole characters
+  like any other pattern.
+- **`Instant.parse` reads the offset by its own rule.** An offset of
+  hours alone (`+02`) and one past 14 hours (`-15:00`) are read now,
+  and a one-digit hour (`+2:00`) is refused. Around the text only
+  spaces, tabs and line ends are dropped, no longer every Unicode
+  space. The `[<Iso8601>]` codec reads the same way.
+- **`weir doc <file>` refuses a module named as one weir has.** A
+  file declaring `module Str` was shown merged with the built-in
+  `Str`: its listing held the built-in's members and its own members
+  carried the built-in's text. It is now refused with the reason, as
+  an import of it without `as` is.
+- **`weir check --can` reports what it left out.** A `Secret` read by
+  a `from json`, `yaml`, `toml` or `csv` adapter, or taken by
+  `Args.load` as a positional `seq<Secret>`, is a `secret-load`, like
+  the loaders' other Secret fields. For an init file the report lists
+  the program each `#alias` names and the `cwd` and `env` its
+  `#session` block sets; an alias of an interpreter is opaque, so
+  `--strict` refuses it.
+- **Text inside a `<<<` or `yaml` block in `init.weir` is text.** A
+  line of the block that began with `#session` or `#alias` was read as
+  that directive, applied, and dropped from the value. The block now
+  keeps every line, and `weir check` and the REPL read the file the
+  same way.
+- **`File.readFrom` returns the lines a `\r` alone ends.** It looked
+  for the last `\n` only, so a file of `\r`-ended lines gave nothing and
+  `next` never moved, and after the last `\n` of a mixed file the rest
+  was never returned. A `\r` with a byte after it now ends a line, as it
+  does for `File.read`; only a `\r` that is the file's last byte waits,
+  since a `\n` may follow.
+- **One `Server.streamErrors` entry is bounded.** The list kept 1,000
+  entries, and each was as long as the request that caused it. An
+  entry is now at most 4,096 characters, and a method or path longer
+  than 256 characters is cut there with its length.
+- **A command runs the program PATH names.** On Linux and macOS a
+  file named like the command in the directory weir was started in,
+  or beside the weir binary, was tried before PATH. weir now looks
+  the name up itself, on PATH only; a program in the working
+  directory runs as `./tool`. The command starts by the path found,
+  so that path is what the program sees as its own name (`$0`,
+  `argv[0]`), as it already was under `within env PATH=…` and on
+  Windows.
+- **A relative PATH entry means one directory to `Path.which` and to
+  the command it answers for.** After a `cd`, `Path.which` read the
+  entry from the new directory while the command was looked up from
+  the one weir started in, so the two could name different files, or
+  the command could fail to start. Both read it from the directory
+  the command starts in, a cleanup's command at a terminal included.
+- **`Path.which` and `Path.has` pass over a file that cannot run.** A
+  file with no execute bit ahead of the real program on PATH was the
+  answer, and under `within env PATH=…` the command then failed on
+  it. The lookup and the command both take the first file that can
+  run.
+
+- **`within env` holds for every item of a fan-out nested in it.**
+  Inside a parallel arm or a serve handler, a `within env` around a
+  nested `Seq.pmap`/`piter`/`pfirst` reached only the first item each
+  worker ran: the rest saw the process environment, so a scoped
+  `PATH` or variable was dropped for them.
+- **A `within env` in a `within serve` body no longer shows in the
+  handlers.** A handler reads the environment its server opened
+  under; a block the body enters later is the body's own.
+- **Two flows waiting on one `within proc` handle both wake.**
+  `Proc.wait` on the same handle from two parallel arms, or from two
+  requests of a serve handler, could leave one of them waiting after
+  the process had exited.
+- **A cleanup's command that exits 130 or 131 runs once.** At a
+  terminal on Linux, a command in an `always` block that finished
+  quickly with one of those codes was taken for one Ctrl+C had
+  stopped before it began, and was started again.
+
+- **`File.read "/dev/stdin"` works when stdin is a pipe.** On Linux
+  it, `/proc/self/fd/0` and `/dev/fd/0` were refused as dangling
+  symlinks, because the link's target text (`pipe:[…]`) is not a
+  path. `File.readBytes`, `File.readSecret`, `File.size` and
+  `File.sha256` were refused the same way.
+
+- **A record literal is built even when PATH holds a program named
+  like its type.** After `type Foo = { a: int }`, `Foo { a = 1 }`
+  checked as the literal and then, on a machine with an executable
+  called `Foo`, ran that program with the braces and fields as its
+  arguments. A declared type's name is the type; `^Foo` runs the
+  program.
+
+- **The REPL's fzf preview quotes the paths it is built from.** The
+  command fzf runs to show a doc held weir's own path, and for Tab
+  completion a temporary file's, in double quotes; a directory named
+  with `$(…)` or backticks was read by the shell when the finder
+  opened.
+
+- **`weir check --can` marks an interpreter named by its path.**
+  `/bin/sh -c "…"` was listed as an ordinary program where `sh -c`
+  is marked opaque, so `--strict` passed it.
+
+- **`weir check --can` reports `terminates` for `exit` and `fail`
+  used as values**, as in `xs |> Seq.iter fail`, not only where they
+  are applied directly.
+
+- **`--json` at a terminal is valid JSON when a path or a message
+  holds a C1 control character.** Shown on a terminal, U+0080–U+009F
+  were rendered `\xNN` like any other data, which is no JSON escape;
+  inside a JSON document they are now rendered `\u0085`-style.
+  Redirected output is unchanged: the bytes as they are.
+
+- **`Dir.copy` of a link to a directory copies the link.** Links
+  inside the tree were copied as links, as documented, but a link
+  named as the source itself was followed and its target's tree
+  copied. It is copied as the link it is, as `cp -R` and `Dir.move`
+  treat it.
+
+- **`Dir.copy` keeps a private directory private while it copies.**
+  The copy's directories were created with the default mode and
+  given the source's only once full, so the files of a `0700` tree
+  could be read by others during the copy, and for good if the copy
+  was interrupted. They are created owner-only and given the
+  source's mode at the end.
+
+- **`Proc.stop` inside `plan` is refused however it is reached.**
+  Written directly it was a check error; passed to a helper as a
+  value it ran, and a dry run stopped a real process.
+
+- **`weir doc <file>` and `#help` of a module with one very long
+  member name no longer take time for every member.** Each row was
+  padded out to the longest name before being cut to the line.
+
+- **Two texts read one way by `weir check` and another by a run are
+  read one way.** `xs[^..3]`, a slice whose `^` has no bound after
+  it, was accepted with the `^` dropped; it is the parse error it
+  always was to the grammar. `pub`, a tab, then `type` or `let` was
+  a command named `pub` to the checker and a declaration to a run;
+  it is a declaration.
+
+- **An empty path is an error, not the working directory.** `""`
+  handed to a `File` or `Dir` function was joined to the working
+  directory and named it: `Dir.deleteAll ""` removed the tree the
+  script stood in, `Dir.exists ""` was true. Every such call now
+  raises "no such path" and says the path is empty; `File.exists ""`
+  and `Dir.exists ""` are false. The working directory is `"."`.
+
+- **`Env.get`, `Env.need` and `Env.getOr` read the variable they are
+  asked for.** A name with a NUL in it was cut there by the platform
+  and another variable's value came back; such a name, like one with
+  `=`, is now simply not set.
+
+- **weir starts from a working directory that has been deleted.**
+  Every command, `--version` included, aborted with a .NET stack
+  trace.
+
+- **`File.size` and `File.stat` of a file deleted at that moment say
+  "no such file"**, where the race surfaced as an internal error.
+
+- **A program started with `| exec` stops quietly at a closed pipe**
+  when the exec is the first thing the script runs, as it already did
+  after any other command: `weir -e 'yes | exec' | head -1` printed
+  `Broken pipe`.
+
+- **`File.read` of a FIFO whose writer has already finished ends.**
+  On Linux the read took the writer's bytes and then waited forever
+  for an end the kernel only reports to a reader that was there when
+  the writer left. `File.readBytes`, `File.readSecret`, `File.sha256`
+  and `File.copy` from a FIFO waited the same way.
+
+- **An error shows the start of the input it refuses, not all of
+  it.** Several messages still echoed a value whole, so one bad
+  megabyte of input was a megabyte of error: an unknown `Size.parse`
+  unit, a `Str.splitOnce` separator, an `rreplace` group, an invalid
+  regex, a missing `Map.get` key or `Env.need` name, a `Path.under`
+  escape, and the data readers' complaints about a header, a cell, a
+  number, a key or a token (`from csv`, `table`, `toml`, `yaml`,
+  `json`). Each now shows 64 characters and the true length, as the
+  other parse errors already did.
+
+- **A few messages printed data as it came.** An `Env.fromFile` key,
+  an env key holding `=`, the text an `Instant.parseWith` format did
+  not match, a script's file name in `Args.load` usage, and the name
+  asked of `weir doc` or `#help` are now escaped like all other data
+  in a message. The Unicode line and paragraph separators are escaped
+  too, and a module's doc shown by `weir doc` or `#help` at a
+  terminal can colour its text but no longer drive the terminal.
+
+- **`Path.glob` and `Path.globPattern` no longer take forever on two
+  shapes of pattern.** Several `**` in one pattern walked a directory
+  once for every way the blocks could share the levels above it —
+  over a minute for a 60-character pattern on a tree 24 deep — and
+  now once. A long run of plain segments (`../../…`) copied the whole
+  path for each segment and is now one pass. The matches and their
+  order are unchanged.
+
+- **A read of a very long path inside `plan` is checked in time that
+  grows with the path.** A path of 32,000 components that did not
+  exist took 14 seconds to check against the plan's writes.
+
+- **`Seq.distinct`, `distinctBy`, `except`, `groupBy` and `countBy`
+  over byte values or lists grow with their input.** Every `Bytes` of
+  one length, and every list, shared a hash, so each new element was
+  compared with all before it: 32,000 digests took 22 seconds.
+
+- **`Str.rmatchAll`, `Str.rsplit` and `Str.rreplace` time out as a
+  whole.** The 5-second regex timeout was per match; a pattern such
+  as `a+b|a` over a long run stayed under it at every match while the
+  total grew with the input squared. All the matches of one call now
+  share a budget (5 s, and 5 s more per mebibyte of input), and
+  running past it is the same `regex timeout` error.
+
+- **`Seq.tryItem` answers `None` at once for an index below zero or
+  past 2,147,483,647**, where it used to walk the whole seq, and an
+  endless one forever.
+
+- **A script that builds regex patterns from data no longer keeps
+  every one of them.** The cache of compiled patterns starts over
+  past 1,024.
+
+- **`Json.inferShape`, `Yaml.inferShape` and `#infer` draft a large
+  sample in time that grows with it.** An array of 16,000 objects
+  with keys of their own took over a minute: every element was
+  merged into a fresh copy of everything before it. The draft and its
+  notes are the same.
+
+- **Two reader errors no longer cost the document squared.** `from
+  xml` named every prefix of an attribute spelled under many
+  namespaces, looking each up through all the declarations; it names
+  four and counts the rest. `from table` looked for the text crossing
+  a column's start at every column a long run passed; it looks once,
+  at the column a field reads, and shows the first 80 characters.
+
+- **`Yaml.merge` of a long patch takes time that grows with the
+  patch.** Every item of a patch was searched for through everything
+  merged so far: a patch built with `for` over 20,000 names took 26
+  seconds. Items are now looked up. The answers are the same.
+
+- **A tree nested deeper than any YAML document is an error, not a
+  crash.** `Yaml.merge` and `from node` walked a value built 10,000
+  levels deep until the process ran out of stack. Past 500 levels,
+  the depth the YAML reader stops at, both raise an error a script
+  can catch. A TOML document could pass that same limit by putting
+  long dotted keys inside nested inline tables; it is refused now.
+
+- **A very long `0x` or `0o` number in YAML is read in one pass.** A
+  256,000-digit hexadecimal scalar took 20 seconds to type.
+
+- **A long run of `let` lines in one block checks in time that grows
+  with its length.** Each `let` of a block is nested in the one
+  before, and the parser carried every level's expectations up
+  through all the others: 4,000 lets in a function body took five
+  seconds to check and 44 to format, and twice as many took eight
+  times as long. They now check in about half a second and format in
+  six.
+
+- **A large command signature no longer slows every line it checks.**
+  Checking a command against its `#sig` did work in proportion to the
+  whole signature for each word: the Globals were merged again per
+  flag, each subcommand's words were worked out again per operand,
+  and a line of unknown flags was read again per flag. A signature of
+  8,000 subcommands under 8,000 lines took 32 seconds and takes under
+  2. In the editor the signature file is loaded once a change of the
+  document, where completion and signature help loaded it on every
+  request.
+
+- **Completion on a line of nested braces or interpolation holes
+  answers at once.** The editor and the REPL looked for the record in
+  `{ r with ` by parsing from every `{` of the line, and peeled
+  `$"{…` holes one level a pass, copying the line each time: a long
+  nested line kept the language server busy for seconds to minutes.
+  Both now cost a pass over the line. Holes nested more than 64 deep
+  complete nothing.
+
+- **The editor reads a module that is not open as `weir check` does.**
+  A file the editor does not hold in a buffer was read whole with no
+  check on what it is, so an `import` of a device or of a huge file
+  filled the language server's memory. It is now the same bounded
+  read, with the same diagnostics: not a regular file, a directory,
+  larger than 64 MiB, invalid UTF-8.
+
+- **The editor's workspace stops at its folders.** References, rename
+  and workspace symbols read every `*.weir` file under the folders the
+  editor opened, and followed a symbolic link out of them. A linked
+  directory is no longer entered, and a linked file counts only when
+  it points inside the folders, so a folder that links to itself no
+  longer keeps the server busy for good. SECURITY.md and the editor
+  guide now say that the server reads these files; they said it read
+  only what the open documents name.
+
+- **A script that imports thousands of modules checks in time that
+  grows with their number.** The loader looked through every planned
+  module each time one finished; 16,000 small modules took 26 seconds
+  and now take under 4.
+
+- **A declaration with thousands of type variables on one line no
+  longer stalls `weir check`, `weir fmt`, the REPL and the language
+  server.** Each `'a` on the line was classified by re-reading the line
+  up to it.
+
+- **A schema whose definitions refer to each other in a loop or a very
+  long chain no longer hangs or ends weir.** `weir check` on a `yaml
+  schema=` block did not return for a `$ref` that reached itself
+  through its own sibling keywords, and `weir schema types` ended with
+  a stack overflow on a chain of several hundred thousand definitions.
+  A field reached through more than 256 definitions is drafted as
+  `DNode`, with a note.
+
+- **A regex whose character classes subtract more than 32 deep
+  (`[a-[b-[…]]]`) is refused.** Such a pattern could take minutes to
+  compile or end the process; it is now an ordinary pattern error.
+
+- **`weir fmt` and `weir schema types` no longer slow down on long
+  runs.** A long run of `///` lines, a deeply nested bracket, a `yaml`
+  line with many modifiers and a schema with thousands of `anyOf`
+  notes each took time that grew with the square of their length.
+
+- **An import path or `#sig` path holding a NUL character, and an
+  empty script path, are ordinary errors.** `weir check`, `weir fmt` and
+  the language server answered `internal error` for them.
+
+- **An import path of very many segments, and a declaration with very
+  many `[<…>]` lists, check in time that grows with their length**, not
+  its square.
+
+- **A validated type that holds itself is a check error.** `type V = V
+  of V` with a `validate` block was accepted, and `weir check` then did
+  not return for a record with such a field under `Args.load`,
+  `Env.load` or `from csv`. No value of such a type can be built; the
+  declaration is now refused.
+
+- **`weir check` stays fast on a file with thousands of unknown
+  names.** Each unknown name looked for its "did you mean" over every
+  declared name, so the time grew with the square of the file, and two
+  very long names of similar length could exhaust memory. A suggestion
+  now costs the length of the names, none is looked up for a name over
+  256 characters, and past a budget of suggestion work per file an
+  error keeps its message and loses only the suggestion.
 
 - **A comment after a single-quoted word is always a comment.** On a
   `|` continuation line that held the word `of`, and on a line that

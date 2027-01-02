@@ -1002,6 +1002,54 @@ let private checkGuardProxy (req: Req) (url: string) : unit =
         envProxyFor url
         |> Option.iter (fun proxy -> raise (GuardProxy $"{proxy.Host}:{proxy.Port}"))
 
+/// the handler of a fetch outside Http.send that connects to admitted
+/// addresses only [D:lock-fetch-public]: redirects are the caller's to
+/// follow and the environment's proxy applies, as on the unguarded client
+let guardedFetchHandler (guard: Net.IPAddress -> string option) : SocketsHttpHandler =
+    let handler = new SocketsHttpHandler()
+    handler.AllowAutoRedirect <- false
+    handler.Proxy <- EnvNoProxy(HttpClient.DefaultProxy)
+
+    handler.ConnectCallback <-
+        (fun context cancel ->
+            Threading.Tasks.ValueTask<IO.Stream>(
+                guardedConnect guard context.DnsEndPoint.Host context.DnsEndPoint.Port cancel
+            ))
+
+    handler
+
+/// one hop of such a fetch, judged before it is sent [D:lock-fetch-public]:
+/// a host written as an address is judged as that address. True when the
+/// environment's proxy carries the hop: weir's socket then reaches the
+/// proxy, so the name is resolved here when it can be, and refused when
+/// every address it has is non-public — what the proxy itself resolves is
+/// the proxy's to police
+let guardFetchHop (guard: Net.IPAddress -> string option) (url: string) : bool =
+    let host = Uri(url).IdnHost
+
+    let literal =
+        match Net.IPAddress.TryParse host with
+        | true, address ->
+            guard address
+            |> Option.iter (fun kind -> raise (GuardRefused(address.ToString(), kind)))
+
+            true
+        | _ -> false
+
+    match envProxyFor url with
+    | None -> false
+    | Some _ ->
+        if not literal then
+            let addresses =
+                try
+                    Net.Dns.GetHostAddresses host
+                with _ -> [||]
+
+            if addresses.Length > 0 && addresses |> Array.forall (fun a -> (guard a).IsSome) then
+                raise (GuardRefused(addresses[0].ToString(), (guard addresses[0]).Value))
+
+        true
+
 /// send the request. Status is data — a 4xx/5xx is Ok with that status,
 /// never an Error [D:http]. Error is transport failure only, classified
 /// [D:transport-words] — the worded message plus the case, so the caller

@@ -210,6 +210,197 @@ let hunt5Tests =
                     Weir.Lsp.setWorkspaceRoots [])
         }
 
+        test "the workspace is what is in the folders: a link out of them is not followed [D:lsp-workspace-bound]" {
+            withTempDir "weir-lspbound" (fun td ->
+                let write (rel: string) (lines: string list) =
+                    let p = Path.Combine(td, rel)
+                    Directory.CreateDirectory(Path.GetDirectoryName p) |> ignore
+                    File.WriteAllLines(p, lines)
+
+                let ws = Path.Combine(td, "ws")
+                write "ws/inside.weir" [ "let insideName = 1"; "print (show insideName)" ]
+                write "ws/real/shared.weir" [ "let sharedName = 1"; "print (show sharedName)" ]
+                write "out/secret.weir" [ "let outsideName = 1"; "print (show outsideName)" ]
+                write "out/alone.weir" [ "let aloneName = 1"; "print (show aloneName)" ]
+
+                // a platform that refuses the links has nothing to follow
+                let linked =
+                    try
+                        Directory.CreateSymbolicLink(Path.Combine(ws, "tree"), Path.Combine(td, "out"))
+                        |> ignore
+
+                        Directory.CreateSymbolicLink(Path.Combine(ws, "again"), Path.Combine(ws, "real"))
+                        |> ignore
+
+                        File.CreateSymbolicLink(Path.Combine(ws, "file.weir"), Path.Combine(td, "out", "alone.weir"))
+                        |> ignore
+
+                        File.CreateSymbolicLink(Path.Combine(ws, "near.weir"), Path.Combine(ws, "real", "shared.weir"))
+                        |> ignore
+
+                        Directory.CreateSymbolicLink(Path.Combine(td, "wslink"), ws) |> ignore
+
+                        // a folder that links to itself twice is 2^32 spellings of
+                        // one directory to a walk that follows links
+                        Directory.CreateSymbolicLink(Path.Combine(ws, "self1"), ws) |> ignore
+                        Directory.CreateSymbolicLink(Path.Combine(ws, "self2"), ws) |> ignore
+                        true
+                    with _ ->
+                        false
+
+                if linked then
+                    try
+                        for root in [ ws; Path.Combine(td, "wslink") ] do
+                            Weir.Lsp.setWorkspaceRoots [ root ]
+
+                            let named (q: string) =
+                                Weir.Lsp.workspaceSymbolsFor q
+                                |> List.map (fun (f, _, sy) ->
+                                    Path.GetRelativePath(root, f).Replace('\\', '/'), sy.Name)
+
+                            Expect.equal (named "insideName") [ "inside.weir", "insideName" ] "a file of the folder"
+                            Expect.isEmpty (named "outsideName") "a linked directory is not entered"
+                            Expect.isEmpty (named "aloneName") "nor a linked file read whose target is elsewhere"
+
+                            Expect.equal
+                                (named "sharedName")
+                                [ "near.weir", "sharedName"; "real/shared.weir", "sharedName" ]
+                                "a link between two files of the folder counts, and the linked directory adds nothing"
+                    finally
+                        Weir.Lsp.setWorkspaceRoots [])
+        }
+
+        test "a signature check grows with the line and the signature, not with their product [D:sig-check-bounded]" {
+            withTempDir "weir-sigbound" (fun td ->
+                let check (name: string) (sigText: string list) (script: string list) () =
+                    let dir = Path.Combine(td, name)
+                    Directory.CreateDirectory dir |> ignore
+                    File.WriteAllLines(Path.Combine(dir, "cat.sig.weir"), sigText)
+                    diagsIn (Path.Combine(dir, "s.weir")) ("#sig cat \"./cat.sig.weir\"" :: script)
+
+                let scoped = [
+                    "module Cat"
+                    "let version = \"cat 1\""
+                    "type Globals = {"
+                    "    help: bool"
+                    "}"
+                    "type RunArgs = {"
+                    "    verbose: bool"
+                    "}"
+                    "type BuildArgs = {"
+                    "    fast: bool"
+                    "}"
+                    "type Cmd ="
+                    "    | Run of RunArgs"
+                    "    | Build of BuildArgs"
+                ]
+
+                // a line of flags the level does not know, each judged by
+                // where the rest of the line lands
+                let unknown (n: int) =
+                    check $"u{n}" scoped [ "cat " + String.concat " " (List.init n (fun i -> $"--bad{i}")) ]
+
+                Expect.equal
+                    (unknown 5 () |> List.map (fun d -> d.Col))
+                    [ 5; 12; 19; 26; 33 ]
+                    "each flag is named, at its word"
+
+                growsLinearly "unknown flags before a subcommand" (unknown 300 >> ignore) (unknown 3000 >> ignore)
+
+                // a known flag repeated against a signature of many Globals
+                let globals (n: int) =
+                    check
+                        $"g{n}"
+                        ([ "module Cat"; "let version = \"cat 1\""; "type Globals = {" ]
+                         @ List.init n (fun i -> $"    g{i}: bool")
+                         @ [
+                             "}"
+                             "type RunArgs = {"
+                             "    verbose: bool"
+                             "}"
+                             "type Cmd ="
+                             "    | Run of RunArgs"
+                         ])
+                        [ "cat run " + String.concat " " (List.replicate n "--g1") ]
+
+                Expect.isEmpty (globals 5 ()) "a global is known under a case"
+                growsLinearly "a line of flags against many Globals" (globals 300 >> ignore) (globals 3000 >> ignore)
+
+                // many cases of two-word names, each named once
+                let wide (n: int) =
+                    check
+                        $"w{n}"
+                        ([
+                            "module Cat"
+                            "let version = \"cat 1\""
+                            "let hyphenated = ["
+                            + String.concat "; " (List.init n (fun i -> $"\"sub-cmd{i}\""))
+                            + "]"
+                         ]
+                         @ List.init n (fun i -> $"type C{i}Args = {{ v: bool }}")
+                         @ [ "type Cmd =" ]
+                         @ List.init n (fun i -> $"    | SubCmd{i} of C{i}Args"))
+                        (List.init n (fun i -> $"cat sub-cmd{i} --v") @ [ "cat sub-cmd0 --nope" ])
+
+                Expect.equal
+                    (wide 5 ()
+                     |> List.map (fun d -> d.Line, d.Message.Contains "unknown flag '--nope' for cat sub-cmd0"))
+                    [ 7, true ]
+                    "a hyphenated case is found by its word, and its flags are its own"
+
+                growsLinearly "a wide signature under as many lines" (wide 200 >> ignore) (wide 2000 >> ignore))
+        }
+
+        test "a file the editor does not hold is read as the command line reads it [D:lsp-disk-read-bound]" {
+            skipUnlessLinux ()
+
+            withTempDir "weir-lspread" (fun td ->
+                let lib = Path.Combine(td, "lib.weir")
+                File.WriteAllLines(lib, [ "module Lib"; ""; "pub let onDisk : int = 1" ])
+                let main = Path.Combine(td, "main.weir")
+                let saved = Weir.ModuleLoader.importSourceOverride.Value
+
+                // the editor's answer: the one buffer it holds, nothing for the rest
+                let held = Path.Combine(td, "open.weir")
+
+                Weir.ModuleLoader.importSourceOverride.Value <-
+                    Some(fun p ->
+                        if p = held then
+                            Some [ "module Open"; ""; "pub let inBuffer : int = 2" ]
+                        else
+                            None)
+
+                try
+                    let clock = System.Diagnostics.Stopwatch.StartNew()
+
+                    let device =
+                        diagsIn main [ "import \"/dev/zero\" as Z"; "print \"x\"" ]
+                        |> List.map (fun d -> d.Message)
+
+                    Expect.exists
+                        device
+                        (fun m -> m.Contains "not a regular file")
+                        $"a device is refused, located: {device}"
+
+                    Expect.isNone (Weir.Sigs.targetSourceLines "/dev/zero") "and gives hover and definition no source"
+                    Expect.isLessThan clock.Elapsed.TotalSeconds 30.0 "without being read to an end it does not have"
+
+                    Expect.isEmpty
+                        (diagsIn main [
+                            "import \"./lib.weir\""
+                            "import \"./open.weir\""
+                            "print (show (Lib.onDisk + Open.inBuffer))"
+                        ])
+                        "a module on disk and a module only in a buffer both load"
+
+                    Expect.exists
+                        (diagsIn main [ "import \"./\" as D"; "print \"x\"" ])
+                        (fun d -> d.Message.Contains "directory")
+                        "a directory is named as one, as the command line names it"
+                finally
+                    Weir.ModuleLoader.importSourceOverride.Value <- saved)
+        }
+
         test "references and rename follow a module's names into the files that import it [D:lsp-workspace]" {
             withTempDir "weir-lspws" (fun td ->
                 let write (name: string) (lines: string list) =

@@ -50,6 +50,9 @@ Which program a name refers to is decided by the script's source and
 scope, not by the ambient `PATH`. A `let git = …` binding shadows a
 binary of the same name, and `^git` is the only way to reach `PATH`
 past it. The checker resolves names the same way the runtime does.
+A name that does reach `PATH` is looked up by weir itself, on `PATH`
+only: a same-named file in the working directory, or beside the weir
+binary, is not tried.
 
 ### 3. Hostile text is rejected, not misexecuted
 
@@ -147,7 +150,10 @@ stop it. That is deliberate.
   something it should not. Contracts are therefore pinned by sha256 in a
   checked-in lockfile, vendored as readable source, and fetched only by
   an explicit `weir module|sig|schema add` or `weir lock restore`,
-  never during check, completion or a run.
+  never during check, completion or a run. What `restore` and `update`
+  fetch is named by the lock, which a cloned repository brings with
+  it, so those fetches connect to public addresses only unless you
+  pass `--allow-private` or list the host in `WEIR_FETCH_PRIVATE`.
 - **A `.weir/` is taken from whoever owns the place you work in.** On
   Linux and macOS, weir uses the first `.weir/` above a script only if
   it belongs to you, to root, or to the owner of the directory the
@@ -286,14 +292,23 @@ It does not cover:
   still sending a body; past it the answer is 503. The number of open
   connections is not capped, and neither is the number of open streams:
   a stream stops counting against `maxConcurrent` once its handler has
-  returned.
+  returned. `Server.streamErrors` keeps the most recent 1,000 failures,
+  each cut to 4,096 characters, and quotes at most 256 characters of a
+  request's method or path.
 
 ### Editor and REPL
 
-- **The language server reads the text your editor sends, plus files
-  those documents name:** modules reachable by `import` (from the editor
-  buffer if open, otherwise from disk) and the signature files named by
-  `#sig`. It reads nothing else and evaluates nothing.
+- **The language server reads the text your editor sends, the files
+  those documents name, and the workspace's weir files.** The named
+  files are the modules reachable by `import` (from the editor buffer
+  if open, otherwise from disk) and the signature files named by
+  `#sig`. To answer references, rename and workspace symbols it also
+  reads every `*.weir` file in the folders the editor opened (the
+  file's own directory when it opened none): a directory whose name
+  starts with a dot is skipped, a linked directory is not entered, a
+  linked file is read only when its target is inside those folders,
+  and the walk stops at 5,000 files or 32 levels. It reads nothing
+  else and evaluates nothing.
 - **The REPL saves what you type** to `$XDG_STATE_HOME/weir/history`
   (`%LOCALAPPDATA%\weir\history` on Windows). A line containing a secret
   literal is saved as typed. The file is created `0600`; on Windows it

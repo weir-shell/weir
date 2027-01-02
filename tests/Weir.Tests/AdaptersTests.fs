@@ -1323,6 +1323,22 @@ let boundaryTests =
                     .Message
                 "attribute 'href' on <a> for field 'href' is spelled under more than one namespace prefix (xlink:href, o:href)"
                 "two prefixed spellings are refused, never picked by document order"
+
+            // many spellings: the first few are named, the rest counted
+            // [D:reader-scans-bounded]
+            let many (n: int) =
+                let decls = List.init n (fun i -> $"xmlns:p{i}='urn:p{i}'") |> String.concat " "
+                let attrs = List.init n (fun i -> $"p{i}:href='#{i}'") |> String.concat " "
+
+                (Expect.throwsC (fun () -> read $"<a {decls} {attrs} id='1'/>" () |> ignore) id).Message
+
+            Expect.stringContains
+                (many 9)
+                "under more than one namespace prefix (p0:href, p1:href, p2:href, p3:href and 5 more)"
+                "the message is a line whatever the document holds"
+
+            growsLinearly "an attribute under many prefixes" (fun () -> many 300 |> ignore) (fun () ->
+                many 3000 |> ignore)
         }
 
         test "from xml: check-time laws — text-only leaves, [<Attr>]/[<Elem>] fit, no wrap, read-only [D:from-xml]" {
@@ -5749,6 +5765,33 @@ let yamlSeqTests =
                 "b: string"
                 "and inferShape"
         }
+        test "a sample of many differently-keyed elements is merged in time that grows with it [D:infer-merge-linear]" {
+            let infer (sample: string) =
+                Weir.Infer.inferShapeText Set.empty Set.empty Weir.Infer.Json "Root" [ sample ]
+
+            // keys of their own at the top, in a nested object and a pooled array
+            let keyed (n: int) () =
+                "["
+                + (List.init n (fun i -> $"{{\"k{i}\": {i}, \"nest\": {{\"n{i}\": \"v\"}}, \"xs\": [{i}, \"s\"]}}")
+                   |> String.concat ",")
+                + "]"
+                |> infer
+                |> ignore
+
+            growsLinearly "an array of objects with keys of their own" (keyed 800) (keyed 8000)
+
+            let draft =
+                infer
+                    "[{\"id\": 1, \"tag\": \"a\"}, {\"id\": 2, \"note\": null}, {\"id\": \"x\", \"tag\": \"b\", \"meta\": {\"k\": 1}}]"
+
+            Expect.stringContains draft "tag: Option<string>" "a key some elements lack is optional"
+            Expect.stringContains draft "meta: Option<" "and so is one a later element brings"
+
+            Expect.stringContains
+                draft
+                "a heterogeneous array at 'Root.id'"
+                "a conflict keeps the first shape, and says so"
+        }
         test "reads a top-level sequence document — the acceptance" {
             let e2 = env |> declare "type YH = { host: string }"
 
@@ -8261,6 +8304,33 @@ let serveTests =
                 Weir.Serve.stop h 0
         }
 
+        test "one recorded failure is bounded, whatever a request put in it [D:serve-stream-error-size]" {
+            let h = Weir.Serve.start Weir.Serve.Loopback 8210 (limits 1024L)
+
+            try
+                Weir.Serve.recordStreamError h (String.replicate 200000 "x")
+                Weir.Serve.recordStreamError h "short"
+
+                match Weir.Serve.streamErrors h with
+                | [ long; short ] ->
+                    Expect.equal
+                        long
+                        (String.replicate (Weir.Serve.streamErrorChars) "x" + "… (200000 chars)")
+                        "cut, its length said"
+
+                    Expect.equal short "short" "a short one is whole"
+                | other -> failtest $"{other.Length} entries"
+
+                Expect.equal
+                    (Weir.Serve.quotedForError ("/" + String.replicate 299 "p"))
+                    ("/" + String.replicate (Weir.Serve.streamErrorQuoted - 1) "p" + "… (300 chars)")
+                    "a path is quoted to its bound"
+
+                Expect.equal (Weir.Serve.quotedForError "/ok\u001b") "/ok\\x1b" "and quoted as data"
+            finally
+                Weir.Serve.stop h 0
+        }
+
         test "a Stream producer raise records on the handle, not a raise out of the handler" {
             let h = Weir.Serve.start Weir.Serve.Loopback 8207 (limits 1024L)
             Expect.isEmpty (Weir.Serve.streamErrors h) "no errors before a failure"
@@ -10635,9 +10705,25 @@ let fromTableTests =
                 "a spaced last column, text ending where the next column starts, a spaced cell and a short line all read"
 
             Expect.equal
-                (Weir.Table.straddles (Weir.Table.columns "A    B") "a\U0001F600   b\U0001F600c")
-                []
+                (Weir.Table.firstStraddle (fun _ -> true) (Weir.Table.columns "A    B") "a\U0001F600   b\U0001F600c")
+                None
                 "offsets count code points, as the cut does [D:str-code-points]"
+
+            // one run across every column: found once, for the column asked
+            // about [D:reader-scans-bounded]
+            let wide (n: int) =
+                let cols =
+                    Weir.Table.columns (String.concat "  " (List.init n (fun i -> $"C{i:D5}")))
+
+                let line = String.replicate (n * 8) "x"
+                fun () -> Weir.Table.firstStraddle (fun i -> i = n - 1) cols line
+
+            Expect.equal
+                (wide 4 () |> Option.map (fun (i, run) -> i, run.Length))
+                (Some(3, 32))
+                "the last column's start is crossed by the whole line"
+
+            growsLinearly "a run across many columns" (wide 300 >> ignore) (wide 3000 >> ignore)
         }
         test "az `-o table` dashes separator under the header is skipped, never a garbage row [D:from-table-az]" {
             // az (and tabulate-style tools) draw `----  ----` between the
@@ -11228,6 +11314,24 @@ let tomlTests =
             Expect.isGreaterThan (suiteFiles().Length) 600 "the suite is present"
             Expect.isEmpty failures "conformance"
         }
+        test "a radix scalar of any length is typed in one pass [D:data-walk-bounded]" {
+            let typed (raw: string) = Weir.Eval.yamlScalarValue raw false
+
+            Expect.equal (typed "0xff") (VUnion("DInt", Some(VInt 255L))) "a hex int"
+            Expect.equal (typed "0o17") (VUnion("DInt", Some(VInt 15L))) "an octal int"
+
+            // 2^64, past int64: the nearest float, its digits kept exact
+            for raw in [ "0x1" + String.replicate 16 "0"; "0o2" + String.replicate 21 "0" ] do
+                let node = typed raw
+                Expect.equal node (VUnion("DFloat", Some(VFloat 18446744073709551616.0))) raw
+                Expect.equal (Weir.Eval.yamlBigIntText node) (Some "18446744073709551616") $"{raw}: every digit"
+
+            for digit, prefix in [ "f", "0x"; "7", "0o" ] do
+                let long (n: int) () =
+                    typed (prefix + String.replicate n digit) |> ignore
+
+                growsLinearly $"a {prefix} scalar of many digits" (long 20000) (long 200000)
+        }
         test "deep dotted keys, header paths and inline nesting are refused, never a stack overflow" {
             let seg n = String.replicate n "a." + "a"
 
@@ -11240,6 +11344,13 @@ let tomlTests =
                     + String.replicate 300 ("{ " + seg 300 + " = ")
                     + "1"
                     + String.replicate 300 " }"
+                    // each level within the limit by its own count: the keys'
+                    // segments are levels of the value under them too
+                    // [D:data-walk-bounded]
+                    "x = "
+                    + String.replicate 100 ("{ " + seg 300 + " = ")
+                    + "1"
+                    + String.replicate 100 " }"
                 ] do
                 match Weir.Toml.parse doc with
                 | Error e -> Expect.stringContains e "nesting is too deep" "refused with the limit"
@@ -11249,6 +11360,10 @@ let tomlTests =
             match Weir.Toml.parse ("[" + seg 499 + "]\n" + seg 499 + " = 1") with
             | Ok _ -> ()
             | Error e -> failtest $"within the limit: {e}"
+
+            match Weir.Toml.parse ("x = { a.b = { c.d.e = { f = 1 } } }\ny = { " + seg 400 + " = { z = 1 } }") with
+            | Ok _ -> ()
+            | Error e -> failtest $"dotted keys inside inline tables, within the limit: {e}"
         }
         test "a truncated document is a result or an error, never a crash" {
             for rel in suiteFiles () |> Array.filter (fun r -> r.StartsWith "valid/") do
@@ -11840,6 +11955,40 @@ let hunt3BehaviorTests =
 
             Expect.throwsC (fun () -> runUnder henv (read "1979-05-27T07:32") |> ignore) (fun e ->
                 Expect.stringContains e.Message "a local date-time" "still offset-less")
+        }
+        test "an Instant's offset is Z, a sign and hh:mm, hhmm or hh, hours to 23 [D:instant-offset]" {
+            let parsed (s: string) =
+                run $"match Instant.tryParse \"{s}\" with | Some i -> show i | None -> \"refused\""
+
+            for s, want in
+                [
+                    "2026-08-14T12:00:00+02:00", "2026-08-14T10:00:00Z"
+                    "2026-08-14T12:00:00+0200", "2026-08-14T10:00:00Z"
+                    "2026-08-14T12:00:00+02", "2026-08-14T10:00:00Z"
+                    "2026-08-14T12:00:00-15:00", "2026-08-15T03:00:00Z"
+                    "2026-08-14T12:00:00+14:01", "2026-08-13T21:59:00Z"
+                    "2026-08-14T23:59:00+23:59", "2026-08-14T00:00:00Z"
+                    "2026-08-14T12:00:00-00:00", "2026-08-14T12:00:00Z"
+                    "2026-08-14T12:00:00.5+02", "2026-08-14T10:00:00.500Z"
+                    "2026-08-14 12:00+02", "2026-08-14T10:00:00Z"
+                    " 2026-08-14T12:00:00Z\\n", "2026-08-14T12:00:00Z"
+                ] do
+                Expect.equal (parsed s) (VStr want) s
+
+            for s in
+                [
+                    "2026-08-14T12:00:00+2:00"
+                    "2026-08-14T12:00:00+0:00"
+                    "2026-08-14T12:00:00+24:00"
+                    "2026-08-14T12:00:00+02:60"
+                    "2026-08-14T12:00:00+020"
+                    "2026-08-14T12:00:00+02:0"
+                    "\\u{00A0}2026-08-14T12:00:00Z"
+                    "2026-08-14T12:00:00Z\\u{3000}"
+                    "0001-01-01T00:00:00+01:00"
+                    "9999-12-31T23:59:59-01:00"
+                ] do
+                Expect.equal (parsed s) (VStr "refused") s
         }
         test "duplicate JSON keys into a DNode field last-win at the first position [D:json-yaml-dupkeys]" {
             let src = doc """{"a": {"x": 1, "y": 2, "x": 3}}"""

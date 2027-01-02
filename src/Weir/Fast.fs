@@ -1531,6 +1531,10 @@ and private indexOrSlice (st: St) (target: Expr) : Expr =
         if not st.Ok then
             retry st save |> ignore
             Unchecked.defaultof<_>
+        // a `^` with no bound after it is not a slice the grammar reads:
+        // left to the grammar, which says so [D:fast-agrees]
+        elif (loCaret && isNull' lo) || (hiCaret && isNull' hi) then
+            refuse st
         elif peek st = ']' then
             st.I <- st.I + 1
             let endP = here st
@@ -4088,22 +4092,25 @@ let private attrList (st: St) : AttrSpec list =
     else List.rev specs
 
 let private attrLists (st: St) : AttrSpec list =
+    // newest list first, each one reversed onto it: one pass however
+    // many `[<…>]` stand in a row
     let mutable all = []
 
     while st.Ok && matches st "[<" do
         let l = attrList st
 
         if st.Ok then
-            all <- all @ l
+            all <- List.fold (fun acc a -> a :: acc) all l
 
-    if st.Ok then all else Unchecked.defaultof<_>
+    if st.Ok then List.rev all else Unchecked.defaultof<_>
 
 // `pub type` [D:pub-types]: `pub` is a word everywhere else
 let private pubAhead (st: St) (word: string) =
     keywordAhead st "pub"
     && (let mutable j = st.I + 3
 
-        while j < st.Text.Length && st.Text[j] = ' ' do
+        // a tab is white space to the grammar's `pub` too [D:fast-agrees]
+        while j < st.Text.Length && (st.Text[j] = ' ' || st.Text[j] = '\t') do
             j <- j + 1
 
         let n = word.Length

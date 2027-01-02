@@ -53,7 +53,20 @@ let withRunHooks (hooks: RunHooks) : System.IDisposable =
 let mutable debugging = false
 
 let mutable private rootCwd: string =
-    System.IO.Path.TrimEndingDirectorySeparator(System.IO.Directory.GetCurrentDirectory())
+    // a working directory that is gone — deleted or unmounted under the
+    // shell — has no path to ask for, and asking ended every command before
+    // it began [D:cwd-gone]: the shell's own record of it stands in, so
+    // `--version` answers and a read there fails as a read
+    let here =
+        try
+            System.IO.Directory.GetCurrentDirectory()
+        with _ ->
+            match System.Environment.GetEnvironmentVariable "PWD" with
+            | null
+            | "" -> string System.IO.Path.DirectorySeparatorChar
+            | p -> p
+
+    System.IO.Path.TrimEndingDirectorySeparator here
 
 // AsyncLocal, not ThreadLocal [D:tasks-underneath]: session scopes
 // belong to the logical context (an arm's scope follows the arm across
@@ -161,7 +174,14 @@ let getEnvIn (layers: (string * string) list list) (name: string) : string optio
     layers
     |> List.tryPick (fun layer -> layer |> List.rev |> List.tryFind (fun (k, _) -> envNameCmp.Equals(k, name)))
     |> Option.map snd
-    |> Option.orElseWith (fun () -> Option.ofObj (System.Environment.GetEnvironmentVariable name))
+    |> Option.orElseWith (fun () ->
+        // a name the platform cannot hold names no variable [D:env-name-whole]:
+        // it reads a name as a C string, so one with a NUL in it was cut
+        // there and another variable answered for it
+        if name = "" || name.Contains '\000' || name.Contains '=' then
+            None
+        else
+            Option.ofObj (System.Environment.GetEnvironmentVariable name))
 
 /// one var under the live overlay
 let getEnv (name: string) : string option = getEnvIn (envOverlay ()) name
@@ -234,7 +254,12 @@ let exitImportGuard () : unit =
          | [] -> [])
     )
 
-let enterWorker (parentCwd: string) : unit = localCwd.Value <- Some parentCwd
+// a worker item starts in the scope its fan-out opened in [D:flow-env-own]:
+// the directory and the `within env` layers read there, at each item — the
+// flow's own copy, which no other flow's `within env` moves
+let enterWorker (parentCwd: string) (parentEnv: (string * string) list list) : unit =
+    localCwd.Value <- Some parentCwd
+    localEnvOverlay.Value <- Some parentEnv
 
 // which arm of a fan-out this logical context runs, one-based with the
 // arm count, (0, 0) outside one [D:debug-aids]: the break prompt's banner
@@ -272,6 +297,13 @@ let resolve (path: string) : string =
 /// tracks logically). A path without `..` is resolved as `resolve` does;
 /// components after the last `..` stay as written
 let resolveFs (path: string) : string =
+    // an empty path names nothing [D:empty-path]: joined to the working
+    // directory it WAS the working directory, and a delete, move or copy
+    // handed an unset value took the tree the script stood in
+    if path = "" then
+        failwith
+            "no such path: \"\" — the path is empty, and an empty string names no file or directory (the working directory is \".\")"
+
     let combined =
         if path.Contains '\000' then
             resolve path // the NUL refusal
@@ -1103,6 +1135,10 @@ let mutable private replFlow = false
 // signals the handler has received and not yet acted on — what a settle
 // wait waits for [D:settle-pending]
 let mutable private signalsInFlight = 0
+
+// the terminal's ^C and ^\ the handler has received, counted
+// [D:shim-restart-keyed]
+let mutable private terminalKeys = 0
 
 let registerMainThread () : unit =
     mainThreadId <- System.Threading.Thread.CurrentThread.ManagedThreadId
@@ -2022,6 +2058,16 @@ let private settleWhile (pool: bool) (waiting: unit -> bool) : unit =
         if go then
             System.Threading.Thread.Sleep(if pending then 1 else 0)
 
+/// the ^C and ^\ signals weir has received so far
+let terminalKeysSeen () : int =
+    System.Threading.Volatile.Read &terminalKeys
+
+/// has a ^C or ^\ reached weir since `before` was read [D:shim-restart-keyed]
+/// — one still on its way to the handler is waited for [D:settle-pending]
+let terminalKeySince (before: int) : bool =
+    settleWhile false (fun () -> System.Threading.Volatile.Read &terminalKeys = before)
+    System.Threading.Volatile.Read &terminalKeys <> before
+
 // a command died 129-143 since the start: the exit settles a signal still
 // on its way to the handler first, so a received signal is never dropped
 // [D:settle-pending]
@@ -2209,6 +2255,19 @@ let waitOrCancel (span: System.TimeSpan) (token: System.Threading.CancellationTo
         raiseWoken ()
         i = 0
 
+// a process's exit is one task, whoever waits [D:proc-wait-shared]: the
+// platform's async wait subscribes to the exit event per call, and two
+// flows subscribing at once can lose one subscription — its waiter then
+// never wakes
+let private exitTasks =
+    System.Runtime.CompilerServices.ConditionalWeakTable<
+        System.Diagnostics.Process,
+        System.Lazy<System.Threading.Tasks.Task>
+     >()
+
+let private exitTask (p: System.Diagnostics.Process) : System.Threading.Tasks.Task =
+    exitTasks.GetValue(p, (fun p -> lazy (p.WaitForExitAsync()))).Value
+
 /// wait for a process to exit; the flow's cut raises — the process may be
 /// one no kill of the cut reaches, a `within proc` opened outside a fan-out
 /// [D:scope-tree]; a soft teardown (the terminal's ^C) waits for it
@@ -2220,7 +2279,7 @@ let waitProcess (p: System.Diagnostics.Process) : unit =
     | t when not t.CanBeCanceled -> p.WaitForExit()
     | t ->
         // the exit and the cut, waited on together — no poll floor
-        let exited = p.WaitForExitAsync()
+        let exited = exitTask p
         let handles = [| (exited :> System.IAsyncResult).AsyncWaitHandle; t.WaitHandle |]
 
         while not exited.IsCompleted do
@@ -2709,7 +2768,7 @@ let processExit (p: System.Diagnostics.Process) : System.Threading.Tasks.Task =
     if p.HasExited then
         System.Threading.Tasks.Task.CompletedTask
     else
-        p.WaitForExitAsync()
+        exitTask p
 
 // a wait for `span` that either token ends early; disposed by its waiter
 type private Wake(span: System.TimeSpan, a: System.Threading.CancellationToken, b: System.Threading.CancellationToken) =
@@ -3223,18 +3282,24 @@ module Stdin =
 type private PolledFd(fd: int) =
     inherit System.IO.Stream()
     let mutable closed = false
+    // bytes have come through this descriptor
+    let mutable got = false
 
     // wait until fd is readable (data, EOF or an error), raising when the
-    // wait is cut
+    // wait is cut. Once bytes have come, a quiet poll is a reason to look:
+    // a writer that closed before this descriptor was opened leaves no
+    // hang-up for poll to report, and only read(2) tells that its bytes
+    // were the last [D:fifo-read-end]. Before any have come the wait is
+    // for a writer, and stays one
     let await () =
         match wakeHandles () with
         | [] ->
-            while not (Libc.readable fd 1000) do
+            while not (Libc.readable fd 1000 || got) do
                 ()
         | _ ->
             raiseWoken ()
 
-            while not (Libc.readable fd 50) do
+            while not (Libc.readable fd 50 || got) do
                 raiseWoken ()
 
     override _.CanRead = true
@@ -3268,6 +3333,9 @@ type private PolledFd(fd: int) =
                     h.Free()
 
             if r >= 0 then
+                if r > 0 then
+                    got <- true
+
                 r
             else
                 match System.Runtime.InteropServices.Marshal.GetLastPInvokeError() with
@@ -3313,6 +3381,21 @@ let isFifo (path: string) : bool =
             && (int (System.BitConverter.ToUInt16(buf, 28)) &&& 0o170000) = 0o010000
         with :? System.EntryPointNotFoundException ->
             false)
+
+/// does the path lead to something, its links followed — the kernel's
+/// own answer (Linux statx) [D:link-target-asked]; None where it cannot
+/// be asked
+let followsTo (path: string) : bool option =
+    if System.OperatingSystem.IsLinux() then
+        let buf = Array.zeroCreate<byte> 256
+        let AT_FDCWD, STATX_TYPE = -100, 1u
+
+        try
+            Some(Libc.statx (AT_FDCWD, path, 0, STATX_TYPE, buf) = 0)
+        with :? System.EntryPointNotFoundException ->
+            None
+    else
+        None
 
 /// a FIFO, socket or device, not followed through a link: its mode (type
 /// and permission bits) and its device number; None for a regular file,
@@ -3733,6 +3816,12 @@ let private onSignal (ctx: System.Runtime.InteropServices.PosixSignalContext) =
     // first: a settle wait sees the signal until it is acted on
     // [D:settle-pending]
     System.Threading.Interlocked.Increment &signalsInFlight |> ignore
+
+    if
+        ctx.Signal = System.Runtime.InteropServices.PosixSignal.SIGINT
+        || ctx.Signal = System.Runtime.InteropServices.PosixSignal.SIGQUIT
+    then
+        System.Threading.Interlocked.Increment &terminalKeys |> ignore
 
     try
         dispatchSignal ctx

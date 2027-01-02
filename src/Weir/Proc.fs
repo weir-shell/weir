@@ -132,9 +132,9 @@ let envKeyRefusal (where: string) (k: string) : unit =
         failwith $"{where}: an env key is empty — a child cannot receive an unnamed variable"
     elif k.Contains '=' then
         failwith
-            $"{where}: the env key '{k}' contains '=' — a child would read it as the variable '{k.Substring(0, k.IndexOf '=')}'; an env name has no '='"
+            $"{where}: the env key '{Weir.Types.excerpt k}' contains '=' — a child would read it as the variable '{Weir.Types.excerpt (k.Substring(0, k.IndexOf '='))}'; an env name has no '='"
     elif k.Contains '\u0000' then
-        failwith $"{where}: the env key '{Weir.Types.quoteData k}' contains a NUL byte — an env name is NUL-free"
+        failwith $"{where}: the env key '{Weir.Types.excerpt k}' contains a NUL byte — an env name is NUL-free"
 
 // no command runs while a module is imported [D:module-import-no-commands]:
 // the check-time walk refuses the direct forms; a helper reached through
@@ -228,22 +228,30 @@ let private spawnWith
     // [D:overlay-path]: a `within env`/`PATH=` overlay's PATH is searched
     // here — .NET would search weir's own — so the spawn and the child
     // agree on what the name means; with no overlay PATH, weir's own
-    // (on Windows through PATHEXT, which CreateProcess does not apply)
+    // (on Windows through PATHEXT, which CreateProcess does not apply) —
+    // found here too [D:spawn-one-lookup]: a name handed over bare is
+    // tried beside the weir binary and in the process's directory first
+    let written = prog
+
     let prog =
         if Extern.isPathy prog then
             prog
         else
             let pairs = List.append ambient env
+            let overlay = Extern.overlayPath pairs
 
-            match Extern.overlayPath pairs with
-            | Some pv ->
-                match Extern.resolveOn pairs pv prog with
+            if overlay.IsNone && System.OperatingSystem.IsWindows() then
+                Extern.resolveFile prog |> Option.defaultValue prog
+            else
+                match Extern.resolveOn cwdO pairs prog with
                 | Some full -> full
-                | None ->
+                | None when overlay.IsSome ->
                     failwith
                         $"command not found: {Weir.Types.quoteData prog} — not on the PATH it runs with (set by a `within env` or a PATH= prefix)"
-            | None when System.OperatingSystem.IsWindows() -> Extern.resolveFile prog |> Option.defaultValue prog
-            | None -> prog
+                | None ->
+                    match cwdRefusal (cwdO |> Option.defaultWith Session.Cwd) with
+                    | Some m -> failwith $"cannot start {Weir.Types.quoteData prog}: {m}"
+                    | None -> failwith $"command not found or not executable: {Weir.Types.quoteData prog}"
 
     Session.sigpipeForChildren.Force()
     Session.resetDetachedSigint.Force()
@@ -266,21 +274,10 @@ let private spawnWith
                          ||| System.IO.UnixFileMode.OtherExecute))
                    <> enum 0
 
-            let found =
-                if prog.Contains '/' then
-                    Some(Session.resolve prog)
-                else
-                    (System.Environment.GetEnvironmentVariable "PATH"
-                     |> Option.ofObj
-                     |> Option.defaultValue "")
-                        .Split(':', System.StringSplitOptions.RemoveEmptyEntries)
-                    |> Array.map (fun d -> System.IO.Path.Combine(d, prog))
-                    |> Array.tryFind runnable
-
             let cwd = cwdO |> Option.defaultWith Session.Cwd
 
-            match found with
-            | Some path when runnable path && Session.CleanupShim.execAccepts path cwd runnable ->
+            match Session.resolve prog with
+            | path when runnable path && Session.CleanupShim.execAccepts path cwd runnable ->
                 let psi = ProcessStartInfo(Session.CleanupShim.shell)
                 psi.ArgumentList.Add "-c"
                 psi.ArgumentList.Add Session.CleanupShim.script
@@ -289,8 +286,8 @@ let private spawnWith
                 psi
             | _ ->
                 match cwdRefusal cwd with
-                | Some m -> failwith $"cannot start {Weir.Types.quoteData prog}: {m}"
-                | None -> failwith $"command not found or not executable: {Weir.Types.quoteData prog}"
+                | Some m -> failwith $"cannot start {Weir.Types.quoteData written}: {m}"
+                | None -> failwith $"command not found or not executable: {Weir.Types.quoteData written}"
         else
             ProcessStartInfo(prog)
 
@@ -338,6 +335,8 @@ let private spawnWith
         // a shim a ^C killed before its trap never started the command:
         // start it again [D:cleanup-sigign]
         let rec startOnce (tries: int) =
+            let keys = Session.terminalKeysSeen ()
+
             let p =
                 try
                     Process.Start psi
@@ -345,10 +344,17 @@ let private spawnWith
                     // a start that failed for its directory names the directory
                     // [D:cwd-start-failure]
                     match cwdRefusal psi.WorkingDirectory with
-                    | Some m -> failwith $"cannot start {Weir.Types.quoteData prog}: {m}"
-                    | None -> failwith (startFailureMessage prog args (List.append ambient env) e.NativeErrorCode)
+                    | Some m -> failwith $"cannot start {Weir.Types.quoteData written}: {m}"
+                    | None -> failwith (startFailureMessage written args (List.append ambient env) e.NativeErrorCode)
 
-            if viaShim && tries < 5 && not (Session.CleanupShim.passedTrap p) then
+            if
+                viaShim
+                && tries < 5
+                && not (Session.CleanupShim.passedTrap p)
+                // and the key that killed it reached weir too: a command
+                // that ran and exited 130 is done [D:shim-restart-keyed]
+                && Session.terminalKeySince keys
+            then
                 p.Dispose()
                 startOnce (tries + 1)
             else
@@ -957,6 +963,11 @@ let exec (s: Spec) : unit =
             System.IO.Directory.SetCurrentDirectory savedCwd
         with _ ->
             ()
+
+    // the replacement starts at the default SIGPIPE like every spawned
+    // child [D:pipe-early-exit]: a first spawn that is an exec had skipped
+    // the step a spawn takes, and the image inherited the runtime's ignore
+    Session.sigpipeForChildren.Force()
 
     try
         for k, v in pairs do
