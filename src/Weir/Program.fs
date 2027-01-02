@@ -917,7 +917,7 @@ let main argv =
         + "       weir check --can [--strict] [--json] <script>  the static capability report\n"
         + "       weir fmt [--check] <script>...          canonical formatter\n"
         + "       weir test [paths...]                    run the *.test.weir files, one process each\n"
-        + "       weir doc [<name>]                       the docs for a module, member, type or form; alone, the modules\n"
+        + "       weir doc [<name>]                       the docs for a module, member, type or form; alone, the modules and the forms\n"
         + "       weir doc --find <text>                  search names and summaries\n"
         + "       weir doc --json <name>                  one name's docs as JSON\n"
         + "       weir skill                              the agent skill file (SKILL.md) this build was made with\n"
@@ -1109,8 +1109,20 @@ let main argv =
             | [ name ] when Weir.Builtins.operatorDocs.ContainsKey name -> say (Weir.Repl.docAnswer name)
             | "--find" :: (_ :: _ as query) when query |> List.forall (fun q -> not (q.StartsWith "--")) ->
                 say (Weir.Repl.docFind (String.concat " " query))
-            | [ "--json"; name ]
-            | [ name; "--json" ] when not (name.StartsWith "-") -> say (Weir.Repl.docJson name)
+            | [ "--json"; target ]
+            | [ target; "--json" ] when target.EndsWith ".weir" || target.StartsWith "weir:" ->
+                Console.Error.WriteLine
+                    $"weir doc: --json answers for the names weir has — a module file is shown as text: weir doc {quoteData target}"
+
+                2
+            // the flag before the name or after it, the name one word or several
+            | args when
+                (args |> List.filter ((=) "--json") |> List.length) = 1
+                && (match args |> List.filter ((<>) "--json") with
+                    | [] -> false
+                    | names -> names |> List.forall (fun n -> not (n.StartsWith "-")))
+                ->
+                say (Weir.Repl.docJson (args |> List.filter ((<>) "--json") |> String.concat " "))
             // a form of two words unquoted: `weir doc from json`
             | names when names |> List.forall (fun n -> not (n.StartsWith "-")) ->
                 say (Weir.Repl.docAnswer (String.concat " " names))

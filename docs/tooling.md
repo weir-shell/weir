@@ -23,7 +23,7 @@ usage: weir                                    the REPL
        weir check --can [--strict] [--json] <script>  the static capability report
        weir fmt [--check] <script>...          canonical formatter
        weir test [paths...]                    run the *.test.weir files, one process each
-       weir doc [<name>]                       the docs for a module, member, type or form; alone, the modules
+       weir doc [<name>]                       the docs for a module, member, type or form; alone, the modules and the forms
        weir doc --find <text>                  search names and summaries
        weir doc --json <name>                  one name's docs as JSON
        weir skill                              the agent skill file (SKILL.md) this build was made with
@@ -331,19 +331,31 @@ Str.trim "  x  "
 - A form or a keyword (`within`, `plan`, `match`, `from json`) gives
   how it is written. A word that lives inside a form answers as the
   form: `weir doc else` is `weir doc if`.
+- An operator (`'|>'`; `weir doc operators` lists them), a type that
+  needs no declaration (`list`, `seq`, `float`) or an attribute
+  (`Wire`) gives what it means.
 - `weir doc` alone lists the modules and the forms.
+
+**`weir doc <file.weir> [<name>]`** answers for a module of your
+project, and `weir doc weir:<name> [<name>]` for a vendored one: the
+module's doc and its members, or one member or type of it. The file is
+read and typechecked as an import is, and nothing in it runs. A module
+that does not check is a miss that shows its first error.
 
 `weir doc --find <text>` lists every name whose name or summary
 contains the text. `weir doc --json <name>` prints one JSON object with
-`name`, `kind` (`member`, `module`, `form`, `record` or `union`) and
-the fields that kind has: `signature`, `summary`, `example` and
-`pointer`; a module's `members`; a type's `fields` or `cases`. A
-module's listing shortens long summaries to the terminal's width, and
-the JSON never does.
+`name`, `kind` (`member`, `module`, `form`, `record`, `union`, `type`,
+`operator` or `attribute`) and the fields that kind has: `signature`,
+`summary`, `example` and `pointer`; a module's `members`; a record's
+`fields` or a union's `cases`. A module's listing shortens long
+summaries to the terminal's width, and the JSON never does. A module
+file has no JSON form.
 
-The exit code is 0 for an answer and 1 when nothing has that name; the
-miss goes to stderr with the closest name. It reads no files, so a
-script's own bindings and imports are not in it.
+The exit code is 0 for an answer, 1 for a miss and 2 for a usage
+error. A miss is a name nothing has, or a module file that is missing,
+is not a module or does not check; it goes to stderr, with the closest
+name when there is one. Apart from a module file you name, `weir doc`
+reads no files, so a script's own bindings and imports are not in it.
 
 ### Requiring a weir version: `#weir`
 

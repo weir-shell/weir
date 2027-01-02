@@ -441,11 +441,10 @@ print $"{[Some 2; None; Some 1] |> Seq.sort}"
 
 ## `Map`
 
-`Map<K, V>` takes any key with equality: `int`, `string`, `bool`,
-`Duration`, `Size`, `Instant`, `Uuid`, `Bytes`, `Secret`, and unions,
-tuples and records of those. Not allowed: `float` keys, or records
-holding a float (floats have no equality, see
-[Constraints](#constraints)); seqs, functions and maps.
+`Map<K, V>` takes any key `==` compares: `int`, `float`, `string`,
+`bool`, `Duration`, `Size`, `Instant`, `Uuid`, `Bytes`, `Secret`, and
+lists, unions, tuples and records of those. Not allowed: a seq that
+may be lazy, a function or a map (see [Constraints](#constraints)).
 
 | function | |
 |---|---|
@@ -493,7 +492,7 @@ print (show (a == a)) // '==' is not defined for Map<string, int>
 ```
 
 ```weir-error
-let m = Map.ofPairs [(0.5, "half")] // a float key: floats have no equality
+print $"{Map.length (Map.ofPairs [(Seq.range 1 1 2, "a")])}" // a seq key: it may be lazy, so it has no equality
 ```
 
 ## `Bytes` and `Secret`

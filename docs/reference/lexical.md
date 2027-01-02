@@ -184,7 +184,7 @@ print $@"x" // no verbatim-interpolated form; use $"""...""" instead
 
 **Text blocks** — for text that spans several lines. A line ending in
 `<<<` starts one: the indented lines below it are the text, and its
-value is a `seq<string>` with one element per line.
+value is a `list<string>` with one element per line.
 
 - Everything inside is literal, including `$`, `{` and quotes.
 - Indentation is kept relative to the first line. Blank lines inside

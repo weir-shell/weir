@@ -218,6 +218,22 @@
 
 ### Fixed
 
+- **`weir doc` says what weir does.** `type` no longer teaches an
+  alias form weir does not have. `from yaml` reads one document into
+  one record, and `from yaml stream` a seq of them. `from json` lists
+  the slots it takes (an inline record, `list<T>`, a `Map`) and shows
+  an example. `try` covers `try located`. `Map.ofPairs` takes a float
+  key. `print` takes a `Uuid`. `weir doc '<<<'` and `weir doc heredoc`
+  answer with the text block, `weir doc into` with the `>` that
+  replaced it, and `weir doc from yaml stream` with `from yaml`. A miss
+  and a `--json` summary point at `weir doc`, where they said `#help`.
+  `weir doc --json` takes its flag after a name of several words.
+- **The docs say what weir does.** A `Map` key may be a float or a
+  list; a text block is a `list<string>`; a JSON array is read with
+  `list<…>` in the slot; `repeat` also ends when its block returns
+  true or its `until` holds; a prompt function may match on
+  `st.exitCode`, and what does not check is `st.exitCode == 0`.
+  `weir doc <file.weir>` is documented, with its exit codes.
 - **A long statement piped to `weir` is read in time that follows
   its length.** The REPL asked whether the statement was complete
   after every line, reading all of it again each time, so a few

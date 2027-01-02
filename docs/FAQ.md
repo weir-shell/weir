@@ -238,10 +238,10 @@ See [The REPL](GUIDE.md#the-repl).
 ### Can a `Map` have keys that aren't strings?
 
 Yes. In a program, `Map<K, V>` takes any key type that supports
-equality — `int`, a union, a tuple, a record — but not `float`, which
-has no equality. Only JSON is limited to string keys: `to json` and
-`from json` take a `Map<string, V>`, so turn other keys into strings
-with `show` first.
+equality — `int`, `float`, a list, a union, a tuple, a record — but
+not a seq that may be lazy, a function or another `Map`. Only JSON is
+limited to string keys: `to json` and `from json` take a
+`Map<string, V>`, so turn other keys into strings with `show` first.
 
 Union keys sort by case name, then payload, unless the union numbers
 its cases with `[<Ord n>]`; then they sort by those positions, as `<`

@@ -3084,7 +3084,7 @@ let private fromExpr =
                          wspan.Start.Col
                          (teach
                              Codes.adapterSlot
-                             "an array in the slot is written list<Name> — a decoded array is a list, in memory: `from json list<Pod>`"))
+                             "an array in the slot is written list<Name> — a decoded array is a list, in memory: `list<Pod>`, or with the record inline, `list<{| name: string |}>`"))
             <|> (attempt (
                      (identSpanned
                       >>= fun (w, wspan) ->

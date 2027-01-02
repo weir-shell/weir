@@ -1246,8 +1246,8 @@ Deploy { replicas = 2 } |> to json |> Seq.iter print
   (`from json: line 4: inner.n: …`). `to json` omits a `None`
   field. `Duration`/`Size`/`Instant` fields need their encoding
   attribute. A self-referential record is refused.
-- `Map<K, V>` takes any key with equality (not float, seq, function
-  or Map); at the wire keys are strings only (`from json Map<string,
+- `Map<K, V>` takes any key with equality (a float and a list too; not
+  a seq, function or Map); at the wire keys are strings only (`from json Map<string,
   T>`; yaml takes no Map — use `seq<string * T>`). Surface:
   `Map.ofPairs` (last wins) / `pairs` / `keys` / `values`
   (key-sorted) / `get` (raises) / `tryGet` / `has` / `add` / `remove`
@@ -1396,7 +1396,7 @@ print $"{pods |> Seq.head |> _.node}"
 - `<<<` heredoc blocks: a line-end `<<<` opens the plain multiline
   literal — every byte of the indented block below is content (`$`,
   `{` and `//` included; indentation relative to the first line,
-  spaces only), and the value is `seq<string>`, one element per line.
+  spaces only), and the value is `list<string>`, one element per line.
   `$<<<` is the interpolated twin (`{expr}` holes, `{{`/`}}` literal
   braces, `$` still a byte). `$$<<<` is the splice twin for
   brace-heavy text: `$name`/`${expr}` substitute, `$$` is a literal

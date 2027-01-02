@@ -57,13 +57,15 @@ A field is one of:
 - a tagged union ([below](#documents-in-several-shapes))
 - a `DNode`, which keeps that part of the document untyped
 - an `Option` of one of these types
-- a `seq` of one of these types
+- a `seq` or a `list` of one of these types
 - a `Map<string, T>`
 
 The rule applies recursively. A self-referential record is a check
 error naming the cycle.
 
-- A top-level JSON array is spelled in the type: `from json list<Peer>`.
+- A top-level JSON array is spelled in the type: `from json list<Peer>`,
+  or with the record inline, `from json list<{| host: string |}>`. The
+  element is a record; `list<int>` in the slot is refused.
 - `float` fields accept integer-looking numbers (JSON has one number
   type).
 - A missing or `null` array, mapping or `Map` field reads as empty,

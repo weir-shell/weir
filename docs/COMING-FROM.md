@@ -115,9 +115,10 @@ print "unreached"
   - [`retry` and `poll`](GUIDE.md#retrying-and-polling), bounded by
     attempts or time (`retry attempts=5 interval=30s` + a block). Running
     out raises.
-  - [`repeat interval=…`](reference/loops.md#repeat) runs until you
-    stop it. On Ctrl+C or SIGTERM it finishes the iteration in hand
-    and the script carries on after it.
+  - [`repeat interval=…`](reference/loops.md#repeat) runs until its
+    block returns `true`, its `until` holds, or you stop it. On Ctrl+C
+    or SIGTERM it finishes the iteration in hand and the script carries
+    on after it.
   - A `for` over `Seq.initInfinite` also runs forever, but a signal
     cuts it mid-iteration.
   - To keep a server up until stopped, end its `within` with
@@ -243,9 +244,9 @@ The longer story behind some of those rows:
   `within` kind instead (`within tmp`, `within proc`, `within lock`).
 - Instead of `while` and recursion: `retry`/`poll` for loops that wait
   on a condition (always bounded), `repeat interval=…` for a loop that
-  runs until the program is stopped, pipelines and `Seq.fold` to
-  transform or accumulate, and `for … do` (the same as `Seq.iter`) for
-  effects.
+  runs until its block ends it or the program is stopped, pipelines and
+  `Seq.fold` to transform or accumulate, and `for … do` (the same as
+  `Seq.iter`) for effects.
 - `pub let` is what exports a function: a member without it is private
   to the module. A `pub let` annotates every parameter and its result; a
   private `let` needs none, though it can take one as any
@@ -809,10 +810,12 @@ print $"typed rows: {rows}"
   and the REPL starts with *none* of the file loaded (safe, since
   nothing in it runs while loading). A helper you rely on is missing,
   with the error reported, rather than half-loaded.
-- **The docs run.** Every code block on this page, in the GUIDE and in
-  the skill file runs against the release binary in CI, so a stale
-  example fails the build. That's why examples lean on `git` and `sh`:
-  they must run in a bare CI container.
+- **The docs run.** Every complete example on this page, in the GUIDE,
+  the FAQ, the reference pages and the skill file runs against the
+  release binary in CI, and each one shown as an error must fail, so a
+  stale example fails the build. Fragments that need a service or the
+  program around them are not run. That's why examples lean on `git`
+  and `sh`: they must run in a bare CI container.
 
 If a section above sent you looking for more: [GUIDE.md](GUIDE.md)
 teaches the language, [the reference](reference/lexical.md) describes
