@@ -101,6 +101,7 @@ module Codes =
     let moduleDeclaresOnly = "module-declares-only"
     let importedHere = "imported-here"
     let budget = "budget"
+    let io = "io"
     let internalFault = "internal"
 
     /// every code with what it marks, in the order the reference lists them
@@ -198,6 +199,7 @@ module Codes =
         moduleDeclaresOnly, "a module whose top level does more than declare"
         importedHere, "the import a module's error came through (a note)"
         budget, "a statement too large or too deeply nested to check"
+        io, "a script that cannot be read: missing, a directory, unreadable, or not UTF-8 text"
         internalFault, "a fault in weir itself"
     ]
 

@@ -354,6 +354,49 @@ let readEntryScript (path: string) : Result<string list, string> =
         | InvalidUtf8(l, c) ->
             $"{quoteData path}:{l}:{c}: invalid UTF-8 — a source file must be UTF-8; this byte is not")
 
+/// the name a script read from standard input goes by [D:stdin-script]
+let stdinName = "<stdin>"
+
+/// standard input read whole, as a script file is read — strict UTF-8,
+/// under the ceiling a pipe has: the text as written (a BOM dropped) and
+/// its lines [D:stdin-script]
+let readStdinScript () : Result<string * string list, string> =
+    try
+        use input = Console.OpenStandardInput()
+        use ms = new IO.MemoryStream()
+        let buf = Array.zeroCreate<byte> 65536
+        let mutable n = input.Read(buf, 0, buf.Length)
+
+        while n > 0 do
+            if ms.Length + int64 n > int64 unsizedCap then
+                raise SourceTooLarge
+
+            ms.Write(buf, 0, n)
+            n <- input.Read(buf, 0, buf.Length)
+
+        let bytes = ms.ToArray()
+        let lines = decodeSourceLines bytes
+
+        let start =
+            if bytes.Length >= 3 && bytes[0] = 0xEFuy && bytes[1] = 0xBBuy && bytes[2] = 0xBFuy then
+                3
+            else
+                0
+
+        Ok(strictUtf8.GetString(bytes, start, bytes.Length - start), lines)
+    with
+    | SourceTooLarge -> Error "standard input is larger than 16 MiB, and no weir source is"
+    | BadUtf8(l, c) -> Error $"{stdinName}:{l}:{c}: invalid UTF-8 — a source is UTF-8; this byte is not"
+    | :? IO.IOException as ex -> Error $"cannot read standard input: {quoteData ex.Message}"
+
+/// the script a command was given: a file, or `-` for standard input —
+/// the name its diagnostics carry, and its lines [D:stdin-script]
+let readNamedScript (path: string) : string * Result<string list, string> =
+    if path = "-" then
+        stdinName, (readStdinScript () |> Result.map snd)
+    else
+        path, readEntryScript path
+
 // buffer-over-disk [D:modules-v1]: when the LSP sets this, an imported file's
 // content is asked of it first, so an unsaved dependency checks against what
 // the user sees (decision 14). It answers for text it HOLDS — an open

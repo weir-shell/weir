@@ -28,8 +28,9 @@ stops being true fails the build.
   `--json` is data. This file states the rules and
   names every member (Surface inventory); read a member's doc before
   first use. Never guess a name.
-- `weir check` and `weir fmt` take several files. `weir <command>
-  --help` prints that command's usage.
+- `weir check` and `weir fmt` take several files, and `-` for standard
+  input (`weir fmt -` writes the formatted text to stdout). `weir
+  <command> --help` prints that command's usage.
 - `weir fmt file.weir` canonicalizes indentation (4 per block depth);
   `--check` for CI (exit 1: would change; 3: does not parse). Silent
   when nothing changed. `weir lsp` is the language server (stdio), `weir

@@ -530,11 +530,15 @@ let jsonBuild (build: System.Text.Json.Utf8JsonWriter -> unit) : string =
     Text.Encoding.UTF8.GetString(ms.ToArray())
 
 let writeDiag (w: System.Text.Json.Utf8JsonWriter) (d: Diagnostic) =
+    // standard input has no path [D:stdin-script]
     let full (f: string) =
-        try
-            IO.Path.GetFullPath f
-        with _ ->
+        if f = ModuleLoader.stdinName then
             f
+        else
+            try
+                IO.Path.GetFullPath f
+            with _ ->
+                f
 
     (Json.jobj {
         // one file identity per document [D:ci-matrix-triage round 26]: an

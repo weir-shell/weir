@@ -968,11 +968,18 @@ let ofChecked (pairs: (LogicalLine * CheckedStatement) list) : (LogicalLine * Ch
 /// the report. `--strict` exits 1 on any opaque site — CI's "treat
 /// unanalysable as failure" as a flag, not a default.
 let run (json: bool) (strict: bool) (path: string) : int =
-    match readEntryScript path with
-    | Error msg ->
+    match readNamedScript path with
+    | path, Error msg ->
         eprintfn $"weir: {msg}"
+
+        if json then
+            System.Console.WriteLine(
+                diagnosticsObject path [ unreadDiag path msg ]
+                |> Eval.sanitizeJsonIfTty System.Console.IsOutputRedirected
+            )
+
         2
-    | Ok rawLines ->
+    | path, Ok rawLines ->
         let diags, pairs, _, _, _ = analyzeLines path rawLines
 
         if diags |> List.exists (fun d -> d.Severity = "error") then

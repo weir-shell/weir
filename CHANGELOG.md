@@ -42,6 +42,12 @@
   GET of `/` with no query, headers or body:
   `route { Server.request with path = "/health" }` calls a handler
   with no server running.
+- **`weir check -` and `weir fmt -` read the script from standard
+  input**, as an editor hands it over. `check -` names the script
+  `<stdin>` in every diagnostic, `--json` and `--can` included, and
+  resolves its imports from the current directory. `fmt -` writes the
+  formatted text to stdout and touches no file; `fmt --check -` writes
+  nothing and exits 1 when the text would change.
 
 ### Removed
 
@@ -77,6 +83,29 @@
   `to json` of an `ls` row writes `"size"` where it wrote `"bytes"`.
 
 ### Changed
+
+- **`weir check --json` always prints its array.** A script that
+  could not be read printed nothing on stdout, so a reader got an
+  empty document, or an array silent about that script. It is now one
+  entry with the code `io`; the message on stderr and exit 2 are as
+  before. `--can --json` on a script that does not check now carries
+  every key of the report, with `opaqueSites` 0 and `capabilities`
+  empty, where it dropped `model`, `opaqueSites` and `capabilities`.
+
+- **A usage error says why, then shows the command's help.** `weir
+  check` and `weir fmt` printed a two-line synopsis, and `weir module
+  ad foo` printed the help with no reason. Each now prints
+  `weir <command>: <why>` and the text `--help` prints, and still
+  exits 2: an unknown subcommand or flag is named with the nearest
+  one. `weir check -json x.weir` is an unknown flag, where it checked
+  `x.weir` and then looked for a script called `-json`. `weir -v`
+  offers `--version`, `weir --chek` says `check` is a command, and
+  `weir help` says the help is a flag (`weir --help`,
+  `weir check --help`).
+
+- **A warning on a run shows its code.** `deploy.weir:2:5: warning
+  [continued-command]: …`, as `weir check` prints it; a run printed
+  `warning:` alone, and so did `weir -e`.
 
 - **`Ctrl+W` in the REPL cuts back to the last space.** It stopped at
   a `/` or a `.`, so `echo /tmp/foo/bar` lost only `bar`. It now takes
