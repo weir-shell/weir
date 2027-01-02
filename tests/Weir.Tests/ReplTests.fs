@@ -79,6 +79,23 @@ let completionTests =
                 fields
                 "an update after a closed literal"
         }
+        test "a path in fzf's preview command is one word to the shell that reads it [D:fzf-preview-quoted]" {
+            if not (System.OperatingSystem.IsWindows()) then
+                let hostile = "/tmp/$(touch /tmp/weir-preview-ran)/it's `id`/weir"
+                let word = Weir.Repl.previewWord hostile
+
+                // the shell hands the word back unread
+                let psi = System.Diagnostics.ProcessStartInfo("/bin/sh")
+                psi.ArgumentList.Add "-c"
+                psi.ArgumentList.Add("printf %s " + word)
+                psi.RedirectStandardOutput <- true
+                use p = System.Diagnostics.Process.Start psi
+                let echoed = p.StandardOutput.ReadToEnd()
+                p.WaitForExit()
+
+                Expect.equal echoed hostile "every character arrives as it is"
+                Expect.isFalse (System.IO.File.Exists "/tmp/weir-preview-ran") "and nothing in it ran"
+        }
         test "completion sees the whole entry: a binder on an earlier line types the head [D:entry-complete]" {
             // the REPL's Tab over a multi-line entry: the entry up to the
             // cursor (last line cut there), the cursor's line, the word start

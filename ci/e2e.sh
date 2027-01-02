@@ -1719,6 +1719,29 @@ if [ "$IS_WINDOWS" = "0" ]; then
     echo "e2e ok: weir starts from a working directory that no longer exists [D:cwd-gone]"
 fi
 
+# a declared type beats a program of its name on PATH [D:type-beats-path]:
+# the named literal builds the record, and the program is not run
+tbp="$scriptdir/type-beats-path"
+mkdir -p "$tbp/bin"
+printf '#!/bin/sh\ntouch "%s/ran"\necho from-the-program\n' "$tbp" > "$tbp/bin/Foo"
+chmod +x "$tbp/bin/Foo"
+cat > "$tbp/lit.weir" <<'WEOF'
+type Foo = { a: int }
+let x = Foo { a = 41 }
+print $"{x.a + 1}"
+WEOF
+out=$( PATH="$tbp/bin:$PATH" $BIN "$tbp/lit.weir" 2>&1 ) || fail "type-beats-path: the literal runs as a literal: $out"
+expect "a named literal is the record, whatever PATH holds" "42" "$out"
+[ ! -e "$tbp/ran" ] || fail "type-beats-path: the program named like the type was run"
+out=$( PATH="$tbp/bin:$PATH" $BIN check "$tbp/lit.weir" 2>&1 ) || fail "type-beats-path: check agrees: $out"
+# the program is a shell script: Windows runs no file of that name
+if [ "$IS_WINDOWS" = "0" ]; then
+    printf 'type Foo = { a: int }\n^Foo\n' > "$tbp/run.weir"
+    out=$( PATH="$tbp/bin:$PATH" $BIN "$tbp/run.weir" 2>&1 ) || fail "type-beats-path: ^Foo still runs the program: $out"
+    expect "the caret names the program" "from-the-program" "$out"
+fi
+echo "e2e ok: a declared type's name heads its literal even when PATH holds a program of that name [D:type-beats-path]"
+
 # unreachable arms are hard errors, coverage's dual (2026-07-21: the
 # casing-law footgun — a typo'd constructor becomes a catch-all binder)
 cat > "$scriptdir/dead.weir" <<'WEOF'
@@ -4573,6 +4596,15 @@ WEOF
         echo "e2e ok: a ^C landing as a cleanup's command starts never loses it (12/12)"
     fi
 
+    # a cleanup's command that exits 130 or 131 on its own ran once: only a
+    # shim a key killed is started again [D:shim-restart-keyed]
+    printf '%s\n' 'let log = Self.args |> Seq.head' 'within' '    print "body"' 'always' '    for code in [130; 131] do' '        [1..20] |> Seq.iter (fun _ ->' "            let _r = sh -c 'echo ran >> \"\$0\"; exit \$1' \$log \$code | complete" '            ())' '    print "cleanup done"' > "$stdir/once.weir"
+    rm -f "$stdir/once.log"
+    tout=$(printf 'SLEEP 2500\n' | python3 "$ptyrun" 12 "$BIN" "$stdir/once.weir" "$stdir/once.log")
+    echo "$tout" | grep -qF "cleanup done" || fail "a cleanup whose commands exit 130/131 runs whole at a tty: $tout"
+    [ "$(wc -l < "$stdir/once.log" | tr -d ' ')" = 40 ] || fail "a cleanup's command exiting 130/131 at a tty runs once each (40 runs, $(wc -l < "$stdir/once.log") seen): $tout"
+    echo "e2e ok: a cleanup's command that exits 130 or 131 at a tty runs once — only a shim a key killed is started again [D:shim-restart-keyed]"
+
     # R2 (C1-3): a terminal ^\ during an always: the command ignores it, the
     # cleanups run whole, the tmp dir goes, weir dies by SIGQUIT
     # [D:sigquit-teardown]
@@ -5023,6 +5055,17 @@ PYEOF
         echo "$tout" | grep -qF "chain-ran 2" || fail "a chain of #! scripts ending at a native interpreter runs in a cleanup at a tty: $tout"
     fi
     echo "e2e ok: the shim follows the #! chain as execve does — a shebang-less interpreter is refused, a script chain runs"
+    # a bare name on a relative PATH entry is one file to the shim's check
+    # and to its exec: the session directory's [D:spawn-one-lookup]
+    mkdir -p "$stdir/la/bin" "$stdir/lb/bin"
+    printf '#!/bin/sh\necho launch-dir-ran\n' > "$stdir/la/bin/weirshimtool"; chmod +x "$stdir/la/bin/weirshimtool"
+    printf 'echo noshebang-ran\n' > "$stdir/lb/bin/weirshimtool"; chmod +x "$stdir/lb/bin/weirshimtool"
+    printf '%s\n' 'let tool = "weirshimtool"' "within cd \"$stdir/lb\"" '    within' '        print "body"' '    always' '        ^$tool' > "$stdir/relshim.weir"
+    ptyabs="$(cd "$(dirname "$ptyrun")" && pwd)/pty-run.py"
+    tout=$(cd "$stdir/la" && printf 'SLEEP 1500\n' | PATH=bin "$(command -v python3)" "$ptyabs" 8 "$BIN" "$stdir/relshim.weir")
+    echo "$tout" | grep -qF "not executable" || fail "a shebang-less executable on a relative PATH entry is refused in a cleanup at a tty: $tout"
+    echo "$tout" | grep -qE "noshebang-ran|launch-dir-ran" && fail "the shim checks and runs one file — the session directory's: $tout"
+    echo "e2e ok: on a relative PATH entry the shim checks the file it would run — the session directory's, refused when shebang-less [D:spawn-one-lookup]"
 
     # C1-5: the shim holds for a weir started in the background and brought
     # to the foreground while its cleanup runs: the ^C never kills the
@@ -8394,6 +8437,19 @@ WEOF
         [ "$rc" = 0 ] || fail "File.read of a FIFO whose writer had gone never saw its end (rc=$rc; 124 is the outer timeout): $out"
         expect "a finished writer's lines are read to their end" "hello,there" "$out"
         echo "e2e ok: File.read of a FIFO whose writer finished first reads its lines and ends [D:fifo-read-end]"
+    fi
+
+    # /dev/stdin on a pipe is a link to something that is there
+    # [D:link-target-asked]: read, not refused as a dangling link
+    if [ "$(uname -s)" = Linux ]; then
+        out=$(printf 'one\ntwo\n' | timeout 20 $BIN -e 'File.read "/dev/stdin" |> Seq.iter print' 2>&1) || fail "File.read of /dev/stdin on a pipe: $out"
+        expect "a piped /dev/stdin is read" "$(printf 'one\ntwo')" "$out"
+        out=$(printf 'abc\n' | timeout 20 $BIN -e 'print (show (File.read "/proc/self/fd/0" |> Seq.length))' 2>&1) || fail "File.read of /proc/self/fd/0 on a pipe: $out"
+        expect "and so is its /proc spelling" "1" "$out"
+        ln -sfn "$pdir/nothing-here" "$pdir/dangle"
+        out=$($BIN -e "File.read \"$pdir/dangle\" |> Seq.iter print" 2>&1) && fail "a link to nothing is still refused: $out" || true
+        echo "$out" | grep -qF "dangling symlink" || fail "a dangling link keeps its own message: $out"
+        echo "e2e ok: File.read of /dev/stdin and /proc/self/fd/0 on a pipe reads the pipe; a link to nothing is still dangling [D:link-target-asked]"
     fi
 
     # the image `| exec` starts dies of a closed pipe like any child
@@ -12879,6 +12935,43 @@ if [ "$IS_WINDOWS" = "0" ]; then
     echo "$out" | grep -qF "not on the PATH it runs with" || fail "port: the overlay-PATH miss is named: $out"
     echo "e2e ok: ^\$tool and a literal head resolve on the overlay PATH at run time [D:overlay-path]"
 fi
+# a command's file is the one PATH names, found by weir [D:spawn-one-lookup]:
+# no file in the directory weir started in, or beside the weir binary, is
+# tried first; a relative entry reads from the directory the child starts
+# in; a file that cannot run is passed over — and Path.which says the same
+if [ "$IS_WINDOWS" = "0" ]; then
+    lkmk() { mkdir -p "$(dirname "$1")"; printf '#!/bin/sh\necho "%s: $*"\n' "$2" > "$1"; chmod 0755 "$1"; }
+    lkmk "$ovdir/A/uname" planted
+    printf 'uname\nlet t = "uname"\n^$t\n' > "$ovdir/own.weir"
+    out=$(cd "$ovdir/A" && $BIN ../own.weir 2>&1) || fail "lookup: own.weir: $out"
+    echo "$out" | grep -qF "planted" && fail "lookup: a file in the directory weir started in is not a command's program: $out"
+    [ "$(echo "$out" | grep -cxF "$(uname)")" = 2 ] || fail "lookup: PATH's uname runs, as a literal head and as a dynamic one: $out"
+    mkdir -p "$ovdir/exe"
+    if cp "$BIN" "$ovdir/exe/weir" 2>/dev/null && "$ovdir/exe/weir" --version >/dev/null 2>&1; then
+        lkmk "$ovdir/exe/uname" planted
+        out=$(cd "$ovdir" && "$ovdir/exe/weir" own.weir 2>&1) || fail "lookup: own.weir under a copied binary: $out"
+        echo "$out" | grep -qF "planted" && fail "lookup: a file beside the weir binary is not a command's program: $out"
+    fi
+    echo "e2e ok: a command runs PATH's file — not one in the directory weir started in, nor one beside the weir binary [D:spawn-one-lookup]"
+    lkmk "$ovdir/B/bin/wtest" B-bin; lkmk "$ovdir/A/p2/wtest" A-p2; lkmk "$ovdir/B/p1/wtest" B-p1; lkmk "$ovdir/B/p2/wtest" B-p2
+    lkmk "$ovdir/B/wtest" B-dot; lkmk "$ovdir/C/wtest" C; lkmk "$ovdir/pc/wtest" pc
+    mkdir -p "$ovdir/pnone"; printf 'data\n' > "$ovdir/pnone/wtest"
+    printf 'let t = "wtest"\nwithin cd "%s"\n    print (Path.which t |> Option.defaultValue "none")\n    ^$t hi\n' "$ovdir/B" > "$ovdir/rel.weir"
+    lkrun() {
+        out=$(cd "$ovdir/A" && PATH="$1" $BIN ../rel.weir 2>&1) || fail "lookup: PATH=$1 from another directory: $out"
+        echo "$out" | sed -n 1p | grep -q "/B/$2\$" || fail "lookup: PATH=$1: Path.which names the session directory's B/$2: $out"
+        echo "$out" | sed -n 2p | grep -qxF "$3: hi" || fail "lookup: PATH=$1: the command runs the file Path.which names ($3): $out"
+    }
+    lkrun "bin" "bin/wtest" "B-bin"
+    lkrun "p1:p2" "p1/wtest" "B-p1"
+    lkrun ".:$ovdir/C" "wtest" "B-dot"
+    echo "e2e ok: a relative PATH entry is read from the session's directory by Path.which and by the spawn alike [D:spawn-one-lookup]"
+    printf 'let t = "wtest"\nprint (Path.which t |> Option.defaultValue "none")\n^$t hi\nwithin env PATH="%s:%s:/weir-no-such-dir"\n    print (Path.which t |> Option.defaultValue "none")\n    ^$t hi\n' "$ovdir/pnone" "$ovdir/pc" > "$ovdir/noexec.weir"
+    out=$(cd "$ovdir" && PATH="$ovdir/pnone:$ovdir/pc" $BIN noexec.weir 2>&1) || fail "lookup: a file with no execute bit ahead of one that runs: $out"
+    [ "$(echo "$out" | grep -cxF "$ovdir/pc/wtest")" = 2 ] || fail "lookup: Path.which passes over a file that cannot run, on weir's PATH and on an overlay's: $out"
+    [ "$(echo "$out" | grep -cxF "pc: hi")" = 2 ] || fail "lookup: the spawn passes over it too, on both: $out"
+    echo "e2e ok: a file with no execute bit is no command — Path.which and the spawn pass over it, on weir's PATH and an overlay's [D:spawn-one-lookup]"
+fi
 rm -rf "$ovdir"
 
 # ---- schema→types: weir schema types [D:schema-types] -------------------------
@@ -13946,6 +14039,19 @@ pwout=$($BIN "$pfdir/pw.weir" 2>&1) || xrc=$?
 t1=$(date +%s)
 pkill -9 -f "^sleep $MKPW\$" 2>/dev/null || true
 [ "$xrc" = "7" ] && [ "$pwout" = "always" ] && [ $((t1 - t0)) -le 3 ] || fail "exit in a fan-out arm must cut a sibling's Proc.wait on an outer proc (rc $xrc, $((t1 - t0))s): $pwout"
+# two arms waiting on one scoped proc both wake at its exit [D:proc-wait-shared]
+cat > "$pfdir/pw2.weir" <<WEOF
+within proc h = sh -c "sleep 0.2; exit 5"
+    let rs = [1; 2; 3] |> Seq.pmapWith 3 (fun _ -> Proc.wait h) |> Seq.toList
+    print \$"{rs}"
+print "joined"
+WEOF
+for _ in 1 2 3 4 5 6; do
+    xrc=0; pwout=$(timeout 20 $BIN "$pfdir/pw2.weir" 2>&1) || xrc=$?
+    [ "$xrc" = "0" ] && [ "$pwout" = "[5; 5; 5]
+joined" ] || fail "arms waiting on one scoped proc all wake at its exit (rc $xrc): $pwout"
+done
+echo "e2e ok: arms that wait on one scoped proc all wake at its exit, each with its code [D:proc-wait-shared]"
 for outer in race exit serve; do
     rm -f "$pfdir/na.log"
     case $outer in
@@ -18684,7 +18790,9 @@ def at_pty(args):
 for tag, args in (('CHECK', ['check', '--json', bad]), ('CAN', ['check', '--can', '--json', good]), ('CANH', ['check', '--can', good])):
     data = at_pty(args)
     raw = (b'\xe2\x80\xae' in data) or (b'\xc2\x9b' in data)
-    vis = b'r\\u202Eq\\x9b.weir' in data
+    # a JSON document keeps to the escape JSON has [D:json-tty-escape]; the
+    # human report shows a control as a message does
+    vis = (b'r\\u202Eq\\u009B.weir' if '--json' in args else b'r\\u202Eq\\x9b.weir') in data
     print('%s_RAW=%s %s_VIS=%s' % (tag, raw, tag, vis))
 PYEOF
 )

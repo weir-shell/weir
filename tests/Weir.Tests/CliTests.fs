@@ -3413,6 +3413,41 @@ let hunt5Tests =
                 ] do
                 Expect.stringContains out needle "the sink is a write"
         }
+        test
+            "--can sees an interpreter named by its path, and exit or fail used as a value [D:can-opaque-path] [D:can-report]" {
+            skipOnWindows ()
+            let out = caps [ "/bin/sh -c \"echo hi\""; "[\"x\"] |> Seq.iter fail" ]
+            Expect.stringContains out "/bin/sh (opaque)" "a path names the same interpreter"
+            Expect.stringContains out "1 opaque site(s)" "and the report says it is incomplete"
+            Expect.stringContains out "terminates:" "fail handed to Seq.iter still ends the script"
+            Expect.stringContains out "fail  hunt5.weir:2:" "at the line that names it"
+
+            let direct = caps [ "if 1 == 2 then exit 3"; "print \"x\"" ]
+            Expect.equal (direct.Split("exit  hunt5.weir").Length - 1) 1 $"an applied exit is still one site: {direct}"
+        }
+        test "a JSON document at a terminal is still JSON [D:json-tty-escape]" {
+            let doc = "{\"a\":\"x\u0085y\u009bz\u202E\"}"
+            let shown = Weir.Types.sanitizeTtyJson doc
+
+            Expect.equal
+                shown
+                "{\"a\":\"x\\u0085y\\u009Bz\\u202E\"}"
+                "a control is written as the escape JSON has for it"
+
+            use parsed = System.Text.Json.JsonDocument.Parse shown
+
+            Expect.equal
+                (parsed.RootElement.GetProperty("a").GetString())
+                "x\u0085y\u009bz\u202E"
+                "and the document reads back as the text it held"
+
+            Expect.equal (Weir.Types.sanitizeTtyData "x\u0085") "x\\x85" "a message keeps the form a message shows"
+
+            Expect.equal
+                (runLive "{| a = \"x\\u{85}y\" |} |> to json |> Str.join \"\"")
+                (VStr "{\"a\":\"x\u0085y\"}")
+                "and what goes to a pipe or a file is the text itself"
+        }
         test "--can keeps a member's fact when it is piped or applied [D:can-report]" {
             let out =
                 caps [

@@ -814,7 +814,10 @@ let private sgrLenAt (s: string) (i: int) : int =
 // output is byte-faithful.
 // Bidi controls render as a visible \uXXXX too [D:tty-bidi-sanitize]:
 // the text the user reads must match the bytes (Trojan Source).
-let private sanitizeWith (strict: bool) (s: string) : string =
+// `json`: the text is a JSON document [D:json-tty-escape] — a control in
+// it stands inside a string, and is written as the `\u00XX` escape JSON
+// has, where the `\xNN` a message shows is no JSON at all
+let private sanitizeAs (json: bool) (strict: bool) (s: string) : string =
     // bidi = the embeddings/overrides U+202A..202E, the isolates
     // U+2066..2069, LRM/RLM (U+200E/200F) and ALM (U+061C)
     let bidi (c: char) =
@@ -853,14 +856,20 @@ let private sanitizeWith (strict: bool) (s: string) : string =
                 | 0 ->
                     // a non-SGR escape (OSC/DCS/cursor CSI/lone ESC): the
                     // introducer renders visible; the rest is now inert text
-                    sb.Append "\\x1b" |> ignore
+                    sb.Append(if json then "\\u001B" else "\\x1b") |> ignore
                     i <- i + 1
                 | n ->
                     sb.Append(s.Substring(i, n)) |> ignore // SGR kept verbatim
                     i <- i + n
             elif hostile c then
                 let n = int c
-                sb.Append("\\x").Append(hex[(n >>> 4) &&& 0xF]).Append(hex[n &&& 0xF]) |> ignore
+
+                if json then
+                    sb.Append("\\u00").Append(hexU[(n >>> 4) &&& 0xF]).Append(hexU[n &&& 0xF])
+                    |> ignore
+                else
+                    sb.Append("\\x").Append(hex[(n >>> 4) &&& 0xF]).Append(hex[n &&& 0xF]) |> ignore
+
                 i <- i + 1
             elif bidi c then
                 let n = int c
@@ -880,7 +889,13 @@ let private sanitizeWith (strict: bool) (s: string) : string =
 
         sb.ToString()
 
+let private sanitizeWith (strict: bool) (s: string) : string = sanitizeAs false strict s
+
 let sanitizeTtyData (s: string) : string = sanitizeWith false s
+
+/// a JSON document for a terminal [D:json-tty-escape]: what would drive
+/// the terminal is shown, in escapes a JSON reader still takes
+let sanitizeTtyJson (s: string) : string = sanitizeAs true false s
 
 /// weir's DATA renderers (the REPL and -e echo, table cells) show a
 /// bare CR and SGR visibly too [D:tty-echo-strict]: what they render is

@@ -2496,6 +2496,11 @@ let sanitizeTtyEcho (s: string) : string = Weir.Types.sanitizeTtyEcho s
 let sanitizeIfTty (redirected: bool) (s: string) : string =
     if redirected then s else sanitizeTtyData s
 
+/// the same for a JSON document [D:json-tty-escape]: at a terminal it is
+/// still JSON
+let sanitizeJsonIfTty (redirected: bool) (s: string) : string =
+    if redirected then s else sanitizeTtyJson s
+
 /// the ONE echo renderer, shared by the REPL echo and the -e echo
 /// [D:tty-echo-strict] [D:echo-one-renderer]: at a tty a value's controls
 /// render visibly; redirected, the echo is the data channel and stays
@@ -10829,6 +10834,7 @@ and private serveScope
     let gate = new System.Threading.SemaphoreSlim(maxConcurrent, maxConcurrent)
     let closing = new System.Threading.CancellationTokenSource()
     let parentCwd = Session.Cwd()
+    let parentEnv = Session.envOverlay ()
     // each running handler with its node [D:serve-cut]
     let inflight =
         System.Collections.Concurrent.ConcurrentDictionary<Session.Node, System.Threading.Tasks.Task>()
@@ -10955,7 +10961,7 @@ and private serveScope
                 Session.setCurrentNode node
                 // fork the session like a pmap arm — the
                 // handler sees the scope's cwd, worker-local
-                Session.enterWorker parentCwd
+                Session.enterWorker parentCwd parentEnv
 
                 try
                     // the body was read before the slot

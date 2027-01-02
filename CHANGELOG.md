@@ -168,6 +168,76 @@
 
 ### Fixed
 
+- **A command runs the program PATH names.** On Linux and macOS a
+  file named like the command in the directory weir was started in,
+  or beside the weir binary, was tried before PATH. weir now looks
+  the name up itself, on PATH only; a program in the working
+  directory runs as `./tool`. The command starts by the path found,
+  so that path is what the program sees as its own name (`$0`,
+  `argv[0]`), as it already was under `within env PATH=…` and on
+  Windows.
+- **A relative PATH entry means one directory to `Path.which` and to
+  the command it answers for.** After a `cd`, `Path.which` read the
+  entry from the new directory while the command was looked up from
+  the one weir started in, so the two could name different files, or
+  the command could fail to start. Both read it from the directory
+  the command starts in, a cleanup's command at a terminal included.
+- **`Path.which` and `Path.has` pass over a file that cannot run.** A
+  file with no execute bit ahead of the real program on PATH was the
+  answer, and under `within env PATH=…` the command then failed on
+  it. The lookup and the command both take the first file that can
+  run.
+
+- **`within env` holds for every item of a fan-out nested in it.**
+  Inside a parallel arm or a serve handler, a `within env` around a
+  nested `Seq.pmap`/`piter`/`pfirst` reached only the first item each
+  worker ran: the rest saw the process environment, so a scoped
+  `PATH` or variable was dropped for them.
+- **A `within env` in a `within serve` body no longer shows in the
+  handlers.** A handler reads the environment its server opened
+  under; a block the body enters later is the body's own.
+- **Two flows waiting on one `within proc` handle both wake.**
+  `Proc.wait` on the same handle from two parallel arms, or from two
+  requests of a serve handler, could leave one of them waiting after
+  the process had exited.
+- **A cleanup's command that exits 130 or 131 runs once.** At a
+  terminal on Linux, a command in an `always` block that finished
+  quickly with one of those codes was taken for one Ctrl+C had
+  stopped before it began, and was started again.
+
+- **`File.read "/dev/stdin"` works when stdin is a pipe.** On Linux
+  it, `/proc/self/fd/0` and `/dev/fd/0` were refused as dangling
+  symlinks, because the link's target text (`pipe:[…]`) is not a
+  path. `File.readBytes`, `File.readSecret`, `File.size` and
+  `File.sha256` were refused the same way.
+
+- **A record literal is built even when PATH holds a program named
+  like its type.** After `type Foo = { a: int }`, `Foo { a = 1 }`
+  checked as the literal and then, on a machine with an executable
+  called `Foo`, ran that program with the braces and fields as its
+  arguments. A declared type's name is the type; `^Foo` runs the
+  program.
+
+- **The REPL's fzf preview quotes the paths it is built from.** The
+  command fzf runs to show a doc held weir's own path, and for Tab
+  completion a temporary file's, in double quotes; a directory named
+  with `$(…)` or backticks was read by the shell when the finder
+  opened.
+
+- **`weir check --can` marks an interpreter named by its path.**
+  `/bin/sh -c "…"` was listed as an ordinary program where `sh -c`
+  is marked opaque, so `--strict` passed it.
+
+- **`weir check --can` reports `terminates` for `exit` and `fail`
+  used as values**, as in `xs |> Seq.iter fail`, not only where they
+  are applied directly.
+
+- **`--json` at a terminal is valid JSON when a path or a message
+  holds a C1 control character.** Shown on a terminal, U+0080–U+009F
+  were rendered `\xNN` like any other data, which is no JSON escape;
+  inside a JSON document they are now rendered `\u0085`-style.
+  Redirected output is unchanged: the bytes as they are.
+
 - **`Dir.copy` of a link to a directory copies the link.** Links
   inside the tree were copied as links, as documented, but a link
   named as the source itself was followed and its target's tree
