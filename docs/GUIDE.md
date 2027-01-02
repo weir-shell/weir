@@ -3028,6 +3028,21 @@ see what a function does, such as a function passed in as a
 parameter or a member of an imported module, it doesn't count as
 pure.
 
+The same goes for a `seq` that may be lazy. Reading one runs whatever
+built it: a command (`let files = git ls-files`), or a callback in a
+`Seq.map`. So a `seq<T>` that comes in as a parameter, a record field
+or a module's value doesn't count as pure either, and neither does
+one bound to something that isn't pure. A `list<T>` is data and
+always fine. Take a list, or hand one over with `Seq.toList`:
+
+```weir
+let pure total (prices: list<int>) = prices |> Seq.sum
+print $"{total [3; 4]}"
+```
+
+A `readonly` block and a validated type's `validate` follow the same
+rule.
+
 So the check may reject code that is actually pure, but it never
 accepts code that isn't. Code outside a `pure` block is never
 restricted.

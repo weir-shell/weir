@@ -1685,7 +1685,7 @@ let pureRegionTests =
                     "    | Dot"
                     "    | Box of int"
                     "let pure mk n = Box n"
-                    "let pure lift xs = xs |> Seq.map Box"
+                    "let pure lift (xs: list<int>) = xs |> Seq.map Box"
                     "let s ="
                     "    pure"
                     "        let b = Box 4"
@@ -1966,17 +1966,31 @@ let readonlyBlockTests =
         }
         test "reading DATA from an impure binding is NOT a mutation — the fuzz-found line" {
             // a value computed from an impure command holds data once
-            // bound (the command ran outside the block); reading it is
-            // ambient, not mutation — only a callable mutates when applied
+            // bound as a list (the command ran outside the block); reading
+            // it is ambient, not mutation — only what runs when used mutates
             Expect.isEmpty
+                (errsOf [
+                    "let lines = git status |> Seq.toList"
+                    "let n ="
+                    "    readonly"
+                    "        lines |> Seq.length"
+                    "print $\"{n}\""
+                ])
+                "reading a command's lines held as a list is a read, not a write"
+
+            // bound lazy, the command has yet to run, and would run inside
+            // [D:certified-lazy-seq]
+            Expect.exists
                 (errsOf [
                     "let lines = git status"
                     "let n ="
                     "    readonly"
                     "        lines |> Seq.length"
                     "print $\"{n}\""
-                ])
-                "reading a command-bound seq is a read, not a write"
+                 ]
+                 |> List.map _.Message)
+                (fun m -> m.Contains "'lines' is a seq that may be lazy, built by something not proven pure")
+                "a seq bound to a command runs it where it is read"
         }
         test "keyword reservation: readonly cannot be a binder; a blockless head teaches" {
             let e = firstErr [ "let readonly = 1" ]

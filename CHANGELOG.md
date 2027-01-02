@@ -64,6 +64,14 @@
 
 ### Changed
 
+- **`pure`, `readonly` and `validate` refuse a `seq` that may be
+  lazy.** Reading such a seq runs whatever built it, a command or a
+  callback, so the check could pass code that had effects. A `seq<T>`
+  that arrives as a parameter, a record field or a module's value, or
+  one bound to something not proven pure, now forfeits the claim, as an
+  unknown function does. A `list<T>` is data and always passes: declare
+  the parameter `list<T>`, or pass `Seq.toList` of the seq.
+
 - **`Path.newTempDir` and `within lock` are refused inside a `plan`.**
   Both changed the disk during the dry run, and the plan recorded
   neither. Make the directory, or take the lock, outside the plan; a
