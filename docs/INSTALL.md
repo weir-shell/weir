@@ -34,7 +34,10 @@ A new copy of each script is made for every release and served from
 already contains that release's version and checksums, so it doesn't
 fetch checksums from GitHub along with the binary. Someone who
 replaced a binary on GitHub couldn't also make the checksum match:
-the installer would notice the change and stop. If `gh` is installed and logged in,
+the installer would notice the change and stop. The scripts themselves
+are checked when the site is published: each carries GitHub's signed
+build provenance from the release workflow, and the site does not
+serve one without it. If `gh` is installed and logged in,
 the installer also checks GitHub's signed build provenance, as a
 second check from a separate source. If that check can't run, the
 checksum still applies.

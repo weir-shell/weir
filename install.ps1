@@ -42,8 +42,10 @@ $rid = "win-$arch"
 
 $name = "weir-$tag-$rid.exe"
 $base = "https://github.com/$repo/releases/download/$tag"
-$tmp = Join-Path ([System.IO.Path]::GetTempPath()) "weir-install-$PID"
-New-Item -ItemType Directory -Force -Path $tmp | Out-Null
+# a directory of this run's own [D:install-verified-bytes]: a name nobody
+# can predict, and no -Force — one that already exists is not ours
+$tmp = Join-Path ([System.IO.Path]::GetTempPath()) ("weir-install-" + [System.IO.Path]::GetRandomFileName())
+New-Item -ItemType Directory -Path $tmp | Out-Null
 
 try {
     Write-Host "downloading $name ($tag)..."
@@ -57,7 +59,12 @@ try {
         Where-Object { $_ -match [regex]::Escape($name) + "$" }) -split "\s+" |
         Select-Object -First 1
     if (-not $expected) { throw "no embedded checksum for $name (unsupported platform for $tag?)" }
-    $actual = (Get-FileHash -Algorithm SHA256 (Join-Path $tmp $name)).Hash.ToLower()
+    # read once: the bytes that are hashed are the bytes that are
+    # installed, whatever becomes of the file [D:install-verified-bytes]
+    $bytes = [System.IO.File]::ReadAllBytes((Join-Path $tmp $name))
+    $sha = [System.Security.Cryptography.SHA256]::Create()
+    try { $actual = [System.BitConverter]::ToString($sha.ComputeHash($bytes)).Replace("-", "").ToLower() }
+    finally { $sha.Dispose() }
     if ($actual -ne $expected.ToLower()) {
         throw "CHECKSUM MISMATCH for $name — refusing to install (expected $expected, got $actual)"
     }
@@ -78,8 +85,8 @@ try {
     }
 
     New-Item -ItemType Directory -Force -Path $dest | Out-Null
-    Copy-Item (Join-Path $tmp $name) (Join-Path $dest "weir.exe") -Force
     $installed = Join-Path $dest "weir.exe"
+    [System.IO.File]::WriteAllBytes($installed, $bytes)
     Write-Host "installed: $installed ($(& $installed --version))"
 
     # segment match, not substring [D:install-checksum-scope]: a Path
