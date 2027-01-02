@@ -11,7 +11,7 @@ let pure property text =
     escaped text |> Str.replace ":" "%3A" |> Str.replace "," "%2C"
 
 /// A workflow command: its name, its properties and its message.
-pub let pure command (name: string) (props: seq<string * string>) (message: string) : string =
+pub let pure command (name: string) (props: list<string * string>) (message: string) : string =
     let head =
         if Seq.isEmpty props then
             name
