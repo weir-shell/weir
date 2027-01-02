@@ -3442,8 +3442,8 @@ is the exception: the echo shows its name and doesn't run it
 
 An entry can span several lines: weir checks whether what you've
 typed so far is a complete statement and keeps reading if it isn't.
-`Ctrl+C` throws away the current entry, and `Ctrl+D` or `#quit`
-exits. While an entry runs, `Ctrl+C` stops
+`Ctrl+C` throws away the current entry (`Ctrl+Y` brings it back),
+and `Ctrl+D`, `#quit` or `quit` exits. While an entry runs, `Ctrl+C` stops
 whatever it is waiting on (a command, a sleep, a `poll`, a lock) and
 returns to the prompt.
 

@@ -4,6 +4,20 @@
 
 ### Added
 
+- **`#reload` reads the init file again.** After an edit to
+  `init.weir`, `#reload` at the prompt loads it over the session as it
+  is: the file's names are bound again, its aliases and `#session`
+  settings apply, and what you bound at the prompt stays. It is all or
+  nothing, as at startup: a file with an error prints it, located, with
+  `init: not reloaded`, and the session keeps every binding and setting
+  it had. `cwd` is where a session starts, so a reload does not move
+  you.
+- **`quit` leaves the REPL.** The word alone ends the session, as
+  `#quit` and `Ctrl+D` do. A binding, an alias or a command of that
+  name keeps its meaning.
+- **`Ctrl+Y` brings back an abandoned entry.** `Esc` and `Ctrl+C`
+  still clear the buffer, and what it held is kept: `Ctrl+Y` puts it
+  back, every line of it.
 - **A name on its way out warns before it goes.** From 0.1.0 a
   removal is announced one release ahead: for that release the old
   name still works, and `weir check` and a run both warn with the
@@ -63,6 +77,11 @@
   `to json` of an `ls` row writes `"size"` where it wrote `"bytes"`.
 
 ### Changed
+
+- **`Ctrl+W` in the REPL cuts back to the last space.** It stopped at
+  a `/` or a `.`, so `echo /tmp/foo/bar` lost only `bar`. It now takes
+  the whole path or flag, as a shell's does. `Ctrl+Left` and
+  `Ctrl+Right` still move by the shorter word.
 
 - **`pure`, `readonly` and `validate` refuse a `seq` that may be
   lazy.** Reading such a seq runs whatever built it, a command or a

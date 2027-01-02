@@ -57,6 +57,35 @@ send("echo ")
 send("\x19")
 send("\x19")
 send("\r", 0.5)
+# Ctrl+W takes back to the last space [D:repl-word-rubout]: a path goes
+# whole — kill "p/q/r", yank twice -> echo p/q/rp/q/r (a cut that stopped at
+# the slash would yank "rr")
+send("echo p/q/r")
+send("\x17")
+send("\x19")
+send("\x19")
+send("\r", 0.5)
+# an abandoned buffer goes to the ring [D:repl-abandon-yank]: Ctrl+C on
+# "echo ABAN", then Ctrl+Y brings the line back and "ABAN" typed after it
+# streams ABANABAN
+send("echo ABAN")
+send("\x03", 0.3)  # Ctrl+C: abandon
+send("\x19")
+send("ABAN")
+send("\r", 0.5)
+# every line of it: a two-line definition abandoned with Esc comes back
+# whole, so calling it answers 1234
+send("let ff x =")
+send("\r", 0.5)    # incomplete: the buffer grows
+# the indent is typed: the one a continuation line is given goes missing
+# when the keys arrive in a burst, as they do on a loaded runner
+send("    x + 234")
+send("\x1b", 0.6)  # Esc: abandon (the pause keeps it from reading as Alt+key)
+send("\x19", 0.3)
+send("\r", 0.3)    # a yanked block composes: Enter is a newline
+send("\r", 0.6)    # and the empty last line submits
+send("ff 1000")
+send("\r", 0.5)
 send("\x04")       # Ctrl+D
 time.sleep(0.4)
 
@@ -86,6 +115,12 @@ if "KRXKRX" not in text:
     failures.append("Ctrl+W did not kill a word into the ring / Ctrl+Y did not yank it (no KRXKRX)")
 if "UKILLUKILL" not in text:
     failures.append("Ctrl+U did not feed the kill-ring / Ctrl+Y yank failed (no UKILLUKILL)")
+if "p/q/rp/q/r" not in text:
+    failures.append("Ctrl+W did not cut the whole path back to the space (no p/q/rp/q/r)")
+if "ABANABAN" not in text:
+    failures.append("Ctrl+C did not keep the abandoned line for Ctrl+Y (no ABANABAN)")
+if "1234" not in text:
+    failures.append("Esc did not keep an abandoned two-line buffer for Ctrl+Y (no 1234)")
 
 if failures:
     print(text)
@@ -93,4 +128,4 @@ if failures:
         print("repl-wordnav FAIL:", f)
     sys.exit(1)
 
-print("repl-wordnav: word navigation + kill-ring (Ctrl+W/Ctrl+U → ring, Ctrl+Y yanks) hold")
+print("repl-wordnav: word navigation + kill-ring (Ctrl+W/Ctrl+U → ring, Ctrl+Y yanks, an abandoned buffer comes back) hold")

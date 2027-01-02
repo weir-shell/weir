@@ -145,7 +145,8 @@ let private computePrompt () =
             defaultPrompt
 
 // The kill-ring [D:repl-killring]: the last text a kill verb removed
-// (Ctrl+U/Ctrl+K/Ctrl+W), yanked back by Ctrl+Y. Session-scoped
+// (Ctrl+U/Ctrl+K/Ctrl+W), or the buffer last abandoned
+// [D:repl-abandon-yank], yanked back by Ctrl+Y. Session-scoped
 // (readline parity) so a kill on one line yanks into a later one. The
 // last kill wins; consecutive kills do not accumulate.
 let mutable private killRing = ""
@@ -1301,8 +1302,8 @@ let keyBindings: (string list * string) list = [
     [ "Up"; "Down" ], "move between lines; Up on the first line recalls history"
     [ "Tab" ], "complete the word under the cursor; in a continuation line's leading spaces, on one indent level"
     [ "Ctrl+R" ], "search history (fzf when installed)"
-    [ "Ctrl+W"; "Ctrl+U"; "Ctrl+K" ], "cut the previous word / to line start / to line end"
-    [ "Ctrl+Y" ], "paste the last cut text"
+    [ "Ctrl+W"; "Ctrl+U"; "Ctrl+K" ], "cut back to the last space / to line start / to line end"
+    [ "Ctrl+Y" ], "paste the last cut text, or the buffer last abandoned"
     [ "Esc"; "Ctrl+C" ], "abandon the whole buffer"
     [ "Ctrl+D" ], "exit on an empty buffer; delete or join otherwise"
     [ "F1" ], "show these bindings; the buffer stays as it was"
@@ -2276,6 +2277,14 @@ let private readLineTty () : string option =
     let bufText () =
         String.Join("\n", lines |> Seq.map (fun sb -> sb.ToString()))
 
+    // an abandoned buffer that holds text goes to the ring, so Ctrl+Y
+    // brings it back [D:repl-abandon-yank]
+    let keepAbandoned () =
+        let text = bufText ()
+
+        if text.Trim() <> "" then
+            killRing <- text
+
     let setBuffer (entry: string) =
         lines.Clear()
         viewTop <- 0
@@ -2491,6 +2500,7 @@ let private readLineTty () : string option =
             // match the codes as well as the (Key, Modifier) pairs
             | _ when k.KeyChar = '' -> deleteOrEof ()
             | _ when k.KeyChar = '' ->
+                keepAbandoned ()
                 toEnd ()
                 bracketedPaste false
                 Console.WriteLine "^C"
@@ -2498,6 +2508,7 @@ let private readLineTty () : string option =
             | ConsoleKey.D when ctrl -> deleteOrEof ()
             | ConsoleKey.C when ctrl ->
                 // abandon the whole buffer, keep the session
+                keepAbandoned ()
                 toEnd ()
                 bracketedPaste false
                 Console.WriteLine "^C"
@@ -2514,6 +2525,7 @@ let private readLineTty () : string option =
             | ConsoleKey.F1 -> showKeys ()
             | ConsoleKey.Escape ->
                 // Esc mid-buffer: abandon the whole buffer [D:repl-multiline]
+                keepAbandoned ()
                 toEnd ()
                 bracketedPaste false
                 Console.WriteLine()
@@ -2621,10 +2633,17 @@ let private readLineTty () : string option =
                     cur().Remove(col, cur().Length - col) |> ignore
                     redraw ()
             | ConsoleKey.W when ctrl ->
-                // kill the previous word → the ring [D:repl-killring] — the
-                // Ctrl+Left range (skip separators, then the word)
+                // kill back to the previous white space → the ring
+                // [D:repl-killring]: the shell's word, so a path or a flag
+                // goes whole [D:repl-word-rubout]
                 let t = cur().ToString()
-                let p = wordLeft t
+                let mutable p = col
+
+                while p > 0 && Char.IsWhiteSpace t[p - 1] do
+                    p <- p - 1
+
+                while p > 0 && not (Char.IsWhiteSpace t[p - 1]) do
+                    p <- p - 1
 
                 if p < col then
                     killRing <- t.Substring(p, col - p)
@@ -2632,10 +2651,20 @@ let private readLineTty () : string option =
                     col <- p
                     redraw ()
             | ConsoleKey.Y when ctrl ->
-                // yank the ring at the cursor [D:repl-killring]
+                // yank the ring at the cursor [D:repl-killring]; an abandoned
+                // buffer comes back with its lines [D:repl-abandon-yank]
                 if killRing <> "" then
-                    cur().Insert(col, killRing) |> ignore
-                    col <- col + killRing.Length
+                    let parts = killRing.Split '\n'
+                    let tail = cur().ToString().Substring col
+                    cur().Remove(col, cur().Length - col).Append(parts[0]) |> ignore
+
+                    for l in parts[1..] do
+                        row <- row + 1
+                        lines.Insert(row, Text.StringBuilder(l: string))
+
+                    col <- cur().Length
+                    cur().Append tail |> ignore
+                    asked <- asked || parts.Length > 1
                     redraw ()
             | ConsoleKey.UpArrow ->
                 // Up moves within the buffer; history only from the first
@@ -5575,6 +5604,9 @@ let private saveDirective (state: State) (arg: string) : unit =
                     write distilled " (unformatted)"
                 | Ok formatted -> write formatted ""
 
+// #reload's load [D:repl-reload]: the init loader, set where it is defined
+let mutable private reloadInit: State -> State = id
+
 let rec private loop (state: State) =
     // an anonymous record bound last line completes its fields now
     let state = {
@@ -5643,6 +5675,15 @@ let rec private loop (state: State) =
         |> Option.iter (List.iter Console.WriteLine)
 
         loop state
+    | line when
+        (line.Trim() = "quit"
+         && not (Map.containsKey "quit" state.TypeEnv.Values)
+         && not (Map.containsKey "quit" state.Aliases)
+         && not (Extern.exists "quit"))
+        ->
+        // `quit` alone leaves, as #quit does [D:repl-quit-word]; a binding,
+        // an alias or a command of that name keeps its meaning
+        ()
     | line when line.TrimStart().StartsWith "#" ->
         let t = line.Trim()
 
@@ -5651,6 +5692,10 @@ let rec private loop (state: State) =
 
         if t = "#quit" then
             ()
+        elif t = "#reload" then
+            // the init file again, over the session as it stands
+            // [D:repl-reload]
+            loop (reloadInit state)
         elif t = "#help" || t.StartsWith "#help " then
             Console.WriteLine(renderHelpDirective state.TypeEnv (t.Substring 5))
             loop state
@@ -5753,7 +5798,9 @@ let rec private loop (state: State) =
 
             Console.WriteLine(
                 if word = "#session" then
-                    "#session is read from the init file at startup (config dir, weir/init.weir) — edit it and restart"
+                    "#session is read from the init file (config dir, weir/init.weir) — edit it, then #reload"
+                elif word = "#reload" then
+                    "#reload takes no argument — type #reload on its own"
                 elif word = "#sig" then
                     $"{word} is a file directive, read at check time — it has no effect in the REPL"
                 elif word = "#quit" then
@@ -6105,8 +6152,9 @@ let private raisedAt (ll: Assemble.LogicalLine) (ex: exn) : (int * int) option =
 
 /// load the init file into the session; all-or-nothing. Returns the
 /// state to start with and prints the one report line (stderr — a piped
-/// session's stdout stays data).
-let private loadInit (baseState: State) : State =
+/// session's stdout stays data). `reload` is #reload's load
+/// [D:repl-reload]: over the session as it stands, and it says what it did
+let private loadInitAs (reload: bool) (baseState: State) : State =
     // no home means no init file [D:home-verbatim]
     let path =
         try
@@ -6115,7 +6163,16 @@ let private loadInit (baseState: State) : State =
             ""
 
     if path = "" || not (File.Exists path) then
-        baseState // no init is the normal case — silent
+        // no init is the normal case — silent, unless it was asked for
+        if reload then
+            Console.Error.WriteLine(
+                if path = "" then
+                    "init: no init file to reload"
+                else
+                    $"init: no init file to reload ({path})"
+            )
+
+        baseState
     else
         let lines = File.ReadAllLines path
 
@@ -6123,7 +6180,13 @@ let private loadInit (baseState: State) : State =
             if n >= 1 && n <= lines.Length then lines.[n - 1] else ""
 
         let notLoaded () =
-            Console.Error.WriteLine $"init: not loaded ({path}) — the session starts without it"
+            Console.Error.WriteLine(
+                if reload then
+                    $"init: not reloaded ({path}) — the session keeps its bindings and settings"
+                else
+                    $"init: not loaded ({path}) — the session starts without it"
+            )
+
             baseState
 
         // every static rule, shared with `weir check` and the LSP
@@ -6170,19 +6233,26 @@ let private loadInit (baseState: State) : State =
                 let savedCwd = Session.Cwd()
                 let savedLog = Builtins.logThresholdNow ()
                 let savedCap = echoCap
+                let savedCont = contText
+                let savedPrompt = promptProvider
 
                 let savedEnv = [
                     for e in Environment.GetEnvironmentVariables() |> Seq.cast<Collections.DictionaryEntry> ->
                         string e.Key, string e.Value
                 ]
 
-                for apply in List.choose id prepared do
-                    apply ()
+                for (_, name, _), apply in List.zip ic.Settings (List.choose id prepared) do
+                    // where a session starts is not where it is
+                    // [D:repl-reload]
+                    if not (reload && name = "cwd") then
+                        apply ()
 
                 let notLoaded () =
                     Session.setCwd savedCwd
                     Builtins.setLogThreshold savedLog
                     echoCap <- savedCap
+                    contText <- savedCont
+                    promptProvider <- savedPrompt
                     let before = Map.ofList savedEnv
 
                     for e in Environment.GetEnvironmentVariables() |> Seq.cast<Collections.DictionaryEntry> do
@@ -6333,11 +6403,13 @@ let private loadInit (baseState: State) : State =
                                     false
 
                         if not promptOutcome then
-                            promptProvider <- None
                             notLoaded ()
                         else
 
-                            initDocs <- docs
+                            initDocs <- docs |> Map.fold (fun acc name doc -> Map.add name doc acc) initDocs
+
+                            if reload then
+                                Console.Error.WriteLine $"init: reloaded ({path})"
 
                             // a successful load is silent [D:repl-init]:
                             // only failure reports (notLoaded above), so
@@ -6347,8 +6419,12 @@ let private loadInit (baseState: State) : State =
                             {
                                 TypeEnv = tenv
                                 Values = venv
-                                Aliases = aliasMap
+                                Aliases =
+                                    aliasMap
+                                    |> Map.fold (fun acc name alias -> Map.add name alias acc) baseState.Aliases
                             }
+
+reloadInit <- loadInitAs true
 
 let run () =
     // the waiting indicator draws in the REPL only [D:waiting-repl-only]
@@ -6357,7 +6433,7 @@ let run () =
     if not Console.IsInputRedirected then
         setupLineEditor ()
 
-    let state = loadInit initial
+    let state = loadInitAs false initial
 
     try
         loop state
